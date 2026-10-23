@@ -1,0 +1,27 @@
+# Giao diện CRM – theo mẫu thiết kế "Semicon AI CRM" v3 (nền tối, nhấn teal, IBM Plex)
+[theme]
+base = "dark"
+primaryColor = "#3DD6C3"
+backgroundColor = "#070A0E"
+secondaryBackgroundColor = "#111B24"
+textColor = "#E6EDF3"
+borderColor = "#1F2B38"
+showWidgetBorder = true
+dataframeBorderColor = "#18212B"
+dataframeHeaderBackgroundColor = "#0D141B"
+linkColor = "#7FE3D6"
+greenColor = "#3DD6C3"
+redColor = "#E5706F"
+orangeColor = "#F5B54A"
+yellowColor = "#F5B54A"
+blueColor = "#5B8CFF"
+violetColor = "#B58CFF"
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
+baseFontSize = 14
+baseRadius = "10px"
+buttonRadius = "9px"
+chartCategoricalColors = ["#3DD6C3", "#5B8CFF", "#F5B54A", "#B58CFF", "#E5706F", "#7FE3D6"]
+
+[client]
+toolbarMode = "minimal"
