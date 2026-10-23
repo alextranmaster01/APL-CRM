@@ -484,8 +484,167 @@ def upload_to_drive_simple(file_obj, sub_folder, file_name):
             file_id = srv.files().create(body=file_meta, media_body=media, fields='id').execute()['id']
         try: srv.permissions().create(fileId=file_id, body={'role': 'reader', 'type': 'anyone'}).execute()
         except: pass
-        return f"https://drive.google.com/thumbnail?id={file_id}&sz=w200", file_id
+        return f"https://drive.google.com/thumbnail?id={file_id}&sz=w1000", file_id
     except: return "", ""
+
+# ẢNH SẢN PHẨM: file gốc ở Google Drive, DB chỉ giữ link. Link hiển thị = ảnh xem trước của Drive ở độ phân giải cao
+# (bản cũ sz=w200 nên phóng to bị mờ).
+_DRIVE_ID_RE = re.compile(r"(?:thumbnail\?id=|[?&]id=|/file/d/|/d/)([A-Za-z0-9_-]{20,})")
+def drive_img_url(link_or_id, w=1000):
+    s = safe_str(link_or_id) if "safe_str" in globals() else str(link_or_id or "").strip()
+    if not s: return ""
+    if re.fullmatch(r"[A-Za-z0-9_-]{20,}", s): fid = s
+    elif "google.com" in s or "googleusercontent.com" in s:
+        m = _DRIVE_ID_RE.search(s)
+        if not m: return s
+        fid = m.group(1)
+    else: return s
+    return f"https://drive.google.com/thumbnail?id={fid}&sz=w{w}"
+
+# --- TỰ TÌM ẢNH CHO HÀNG TIÊU CHUẨN (driver, motor, inverter, sensor…) ---
+# Chỉ nhận ảnh khi MÃ HÀNG (part number) xuất hiện NGUYÊN VẸN là 1 từ trong tiêu đề / đường dẫn trang nguồn → không lấy ảnh "na ná".
+STANDARD_ITEM_WORDS = ["driver", "servo", "motor", "dong co", "inverter", "bien tan", "sensor", "cam bien", "encoder", "plc", "hmi",
+                       "relay", "ro le", "contactor", "khoi dong tu", "aptomat", "mcb", "mccb", "power supply", "bo nguon", "timer",
+                       "counter", "bo dem", "van dien tu", "solenoid", "valve", "xi lanh", "xylanh", "cylinder", "num hut", "vacuum pad",
+                       "cong tac", "switch", "fiber", "photoelectric", "proximity", "laser", "reducer", "hop so", "gear head", "bearing",
+                       "vong bi", "ac servo", "stepping", "step motor", "touch panel", "module", "regulator", "filter", "cam bien quang"]
+OFFICIAL_IMG_DOMAINS = ["smcworld", "smc.", "mitsubishielectric", "autonics", "omron", "keyence", "panasonic", "yaskawa", "orientalmotor",
+                        "misumi", "siemens", "schneider", "festo", "delta", "fujielectric", "abb.", "sick.", "ifm.", "bannerengineering",
+                        "idec", "ckd.", "koganei", "thk.", "nsk.", "skf.", "hiwin", "lsis", "ls-electric"]
+
+def _pn_norm(s): return re.sub(r"[^A-Z0-9]", "", str(s).upper())
+
+def part_numbers(text):
+    """Mã hàng dạng chuẩn trong tên/specs: có cả chữ và số, ≥5 ký tự (bỏ kích thước kiểu 1700*7*1mm, ID 4.4)."""
+    out = []
+    for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-./]{3,}[A-Za-z0-9]", str(text or "")):
+        n = _pn_norm(tok)
+        if len(n) >= 5 and re.search(r"[A-Z]", n) and re.search(r"\d", n) and "*" not in tok and n not in [_pn_norm(o) for o in out]:
+            if not re.fullmatch(r"\d+(MM|CM|M|V|W|KW|A|HZ|MA)?", n): out.append(tok.upper())
+    return out
+
+def is_standard_item(row):
+    txt = " " + " ".join(norm_key(w) for w in re.split(r"[\s,;:()\[\]/]+", " ".join(safe_str(row.get(c)) for c in ("item_name", "specs", "item_code", "type")))) + " "
+    return bool(part_numbers(" ".join(safe_str(row.get(c)) for c in ("specs", "item_name", "item_code")))) and \
+        any(re.search(rf"(^|[^a-z]){re.escape(w)}([^a-z]|$)", txt) for w in STANDARD_ITEM_WORDS)
+
+def image_search_cfg():
+    c = st.secrets.get("image_search", {}) if hasattr(st, "secrets") else {}
+    try: c = dict(c)
+    except Exception: c = {}
+    return (safe_str(c.get("provider")) or "serpapi").lower(), safe_str(c.get("api_key"))
+
+def image_search(q, n=12):
+    """Tìm ảnh qua API (secrets [image_search] provider = serpapi | brave, api_key). Trả về [{img, title, page, w, h}]."""
+    import httpx
+    prov, key = image_search_cfg()
+    if not key: raise RuntimeError("Chưa có api_key trong mục [image_search] của secrets")
+    if prov == "brave":
+        r = httpx.get("https://api.search.brave.com/res/v1/images/search", params={"q": q, "count": n, "safesearch": "strict"},
+                      headers={"X-Subscription-Token": key, "Accept": "application/json"}, timeout=20)
+        r.raise_for_status()
+        return [{"img": safe_str((x.get("properties") or {}).get("url")), "title": safe_str(x.get("title")), "page": safe_str(x.get("url")),
+                 "w": to_float((x.get("properties") or {}).get("width")), "h": to_float((x.get("properties") or {}).get("height"))}
+                for x in r.json().get("results", [])][:n]
+    r = httpx.get("https://serpapi.com/search.json", params={"engine": "google_images", "q": q, "api_key": key}, timeout=30)
+    r.raise_for_status()
+    return [{"img": safe_str(x.get("original")), "title": safe_str(x.get("title")), "page": safe_str(x.get("link")),
+             "w": to_float(x.get("original_width")), "h": to_float(x.get("original_height"))} for x in r.json().get("images_results", [])][:n]
+
+def _exact_token(pn, text):
+    p = _pn_norm(pn)
+    return any(_pn_norm(t) == p for t in re.split(r"[\s,;:|()\[\]{}_/?=&#+]+|\.(?=[A-Za-z]{2,4}\b)", str(text or "")) if t)
+
+def pick_image(pn, results):
+    """Chọn ảnh KHỚP ĐÚNG MÃ (mã là 1 từ trong tiêu đề hoặc đường dẫn trang), ảnh ≥ 300px; ưu tiên web hãng."""
+    best, best_s = None, -1
+    for x in results:
+        if not x.get("img", "").startswith("http"): continue
+        if not (_exact_token(pn, x.get("title")) or _exact_token(pn, x.get("page"))): continue
+        if (x.get("w") and x["w"] < 300) or (x.get("h") and x["h"] < 300): continue
+        dom = (re.findall(r"https?://([^/]+)", x.get("page", "")) or [""])[0].lower()
+        s = (3 if any(d in dom for d in OFFICIAL_IMG_DOMAINS) else 0) + (1 if _exact_token(pn, x.get("title")) else 0) + min((x.get("w") or 0), 2000) / 2000
+        if s > best_s: best, best_s = x, s
+    return best
+
+def fetch_image_jpeg(url, max_side=1200):
+    """Tải ảnh (≤ 8 MB, đúng loại ảnh), chuyển JPEG nét (cạnh dài ≤ 1200px). Ảnh quá nhỏ (< 250px) → None."""
+    import httpx
+    from PIL import Image as _Image
+    if not str(url).lower().startswith(("http://", "https://")): return None
+    with httpx.stream("GET", url, timeout=20, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (CRM image fetch)"}) as r:
+        if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"): return None
+        data = b""
+        for chunk in r.iter_bytes():
+            data += chunk
+            if len(data) > 8_000_000: return None
+    im = _Image.open(io.BytesIO(data)); im.load()
+    if min(im.size) < 250: return None
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA"); bg = _Image.new("RGB", im.size, (255, 255, 255)); bg.paste(im, mask=im.split()[-1]); im = bg
+    else: im = im.convert("RGB")
+    im.thumbnail((max_side, max_side))
+    out = io.BytesIO(); im.save(out, "JPEG", quality=90); return out.getvalue()
+
+def save_item_image(row, jpeg, source=""):
+    """Lưu ảnh sản phẩm lên Google Drive (CRM_PRODUCT_IMAGES) rồi ghi LINK vào crm_purchases. Drive lỗi → False (không ghi gì)."""
+    code = re.sub(r'[\\/*?:"<>|\s]+', "_", safe_str(row.get("item_code")) or safe_str(row.get("specs")) or "ITEM").strip("_")[:60]
+    link, fid = upload_to_drive_simple(io.BytesIO(jpeg), "CRM_PRODUCT_IMAGES", f"{code}_{row.get('id')}.jpg")
+    if not link: return False
+    db_update("crm_purchases", {"image_path": link, **({"image_source": source} if source else {})}, "id", row.get("id"))
+    return True
+
+def render_auto_images(rows):
+    """Panel Kho › ⋯ › Tự tìm ảnh: hàng tiêu chuẩn CHƯA có ảnh → tìm ảnh đúng mã → xem trước → lưu Drive. Hàng khác: người dùng tự upload."""
+    prov, key = image_search_cfg()
+    todo = [r for r in rows if not safe_str(r.get("image_path")).startswith("http") and is_standard_item(r)]
+    other = sum(1 for r in rows if not safe_str(r.get("image_path")).startswith("http")) - len(todo)
+    st.caption(f"Hàng tiêu chuẩn chưa có ảnh: **{len(todo)}** · hàng khác chưa có ảnh: {other} (tự upload: tick dòng › 🖼 Ảnh). "
+               "Chỉ nhận ảnh khi MÃ HÀNG khớp nguyên vẹn với tiêu đề / trang nguồn; ảnh lưu ở Google Drive, bảng chỉ giữ link.")
+    if not key:
+        st.caption("⚙️ Chưa bật: thêm vào secrets.toml (và Secrets trên Streamlit Cloud) mục `[image_search]` với `provider = \"serpapi\"` "
+                   "(hoặc \"brave\") và `api_key = \"...\"`.")
+        return
+    if not todo: return
+    found = st.session_state.setdefault("_img_found", {})
+    c1, c2 = st.columns([1, 3], vertical_alignment="bottom")
+    n_max = c1.number_input("Số mặt hàng mỗi lần", 1, 100, min(20, len(todo)), key="img_n", help="Mỗi mặt hàng = 1 lượt tìm (gói API có giới hạn lượt/tháng)")
+    if c2.button(f"🔎 Tìm ảnh ({min(int(n_max), len(todo))} mặt hàng)", key="btn_img_search", type="primary"):
+        bar = st.progress(0.0); miss = []
+        batch = [r for r in todo if r.get("id") not in found][:int(n_max)]
+        for i, r in enumerate(batch):
+            pns = part_numbers(" ".join(safe_str(r.get(c)) for c in ("specs", "item_name", "item_code")))
+            hit = None
+            for pn in pns[:2]:
+                try: hit = pick_image(pn, image_search(f'"{pn}"'))
+                except Exception as e: st.error(f"Lỗi tìm ảnh: {str(e)[:200]}"); bar.empty(); return
+                if hit: hit["pn"] = pn; break
+            found[r.get("id")] = hit; bar.progress((i + 1) / max(len(batch), 1))
+            if not hit: miss.append(safe_str(r.get("specs")) or safe_str(r.get("item_name")))
+        bar.empty()
+        if miss: st.caption(f"Không tìm được ảnh khớp đúng mã ({len(miss)}): " + "; ".join(miss[:15]) + (" …" if len(miss) > 15 else ""))
+    by_id = {r.get("id"): r for r in todo}
+    hits = [(i, h) for i, h in found.items() if h and i in by_id]
+    if not hits: return
+    st.markdown(f'<span class="crm-eyebrow">TÌM THẤY {len(hits)} ẢNH KHỚP MÃ – BỎ TICK ẢNH SAI RỒI LƯU</span>', unsafe_allow_html=True)
+    cols = st.columns(4)
+    for k, (i, h) in enumerate(hits):
+        with cols[k % 4]:
+            st.image(h["img"], width="stretch")
+            st.checkbox(f"{h['pn']}", value=True, key=f"img_ok_{i}", help=f"{h.get('title', '')[:120]}")
+            st.caption(f"[nguồn]({h['page']})" if h.get("page") else "")
+    ok = [(i, h) for i, h in hits if st.session_state.get(f"img_ok_{i}", True)]
+    if st.button(f"💾 Lưu {len(ok)} ảnh vào Google Drive", key="btn_img_save", type="primary", disabled=not ok):
+        n_ok, n_bad = 0, []
+        for i, h in ok:
+            try: jpg = fetch_image_jpeg(h["img"])
+            except Exception: jpg = None
+            if jpg and save_item_image(by_id[i], jpg, h.get("page", "")): n_ok += 1; found.pop(i, None)
+            else: n_bad.append(h["pn"])
+        st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
+        st.toast(f"Đã lưu {n_ok} ảnh lên Google Drive", icon="🖼️")
+        if n_bad: st.warning(f"Không tải / lưu được {len(n_bad)} ảnh (trang chặn tải hoặc Drive lỗi): {', '.join(n_bad[:10])}")
+        else: st.rerun()
 
 def search_file_in_drive_by_name(name_contains):
     srv = get_drive_service()
@@ -1891,9 +2050,9 @@ def require_login():
             with st.form("f_tmp_login"):
                 pw = st.text_input("Mật khẩu admin", type="password")
                 if st.form_submit_button("Vào tạm", type="primary"):
-                    if pw == ADMIN_PASS:
+                    if pw.strip() == ADMIN_PASS.strip():
                         st.session_state["auth_user"] = {"username": "admin-tam", "full_name": "Admin (tạm)", "role": "Giám đốc"}; st.rerun()
-                    st.error("Sai mật khẩu.")
+                    st.error("Sai mật khẩu – dùng dòng **admin_password** trong secrets.toml (không phải project_admin_password).")
             st.stop()
         if not users:       # lần đầu: tạo tài khoản Giám đốc (cần mật khẩu admin trong secrets để người lạ không tự tạo được)
             st.info("Chưa có tài khoản nào. Tạo tài khoản **Giám đốc** đầu tiên (cần mật khẩu admin trong secrets.toml).")
@@ -1901,7 +2060,9 @@ def require_login():
                 un = st.text_input("Tên đăng nhập").strip().lower(); fn = st.text_input("Họ tên")
                 p1 = st.text_input("Mật khẩu (≥ 8 ký tự)", type="password"); ap = st.text_input("Mật khẩu admin (secrets)", type="password")
                 if st.form_submit_button("Tạo tài khoản & đăng nhập", type="primary"):
-                    if ap != ADMIN_PASS: st.error("Sai mật khẩu admin.")
+                    if ap.strip() != ADMIN_PASS.strip():
+                        st.error("Sai mật khẩu admin. Lấy giá trị dòng **admin_password** trong mục [google_oauth] của secrets.toml "
+                                 "(KHÔNG phải dòng project_admin_password).")
                     elif not re.fullmatch(r"[a-z0-9._-]{3,30}", un): st.error("Tên đăng nhập 3–30 ký tự: chữ thường không dấu, số, . _ -")
                     elif len(p1) < 8: st.error("Mật khẩu cần ít nhất 8 ký tự.")
                     else:
@@ -2286,6 +2447,8 @@ if t2:
         search = search_box("search_pur", "Tìm theo tên, mã, quy cách…", width=300)
         with st.popover("⋯ Công cụ", help="Nhập / xuất hàng loạt"):
             if st.button("📥 Import kho từ Excel", key="tool_inv_imp", width="stretch", on_click=panel_cb("_panel_inv", "import")): pass
+            st.button("🖼 Tự tìm ảnh hàng tiêu chuẩn", key="tool_inv_img", width="stretch", on_click=panel_cb("_panel_inv", "images"),
+                      help="Driver, motor, inverter, sensor… có mã chuẩn: tìm ảnh đúng mã trên mạng → lưu Google Drive")
             if _inv_rows:
                 _xo = io.BytesIO(); pd.DataFrame(_inv_rows).drop(columns=[c for c in ("id", "created_at") if c in _inv_rows[0]]).to_excel(_xo, index=False)
                 st.download_button("⬇️ Xuất kho ra Excel", _xo.getvalue(), f"KHO_HANG_{datetime.now():%Y%m%d}.xlsx", key="dl_inv", width="stretch")
@@ -2302,7 +2465,9 @@ if t2:
         _pb = st.container(key="card_panel_inv")
         with _pb:
             p1, p2 = st.columns([6, 1], vertical_alignment="center")
-            p1.markdown(f'<span class="crm-eyebrow">{"IMPORT KHO TỪ EXCEL" if _inv_panel == "import" else "XÓA SẠCH KHO"}</span>', unsafe_allow_html=True)
+            p1.markdown(f'<span class="crm-eyebrow">{ {"import": "IMPORT KHO TỪ EXCEL", "images": "TỰ TÌM ẢNH HÀNG TIÊU CHUẨN"}.get(_inv_panel, "XÓA SẠCH KHO")}</span>',
+                        unsafe_allow_html=True)
+            if _inv_panel == "images": render_auto_images(_inv_rows)
             p2.button("✕ Đóng", key="close_panel_inv", on_click=panel_cb("_panel_inv", None, import_step=None))
             if _inv_panel == "reset":
                 st.warning(f"Xóa TOÀN BỘ {len(_inv_rows):,} dòng giá mua. Nên tải bản sao lưu trước (menu ⋯ › Xuất kho ra Excel).")
@@ -2472,6 +2637,9 @@ if t2:
                 if col not in exclude_cols:
                     df_pur[col] = df_pur[col].fillna("").astype(str)
 
+            # Ảnh: link Drive cũ (sz=w200 / link xem file) -> ảnh xem trước độ phân giải cao, bấm vào ô ảnh là phóng to rõ nét
+            if "image_path" in df_pur.columns: df_pur["image_path"] = df_pur["image_path"].apply(drive_img_url)
+
             # --- 2. SẮP XẾP CỘT (NO -> VỊ TRÍ 2) ---
             # Thứ tự mong muốn: [Select, no, item_code, ..., id]
             cols = df_pur.columns.tolist()
@@ -2485,7 +2653,9 @@ if t2:
                 "Select": st.column_config.CheckboxColumn("☐", width="small", help="Tick để sao chép / xóa"),
                 "no": st.column_config.TextColumn("No.", width="small"),
                 "id": None, # Ẩn cột ID (Dùng None là chuẩn nhất)
-                "image_path": st.column_config.ImageColumn("Images", width="small"),
+                "image_path": st.column_config.ImageColumn("Images", width="small", help="Ảnh lưu ở Google Drive – bấm vào ảnh để phóng to"),
+                "image_source": st.column_config.LinkColumn("Nguồn ảnh", width="small", display_text="nguồn", disabled=True,
+                                                            help="Trang web lấy ảnh (ảnh tự tìm)"),
                 "item_code": st.column_config.TextColumn("Code", width="medium"),
                 "item_name": st.column_config.TextColumn("Name", width="medium"),
                 "specs": st.column_config.TextColumn("Specs", width="large"),
@@ -2548,7 +2718,21 @@ if t2:
                 for r in src: r.pop("id", None); r.pop("created_at", None)
                 if src: db_insert("crm_purchases", src)
                 st.toast(f"Đã sao chép {len(src)} dòng", icon="📋"); st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.rerun()
-            selection_bar(len(_sel_ids), "sel_inv", on_delete=_inv_del, on_copy=_inv_copy, what="dòng")
+            def _inv_img():   # tick 1 dòng -> tự upload ảnh (hàng không tìm được trên mạng)
+                if len(_sel_ids) != 1: return
+                with st.popover("🖼 Ảnh", help="Upload ảnh cho dòng đã chọn (lưu Google Drive)"):
+                    f = st.file_uploader("Ảnh sản phẩm", type=["png", "jpg", "jpeg", "webp"], key=f"inv_img_up_{_sel_ids[0]}")
+                    if f and st.button("Lưu ảnh", key="btn_inv_img_save", type="primary"):
+                        from PIL import Image as _Image
+                        try:
+                            im = _Image.open(io.BytesIO(f.getvalue())).convert("RGB"); im.thumbnail((1600, 1600))
+                            b = io.BytesIO(); im.save(b, "JPEG", quality=92)
+                            row = next(r for r in _inv_rows if r.get("id") == _sel_ids[0])
+                            if save_item_image(row, b.getvalue()):
+                                st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.toast("Đã lưu ảnh lên Google Drive", icon="🖼️"); st.rerun()
+                            else: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive.")
+                        except Exception as e: st.error(f"Ảnh lỗi: {e}")
+            selection_bar(len(_sel_ids), "sel_inv", on_delete=_inv_del, on_copy=_inv_copy, what="dòng", extra=_inv_img)
         else: st.caption("Kho hàng trống – bấm ⋯ Công cụ › Import kho từ Excel.")
 
 
@@ -4407,7 +4591,7 @@ if t5:
                 new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
                 up_imgs = st.file_uploader("📸 Ảnh bằng chứng (sản phẩm, tem nhãn, biên bản giao hàng...)", type=["png", "jpg", "jpeg", "pdf"],
                                            accept_multiple_files=True, key=f"up_img_act_{sel_po}")
-                if has_link(curr.get("proof_image")): st.image(safe_str(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
+                if has_link(curr.get("proof_image")): st.image(drive_img_url(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
 
                 if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act"):
                     imgs = [f for f in (up_imgs or []) if f.name.lower().endswith((".png", ".jpg", ".jpeg"))]
@@ -4424,6 +4608,9 @@ if t5:
                                 if lnk and "proof_image" not in load: load["proof_image"] = lnk
                             folder_link, _ = upload_to_drive_structured(io.BytesIO(f.getvalue()), ["CRM_PROOF", sv_clean_po(sel_po)], f.name)
                         if folder_link: load["proof_folder"] = folder_link
+                        if up_imgs and not (load.get("proof_image") or folder_link):
+                            # ảnh chỉ lưu trên Google Drive (DB chỉ giữ link) -> Drive lỗi thì KHÔNG đổi trạng thái, tránh "Delivered" mà mất ảnh
+                            st.error("☁️ Chưa lưu được ảnh lên Google Drive – trạng thái CHƯA đổi. Kiểm tra kết nối Drive rồi thử lại."); st.stop()
                         db_update("crm_tracking", load, "po_no", sel_po)
 
                         # KH Delivered -> tự tạo phiếu theo dõi xuất hóa đơn / thanh toán
@@ -4448,6 +4635,7 @@ if t5:
                 show = df_track_active.drop(columns=[c for c in ["id", "created_at"] if c in df_track_active.columns])
                 front = [c for c in ["HẠN GIAO", "po_no", "order_type", "partner", "status", "eta", "TRANG_THAI_TIEN"] if c in show.columns]
                 show = show[front + [c for c in show.columns if c not in front]]
+                if "proof_image" in show.columns: show["proof_image"] = show["proof_image"].apply(drive_img_url)
                 st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")}, width="stretch", hide_index=True)
         else:
@@ -4500,7 +4688,8 @@ if t5:
     with t5_3:
         st.markdown('<span class="crm-eyebrow">ĐƠN HÀNG ĐÃ HOÀN TẤT</span>', unsafe_allow_html=True)
         if not df_track_history.empty:
-            st.dataframe(df_track_history.drop(columns=[c for c in ["id", "created_at"] if c in df_track_history.columns]),
+            st.dataframe(df_track_history.drop(columns=[c for c in ["id", "created_at"] if c in df_track_history.columns])
+                         .assign(**({"proof_image": df_track_history["proof_image"].apply(drive_img_url)} if "proof_image" in df_track_history.columns else {})),
                          column_config={"proof_image": st.column_config.ImageColumn("Proof")}, width="stretch", hide_index=True)
             with st.popover("🗑 Xóa tracking cũ…"):
                 d_sel = st.selectbox("Chọn PO xóa", df_track_history['po_no'].unique(), key="sel_del_hist")
