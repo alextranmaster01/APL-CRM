@@ -270,6 +270,35 @@ def panel_cb(name, value=None, **extra):
         st.session_state.update(extra)
     return _f
 
+def reset_box(key, label, plan, button="⚠️ Reset tab này"):
+    """Nút nhỏ 'Reset' (Giám đốc/Admin): xóa sạch dữ liệu của 1 tab để import lại từ đầu – phải nhập MẬT KHẨU, có tải sao lưu trước.
+    plan = [(bảng, hàm lọc dòng hoặc None = cả bảng), ...]. Không đụng sổ đăng ký mã kín."""
+    if not can("danger"): return
+    with st.popover(button, help=f"Xóa toàn bộ {label} (cần mật khẩu)"):
+        data = {}
+        for t, f in plan:
+            try: rs = fetch_all_rows(t)
+            except Exception: rs = []
+            data[t] = [r for r in rs if f is None or f(r)]
+        total = sum(len(v) for v in data.values())
+        st.markdown(f"**Xóa toàn bộ {label}: {total:,} dòng.** Không hoàn tác được.")
+        if total:
+            bk = io.BytesIO()
+            with pd.ExcelWriter(bk) as xw:
+                for t, v in data.items():
+                    if v: pd.DataFrame(v).to_excel(xw, sheet_name=t[:31], index=False)
+            st.download_button("⬇️ Tải sao lưu trước khi xóa", bk.getvalue(), f"SAO_LUU_{key.upper()}_{datetime.now():%Y%m%d_%H%M}.xlsx", key=f"dl_rst_{key}")
+        pw = st.text_input("Mật khẩu của bạn", type="password", key=f"pw_rst_{key}")
+        if st.button(f"Xóa toàn bộ {total:,} dòng", key=f"btn_rst_{key}", type="primary", disabled=not total):
+            if not verify_password(pw): st.error("Sai mật khẩu – chưa xóa."); return
+            for t, f in plan:
+                if f is None: supabase.table(t).delete().neq("id", 0).execute()
+                else:
+                    ids = [r.get("id") for r in data[t] if r.get("id") is not None]
+                    for i in range(0, len(ids), 300): supabase.table(t).delete().in_("id", ids[i:i + 300]).execute()
+            audit("reset", ",".join(t for t, _ in plan), f"{label}: xóa {total} dòng")
+            st.toast(f"Đã xóa {total:,} dòng – {label}", icon="🗑️"); st.rerun()
+
 def total_box(label, value, tone=""):
     """Ô tổng tiền cuối bảng (thay các hộp chữ xanh lá cũ)."""
     st.markdown(f'<div class="crm-total {tone}"><div>{label}<b>{value}</b></div></div>', unsafe_allow_html=True)
@@ -669,10 +698,16 @@ def fetch_image_jpeg(url, max_side=1200):
     im.thumbnail((max_side, max_side))
     out = io.BytesIO(); im.save(out, "JPEG", quality=90); return out.getvalue()
 
-def save_item_image(row, jpeg, source=""):
-    """Lưu ảnh sản phẩm lên Google Drive (CRM_PRODUCT_IMAGES) rồi ghi LINK vào crm_purchases. Drive lỗi → False (không ghi gì)."""
-    code = re.sub(r'[\\/*?:"<>|\s]+', "_", safe_str(row.get("item_code")) or safe_str(row.get("specs")) or "ITEM").strip("_")[:60]
-    link, fid = upload_to_drive_simple(io.BytesIO(jpeg), "CRM_PRODUCT_IMAGES", f"{code}_{row.get('id')}.jpg")
+def item_image_name(row, pn=""):
+    """Tên file ảnh = MÃ HÀNG (part) - SPECS -> trên Google Drive gõ part hoặc specs là tìm ra ảnh. Vd 'MR-J4-20A - Dong co MR-J4-20A.jpg'."""
+    pn = safe_str(pn) or (part_numbers(" ".join(safe_str(row.get(c)) for c in ("specs", "item_name", "item_code"))) or [""])[0]
+    specs = safe_str(row.get("specs")) or safe_str(row.get("item_name")) or safe_str(row.get("item_code"))
+    name = " - ".join(x for x in dict.fromkeys([pn, specs]) if x) or f"ITEM {row.get('id')}"
+    return re.sub(r"\s+", " ", re.sub(r'[\\/*?:"<>|\r\n\t]+', " ", name)).strip()[:120] + ".jpg"
+
+def save_item_image(row, jpeg, source="", pn=""):
+    """Lưu ảnh sản phẩm lên Google Drive (CRM_PRODUCT_IMAGES, tên = part - specs) rồi ghi LINK vào crm_purchases. Drive lỗi → False."""
+    link, fid = upload_to_drive_simple(io.BytesIO(jpeg), "CRM_PRODUCT_IMAGES", item_image_name(row, pn))
     if not link: return False
     db_update("crm_purchases", {"image_path": link, **({"image_source": source} if source else {})}, "id", row.get("id"))
     return True
@@ -730,7 +765,7 @@ def render_auto_images(rows):
                 try: jpg = fetch_image_jpeg(u)
                 except Exception: jpg = None
                 if jpg: break
-            if jpg and save_item_image(by_id[i], jpg, h.get("page", "")): n_ok += 1; found.pop(i, None)
+            if jpg and save_item_image(by_id[i], jpg, h.get("page", ""), h.get("pn", "")): n_ok += 1; found.pop(i, None)
             else: n_bad.append(h["pn"])
         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
         st.toast(f"Đã lưu {n_ok} ảnh lên Google Drive", icon="🖼️")
@@ -1106,7 +1141,11 @@ def fetch_google_sheet_xlsx(url):
     errs = []
     if not drive_health():
         try:
-            req = get_drive_service().files().export_media(fileId=fid, mimeType=XLSX_MIME)
+            srv = get_drive_service()
+            mime = srv.files().get(fileId=fid, fields="mimeType", supportsAllDrives=True).execute().get("mimeType", "")
+            # Google Sheet thật -> export; file .xlsx tải lên Drive rồi mở bằng Sheets (vd 'TC -Part Order.xlsx') -> tải thẳng
+            req = srv.files().export_media(fileId=fid, mimeType=XLSX_MIME) if mime == "application/vnd.google-apps.spreadsheet" \
+                else srv.files().get_media(fileId=fid, supportsAllDrives=True)
             fh = io.BytesIO(); dl = MediaIoBaseDownload(fh, req); done = False
             while not done: _, done = dl.next_chunk()
             return fh.getvalue(), ""
@@ -1486,6 +1525,182 @@ def deadline_badge(eta, done=False):
     if n < 0: return f"🔴 Quá hạn {-n} ngày"
     if n <= WARN_DAYS: return f"🟠 Còn {n} ngày"
     return f"🟢 Còn {n} ngày"
+
+# ============================== ĐẾM NGƯỢC GIAO HÀNG (PO có sẵn + PO theo quy trình) ==============================
+# Chế độ 2 "PO có sẵn": PO lấy từ file theo dõi của công ty (Google Sheet 'TC -Part Order', 1 sheet / tháng), KHÔNG cần báo giá.
+# Chế độ 1 "theo quy trình": XÁC NHẬN PO trong app cũng đẩy dòng vào đây -> mọi PO đếm ngược ở 1 chỗ (Tracking › Đếm ngược).
+# Hạn giao = ngày PO + FOLLOW_LEAD_DAYS (user chốt 30 ngày) nếu file không có cột hạn giao; chỉ lấy PO trong FOLLOW_WINDOW_DAYS gần nhất.
+FOLLOW_LEAD_DAYS = 30
+FOLLOW_WINDOW_DAYS = 30
+_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+# Bậc cảnh báo: càng gần hạn càng gắt (nền, chữ). Quá hạn = đỏ đậm chữ trắng.
+FOLLOW_LEVELS = {"ok": ("#1B2E27", "#CDEFE0"), "mid": ("#3B3415", "#FBEAB0"), "high": ("#5A3410", "#FFE0C2"),
+                 "crit": ("#7A1F1F", "#FFE3E3"), "today": ("#A4161A", "#FFFFFF"), "overdue": ("#C8102E", "#FFFFFF"),
+                 "done": ("#1A222B", "#9AA6B4"), "late": ("#2E2646", "#E0D4FF"), "none": ("#1F2833", "#C2CBD5")}
+
+def sheet_month(name):
+    """'Oct- 2026' / 'Sept- 2026' / 'Jan-2026' / 'JUL-2025' -> (2026, 10). Sheet không phải tháng -> None."""
+    s = safe_str(name).lower()
+    m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*[-_ ]*\s*(20\d\d)\b", s)
+    return (int(m.group(2)), _MONTHS[m.group(1)]) if m else None
+
+def parse_po_date(v, ym=None):
+    """Ngày PO trong file theo dõi: '16/9', '1/10/26', '2026-10-02', datetime. Excel hay đảo ngày/tháng ('3/9' thành 2026-03-09 ở
+    sheet tháng 9) -> nếu tháng lệch với tháng của sheet mà NGÀY = tháng sheet thì đảo lại. Thiếu năm -> năm của sheet."""
+    import datetime as _dt
+    Y, M = ym or (datetime.now().year, None)
+    if v is None or safe_str(v) == "": return None
+    if isinstance(v, (_dt.datetime, _dt.date)):
+        d = v.date() if isinstance(v, _dt.datetime) else v
+        if M and d.month != M and d.day == M and d.month <= 12:
+            try: d = _dt.date(d.year, d.day, d.month)
+            except ValueError: pass
+        return d
+    if isinstance(v, (int, float)) and 20000 < float(v) < 80000:       # số serial Excel
+        return (_dt.date(1899, 12, 30) + _dt.timedelta(days=int(v)))
+    s = safe_str(v)
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?", s)
+    if m: return parse_po_date(_dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))), ym)
+    m = re.fullmatch(r"(\d{1,2})\s*[/.\-]\s*(\d{1,2})(?:\s*[/.\-]\s*(\d{2,4}))?\.?", s)
+    if not m: return None
+    d, mo, y = int(m.group(1)), int(m.group(2)), m.group(3)
+    y = (2000 + int(y) if len(y) == 2 else int(y)) if y else (Y - 1 if M and mo > M + 1 else Y)   # 'Dec' trong sheet tháng 1 = năm trước
+    try: return _dt.date(y, mo, d)
+    except ValueError: return None
+
+_FOLLOW_HEAD = {"po_date": ["po date", "ngay po", "ngay dat hang", "order date"], "po_no": ["po no", "so po", "po number", "so don hang"],
+                "customer": ["customer", "khach hang", "ten khach"], "item_code": ["hev code", "code", "ma hang", "part no", "part number"],
+                "item_name": ["part name po", "part name", "item name", "ten hang", "description", "mo ta"],
+                "qty": ["qty", "q'ty", "so luong", "quantity"], "unit": ["unit", "dvt", "don vi"],
+                "unit_price": ["don gia po", "don gia", "unit price", "price vnd"], "amount": ["thanh tien", "amount", "total price"],
+                "deadline": ["han giao", "ngay giao", "delivery date", "due date", "eta", "deadline"], "note": ["remark", "ghi chu", "note"]}
+
+def _follow_map(header):
+    hs = [" ".join(re.sub(r"[^a-z0-9' ]", " ", " ".join(_vn_words(h).split())).split()) for h in header]
+    m = {}
+    for f, keys in _FOLLOW_HEAD.items():
+        for k in keys:                       # ưu tiên đúng thứ tự từ khóa, cột trùng tên lấy cột đầu tiên
+            j = next((i for i, h in enumerate(hs) if h == k or h.startswith(k + " ")), None)
+            if j is None and len(k) > 4: j = next((i for i, h in enumerate(hs) if k in h), None)
+            if j is not None and j not in m.values(): m[f] = j; break
+    return m
+
+def follow_key(r, n=0):
+    """Mã cố định của 1 dòng PO = PO + khách + ngày + mã/tên hàng (+ thứ tự n khi 1 PO có 2 dòng cùng hàng).
+    KHÔNG gồm SL / giá -> sửa SL trong file thì đồng bộ CẬP NHẬT dòng cũ, không sinh dòng trùng."""
+    import hashlib
+    raw = "|".join([norm_key(r.get("po_no")), norm_key(r.get("customer")), safe_str(r.get("po_date")), norm_key(r.get("item_code")),
+                    norm_key(r.get("item_name")), str(n)])
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
+
+def read_po_follow(data, window_days=FOLLOW_WINDOW_DAYS, lead_days=FOLLOW_LEAD_DAYS, today=None):
+    """Đọc file theo dõi PO (mọi sheet THÁNG): tự tìm dòng tiêu đề, bỏ dòng hướng dẫn ('ACC điền'), bỏ dòng không có hàng.
+    Chỉ lấy PO có ngày trong window_days gần nhất. Trả (lines, info)."""
+    import datetime as _dt, collections
+    today = today or _dt.date.today()
+    since = today - _dt.timedelta(days=window_days)
+    wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    lines, info, seen = [], {"sheets": [], "skipped_old": 0, "no_date": 0}, collections.Counter()
+    for ws in wb.worksheets:
+        ym = sheet_month(ws.title)
+        if not ym: continue
+        y, mo = ym
+        if (y, mo) < ((since.year, since.month)) or (y, mo) > (today.year, today.month): continue     # sheet ngoài khoảng ngày
+        rows = list(ws.iter_rows(values_only=True))
+        hi, m = None, {}
+        for i, r in enumerate(rows[:15]):
+            mm = _follow_map([safe_str(c) for c in r])
+            if "po_date" in mm and "item_name" in mm and ("customer" in mm or "po_no" in mm): hi, m = i, mm; break
+        if hi is None: continue
+        n_sheet, last = 0, (None, "", "")          # (ngày, khách, số PO) của dòng trên – dòng tiếp theo của cùng PO hay để trống ngày
+        for r in rows[hi + 1:]:
+            g = lambda f: r[m[f]] if f in m and m[f] < len(r) else None
+            name, code = safe_str(g("item_name")), safe_str(g("item_code"))
+            cust, po = safe_str(g("customer")), safe_str(g("po_no"))
+            if po.endswith(".0") and po[:-2].isdigit(): po = po[:-2]
+            if not (name or code) or not (cust or po): continue
+            if norm_key(name) in ("accdien", "saledien") or norm_key(cust) in ("accdien", "saledien"): continue
+            d = parse_po_date(g("po_date"), ym)
+            if not d and last[0] and (norm_key(cust) == norm_key(last[1]) or (po and po == last[2])):
+                d = last[0]; cust = cust or last[1]; po = po or last[2]      # dòng tiếp theo của cùng PO: kế thừa ngày + số PO
+            if d: last = (d, cust, po)
+            if not d:
+                info["no_date"] += 1
+                if (y, mo) != (today.year, today.month): continue      # dòng không ngày ở sheet tháng cũ: không biết còn mở hay không -> bỏ
+            elif d < since or d > today + _dt.timedelta(days=1): info["skipped_old"] += 1; continue
+            dl = parse_po_date(g("deadline"), ym) if "deadline" in m else None
+            # Không ngày PO (vd khối DRT-ASSY không ghi ngày/số PO) -> vẫn đưa vào, 'Chưa có hạn', người dùng tự nhập hạn giao
+            rec = {"source": "SHEET", "sheet": ws.title, "po_no": po, "customer": cust, "po_date": d.isoformat() if d else "",
+                   "deadline": (dl or d + _dt.timedelta(days=lead_days)).isoformat() if (dl or d) else "", "item_code": code, "item_name": name,
+                   "qty": to_float(g("qty")), "unit": safe_str(g("unit")), "unit_price": to_float(g("unit_price")),
+                   "amount": to_float(g("amount")) or to_float(g("qty")) * to_float(g("unit_price")), "note": safe_str(g("note"))[:300]}
+            k0 = follow_key(rec); rec["follow_key"] = follow_key(rec, seen[k0]); seen[k0] += 1   # 2 dòng giống hệt nhau = 2 dòng
+            lines.append(rec); n_sheet += 1
+        info["sheets"].append((ws.title, n_sheet))
+    wb.close()
+    return lines, info
+
+def follow_status(r, today=None):
+    """(bậc, nhãn, số ngày còn lại / trễ). Đã giao: đúng hạn hoặc trễ n ngày. Chưa giao: bậc màu theo số ngày còn lại."""
+    import datetime as _dt
+    today = today or _dt.date.today()
+    dl = parse_po_date(r.get("deadline"))
+    if safe_str(r.get("status")) == "delivered":
+        dd = parse_po_date(r.get("delivered_date")) or today
+        late = (dd - dl).days if dl else 0
+        return ("late", f"⚠️ Giao trễ {late} ngày ({dd:%d/%m})", late) if late > 0 else ("done", f"✅ Đã giao {dd:%d/%m}", late)
+    if not dl: return "none", "⚪ Chưa có hạn", None
+    n = (dl - today).days
+    if n < 0: return "overdue", f"⛔ QUÁ HẠN {-n} ngày", n
+    if n == 0: return "today", "🔴 HẠN GIAO HÔM NAY", n
+    if n <= 3: return "crit", f"🔴 Còn {n} ngày", n
+    if n <= 7: return "high", f"🟠 Còn {n} ngày", n
+    if n <= 14: return "mid", f"🟡 Còn {n} ngày", n
+    return "ok", f"🟢 Còn {n} ngày", n
+
+def follow_sync(lines, existing):
+    """So file mới với DB: dòng mới -> thêm; dòng đã có -> cập nhật thông tin (GIỮ trạng thái giao hàng). Không xóa dòng cũ.
+    Trả (to_insert, to_update[(id, payload)])."""
+    have = {safe_str(e.get("follow_key")): e for e in existing}
+    ins, upd = [], []
+    for l in lines:
+        e = have.get(l["follow_key"])
+        if not e: ins.append(dict(l, status="open")); continue
+        pay = {k: l[k] for k in ("po_no", "customer", "po_date", "item_code", "item_name", "qty", "unit", "unit_price", "amount", "note", "sheet")
+               if safe_str(l[k]) != safe_str(e.get(k)) and not (isinstance(l[k], float) and abs(l[k] - to_float(e.get(k))) < 1e-6)}
+        if safe_str(e.get("deadline_manual")) != "Y" and l["deadline"] != safe_str(e.get("deadline")): pay["deadline"] = l["deadline"]
+        if pay: upd.append((e.get("id"), pay))
+    return ins, upd
+
+PO_FOLLOW_SHEET = "https://docs.google.com/spreadsheets/d/1Qbcw6OUYijy9W-i0dyU948PYkbM1BaWg/edit"   # file 'TC -Part Order' user chỉ định 23/10
+
+def po_follow_rows():
+    """(rows, lỗi). Lỗi = chưa có bảng crm_po_follow (chưa chạy SQL) / mất mạng."""
+    try: return fetch_all_rows("crm_po_follow"), ""
+    except Exception as e: return [], str(e)[:200]
+
+def follow_save_lines(lines, rows=None):
+    """Ghi dòng PO vào bảng đếm ngược: thêm dòng mới, cập nhật thông tin dòng cũ (giữ trạng thái giao). Trả (số thêm, số cập nhật)."""
+    rows = po_follow_rows()[0] if rows is None else rows
+    ins, upd = follow_sync(lines, rows)
+    if ins: db_insert("crm_po_follow", ins)
+    for rid, pay in upd: db_update("crm_po_follow", pay, "id", rid)
+    return len(ins), len(upd)
+
+def follow_from_crm_po(po_no, customer, df, po_date=None):
+    """Chế độ 1 (theo quy trình): XÁC NHẬN PO trong app -> các dòng PO vào bảng đếm ngược (hạn = leadtime, không có thì +30 ngày)."""
+    import datetime as _dt, collections
+    d0 = po_date or _dt.date.today()
+    lines, seen = [], collections.Counter()
+    for r in df.to_dict("records"):
+        lt = leadtime_days(r.get("Leadtime"))
+        rec = {"source": "CRM", "sheet": "", "po_no": safe_str(po_no), "customer": safe_str(customer), "po_date": d0.isoformat(),
+               "deadline": (d0 + _dt.timedelta(days=lt or FOLLOW_LEAD_DAYS)).isoformat(), "item_code": safe_str(r.get("Item code")),
+               "item_name": safe_str(r.get("Item name")), "qty": to_float(r.get("Q'ty")), "unit": "", "unit_price": to_float(r.get("Unit price(VND)")),
+               "amount": to_float(r.get("Total price(VND)")), "note": ""}
+        k0 = follow_key(rec); rec["follow_key"] = follow_key(rec, seen[k0]); seen[k0] += 1
+        lines.append(rec)
+    return follow_save_lines(lines)
 
 def payment_term_days(cust_name, default=30):
     """Số ngày thanh toán theo payment_term của khách (vd '30 days', 'NET 45'), mặc định 30."""
@@ -4461,6 +4676,8 @@ if t4:
                 try: upload_to_drive_structured(io.BytesIO(up_file.getvalue()), path_list, up_file.name)
                 except Exception: pass
             upsert_tracking(curr_po, cust_name, "KH", "Waiting", max_eta(df["Leadtime"].tolist()))
+            try: follow_from_crm_po(curr_po, cust_name, df)       # PO theo quy trình cũng vào bảng đếm ngược giao hàng
+            except Exception as _e: st.session_state["_follow_err"] = str(_e)[:300]   # chưa chạy SQL -> không chặn lưu PO
             return lnk, bool(old_ids)
 
         def create_supplier_pos():
@@ -4613,6 +4830,137 @@ if t4:
 # =============================================================================
 # --- TAB 5: TRACKING & PAYMENT (PHIÊN BẢN FINAL - TỰ ĐỘNG CHUYỂN LỊCH SỬ) ---
 # =============================================================================
+def render_po_follow():
+    import datetime as _dt
+    rows, err = po_follow_rows()
+    today = _dt.date.today()
+    f_l, f_r = st.columns([3, 2], vertical_alignment="bottom")
+    with f_l:
+        sec("TRACKING · ĐẾM NGƯỢC GIAO HÀNG", "PO cần giao",
+            help=f"Mọi PO đang mở ở 1 chỗ: PO có sẵn (đồng bộ từ file theo dõi PO, KHÔNG cần báo giá) + PO xác nhận trong app. "
+                 f"Hạn giao = ngày PO + {FOLLOW_LEAD_DAYS} ngày (sửa được ở cột Hạn giao). Màu càng gắt càng gần hạn. "
+                 f"Tick dòng › 🚚 Giao hàng để chốt; giao sau hạn app ghi rõ trễ bao nhiêu ngày.")
+    with f_r, toolbar():
+        q = search_box("pf_q", "Tìm PO, khách, mã, tên hàng…", width=260)
+        with st.popover("⟳ Đồng bộ PO", help="Lấy PO mới từ file theo dõi PO (Google Sheet / Excel)"):
+            link = st.text_input("Link Google Sheet / Drive", value=safe_str(st.secrets.get("po_follow_sheet", "")) if hasattr(st, "secrets") else "",
+                                 placeholder=PO_FOLLOW_SHEET, key="pf_link") or PO_FOLLOW_SHEET
+            c1, c2 = st.columns(2)
+            win = c1.number_input("Lấy PO trong (ngày gần nhất)", 1, 365, FOLLOW_WINDOW_DAYS, key="pf_win")
+            lead = c2.number_input("Hạn giao = ngày PO +", 1, 365, FOLLOW_LEAD_DAYS, key="pf_lead")
+            up = st.file_uploader("Hoặc file Excel", type=["xlsx", "xlsm"], key="pf_up")
+            if st.button("⟳ Đồng bộ ngay", key="btn_pf_sync", type="primary", width="stretch"):
+                data, e = (up.getvalue(), "") if up else fetch_google_sheet_xlsx(link)
+                if not data: st.error(e)
+                else:
+                    try:
+                        with st.spinner("Đang đọc file PO…"):
+                            lines, info = read_po_follow(data, int(win), int(lead))
+                            n_ins, n_upd = follow_save_lines(lines, rows)
+                        st.session_state["_pf_msg"] = (f"Đồng bộ xong: {len(lines)} dòng PO trong {int(win)} ngày gần nhất "
+                                                       f"({', '.join(f'{s}: {n}' for s, n in info['sheets']) or 'không có sheet tháng phù hợp'}) · "
+                                                       f"thêm mới {n_ins} · cập nhật {n_upd}" + (f" · {info['no_date']} dòng thiếu ngày PO" if info["no_date"] else ""))
+                        st.rerun()
+                    except Exception as ex: st.error(f"Không đọc được file PO: {str(ex)[:300]}")
+    if st.session_state.get("_pf_msg"): st.toast(st.session_state.pop("_pf_msg"), icon="✅")
+    if st.session_state.get("_follow_err"):
+        st.caption(f"⚠️ PO vừa xác nhận chưa vào được bảng đếm ngược: {st.session_state.pop('_follow_err')}")
+    if err:
+        st.caption(f"⚠️ Chưa đọc được bảng đếm ngược ({err}). Nếu là lần đầu: chạy lại SUPABASE_MIGRATION.sql trong Supabase.")
+        return
+    if not rows:
+        st.caption("Chưa có PO nào – bấm ⟳ Đồng bộ PO để lấy PO từ file theo dõi."); return
+
+    for r in rows: r["_lv"], r["_lbl"], r["_n"] = follow_status(r, today)
+    open_rows = [r for r in rows if r["_lv"] not in ("done", "late")]
+    cnt = collections.Counter(r["_lv"] for r in open_rows)
+    chips = [("overdue", "⛔ Quá hạn"), ("today", "🔴 Hạn hôm nay"), ("crit", "🔴 1–3 ngày"), ("high", "🟠 4–7 ngày"),
+             ("mid", "🟡 8–14 ngày"), ("ok", "🟢 > 14 ngày"), ("none", "⚪ Chưa có hạn")]
+    late_n = sum(1 for r in rows if r["_lv"] == "late")
+    html = "".join(f'<span class="crm-chip" style="background:{FOLLOW_LEVELS[k][0]};color:{FOLLOW_LEVELS[k][1]};border-color:{FOLLOW_LEVELS[k][0]}">'
+                   f'{t}: <b>{cnt[k]}</b></span>' for k, t in chips if cnt[k])
+    html += f'<span class="crm-chip">Đã giao: <b>{len(rows) - len(open_rows)}</b>' + (f' (trễ {late_n})' if late_n else "") + "</span>"
+    st.markdown(f'<div class="crm-chips">{html}</div>', unsafe_allow_html=True)
+
+    v1, v2 = st.columns([2, 3], vertical_alignment="bottom")
+    view = v1.radio("Hiển thị", ["Chưa giao", "Đã giao", "Tất cả"], horizontal=True, key="pf_view", label_visibility="collapsed")
+    custs = sorted({safe_str(r.get("customer")) for r in rows if safe_str(r.get("customer"))}, key=str.lower)
+    cust_f = v2.multiselect("Khách", custs, key="pf_cust", placeholder="Lọc theo khách…", label_visibility="collapsed")
+    show = open_rows if view == "Chưa giao" else [r for r in rows if r["_lv"] in ("done", "late")] if view == "Đã giao" else rows
+    if cust_f: show = [r for r in show if safe_str(r.get("customer")) in cust_f]
+    if q:
+        kw = norm_key(q); show = [r for r in show if kw in norm_key(" ".join(safe_str(r.get(c)) for c in ("po_no", "customer", "item_code", "item_name", "note")))]
+    big = 10 ** 6
+    show = sorted(show, key=lambda r: (r["_n"] if r["_n"] is not None and r["_lv"] not in ("done", "late") else big,
+                                       safe_str(r.get("po_no")), safe_str(r.get("item_name"))))
+    if not show: st.caption("Không có dòng nào khớp bộ lọc."); return
+
+    fmt_d = lambda s: (parse_po_date(s).strftime("%d/%m/%Y") if parse_po_date(s) else "")
+    df = pd.DataFrame([{"Chọn": False, "Tình trạng": r["_lbl"], "Hạn giao": parse_po_date(r.get("deadline")),
+                        "Ngày PO": fmt_d(r.get("po_date")), "Số PO": safe_str(r.get("po_no")) or "(chưa có số)", "Khách": safe_str(r.get("customer")),
+                        "Mã": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "SL": to_float(r.get("qty")),
+                        "ĐVT": safe_str(r.get("unit")), "Thành tiền": to_float(r.get("amount")), "Ghi chú": safe_str(r.get("note")),
+                        "Nguồn": {"SHEET": "File PO", "CRM": "App"}.get(safe_str(r.get("source")), safe_str(r.get("source"))), "id": r.get("id"),
+                        "_lv": r["_lv"]} for r in show])
+    lv = df.pop("_lv")
+    def _style(row):
+        bg, fg = FOLLOW_LEVELS.get(lv.iloc[row.name], FOLLOW_LEVELS["none"])
+        strong = lv.iloc[row.name] in ("overdue", "today")
+        return [f"background-color:{bg};color:{fg};" + ("font-weight:600;" if strong else "") for _ in row]
+    styled = df.style.apply(_style, axis=1).format({"SL": "{:,.0f}", "Thành tiền": "{:,.0f}"})
+    ed = st.data_editor(styled, hide_index=True, width="stretch", key=f"ed_pf_{st.session_state.get('pf_ver', 0)}",
+                        height=min(620, 38 + 35 * (len(df) + 1)),
+                        disabled=[c for c in df.columns if c not in ("Chọn", "Hạn giao")],
+                        column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small", help="Tick để chốt giao hàng"),
+                                       "Tình trạng": st.column_config.TextColumn("Tình trạng", width="medium"),
+                                       "Hạn giao": st.column_config.DateColumn("Hạn giao", format="DD/MM/YYYY", help="Sửa nếu khách hẹn khác 30 ngày"),
+                                       "Tên hàng": st.column_config.TextColumn("Tên hàng", width="large"),
+                                       "Thành tiền": st.column_config.NumberColumn("Thành tiền", format="%,.0f")})
+    # Sửa hạn giao tay -> lưu (đánh dấu tay để lần đồng bộ sau không ghi đè)
+    by_id = {r.get("id"): r for r in show}
+    changed = []
+    for rec in ed.to_dict("records"):
+        o = by_id.get(rec.get("id"))
+        new_dl = rec.get("Hạn giao")
+        new_s = new_dl.isoformat() if hasattr(new_dl, "isoformat") else safe_str(new_dl)[:10]
+        if o is not None and new_s and new_s != safe_str(o.get("deadline"))[:10]: changed.append((o.get("id"), new_s))
+    if changed:
+        for rid, d in changed: db_update("crm_po_follow", {"deadline": d, "deadline_manual": "Y"}, "id", rid)
+        st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1
+        st.session_state["_pf_msg"] = f"Đã đổi hạn giao {len(changed)} dòng"; st.rerun()
+
+    sel_ids = [rec.get("id") for rec in ed.to_dict("records") if is_true(rec.get("Chọn"))]
+    sel = [by_id[i] for i in sel_ids if i in by_id]
+    def _deliver():
+        with st.popover(f"🚚 Giao hàng ({len(sel)})", help="Chốt đã giao – xóa trạng thái cảnh báo của đơn"):
+            whole = st.checkbox("Giao cả PO (mọi dòng cùng số PO + khách)", value=True, key="pf_whole")
+            dd = st.date_input("Ngày giao", value=today, format="DD/MM/YYYY", key="pf_dd")
+            if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary"):
+                targets = sel
+                if whole:
+                    keys = {(safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in sel if safe_str(r.get("po_no"))}
+                    targets = sel + [r for r in rows if (safe_str(r.get("po_no")), safe_str(r.get("customer"))) in keys and r not in sel]
+                n_late = 0
+                for r in targets:
+                    if safe_str(r.get("status")) == "delivered": continue
+                    dl = parse_po_date(r.get("deadline")); late = max(0, (dd - dl).days) if dl else 0
+                    n_late += late > 0
+                    db_update("crm_po_follow", {"status": "delivered", "delivered_date": dd.isoformat(), "late_days": late,
+                                                "delivered_by": CURRENT_USER["username"]}, "id", r.get("id"))
+                st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1
+                st.session_state["_pf_msg"] = f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
+                st.rerun()
+        if any(safe_str(r.get("status")) == "delivered" for r in sel) and st.button("↩️ Bỏ đã giao", key="btn_pf_undo",
+                                                                                     help="Đánh dấu nhầm -> trở lại đang chờ giao"):
+            for r in sel:
+                db_update("crm_po_follow", {"status": "open", "delivered_date": "", "late_days": 0}, "id", r.get("id"))
+            st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
+    def _del():
+        ids = [r.get("id") for r in sel if r.get("id") is not None]
+        if ids: supabase.table("crm_po_follow").delete().in_("id", ids).execute()
+        st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
+    selection_bar(len(sel), "sel_pf", on_delete=_del if can("danger") else None, what="dòng", extra=_deliver)
+
 if t5:
     tk_l, tk_r = st.columns([3, 2], vertical_alignment="bottom")
     with tk_l:
@@ -4622,7 +4970,8 @@ if t5:
     with tk_r, toolbar():
         if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): _RUN_CACHE.clear(); st.cache_data.clear(); st.rerun()
     render_alerts(compute_alerts(), "trk")
-    t5_1, t5_2, t5_3 = st.tabs(["📦 THEO DÕI (ACTIVE)", "💸 THANH TOÁN", "📜 LỊCH SỬ"])
+    t5_0, t5_1, t5_2, t5_3 = st.tabs(["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "💸 THANH TOÁN", "📜 LỊCH SỬ"])
+    with t5_0: render_po_follow()
 
     def sv_fetch_data(table_name):
         try: return pd.DataFrame(fetch_all_rows(table_name))
@@ -4829,6 +5178,12 @@ if t5:
 # =============================================================================
 # --- TAB 6: MASTER DATA (RESTORED ALGORITHM V6025 - SELF HEALING IMPORT) ---
 if t6:
+    # Reset TOÀN BỘ Master data (khách, NCC, mã hàng + bí danh, giá cũ import, tồn kho MISA, template, import data) – không đụng
+    # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
+    with st.container(horizontal=True, horizontal_alignment="right", key="md_reset_all"):
+        reset_box("md_all", "Master data (mọi tab)", [("crm_customers", None), ("crm_suppliers", None), ("crm_items", None),
+                  ("crm_item_aliases", None), ("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-")), ("crm_misa_stock", None), ("crm_templates", None),
+                  ("crm_import_data", None)], button="⚠️ Reset toàn bộ Master data")
     tc, ts, tsku, tgia, tmisa, tt, ti = st.tabs(["KHÁCH HÀNG", "NHÀ CUNG CẤP", "MÃ HÀNG (SKU)", "📜 GIÁ CŨ", "IMPORT MISA", "TEMPLATE", "IMPORT DATA"])
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
                     "phone", "fax", "tax_code", "destination", "payment_term"]
@@ -4939,15 +5294,35 @@ if t6:
                                        key=f"dl_codes_{key}", help="Chỉ dùng NỘI BỘ – không gửi file này cho NCC", width="stretch")
                 out2 = io.BytesIO(); df_edit.drop(columns=["id"]).to_excel(out2, index=False)
                 st.download_button(f"⬇️ Xuất danh sách ra Excel", out2.getvalue(), f"DANH_SACH_{key.upper()}.xlsx", key=f"dl_list_{key}", width="stretch")
+                if can("danger"):
+                    st.button(f"⚠️ Reset – xóa toàn bộ {who}…", key=f"tool_reset_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "reset"),
+                              help="Xóa sạch danh sách để import lại từ đầu (cần mật khẩu)")
 
         # --- Panel công cụ (chỉ hiện khi chọn trong menu ⋯) ---
         panel = st.session_state.get(f"_panel_{key}")
         if panel:
             with st.container(key=f"card_panel_{key}"):
                 p1, p2 = st.columns([6, 1], vertical_alignment="center")
-                p1.markdown(f'<span class="crm-eyebrow">{"CẤP MÃ KÍN TỪ FILE EXCEL" if panel == "codes" else "IMPORT DANH SÁCH TỪ EXCEL"}</span>', unsafe_allow_html=True)
+                p1.markdown(f'<span class="crm-eyebrow">{ {"codes": "CẤP MÃ KÍN TỪ FILE EXCEL", "reset": f"RESET – XÓA TOÀN BỘ {who.upper()}"}.get(panel, "IMPORT DANH SÁCH TỪ EXCEL")}</span>',
+                            unsafe_allow_html=True)
                 p2.button("✕ Đóng", key=f"close_panel_{key}", on_click=panel_cb(f"_panel_{key}"))
                 if panel == "codes": render_code_file(table, key, kind, rows, code_col)
+                elif panel == "reset" and can("danger"):
+                    st.warning(f"Xóa TOÀN BỘ {len(rows):,} {who} để import lại từ đầu. Không hoàn tác được – tải bản sao lưu trước. "
+                               "Mã kín đã cấp vẫn giữ trong sổ đăng ký (không cấp trùng cho mục khác).")
+                    bk = io.BytesIO(); pd.DataFrame(rows).drop(columns=[c for c in ("id", "created_at") if rows and c in rows[0]]).to_excel(bk, index=False)
+                    st.download_button("⬇️ Tải bản sao lưu trước khi xóa", bk.getvalue(), f"SAO_LUU_{key.upper()}_{datetime.now():%Y%m%d_%H%M}.xlsx",
+                                       key=f"dl_bk_{key}")
+                    rc1, rc2 = st.columns([2, 1], vertical_alignment="bottom")
+                    pw = rc1.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key=f"pw_reset_{key}")
+                    if rc2.button(f"Xóa toàn bộ {who}", key=f"btn_reset_{key}", type="primary"):
+                        if verify_password(pw):
+                            supabase.table(table).delete().neq("id", 0).execute()
+                            audit("reset danh sách", table, f"xóa {len(rows)} dòng")
+                            st.session_state.pop(f"_panel_{key}", None)
+                            st.session_state[f"_msg_{key}"] = f"Đã xóa toàn bộ {len(rows)} {who} – import lại ở ⋯ Công cụ › Import."
+                            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
+                        else: st.error("Sai mật khẩu – chưa xóa.")
                 else: render_partner_import(table, title, key)
 
         if q:
@@ -5363,14 +5738,25 @@ if t6:
 
     with tc: render_partner_master("crm_customers", "1. QUẢN LÝ KHÁCH HÀNG", "cust", "KH")
     with ts: render_partner_master("crm_suppliers", "2. QUẢN LÝ NHÀ CUNG CẤP", "supp", "NCC")
-    with tsku: render_item_master()
+    with tsku:
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            reset_box("md_sku", "danh mục mã hàng (SKU) + mã bí danh", [("crm_items", None), ("crm_item_aliases", None)])
+        render_item_master()
     with tgia:
-        if can("see_price"): render_price_history_import()
+        if can("see_price"):
+            with st.container(horizontal=True, horizontal_alignment="right"):
+                reset_box("md_gia", "giá cũ đã import (giữ nguyên báo giá làm trong app)", [("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-"))])
+            render_price_history_import()
         else: st.info("🔒 Tab này chứa giá bán đã báo – vai trò của bạn không được xem.")
-    with tmisa: render_misa_import()
+    with tmisa:
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            reset_box("md_misa", "số tồn kho MISA đã import", [("crm_misa_stock", None)])
+        render_misa_import()
 
     # --- TEMPLATE ---
     with tt:
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            reset_box("md_tmpl", "danh sách template (file trên Drive giữ nguyên)", [("crm_templates", None)])
         sec("MASTER DATA · TEMPLATE", "Template báo giá", help="File Excel mẫu báo giá (tên chứa AAA-QUOTATION). Chưa có template thì Xuất báo giá dùng form mặc định.")
         if st.session_state.get("_msg_tmpl"): st.success(st.session_state.pop("_msg_tmpl"))
         up_t = st.file_uploader("File Template (.xlsx)", type=["xlsx"], key="up_tmpl")
@@ -5413,6 +5799,8 @@ if t6:
     with ti:
       if not can("see_cost"): st.info("🔒 Tab này chứa giá mua (giá vốn) – vai trò của bạn không được xem.")
       else:
+            with st.container(horizontal=True, horizontal_alignment="right"):
+                reset_box("md_imp", "dữ liệu IMPORT DATA", [("crm_import_data", None)])
             sec("MASTER DATA · IMPORT DATA", "Dữ liệu import (forwarder / HS code)")
         
             # Load data
