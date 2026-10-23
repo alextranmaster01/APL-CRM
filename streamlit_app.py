@@ -29,8 +29,51 @@ import altair as alt # Thêm thư viện vẽ biểu đồ
 # =============================================================================
 UI = {"bg": "#070A0E", "card": "#0D141B", "tile": "#111B24", "line": "#1F2B38", "line2": "#22303E", "text": "#E6EDF3",
       "muted": "#A9B5C3", "dim": "#8B98A8", "accent": "#3DD6C3", "on_accent": "#062320", "warn": "#F5B54A", "bad": "#E5706F"}
+
+# Bảng màu thật được dùng: CSS bên dưới viết bằng mã màu "gốc" ở trên, lúc chạy đổi 1-1 sang bảng DỊU MẮT (tối) hoặc SÁNG
+# theo theme đang dùng -> không bao giờ còn cảnh ô trắng / chữ trắng trên nền đen (lỗi 23/10: thiếu config.toml trên Cloud).
+# Tối "dịu": nền không đen tuyền, chữ không trắng tinh (user: nền đen quá + chữ sáng quá -> lóa).
+PALETTE = {
+    "dark": {"#070A0E": "#151B22", "#0D141B": "#1A222B", "#111B24": "#1F2833", "#1F2B38": "#2C3846", "#22303E": "#303D4C",
+             "#E6EDF3": "#D2D9E1", "#A9B5C3": "#A6B1BE", "#8B98A8": "#8C98A6", "#0E151C": "#19212A", "#121C26": "#232D38",
+             "#1A2531": "#2A3644", "#111821": "#1D2530", "#1C2631": "#2B3643", "#18212B": "#26303B", "#2E3E4E": "#3C4A5A",
+             "#0F1E22": "#18292C", "#1E4A46": "#2B5E58", "#131B23": "#1E2630", "#24303C": "#313D4A", "#C3CDD8": "#BEC8D2",
+             "#6B7886": "#7C8896", "#3DD6C3": "#4CC7B7", "#5FE0D0": "#66D2C4", "#062320": "#0B2A27"},
+    "light": {"#070A0E": "#F4F6F8", "#0D141B": "#FFFFFF", "#111B24": "#FFFFFF", "#1F2B38": "#D6DDE4", "#22303E": "#CDD6DF",
+              "#E6EDF3": "#1F2933", "#A9B5C3": "#4A5664", "#8B98A8": "#66727F", "#0E151C": "#EBEFF3", "#121C26": "#E2E8EE",
+              "#1A2531": "#D8E3EC", "#111821": "#FFFFFF", "#1C2631": "#D9E0E7", "#18212B": "#E1E6EB", "#2E3E4E": "#C2CCD6",
+              "#0F1E22": "#E5F5F2", "#1E4A46": "#9AD6CD", "#131B23": "#F0F3F6", "#24303C": "#D0D8E0", "#C3CDD8": "#38434F",
+              "#6B7886": "#8B97A3", "#3DD6C3": "#16917F", "#5FE0D0": "#1BA592", "#062320": "#FFFFFF", "#7FE3D6": "#0F7A6C",
+              "#B3F0E8": "#0A5A50", "#F4A3A3": "#B03A3A", "#F2CC8A": "#8A5A00", "#A8CBF4": "#1F5FA8", "#8FE6DA": "#0F7A6C",
+              "#F5B54A": "#B7791F", "#E5706F": "#C24141"},
+}
+# Theme gốc (giống .streamlit/config.toml) – nếu máy chủ thiếu file config.toml (dễ sót khi upload GitHub vì thư mục .streamlit bị ẩn)
+# thì app tự đặt theme này để các ô nhập / bảng / popover cũng tối dịu như nền.
+THEME_OPTS = {"base": "dark", "primaryColor": "#4CC7B7", "backgroundColor": "#151B22", "secondaryBackgroundColor": "#1F2833",
+              "textColor": "#D2D9E1", "borderColor": "#2C3846", "showWidgetBorder": True, "dataframeBorderColor": "#26303B",
+              "dataframeHeaderBackgroundColor": "#1A222B", "linkColor": "#7FE3D6", "baseRadius": "10px", "buttonRadius": "9px",
+              "baseFontSize": 14}
+
+def _ui_theme():
+    """'dark' / 'light' – theo theme thật đang dùng. Thiếu config.toml -> tự đặt THEME_OPTS (dùng chung cho cả máy chủ) rồi chạy lại 1 lần."""
+    try:
+        if st.get_option("theme.base") is None and not st.session_state.get("_theme_set"):
+            for k, v in THEME_OPTS.items(): st._config.set_option(f"theme.{k}", v, "<app THEME_OPTS>")
+            st.session_state["_theme_set"] = True
+            if st.get_option("theme.base") == "dark": st.rerun()
+        base = st.get_option("theme.base")
+        if base in ("dark", "light"): return base
+        t = getattr(getattr(st.context, "theme", None), "type", None)
+        return t if t in ("dark", "light") else "dark"
+    except Exception as _e:
+        if type(_e).__name__ in ("RerunException", "StopException"): raise
+        return "dark"
+
+UI_THEME = _ui_theme()
+UI = {k: PALETTE[UI_THEME].get(v, v) for k, v in UI.items()}
+
 # (bỏ dòng trống: markdown của Streamlit gặp dòng trống sẽ cắt khối <style> và in phần còn lại ra thành chữ)
-st.markdown("\n".join(_l for _l in """
+_css_raw = "\n".join(_l for _l in """
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 @keyframes crmPulse{0%{box-shadow:0 0 0 0 rgba(61,214,195,.55)}70%{box-shadow:0 0 0 8px rgba(61,214,195,0)}100%{box-shadow:0 0 0 0 rgba(61,214,195,0)}}
@@ -138,7 +181,33 @@ div.stButton > button p, div.stDownloadButton > button p, div.stFormSubmitButton
 .crm-ndot.bad { background: #E5706F; } .crm-ndot.warn { background: #F5B54A; } .crm-ndot.info { background: #5B8CFF; }
 /* Ô tìm kiếm gọn */
 [data-testid="stTextInput"] input::placeholder { color: #6B7886; }
-</style>""".splitlines() if _l.strip()), unsafe_allow_html=True)
+/* Chữ trong ô nhập / ô chọn / popover / expander luôn theo bảng màu (không trắng trên trắng) */
+[data-baseweb="input"] input, [data-baseweb="textarea"] textarea, [data-baseweb="select"] div, [data-testid="stNumberInput"] input { color: #E6EDF3 !important; }
+[data-baseweb="input"] input:disabled, [data-baseweb="select"] [aria-disabled="true"] { color: #8B98A8 !important; -webkit-text-fill-color: #8B98A8; }
+[data-testid="stNumberInputContainer"] button { background: #111B24; color: #A9B5C3; border-color: #22303E; }
+[data-testid="stPopoverButton"], div.stPopover > div > button { background: transparent !important; color: #E6EDF3 !important; border: 1px solid #2E3E4E !important; }
+[data-testid="stPopoverButton"] p, div.stPopover > div > button p { color: #E6EDF3 !important; }
+[data-testid="stPopoverButton"]:hover { border-color: #3DD6C3 !important; background: #121C26 !important; }
+[data-testid="stExpander"] summary { background: #0D141B; color: #E6EDF3; border-radius: 12px; }
+[data-testid="stExpander"] summary:hover { background: #121C26; }
+[data-testid="stExpander"] summary p, [data-testid="stExpander"] summary svg { color: #E6EDF3 !important; fill: #A9B5C3; }
+[data-baseweb="tag"] { background: #1A2531 !important; } [data-baseweb="tag"] span { color: #E6EDF3 !important; }
+[data-baseweb="popover"] ul, [data-baseweb="menu"] { background: #0D141B !important; } [data-baseweb="menu"] li { color: #E6EDF3; }
+/* Ô upload GỌN: 1 dòng thấp, bỏ biểu tượng to + dòng "Limit 200MB" (user: ô upload RFQ to quá) */
+[data-testid="stFileUploaderDropzone"] { background: #111B24 !important; border: 1px dashed #2E3E4E !important; border-radius: 9px; padding: 5px 10px !important; min-height: 0 !important; height: auto !important; }
+[data-testid="stFileUploaderDropzone"] svg { width: 18px; height: 18px; color: #8B98A8; }
+[data-testid="stFileUploaderDropzoneInstructions"] small, [data-testid="stFileUploaderDropzoneInstructions"] span + span { display: none; }
+[data-testid="stFileUploaderDropzoneInstructions"] { align-items: center; }
+[data-testid="stFileUploaderDropzoneInstructions"] span { font-size: 13px; color: #A9B5C3; }
+[data-testid="stFileUploaderDropzoneInstructions"] > div { gap: 6px; }
+[data-testid="stFileUploaderDropzone"] button { min-height: 1.9rem !important; padding: 0.1rem 0.7rem !important; background: transparent !important; color: #E6EDF3 !important; border: 1px solid #2E3E4E !important; }
+[data-testid="stFileUploaderFile"] { padding: 2px 0; } [data-testid="stFileUploaderFileName"] { color: #E6EDF3; }
+[data-testid="stFileUploader"] section + div { margin-top: 2px; }
+/* Tab, chữ thường */
+button[data-baseweb="tab"] p { color: #A9B5C3; } button[data-baseweb="tab"][aria-selected="true"] p { color: #E6EDF3; }
+.stApp .stMarkdown p, .stApp .stMarkdown li { color: #E6EDF3; }
+</style>""".splitlines() if _l.strip())
+st.markdown(re.sub(r"#[0-9A-Fa-f]{6}\b", lambda m: PALETTE[UI_THEME].get(m.group(0).upper(), m.group(0)), _css_raw), unsafe_allow_html=True)
 
 def _esc(s):
     import html
@@ -529,16 +598,25 @@ def is_standard_item(row):
         any(re.search(rf"(^|[^a-z]){re.escape(w)}([^a-z]|$)", txt) for w in STANDARD_ITEM_WORDS)
 
 def image_search_cfg():
-    c = st.secrets.get("image_search", {}) if hasattr(st, "secrets") else {}
-    try: c = dict(c)
+    """Mặc định 'free' = thư viện ddgs (tìm ảnh qua máy tìm kiếm công khai, MIỄN PHÍ, không cần khóa).
+    Tùy chọn trả phí: secrets [image_search] provider = serpapi | brave + api_key."""
+    try: c = dict(st.secrets.get("image_search", {})) if hasattr(st, "secrets") else {}
     except Exception: c = {}
-    return (safe_str(c.get("provider")) or "serpapi").lower(), safe_str(c.get("api_key"))
+    key = safe_str(c.get("api_key"))
+    prov = (safe_str(c.get("provider")) or ("serpapi" if key else "free")).lower()
+    return (prov if key or prov == "free" else "free"), key
 
-def image_search(q, n=12):
-    """Tìm ảnh qua API (secrets [image_search] provider = serpapi | brave, api_key). Trả về [{img, title, page, w, h}]."""
+def image_search(q, n=15):
+    """Tìm ảnh. Trả về [{img, title, page, w, h}]. 'free' bị giới hạn tốc độ -> gọi cách nhau ~1-2 giây."""
     import httpx
     prov, key = image_search_cfg()
-    if not key: raise RuntimeError("Chưa có api_key trong mục [image_search] của secrets")
+    if prov == "free":
+        try: from ddgs import DDGS
+        except ImportError: raise RuntimeError("Thiếu thư viện tìm ảnh miễn phí – chạy: pip install ddgs")
+        with DDGS() as d:
+            res = list(d.images(q, max_results=n))
+        return [{"img": safe_str(x.get("image")), "title": safe_str(x.get("title")), "page": safe_str(x.get("url")),
+                 "w": to_float(x.get("width")), "h": to_float(x.get("height"))} for x in res]
     if prov == "brave":
         r = httpx.get("https://api.search.brave.com/res/v1/images/search", params={"q": q, "count": n, "safesearch": "strict"},
                       headers={"X-Subscription-Token": key, "Accept": "application/json"}, timeout=20)
@@ -555,17 +633,22 @@ def _exact_token(pn, text):
     p = _pn_norm(pn)
     return any(_pn_norm(t) == p for t in re.split(r"[\s,;:|()\[\]{}_/?=&#+]+|\.(?=[A-Za-z]{2,4}\b)", str(text or "")) if t)
 
-def pick_image(pn, results):
-    """Chọn ảnh KHỚP ĐÚNG MÃ (mã là 1 từ trong tiêu đề hoặc đường dẫn trang), ảnh ≥ 300px; ưu tiên web hãng."""
-    best, best_s = None, -1
+def rank_images(pn, results):
+    """Các ảnh KHỚP ĐÚNG MÃ (mã là 1 từ trong tiêu đề hoặc đường dẫn trang), ảnh ≥ 300px; xếp: web hãng > mã trong tiêu đề > ảnh to."""
+    ok = []
     for x in results:
         if not x.get("img", "").startswith("http"): continue
         if not (_exact_token(pn, x.get("title")) or _exact_token(pn, x.get("page"))): continue
         if (x.get("w") and x["w"] < 300) or (x.get("h") and x["h"] < 300): continue
         dom = (re.findall(r"https?://([^/]+)", x.get("page", "")) or [""])[0].lower()
-        s = (3 if any(d in dom for d in OFFICIAL_IMG_DOMAINS) else 0) + (1 if _exact_token(pn, x.get("title")) else 0) + min((x.get("w") or 0), 2000) / 2000
-        if s > best_s: best, best_s = x, s
-    return best
+        ok.append(((3 if any(d in dom for d in OFFICIAL_IMG_DOMAINS) else 0) + (1 if _exact_token(pn, x.get("title")) else 0)
+                   + min((x.get("w") or 0), 2000) / 2000, x))
+    return [x for _, x in sorted(ok, key=lambda t: -t[0])]
+
+def pick_image(pn, results):
+    """Ảnh tốt nhất khớp đúng mã (kèm 'alts' = ảnh dự phòng khi trang chặn tải ảnh) hoặc None."""
+    r = rank_images(pn, results)
+    return dict(r[0], alts=[a["img"] for a in r[1:4]]) if r else None
 
 def fetch_image_jpeg(url, max_side=1200):
     """Tải ảnh (≤ 8 MB, đúng loại ảnh), chuyển JPEG nét (cạnh dài ≤ 1200px). Ảnh quá nhỏ (< 250px) → None."""
@@ -600,15 +683,13 @@ def render_auto_images(rows):
     todo = [r for r in rows if not safe_str(r.get("image_path")).startswith("http") and is_standard_item(r)]
     other = sum(1 for r in rows if not safe_str(r.get("image_path")).startswith("http")) - len(todo)
     st.caption(f"Hàng tiêu chuẩn chưa có ảnh: **{len(todo)}** · hàng khác chưa có ảnh: {other} (tự upload: tick dòng › 🖼 Ảnh). "
-               "Chỉ nhận ảnh khi MÃ HÀNG khớp nguyên vẹn với tiêu đề / trang nguồn; ảnh lưu ở Google Drive, bảng chỉ giữ link.")
-    if not key:
-        st.caption("⚙️ Chưa bật: thêm vào secrets.toml (và Secrets trên Streamlit Cloud) mục `[image_search]` với `provider = \"serpapi\"` "
-                   "(hoặc \"brave\") và `api_key = \"...\"`.")
-        return
+               "Chỉ nhận ảnh khi MÃ HÀNG khớp nguyên vẹn với tiêu đề / trang nguồn; ảnh lưu ở Google Drive, bảng chỉ giữ link. "
+               + ("Tìm MIỄN PHÍ (~2 giây/mặt hàng). Hàng nghìn mặt hàng: chạy **TIM_ANH_TU_DONG.bat** trên máy tính (để qua đêm)."
+                  if prov == "free" else f"Đang dùng API {prov}."))
     if not todo: return
     found = st.session_state.setdefault("_img_found", {})
     c1, c2 = st.columns([1, 3], vertical_alignment="bottom")
-    n_max = c1.number_input("Số mặt hàng mỗi lần", 1, 100, min(20, len(todo)), key="img_n", help="Mỗi mặt hàng = 1 lượt tìm (gói API có giới hạn lượt/tháng)")
+    n_max = c1.number_input("Số mặt hàng mỗi lần", 1, 200, min(30, len(todo)), key="img_n", help="Mỗi mặt hàng ~2 giây")
     if c2.button(f"🔎 Tìm ảnh ({min(int(n_max), len(todo))} mặt hàng)", key="btn_img_search", type="primary"):
         bar = st.progress(0.0); miss = []
         batch = [r for r in todo if r.get("id") not in found][:int(n_max)]
@@ -616,8 +697,15 @@ def render_auto_images(rows):
             pns = part_numbers(" ".join(safe_str(r.get(c)) for c in ("specs", "item_name", "item_code")))
             hit = None
             for pn in pns[:2]:
-                try: hit = pick_image(pn, image_search(f'"{pn}"'))
-                except Exception as e: st.error(f"Lỗi tìm ảnh: {str(e)[:200]}"); bar.empty(); return
+                res = None
+                for attempt in range(3):          # máy tìm kiếm miễn phí giới hạn tốc độ -> chờ rồi thử lại
+                    try: res = image_search(pn); break
+                    except Exception as e:
+                        if attempt == 2 or "pip install" in str(e):
+                            st.error(f"Lỗi tìm ảnh (đã tìm xong {i} mặt hàng – bấm lại để tìm tiếp): {str(e)[:200]}"); bar.empty(); return
+                        time.sleep(5 * (attempt + 1))
+                hit = pick_image(pn, res or [])
+                if prov == "free": time.sleep(1.0)
                 if hit: hit["pn"] = pn; break
             found[r.get("id")] = hit; bar.progress((i + 1) / max(len(batch), 1))
             if not hit: miss.append(safe_str(r.get("specs")) or safe_str(r.get("item_name")))
@@ -637,8 +725,11 @@ def render_auto_images(rows):
     if st.button(f"💾 Lưu {len(ok)} ảnh vào Google Drive", key="btn_img_save", type="primary", disabled=not ok):
         n_ok, n_bad = 0, []
         for i, h in ok:
-            try: jpg = fetch_image_jpeg(h["img"])
-            except Exception: jpg = None
+            jpg = None
+            for u in [h["img"]] + list(h.get("alts") or []):     # trang chặn tải ảnh -> thử ảnh dự phòng (cũng khớp đúng mã)
+                try: jpg = fetch_image_jpeg(u)
+                except Exception: jpg = None
+                if jpg: break
             if jpg and save_item_image(by_id[i], jpg, h.get("page", "")): n_ok += 1; found.pop(i, None)
             else: n_bad.append(h["pn"])
         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
@@ -1079,6 +1170,19 @@ def detect_province(*texts):
                 if i >= 0 and (i + len(a), len(a)) > best[:2]: best = (i + len(a), len(a), name)
         if best[2]: return best[2]
     return ""
+
+def autonumber(values, skip=None):
+    """Cột No kiểu Excel: kéo/chép 1 số xuống nhiều dòng (hoặc để trống) -> tự đánh tiếp prev+1.
+    Giữ nguyên số hợp lệ (chưa xuất hiện ở dòng trên); dòng 'skip' (vd chưa có tên) giữ nguyên. Trả về list chuỗi."""
+    out, seen, prev = [], set(), 0
+    for i, v in enumerate(values):
+        s = safe_str(v).strip()
+        if skip and skip[i]: out.append(s); continue
+        n = int(to_float(s)) if re.fullmatch(r"\d+(\.0+)?", s) else None
+        if n is None or n in seen: n = prev + 1
+        while n in seen: n += 1
+        seen.add(n); prev = n; out.append(str(n))
+    return out
 
 def customer_province(c):
     """Tỉnh của khách: cột province (sửa tay ở Master Data) nếu có, không thì tự nhận từ địa chỉ."""
@@ -2651,7 +2755,7 @@ if t2:
             # --- 3. CẤU HÌNH HIỂN THỊ ---
             column_config = {
                 "Select": st.column_config.CheckboxColumn("☐", width="small", help="Tick để sao chép / xóa"),
-                "no": st.column_config.TextColumn("No.", width="small"),
+                "no": st.column_config.TextColumn("No.", width="small", help="Kéo / chép số xuống như Excel: số trùng hoặc ô trống tự đánh tiếp"),
                 "id": None, # Ẩn cột ID (Dùng None là chuẩn nhất)
                 "image_path": st.column_config.ImageColumn("Images", width="small", help="Ảnh lưu ở Google Drive – bấm vào ảnh để phóng to"),
                 "image_source": st.column_config.LinkColumn("Nguồn ảnh", width="small", display_text="nguồn", disabled=True,
@@ -2675,6 +2779,9 @@ if t2:
                 hide_index=True,
                 key=f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}"
             )
+            # Cột No kiểu Excel: kéo 1 số xuống / để trống -> tự đánh tiếp (chỉ khi xem cả bảng, không lọc)
+            if "no" in edited_df.columns and not search:
+                edited_df = edited_df.copy(); edited_df["no"] = autonumber(edited_df["no"].tolist())
 
             # --- LƯU CHỈNH SỬA TRỰC TIẾP TRÊN BẢNG (trước đây sửa xong không có cách lưu) ---
             EDIT_COLS = ["no", "item_code", "item_name", "specs", "qty", "buying_price_rmb", "exchange_rate", "buying_price_vnd",
@@ -3551,7 +3658,7 @@ if t3:
         col_cfg = {
             "Select": st.column_config.CheckboxColumn("✅", width="small"),
             "Cảnh báo": st.column_config.TextColumn("Cảnh báo", disabled=True, width="small"),
-            "No": st.column_config.TextColumn("No", width="small"),
+            "No": st.column_config.TextColumn("No", width="small", disabled=True, help="Tự đánh số 1, 2, 3… theo thứ tự dòng"),
             "Q'ty": st.column_config.NumberColumn("Q'ty", width="small"),   # không dùng %d: 2.5 m bị hiện thành 2
             "Profit(%)": st.column_config.TextColumn("Profit(%)", width="small"), 
             "Supplier": st.column_config.TextColumn("Supplier", width="medium"),
@@ -4784,6 +4891,11 @@ if t6:
         df_edit = df[["id"] + data_cols].copy()
         for c in data_cols: df_edit[c] = df_edit[c].apply(safe_str)
         if "is_epe" in df_edit.columns: df_edit["is_epe"] = df_edit["is_epe"].apply(lambda v: v.upper() in ("Y", "YES", "TRUE", "1", "X"))
+        # Tỉnh/thành trống -> tự điền từ địa chỉ công ty (giống cách Dashboard tính; đổi địa chỉ là tỉnh tự đổi theo).
+        # Không ghi DB lúc mở trang (150 dòng × 0,5 s); chỉ tỉnh người dùng SỬA TAY mới được lưu.
+        if kind == "KH":
+            blank = df_edit["province"] == ""
+            if blank.any(): df_edit.loc[blank, "province"] = df_edit[blank].apply(lambda r: customer_province(r.to_dict()), axis=1)
         n_nocode = int((df_edit[code_col] == "").sum())
         ex = "CHE482 (C + HE = Hansol Electronics + 3 số)" if kind == "KH" else "SKM305 (S + KM = Kami + 3 số)"
         if st.session_state.get(f"_msg_{key}"): st.toast(st.session_state.pop(f"_msg_{key}"), icon="✅")
@@ -4848,7 +4960,8 @@ if t6:
                                            code_col: st.column_config.TextColumn("🔐 Mã kín", help="Gõ 2 chữ (vd HE) -> app tự cấp đủ mã"),
                                            "misa_code": st.column_config.TextColumn("Mã MISA", help="Mã đối tượng bên kế toán (thường = MST)"),
                                            "is_epe": st.column_config.CheckboxColumn("Chế xuất", help="Doanh nghiệp chế xuất (VAT 0%): VAT đầu vào tính chi phí"),
-                                           "province": st.column_config.TextColumn("Tỉnh/thành", help="Để trống = app tự nhận từ địa chỉ"),
+                                           "province": st.column_config.TextColumn("Tỉnh/thành", help="Tự lấy từ địa chỉ công ty; sửa tay nếu sai"),
+                                           "no": st.column_config.TextColumn("No", width="small", help="Kéo / chép số xuống như Excel: số trùng hoặc ô trống tự đánh tiếp khi Lưu"),
                                            "eng_name": st.column_config.TextColumn("Tên tiếng Anh"), "vn_name": st.column_config.TextColumn("Tên tiếng Việt"),
                                            "address_1": st.column_config.TextColumn("Địa chỉ"), "address_2": st.column_config.TextColumn("Địa chỉ 2"),
                                            "contact_person": st.column_config.TextColumn("Người liên hệ"), "director": st.column_config.TextColumn("Giám đốc"),
@@ -4880,6 +4993,9 @@ if t6:
             n_up, n_ins = 0, 0
             # 1) Kiểm tra / cấp mã kín cho cả bảng TRƯỚC khi ghi -> sai 1 dòng thì không ghi dòng nào
             taken = used_codes(kind); errors, new_codes, recs_all = [], [], []
+            ed = ed.copy()
+            if "no" in ed.columns:      # đánh số kiểu Excel (chỉ khi bảng không lọc – lọc thì số ẩn ở dòng khác vẫn có thể trùng)
+                if not q: ed["no"] = autonumber(ed["no"].tolist(), skip=[not safe_str(x) for x in ed["short_name"]])
             for r in ed.to_dict("records"):
                 rec = {c: safe_str(r.get(c)) for c in data_cols if c != "is_epe"}
                 if "is_epe" in data_cols: rec["is_epe"] = "Y" if is_true(r.get("is_epe")) else ""
