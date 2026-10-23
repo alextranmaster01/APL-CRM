@@ -1,16 +1,17 @@
-# Giao diện CRM – theo mẫu thiết kế "Semicon AI CRM" v3 (nền tối, nhấn teal, IBM Plex)
+# Giao diện CRM – nền tối DỊU MẮT (không đen tuyền, chữ không trắng tinh), nhấn teal, IBM Plex.
+# Giống THEME_OPTS trong app: thiếu file này app vẫn tự đặt theme, nhưng có file thì lần mở đầu tiên không bị nháy.
 [theme]
 base = "dark"
-primaryColor = "#3DD6C3"
-backgroundColor = "#070A0E"
-secondaryBackgroundColor = "#111B24"
-textColor = "#E6EDF3"
-borderColor = "#1F2B38"
+primaryColor = "#4CC7B7"
+backgroundColor = "#151B22"
+secondaryBackgroundColor = "#1F2833"
+textColor = "#D2D9E1"
+borderColor = "#2C3846"
 showWidgetBorder = true
-dataframeBorderColor = "#18212B"
-dataframeHeaderBackgroundColor = "#0D141B"
+dataframeBorderColor = "#26303B"
+dataframeHeaderBackgroundColor = "#1A222B"
 linkColor = "#7FE3D6"
-greenColor = "#3DD6C3"
+greenColor = "#4CC7B7"
 redColor = "#E5706F"
 orangeColor = "#F5B54A"
 yellowColor = "#F5B54A"
@@ -21,7 +22,7 @@ codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono
 baseFontSize = 14
 baseRadius = "10px"
 buttonRadius = "9px"
-chartCategoricalColors = ["#3DD6C3", "#5B8CFF", "#F5B54A", "#B58CFF", "#E5706F", "#7FE3D6"]
+chartCategoricalColors = ["#4CC7B7", "#5B8CFF", "#F5B54A", "#B58CFF", "#E5706F", "#7FE3D6"]
 
 [client]
 toolbarMode = "minimal"
