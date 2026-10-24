@@ -164,6 +164,22 @@ div.stButton > button p, div.stDownloadButton > button p, div.stFormSubmitButton
 [data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"] { background: #111B24 !important; border-color: #22303E !important; border-radius: 9px !important; }
 [data-testid="stDataFrame"], [data-testid="stDataEditor"] { border: 1px solid #1F2B38; border-radius: 12px; overflow: hidden; }
 [data-testid="stDataFrame"] > div { max-height: 750px; }
+/* Nút / nút xổ xuống GỌN (user 24/10: nút chức năng quá to, chật) – chỉ máy tính; điện thoại giữ nút to dễ bấm (@media bên dưới) */
+@media (min-width: 769px) {
+  .stButton > button, .stDownloadButton > button, [data-testid="stPopover"] > div > button, .stFormSubmitButton > button, .stLinkButton > a {
+    min-height: 2.15rem; padding: 0.2rem 0.85rem; font-size: 0.9rem; }
+  .st-key-crm_header { padding-bottom: 6px; }
+  .st-key-crm_header [data-baseweb="select"] > div { min-height: 2.15rem; }
+}
+/* Thanh cuộn bảng LUÔN HIỆN + to, kéo được bằng chuột (user 24/10: thanh mảnh, chỉ hiện khi rê chuột -> phải bấm vào bảng mới cuộn được) */
+[data-testid="stDataFrame"] .dvn-scroller, [data-testid="stDataEditor"] .dvn-scroller {
+  scrollbar-width: auto !important; scrollbar-color: #8FA3B8 #1A2633 !important; }
+[data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar {
+  width: 14px !important; height: 14px !important; display: block !important; }
+[data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar-thumb, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar-thumb {
+  background: #8FA3B8 !important; border-radius: 7px; border: 3px solid #1A2633; min-width: 40px; }
+[data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar-thumb:hover, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar-thumb:hover { background: #3DD6C3 !important; }
+[data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar-track, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar-track { background: #1A2633 !important; }
 .stProgress > div > div > div { background-color: #1A2531; }
 .stProgress > div > div > div > div { background-color: #3DD6C3; }
 [data-testid="stAlert"] { border-radius: 12px; }
@@ -247,6 +263,11 @@ div[data-testid="stPopoverBody"], [data-baseweb="popover"] { max-width: min(96vw
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) { display: none !important; }
   .st-key-crm_header [data-testid="stColumn"]:nth-child(5) button p { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .crm-brand { height: 36px; font-size: 15px; }
+  /* thanh đầu trang điện thoại: 1 dòng – logo (chỉ biểu tượng) · ☰ trang ▾ · 🔔 · 👤 */
+  .stHorizontalBlock.st-key-crm_header { flex-wrap: nowrap !important; gap: 6px !important; }
+  .st-key-crm_header .crm-brand { font-size: 0; gap: 0; }
+  .st-key-crm_header .st-key-main_nav { width: 150px !important; min-width: 0 !important; flex: 0 1 150px !important; }
+  .st-key-crm_header [data-testid="stPopover"] button { padding: 0.2rem 0.5rem !important; }
   div.st-key-main_nav div[role="radiogroup"] { flex-wrap: nowrap !important; overflow-x: auto; width: 100% !important; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   div.st-key-main_nav div[role="radiogroup"]::-webkit-scrollbar { display: none; }
   div.st-key-main_nav div[role="radiogroup"] > label { flex: 0 0 auto; padding: 8px 12px; }
@@ -684,12 +705,15 @@ def _pn_norm(s): return re.sub(r"[^A-Z0-9]", "", str(s).upper())
 
 # Thông số kỹ thuật KHÔNG phải mã hàng (24/10: 'Safety relay 24VDC' tìm theo '24VDC' -> ảnh BỘ NGUỒN 24V)
 _UNIT = r"(?:VDC|VCD|VAC|DC|AC|KVA|KW|W|V|MA|A|HZ|KHZ|MM|CM|M|PINS|PIN|KG|BAR|MPA|KPA|PSI|RPM|NM|ML|INCH|PCS|PC|EA|SET|PH|UF|NF|PF|OHM|DEG)"
-_SPEC_RE = re.compile(rf"(?:{_UNIT})?\d+(?:[.,]\d+)?(?:{_UNIT})+(?:\d+(?:[.,]\d+)?(?:{_UNIT})*)*|(?:{_UNIT})+\d+(?:[.,]\d+)?(?:{_UNIT})*")
+# Mỗi nhóm số phải đi kèm đơn vị ('220V50HZ', '24VDC', 'DC24'); '42CM08' / 'V-65072' là MÃ HÀNG, không phải thông số
+_SPEC_RE = re.compile(rf"(?:{_UNIT})?\d+(?:[.,]\d+)?(?:{_UNIT})+(?:\d+(?:[.,]\d+)?(?:{_UNIT})+)*|(?:{_UNIT})+\d{{1,4}}(?:[.,]\d+)?(?:{_UNIT})*")
 
 def is_spec_value(tok):
     """'24VDC', 'DC24V', '4.8W', '8PIN', '220VAC', '10MM', 'M8X1.25' kiểu thông số -> True (không dùng làm mã tìm ảnh)."""
     n = re.sub(r"[^A-Z0-9.,]", "", str(tok).upper())
-    return bool(_SPEC_RE.fullmatch(n)) or bool(re.fullmatch(r"M\d+(?:X\d+(?:[.,]\d+)?)?", n))
+    return bool(_SPEC_RE.fullmatch(n)) or bool(re.fullmatch(r"M\d+(?:X\d+(?:[.,]\d+)?)?", n)) \
+        or bool(re.fullmatch(rf"\d+(?:[.,]\d+)?(?:X\d+(?:[.,]\d+)?)+(?:{_UNIT})?", n)) \
+        or bool(re.fullmatch(r"\d+(?:AXES|AXIS|AX|CH|CHANNEL|PHASE|WAY|WAYS|PORT|PORTS|POLE|POLES|CORE|CORES|LINE|STEP|SPEED)", n))
 
 def part_numbers(text):
     """Mã hàng dạng chuẩn trong tên/specs: có cả chữ và số, ≥5 ký tự; bỏ kích thước (1700*7*1mm) và thông số (24VDC, DC24V, 4.8W, 8PIN)."""
@@ -708,10 +732,32 @@ def kho_customer_codes(rows):
     """Mọi mã NỘI BỘ của khách (HEV CODE / IMV CODE) có trong kho – mã này nằm lẫn ở Specs / tên dòng khác cũng không được đem tìm ảnh."""
     return {_pn_norm(r.get(k)) for r in rows for k in ("hev_code", "imv_code") if safe_str(r.get(k))}
 
+# Mã của MÁY (model máy, số serial) KHÔNG phải mã của linh kiện (24/10: 'Model máy: RD-SR06, SN: RDR-0139' -> ảnh đĩa DVD guitar 'rdr0139')
+_MACHINE_CODE_RE = re.compile(r"(?i)\b(?:s\s*/\s*n|sn|serial(?:\s*(?:no|number))?|seri(?:al)?|số\s*seri|so\s*seri|model\s*máy|model\s*may|"
+                              r"máy\s*model|may\s*model|machine(?:\s*model)?|mã\s*máy|ma\s*may|lot(?:\s*no)?|date\s*code)\b\.?\s*[:#.\-]?\s*"
+                              r"[A-Za-z0-9][A-Za-z0-9\-./]*"
+                              # 'nozzle FOR HM520 MOUNTER', 'of MOUNTER YAMAHA YSM20R', 'dùng cho máy mounter yamaha ys12f' -> mã MÁY
+                              r"|\b(?:for|of|cho\s*máy|của\s*máy|cua\s*may|cho\s*may|dùng\s*cho|dung\s*cho|mounter|machine|máy|may)"
+                              r"(?:\s+(?:the|máy|may|mounter|machine|smt|chip|router|printer|[A-Za-z]{3,}(?=\s+[A-Za-z0-9\-]*\d)))"
+                              r"{0,2}\s+(?=[A-Za-z0-9\-]*\d)[A-Za-z0-9][A-Za-z0-9\-./]*")
+# Hàng gia công / OEM riêng / cải tiến theo yêu cầu: không có ảnh chuẩn trên mạng -> không tự tìm (người dùng tự upload)
+CUSTOM_ITEM_WORDS = ["oem rieng", "cai tien", "khao sat", "gia cong", "che tao", "ban ve", "theo mau", "dat lam", "custom made",
+                     "drawing", "lam moi theo", "thiet ke rieng"]
+
+def strip_machine_codes(text):
+    return _MACHINE_CODE_RE.sub(" ", str(text or ""))
+
+def is_custom_item(row):
+    """Linh kiện riêng của 1 máy / hàng gia công: mã trong dòng là mã MÁY hoặc mã bản vẽ, tìm mạng chỉ ra ảnh sai."""
+    t = " " + " ".join(norm_key(w) for w in re.split(r"[\s,;:()\[\]/.]+", " ".join(safe_str(row.get(c)) for c in ("item_name", "specs")))) + " "
+    return any(f" {w} " in t for w in CUSTOM_ITEM_WORDS)
+
 def row_part_numbers(row, cust_codes_all=None):
-    """Mã hàng để tìm ảnh: từ Specs + tên hàng (+ Code nếu Code KHÔNG phải mã nội bộ của khách); mã dài/đặc trưng trước."""
+    """Mã hàng để tìm ảnh: từ Specs + tên hàng (+ Code nếu Code KHÔNG phải mã nội bộ của khách); mã dài/đặc trưng trước.
+    Bỏ mã máy / số serial; hàng gia công – linh kiện riêng của máy -> [] (không tự tìm ảnh)."""
+    if is_custom_item(row): return []
     cust_codes = {_pn_norm(row.get(k)) for k in ("hev_code", "imv_code") if safe_str(row.get(k))} | set(cust_codes_all or ())
-    txt = " ".join(safe_str(row.get(c)) for c in ("specs", "item_name"))
+    txt = strip_machine_codes(" ".join(safe_str(row.get(c)) for c in ("specs", "item_name")))
     if _pn_norm(row.get("item_code")) not in cust_codes: txt += " " + safe_str(row.get("item_code"))
     pns = [p for p in part_numbers(txt) if _pn_norm(p) not in cust_codes]
     return sorted(pns, key=lambda p: -min(len(_pn_norm(p)), STRONG_PN_LEN))      # sort ổn định: mã ≥ 8 ký tự lên trước
@@ -727,7 +773,8 @@ def is_standard_item(row):
 
 def image_search_cfg():
     """Mặc định 'free' = thư viện ddgs (tìm ảnh qua máy tìm kiếm công khai, MIỄN PHÍ, không cần khóa).
-    Tùy chọn trả phí: secrets [image_search] provider = serpapi | brave + api_key."""
+    Tùy chọn: secrets [image_search] provider = serpapi | brave + api_key; google (+ api_key, cx) chỉ cho tài khoản Google Custom Search
+    CŨ – Google đã ngừng nhận khách mới (2026) và tắt hẳn 01/01/2027. Bing Search API chính thức đã đóng 11/08/2025."""
     try: c = dict(st.secrets.get("image_search", {})) if hasattr(st, "secrets") else {}
     except Exception: c = {}
     key = safe_str(c.get("api_key"))
@@ -741,10 +788,25 @@ def image_search(q, n=15):
     if prov == "free":
         try: from ddgs import DDGS
         except ImportError: raise RuntimeError("Thiếu thư viện tìm ảnh miễn phí – chạy: pip install ddgs")
-        with DDGS() as d:
-            res = list(d.images(q, max_results=n))
+        # Bing (qua ddgs, miễn phí, không cần khóa) ra ảnh linh kiện tốt hơn hẳn DuckDuckGo (đo 24/10: 7/33 vs 0/33) -> Bing trước
+        res = []
+        for be in ("bing", "duckduckgo"):
+            try:
+                with DDGS() as d: res = list(d.images(q, max_results=n, backend=be))
+            except Exception:
+                if be == "duckduckgo": raise
+            if res: break
         return [{"img": safe_str(x.get("image")), "title": safe_str(x.get("title")), "page": safe_str(x.get("url")),
                  "w": to_float(x.get("width")), "h": to_float(x.get("height"))} for x in res]
+    if prov == "google":           # Google Programmable Search (JSON API): Google có ảnh Taobao / 1688 tốt hơn hẳn Bing (user 24/10)
+        try: cx = safe_str(dict(st.secrets.get("image_search", {})).get("cx"))
+        except Exception: cx = ""
+        r = httpx.get("https://www.googleapis.com/customsearch/v1",
+                      params={"key": key, "cx": cx, "q": q, "searchType": "image", "num": min(n, 10), "safe": "active"}, timeout=20)
+        r.raise_for_status()
+        return [{"img": safe_str(x.get("link")), "title": safe_str(x.get("title")), "page": safe_str((x.get("image") or {}).get("contextLink")),
+                 "w": to_float((x.get("image") or {}).get("width")), "h": to_float((x.get("image") or {}).get("height"))}
+                for x in r.json().get("items", [])]
     if prov == "brave":
         r = httpx.get("https://api.search.brave.com/res/v1/images/search", params={"q": q, "count": n, "safesearch": "strict"},
                       headers={"X-Subscription-Token": key, "Accept": "application/json"}, timeout=20)
@@ -761,9 +823,107 @@ def _exact_token(pn, text):
     p = _pn_norm(pn)
     return any(_pn_norm(t) == p for t in re.split(r"[\s,;:|()\[\]{}_/?=&#+]+|\.(?=[A-Za-z]{2,4}\b)", str(text or "")) if t)
 
-def rank_images(pn, results, others=(), context=()):
+# CHUYÊN NGÀNH (user 24/10: máy móc, kỹ thuật, bán dẫn): trang nguồn phải là trang công nghiệp – trang nhạc / sách / DVD / đồ chơi /
+# thời trang / câu cá… trùng mã ngẫu nhiên thì loại hết.
+OFFTOPIC_IMG_WORDS = {
+    "dvd", "bluray", "guitar", "bass", "piano", "music", "musical", "album", "vinyl", "song", "songs", "lyrics",
+    "concert", "karaoke", "ukulele", "violin", "lesson", "lessons", "lick", "book", "books", "novel", "ebook", "paperback", "hardcover",
+    "isbn", "magazine", "comic", "comics", "manga", "anime", "movie", "movies", "film", "films", "poster", "posters", "sticker", "stickers",
+    "toy", "toys", "lego", "doll", "dolls", "figurine", "plush", "puzzle", "games", "gaming", "playstation", "xbox",
+    "nintendo", "fishing", "lure", "lures", "bait", "hunting", "shirt", "tshirt", "dress", "shoe", "shoes", "sneaker",
+    "sneakers", "jeans", "jacket", "hoodie", "fashion", "clothing", "apparel", "handbag", "wallet", "jewelry", "jewellery", "necklace",
+    "earring", "earrings", "bracelet", "perfume", "cosmetic", "cosmetics", "makeup", "lipstick", "skincare", "shampoo", "recipe",
+    "recipes", "snack", "wine", "beer", "coffee", "candy", "aquarium", "wedding",
+    "bike", "bicycle", "golf", "tennis", "football", "soccer", "basketball", "yoga", "fitness", "tattoo", "wallpaper", "painting",
+    "artwork", "craft", "crafts", "knitting", "sewing", "quilt", "pokemon", "tarot", "horoscope",
+    "gold", "diamond", "gemstone", "gem", "sapphire", "ruby", "emerald", "restaurant", "cafe", "interior", "decor",
+    "hotel", "travel", "realestate", "apartment", "furniture", "sofa", "mattress", "bedding", "kitchen", "cookware"}
+OFFTOPIC_IMG_DOMAINS = ["music", "guitar", "dvd", "book", "imdb", "spotify", "discogs", "goodreads", "pinterest", "etsy", "fashion",
+                        "shoe", "toy", "fishing", "tackle", "game", "steam", "wattpad", "fandom", "genius.com", "lyrics", "recipe",
+                        "youtube", "tiktok", "instagram", "facebook"]
+INDUSTRIAL_IMG_WORDS = {
+    "automation", "industrial", "industry", "electric", "electrical", "electronic", "electronics", "pneumatic", "pneumatics",
+    "hydraulic", "semiconductor", "wafer", "chip", "pcb", "smt", "cnc", "machine", "machinery", "spare", "parts", "part", "plc", "hmi",
+    "servo", "motor", "drive", "driver", "inverter", "sensor", "encoder", "relay", "contactor", "breaker", "switch", "valve", "solenoid",
+    "cylinder", "actuator", "gripper", "vacuum", "pump", "bearing", "linear", "guide", "rail", "ballscrew", "screw", "gear", "reducer",
+    "gearbox", "coupling", "nozzle", "fitting", "regulator", "filter", "controller", "module", "power", "supply", "transformer", "cable",
+    "connector", "terminal", "fiber", "laser", "photoelectric", "proximity", "camera", "vision", "robot", "spindle", "heater",
+    "thermocouple", "probe", "gauge", "meter", "pressure", "flow", "temperature", "transistor", "diode", "capacitor", "resistor", "ic",
+    "mosfet", "igbt", "thyristor", "fuse", "board", "unit", "amplifier", "timer", "counter", "stepping", "stepper", "brake", "clutch",
+    "seal", "oring", "bushing", "shaft", "pulley", "belt", "chain", "sprocket", "tool", "tooling", "jig", "fixture", "mold", "mould",
+    "equipment", "factory", "electrode", "magnet", "coil", "lamp", "led", "panel", "touch", "display", "datasheet", "catalog",
+    "automatic", "plant", "mro", "component", "components", "assy", "assembly", "kit", "ac", "dc",
+    # tiếng Nhật / Trung / Việt hay gặp trên trang bán linh kiện
+    "モーター", "センサー", "センサ", "シリンダ", "シリンダー", "リレー", "電磁弁", "バルブ", "サーボ", "インバータ", "ドライバ", "ユニット",
+    "部品", "制御", "工業", "産業", "機械", "ボールねじ", "ねじ", "リニアガイド", "空圧", "エアー", "電機", "電子", "基板", "ノズル", "吸着",
+    "ヘッド", "機器", "装置", "工具", "ギア", "減速機", "エンコーダ", "フィルタ", "コネクタ", "ケーブル", "半導体", "ベアリング", "ポンプ", "スイッチ", "電源", "コントローラ", "传感器", "电机", "气缸", "继电器",
+    "贴片机", "吸嘴", "过滤", "滤芯", "飞达", "螢光", "荧光", "配件", "富士", "松下", "雅马哈", "欧姆龙", "韩华",
+    # hãng máy SMT / tự động hoá (tên hãng trên trang Taobao / NPP linh kiện)
+    "fuji", "nxt", "panasonic", "yamaha", "hanwha", "juki", "omron", "smc", "keyence", "mitsubishi", "heller", "mpm", "dek",
+    "electrovert", "koganei", "ckd", "festo", "sick", "autonics", "oriental", "yaskawa", "thk", "hiwin", "misumi",
+    "电磁阀", "伺服", "变频器", "驱动器", "轴承", "开关", "电源", "控制器", "模块", "工业", "机械", "配件", "cam bien", "dong co", "linh kien",
+    "thiet bi", "cong nghiep", "tu dong hoa"}
+
+# LOẠI HÀNG phải khớp (24/10: 'Belt NPM-W2' ra ảnh cả MÁY; '2AXES board' ra ảnh nhà hàng; 'nozzle 6x4mm' ra ảnh nhẫn):
+# loại hàng đọc từ tên hàng (Việt/Anh) -> trang ảnh phải nhắc đúng loại đó (Anh / Nhật / Trung).
+ITEM_TYPES = {   # loại: (từ nhận ra trong tên hàng – đã bỏ dấu, từ phải có trên trang nguồn)
+    "belt": (["belt", "day curoa", "bang tai", "day dai", "curoa"], ["belt", "ベルト", "皮带", "同步带"]),
+    "nozzle": (["nozzle", "voi hut", "voi phun", "dau hut"], ["nozzle", "ノズル", "吸嘴"]),
+    "pad": (["vacuum pad", "num hut", "num cao su", "giac hut", "suction cup"], ["pad", "vacuum", "suction", "吸盘", "パッド"]),
+    "sensor": (["sensor", "cam bien"], ["sensor", "photoelectric", "proximity", "fiber", "switch", "autoswitch", "photomicrosensor", "amplifier", "センサ", "传感器", "光电", "开关"]),
+    "filter": (["filter", "loc"], ["filter", "element", "フィルタ", "过滤", "滤芯", "滤"]),
+    "spring": (["spring", "lo xo", "gas spring"], ["spring", "damper", "スプリング", "ばね", "弹簧"]),
+    "valve": (["valve", "van dien tu", "van khi", "van"], ["valve", "solenoid", "バルブ", "電磁弁", "阀"]),
+    "board": (["board", "ban mach", "bo mach", "pcb", "card"], ["board", "pcb", "card", "amp", "amplifier", "基板", "板卡", "主板", "电路板"]),
+    "motor": (["motor", "dong co", "servo motor"], ["motor", "servo", "モーター", "モータ", "电机", "马达"]),
+    "drive": (["driver", "servo drive", "amplifier", "servo amplifier", "driver unit"], ["drive", "driver", "amplifier", "servo", "ドライバ", "アンプ", "驱动"]),
+    "cylinder": (["cylinder", "xi lanh", "xylanh"], ["cylinder", "シリンダ", "气缸"]),
+    "screw": (["screw", "oc", "vit", "bulong", "bolt"], ["screw", "bolt", "ねじ", "ネジ", "螺丝", "螺钉"]),
+    "pulley": (["pulley", "puly", "buli", "pully"], ["pulley", "プーリ", "皮带轮", "带轮"]),
+    "relay": (["relay", "ro le"], ["relay", "リレー", "继电器"]),
+    "battery": (["battery", "pin nuoi", "pin lithium", "pin"], ["battery", "lithium", "バッテリ", "电池"]),
+    "pump": (["pump", "bom"], ["pump", "ポンプ", "泵"]),
+    "bearing": (["bearing", "vong bi", "bac dan"], ["bearing", "ベアリング", "轴承"]),
+    "switch": (["button", "nut nhan", "cong tac", "switch"], ["switch", "button", "スイッチ", "开关", "按钮"]),
+    "memory": (["memory", "bo nho", "ram"], ["memory", "ram", "ddr", "dimm", "内存"]),
+    "feeder": (["feeder", "bo cap linh kien"], ["feeder", "フィーダ", "飞达", "供料器"]),
+    "cable": (["cable", "day cap", "day dien"], ["cable", "harness", "ケーブル", "电缆", "线"]),
+    "seal": (["packing", "gasket", "seal", "oring", "o ring", "gioang", "ron"], ["packing", "gasket", "seal", "oring", "パッキン", "シール", "密封", "垫片"]),
+}
+
+IMG_DOC_RE = re.compile(r"(?i)\b(?:datasheet|data\s*sheet|manual|instruction|user\s*guide|\.pdf)\b|\.pdf(?:$|[?#\s])")
+
+def row_item_types(row):
+    """Loại hàng nhận ra từ tên hàng / specs (bỏ dấu): {'belt', 'sensor', …}."""
+    t = " " + " ".join(norm_key(w) for w in re.split(r"[\s,;:()\[\]/.|\-]+", " ".join(safe_str(row.get(c)) for c in ("item_name", "specs")))) + " "
+    return {k for k, (vi, _) in ITEM_TYPES.items() if any(f" {w} " in t for w in vi)}
+
+def page_types(x):
+    """Loại hàng mà trang nguồn nhắc tới (tiêu đề + đường dẫn)."""
+    low = f"{x.get('title', '')} {x.get('page', '')}".lower()
+    words = set(re.findall(r"[a-z]+", low))
+    return {k for k, (_, en) in ITEM_TYPES.items() if any((w in words) if w.isascii() else (w in low) for w in en)}
+
+def _img_dom(page): return (re.findall(r"https?://([^/]+)", str(page or "")) or [""])[0].lower()
+
+def img_page_on_topic(x, context=()):
+    """Trang nguồn thuộc chuyên ngành máy móc – kỹ thuật – bán dẫn? Loại trang chủ đề khác (trừ khi hàng tự nhắc từ đó);
+    phải có web hãng / NPP, hoặc từ khóa công nghiệp, hoặc tên hãng của hàng trong tiêu đề / đường dẫn."""
+    blob = f"{x.get('title', '')} {x.get('page', '')}"
+    low = blob.lower()
+    words = set(re.findall(r"[a-z]+", low))
+    dom = _img_dom(x.get("page"))
+    ctx = {str(c).lower() for c in context}
+    if (words & OFFTOPIC_IMG_WORDS) - ctx: return False
+    if any(d in dom for d in OFFTOPIC_IMG_DOMAINS) and not any(d in dom for d in OFFICIAL_IMG_DOMAINS): return False
+    if any(d in dom for d in OFFICIAL_IMG_DOMAINS): return True
+    if words & INDUSTRIAL_IMG_WORDS or any(w in low for w in INDUSTRIAL_IMG_WORDS if not w.isascii() or " " in w): return True
+    return bool((ctx - GENERIC_IMG_WORDS) & words)
+
+def rank_images(pn, results, others=(), context=(), types=()):
     """Các ảnh KHỚP ĐÚNG MÃ (mã là 1 từ trong tiêu đề hoặc đường dẫn trang), ảnh ≥ 300px; xếp: web hãng > mã trong tiêu đề > ảnh to.
-    Mã ngắn (< STRONG_PN_LEN): trang phải có thêm 1 mã khác của hàng (others) hoặc 1 từ khóa của hàng (context, vd tên hãng)."""
+    Mã ngắn (< STRONG_PN_LEN): trang phải có thêm 1 mã khác của hàng (others) hoặc 1 từ khóa của hàng (context, vd tên hãng).
+    Mọi trang phải đúng chuyên ngành máy móc / kỹ thuật / bán dẫn (img_page_on_topic)."""
     ok = []
     weak = len(_pn_norm(pn)) < STRONG_PN_LEN
     allp = list(dict.fromkeys([pn] + [o for o in others if o]))
@@ -771,6 +931,12 @@ def rank_images(pn, results, others=(), context=()):
         if not x.get("img", "").startswith("http"): continue
         blob = f"{x.get('title', '')} {x.get('page', '')}"
         if not (_exact_token(pn, x.get("title")) or _exact_token(pn, x.get("page"))): continue
+        if not img_page_on_topic(x, context): continue
+        if types:                                                   # loại hàng: mã ngắn phải khớp loại; mã dài không được trái loại
+            pt = page_types(x)
+            if weak and not (pt & set(types)): continue             # web hãng cũng vậy (24/10: 'BELT NPM-W2' -> trang MÁY NPM-W2 của Panasonic)
+            if pt and not (pt & set(types)): continue
+        if IMG_DOC_RE.search(f"{x.get('title', '')} {x.get('page', '')}"): continue    # trang tài liệu (datasheet / manual / pdf) -> không phải ảnh SP
         # Hàng có nhiều mã (mã chính + mã phụ): trang phải chứa ĐỦ TẤT CẢ các mã, khớp tuyệt đối (user 24/10)
         if len({_pn_norm(o) for o in allp}) >= 2 and not all(_exact_token(o, blob) for o in allp): continue
         if weak and len(allp) < 2:                                  # 1 mã ngắn: phải có thêm tên hãng của hàng, hoặc trang của HÃNG / NPP lớn
@@ -783,9 +949,9 @@ def rank_images(pn, results, others=(), context=()):
                    + min((x.get("w") or 0), 2000) / 2000, x))
     return [x for _, x in sorted(ok, key=lambda t: -t[0])]
 
-def pick_image(pn, results, others=(), context=()):
+def pick_image(pn, results, others=(), context=(), types=()):
     """Ảnh tốt nhất khớp đúng mã (kèm 'alts' = ảnh dự phòng khi trang chặn tải ảnh) hoặc None."""
-    r = rank_images(pn, results, others, context)
+    r = rank_images(pn, results, others, context, types)
     return dict(r[0], alts=[a["img"] for a in r[1:4]]) if r else None
 
 # Từ chỉ LOẠI hàng / từ chung – KHÔNG phải bằng chứng đúng hàng (24/10: chữ 'relay' khớp trang khác) -> chỉ tên HÃNG mới tính
@@ -798,7 +964,8 @@ GENERIC_IMG_WORDS = {w for p in STANDARD_ITEM_WORDS for w in p.split()} | {
     "copy", "tool", "head", "base", "cover", "plate", "holder", "block", "button", "lamp", "light", "heater", "fuse", "breaker", "camera"}
 
 def image_queries(row, cust_codes_all=None):
-    """Câu tìm ảnh, giống người tìm Google: (1) ghép các mã của hàng, (2) mã dài nhất + tên hãng, (3) từng mã. Tối đa 3 câu."""
+    """Câu tìm ảnh, giống người tìm Google: (1) ghép các mã của hàng, (2) mã dài nhất + tên hãng, (3) từng mã (tối đa 3 câu),
+    (4) dự phòng '<mã> 淘宝' (chỉ chạy khi 3 câu đầu không ra ảnh đúng)."""
     pns = row_part_numbers(row, cust_codes_all)
     if not pns: return []
     brand = [w for w in re.findall(r"(?<![^\W\d_])[A-Za-z]{4,}(?![^\W\d_])", " ".join(safe_str(row.get(c)) for c in ("item_name", "specs")))
@@ -807,17 +974,34 @@ def image_queries(row, cust_codes_all=None):
     if len(pns) >= 2: qs.append(" ".join(pns[:3]))
     if brand: qs.append(f"{pns[0]} {brand[0]}")
     qs += pns[:2]
-    return list(dict.fromkeys(qs))[:3]
+    # Câu dự phòng (user 24/10: tìm kèm Taobao): '<mã> 淘宝' kéo về trang Taobao / 1688 / JD / NPP linh kiện TQ.
+    # 'taobao' viết Latin ra toàn rác (Taobao chặn máy tìm kiếm) -> dùng chữ Trung. Kết quả vẫn qua đủ luật khớp mã / chuyên ngành / loại hàng.
+    return list(dict.fromkeys(qs))[:3] + [f"{pns[0]} 淘宝"]
 
-def find_item_image(row, search, delay=0.0, cust_codes_all=None):
+def loose_image_candidates(row, results, n=4):
+    """GỢI Ý CHỌN TAY (không bao giờ tự gắn): trang đúng chuyên ngành + đúng LOẠI hàng nhưng tiêu đề không có mã
+    (vd Taobao 'FUJI H24頭螢光圈' – Google khớp mã trong nội dung trang). Người dùng nhìn ảnh rồi tự tick."""
+    typ, ctx, out, seen = row_item_types(row), row_context_words(row), [], set()
+    for x in results:
+        if not x.get("img", "").startswith("http") or x["img"] in seen: continue
+        if (x.get("w") and x["w"] < 300) or (x.get("h") and x["h"] < 300): continue
+        if not img_page_on_topic(x, ctx) or IMG_DOC_RE.search(f"{x.get('title', '')} {x.get('page', '')}"): continue
+        if typ and not (page_types(x) & typ): continue
+        seen.add(x["img"]); out.append(x)
+        if len(out) >= n: break
+    return out
+
+def find_item_image(row, search, delay=0.0, cust_codes_all=None, collect=None):
     """Tìm ảnh cho 1 dòng kho: thử lần lượt các câu tìm; mỗi kết quả phải KHỚP ĐÚNG MÃ (mã ngắn cần thêm bằng chứng).
-    Trả hit (có 'pn') hoặc None. Lỗi máy tìm kiếm -> ném lỗi cho bên gọi (dừng vòng, thử lại sau)."""
-    pns, ctx = row_part_numbers(row, cust_codes_all), row_context_words(row)
+    Trả hit (có 'pn') hoặc None. Lỗi máy tìm kiếm -> ném lỗi cho bên gọi (dừng vòng, thử lại sau).
+    collect: list nhận mọi kết quả đã thấy (để gợi ý chọn tay khi không có ảnh chắc chắn)."""
+    pns, ctx, typ = row_part_numbers(row, cust_codes_all), row_context_words(row), row_item_types(row)
     for q in image_queries(row, cust_codes_all):
         res = search(q) or []
+        if collect is not None: collect.extend(res)
         if delay: time.sleep(delay)
         for pn in pns:
-            hit = pick_image(pn, res, pns, ctx)
+            hit = pick_image(pn, res, pns, ctx, typ)
             if hit: hit["pn"] = pn; hit["query"] = q; return hit
     return None
 
@@ -854,6 +1038,48 @@ def save_item_image(row, jpeg, source="", pn=""):
     db_update("crm_purchases", {"image_path": link, **({"image_source": source} if source else {})}, "id", row.get("id"))
     return True
 
+def image_targets(rows, sel_ids):
+    """Dòng chịu ảnh khi XOÁ / THAY ảnh cho các dòng đã tick: chính các dòng đó + mọi dòng đang dùng CÙNG link ảnh
+    + các dòng cùng item (cùng mã/tên/specs) chưa có ảnh -> sửa 1 lần là sạch cả kho, không còn sót ảnh sai ở dòng lịch sử khác."""
+    sel = set(sel_ids)
+    links = {safe_str(r.get("image_path")) for r in rows if r.get("id") in sel and safe_str(r.get("image_path")).startswith("http")}
+    keys = {kho_item_key(r) for r in rows if r.get("id") in sel}
+    return [r.get("id") for r in rows if r.get("id") in sel or (links and safe_str(r.get("image_path")) in links)
+            or (kho_item_key(r) in keys and not safe_str(r.get("image_path")).startswith("http"))]
+
+def image_clear_payload(today=None):
+    """Xoá ảnh: bỏ link + nguồn; đánh dấu 'bad:' -> luồng tự tìm ảnh KHÔNG tự gắn lại (người dùng upload ảnh đúng)."""
+    import datetime as _dt
+    return {"image_path": "", "image_source": "", "image_auto": f"bad:{(today or _dt.date.today()).isoformat()}"}
+
+def is_auto_image(r):
+    """Ảnh do app / tool TỰ TÌM trên mạng (có trang nguồn http). Ảnh upload tay / ảnh dán trong file Excel import: không có nguồn web."""
+    return safe_str(r.get("image_path")).startswith("http") and safe_str(r.get("image_source")).lower().startswith("http")
+
+def image_reset_plan(rows, only_auto=True):
+    """XOÁ HÀNG LOẠT ảnh để tìm lại (user 24/10): trả (id các dòng bỏ ảnh, id file Google Drive cho vào Thùng rác).
+    File Drive còn được dòng KHÔNG xoá dùng chung thì giữ lại."""
+    pick = [r for r in rows if (is_auto_image(r) if only_auto else safe_str(r.get("image_path")).startswith("http"))]
+    ids = {r.get("id") for r in pick}
+    def _fid(r):
+        m = _DRIVE_ID_RE.search(safe_str(r.get("image_path")))
+        return m.group(1) if m else ""
+    keep = {_fid(r) for r in rows if r.get("id") not in ids and safe_str(r.get("image_path")).startswith("http")}
+    files = list(dict.fromkeys(f for f in map(_fid, pick) if f and f not in keep))
+    return [r.get("id") for r in pick], files
+
+IMAGE_RESET_PAYLOAD = {"image_path": "", "image_source": "", "image_auto": ""}     # image_auto rỗng -> luồng tự tìm ảnh tìm lại theo luật mới
+
+def trash_drive_files(file_ids):
+    """Cho file Google Drive vào THÙNG RÁC (khôi phục được trong 30 ngày, không xoá vĩnh viễn). Trả số file đã xoá."""
+    srv = get_drive_service()
+    if not srv: return 0
+    n = 0
+    for fid in file_ids:
+        try: srv.files().update(fileId=fid, body={"trashed": True}).execute(); n += 1
+        except Exception: pass
+    return n
+
 # --- SKU(Misa) TỰ GẮN: chỉ khi mã khớp TUYỆT ĐỐI (P/N / HEV CODE / IMV CODE = mã MISA hoặc mã bí danh ở Master data) ---
 # Không đoán theo tên hàng. Sau này nối API MISA thì chỉ cần thay nguồn alias_idx.
 def auto_link_sku(rows, alias_idx):
@@ -878,7 +1104,7 @@ def auto_image_candidates(rows, today=None):
     for r in rows:
         if safe_str(r.get("image_path")).lower().startswith("http"): continue
         mark = safe_str(r.get("image_auto"))
-        if mark == "ok": continue
+        if mark == "ok" or mark.startswith("bad:"): continue          # 'bad:' = người dùng đã xoá ảnh sai -> không tự gắn lại
         if mark.startswith("none:"):
             d = parse_po_date(mark[5:])
             if d and (today - d).days < AUTO_IMG_RETRY_DAYS: continue
@@ -948,6 +1174,560 @@ def ensure_auto_image_worker():
             sh["img_thread"] = threading.Thread(target=_auto_image_loop, args=(_raw_supabase,), daemon=True, name="crm-auto-image")
             sh["img_thread"].start()
 
+# =============================================================================
+# THÔNG BÁO TELEGRAM (user 24/10: bản cũ báo liên tục như spam -> làm lại)
+# Bản cũ lỗi: (1) dấu 'đã gửi' nằm trong phiên trình duyệt -> ai mở app trong khung giờ là gửi lại hết; (2) mỗi việc 1 tin;
+# (3) bấm Lưu là gửi kể cả khi không đổi gì; (4) token ghi thẳng trong code.
+# Bản mới: 1 LUỒNG NỀN / server gửi; chống trùng lưu ở DB (crm_notify_log); sự kiện GỘP thành 1 tin (gửi khi 2 phút không có
+# thay đổi mới, chờ tối đa 10 phút); việc QUÁ HẠN báo 1 lần lúc mới quá hạn + nhắc trong BẢN TỔNG HỢP mỗi sáng; 21h–7h không gửi;
+# lần bật đầu tiên không xả cảnh báo cũ. Cấu hình ở secrets [telegram] bot_token, chat_id (+ digest_hour, quiet).
+# =============================================================================
+TG_DEBOUNCE = 120          # giây: không có thay đổi mới trong 2 phút -> gửi tin gộp
+TG_MAX_WAIT = 600          # giây: sửa liên tục -> chậm nhất 10 phút gửi 1 lần
+TG_CHECK_EVERY = 900       # giây: quét việc MỚI quá hạn 15 phút / lần
+TG_MAX_LINES = 12          # mỗi mục trong tin tối đa 12 dòng, còn lại ghi '+N việc khác'
+TG_SECTIONS = [("po", "🧾 ĐƠN HÀNG"), ("project", "🛠 DỰ ÁN"), ("issue", "⚠️ ISSUE"), ("other", "📌 KHÁC")]
+
+def vn_now():
+    """Giờ Việt Nam (server Streamlit Cloud chạy giờ UTC)."""
+    return datetime.utcnow() + timedelta(hours=7)
+
+def tg_cfg():
+    """(token, chat_id, digest_hour, (quiet_from, quiet_to)) hoặc None nếu chưa cấu hình. Tắt: [telegram] enabled = false."""
+    try: c = dict(st.secrets.get("telegram", {}))
+    except Exception: c = {}
+    tok, chat = safe_str(c.get("bot_token")), safe_str(c.get("chat_id"))
+    if not tok or not chat or str(c.get("enabled", True)).lower() in ("false", "0", "no"): return None
+    q = re.findall(r"\d+", safe_str(c.get("quiet")) or "21-7")
+    return tok, chat, int(to_float(c.get("digest_hour")) or 8), (int(q[0]), int(q[1])) if len(q) >= 2 else (21, 7)
+
+def tg_chats(default_chat):
+    """Nhóm nhận theo loại tin (bản cũ dùng 3 nhóm: PO / Dự án / Issue): secrets chat_id_po, chat_id_project, chat_id_issue; trống -> nhóm chung."""
+    try: c = dict(st.secrets.get("telegram", {}))
+    except Exception: c = {}
+    return {k: safe_str(c.get(f"chat_id_{k}")) or default_chat for k, _ in TG_SECTIONS}
+
+def tg_quiet(now, quiet=(21, 7)):
+    a, b = quiet
+    return (now.hour >= a or now.hour < b) if a > b else (a <= now.hour < b)
+
+def tg_esc(s):
+    return safe_str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+def tg_send(text, cfg=None, chat=None):
+    """Gửi 1 tin (tự cắt nếu > 4000 ký tự) vào nhóm chat (mặc định nhóm chung). True nếu Telegram nhận.
+    Không ném lỗi (mất mạng -> False, lần sau thử lại)."""
+    import httpx
+    cfg = cfg or tg_cfg()
+    if not cfg or not safe_str(text).strip(): return False
+    chat = chat or cfg[1]
+    ok, parts, cur = True, [], ""
+    for line in safe_str(text).split("\n"):
+        if len(cur) + len(line) > 3900: parts.append(cur); cur = ""
+        cur += line + "\n"
+    parts.append(cur)
+    for k, p in enumerate(parts):
+        try:
+            r = httpx.post(f"https://api.telegram.org/bot{cfg[0]}/sendMessage",
+                           json={"chat_id": chat, "text": p, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=15)
+            ok = ok and r.status_code == 200
+        except Exception: ok = False
+        if k < len(parts) - 1: time.sleep(1.1)
+    return ok
+
+# --- EMAIL cảnh báo QUÁ HẠN (user 24/10: ngoài Telegram gửi Gmail cho cả danh sách) ---
+# Gmail SMTP + App Password (miễn phí, ~500 thư/ngày). secrets [email] smtp_user, smtp_password (+ to = [...] tuỳ chọn).
+# Danh sách người nhận sửa trong app: Người dùng › 📣 Thông báo (bảng crm_notify_recipients).
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+
+def email_cfg():
+    try: c = dict(st.secrets.get("email", {}))
+    except Exception: c = {}
+    u, pw = safe_str(c.get("smtp_user")), safe_str(c.get("smtp_password"))
+    if not u or not pw or str(c.get("enabled", True)).lower() in ("false", "0", "no"): return None
+    extra = c.get("to") or []
+    if isinstance(extra, str): extra = re.split(r"[,;\s]+", extra)
+    return {"user": u, "password": pw, "host": safe_str(c.get("smtp_host")) or "smtp.gmail.com", "port": int(to_float(c.get("smtp_port")) or 465),
+            "from_name": safe_str(c.get("from_name")) or "APL CRM", "to": [safe_str(x) for x in extra if safe_str(x)]}
+
+def email_recipients(rows, extra=()):
+    """Email người nhận: bảng crm_notify_recipients (active khác 'N') + secrets; bỏ trùng / sai định dạng."""
+    out = [safe_str(r.get("email")).lower() for r in rows if safe_str(r.get("active")).upper() != "N"] + [safe_str(x).lower() for x in extra]
+    return sorted({e for e in out if EMAIL_RE.match(e)})
+
+def tg_to_html(text):
+    return ("<div style=\"font-family:Arial,sans-serif;font-size:14px;line-height:1.55\">" + safe_str(text).replace("\n", "<br>")
+            + "<br><br><span style=\"color:#888;font-size:12px\">— APL CRM · email tự động, không cần trả lời</span></div>")
+
+def email_send(subject, text, to, cfg=None):
+    """Gửi 1 email HTML tới danh sách (BCC – người nhận không thấy email của nhau). True nếu gửi được; lỗi -> ghi _shared()['mail_err']."""
+    import smtplib, ssl
+    from email.mime.text import MIMEText
+    from email.header import Header
+    from email.utils import formataddr
+    cfg = cfg or email_cfg()
+    if not cfg or not to: return False
+    msg = MIMEText(tg_to_html(text), "html", "utf-8")
+    msg["Subject"] = Header(subject, "utf-8"); msg["From"] = formataddr((str(Header(cfg["from_name"], "utf-8")), cfg["user"])); msg["To"] = cfg["user"]
+    try:
+        with smtplib.SMTP_SSL(cfg["host"], cfg["port"], context=ssl.create_default_context(), timeout=20) as s:
+            s.login(cfg["user"], cfg["password"]); s.sendmail(cfg["user"], [cfg["user"]] + list(to), msg.as_string())
+        _shared().pop("mail_err", None)
+        return True
+    except Exception as e:
+        _shared()["mail_err"] = f"{vn_now():%d/%m %H:%M} – {str(e)[:200]}"
+        return False
+
+def tg_event(key, text, kind="other"):
+    """Ghi 1 SỰ KIỆN vào hàng đợi chung (KHÔNG gửi ngay). Cùng key (vd 1 task sửa 5 lần) -> giữ trạng thái mới nhất.
+    Luồng nền gom tất cả thành 1 tin. Chưa cấu hình Telegram -> bỏ qua."""
+    if not tg_cfg(): return
+    sh, now = _shared(), time.time()
+    with sh["lock"]:
+        q = sh.setdefault("tg_q", {})
+        first = q.get(key, {}).get("t0", now)
+        q[key] = {"text": text, "kind": kind if kind in dict(TG_SECTIONS) else "other", "t0": first, "t": now}
+
+def tg_take_due(q, now, debounce=TG_DEBOUNCE, max_wait=TG_MAX_WAIT):
+    """Lấy các sự kiện đến lượt gửi (cả hàng đợi yên 2 phút, hoặc sự kiện cũ nhất đã chờ 10 phút). Trả {key: sự kiện} và xoá khỏi q."""
+    if not q: return {}
+    if now - max(e["t"] for e in q.values()) < debounce and now - min(e["t0"] for e in q.values()) < max_wait: return {}
+    out = dict(q); q.clear()
+    return out
+
+def tg_format_events(events, now=None):
+    """Nhiều sự kiện -> 1 tin, chia mục Đơn hàng / Dự án / Issue."""
+    if not events: return ""
+    now = now or vn_now()
+    lines = [f"📣 <b>CẬP NHẬT CRM</b> · {now:%H:%M %d/%m}"]
+    for kind, title in TG_SECTIONS:
+        ev = sorted([e for e in events if e["kind"] == kind], key=lambda e: e["t"])
+        if not ev: continue
+        lines += ["", f"<b>{title}</b>"] + [f"• {e['text']}" for e in ev[:TG_MAX_LINES]]
+        if len(ev) > TG_MAX_LINES: lines.append(f"<i>… +{len(ev) - TG_MAX_LINES} cập nhật khác (xem trên CRM)</i>")
+    return "\n".join(lines)
+
+def _task_pct(v):
+    return int(to_float(re.split(r"[%\s]", safe_str(v) or "0")[0]))
+
+def tg_watch_items(data, today, now_utc=None):
+    """Các việc cần chú ý: {key: (mục, dòng mô tả, quá_hạn?)}. data = {'tracking','payments','tasks','projects','issues'} (list dict).
+    key có kèm HẠN -> đổi hạn rồi lại quá hạn thì báo lại 1 lần."""
+    out = {}
+    for r in data.get("tracking", []):
+        otype, status = safe_str(r.get("order_type")), safe_str(r.get("status"))
+        if (otype == "NCC" and status in ("Arrived", "Delivered")) or (otype == "KH" and status == "Delivered"): continue
+        d = parse_date(r.get("eta"))
+        if d and d < today:
+            who = "giao cho khách" if otype == "KH" else "NCC giao về"
+            out[f"late:trk:{otype}:{safe_str(r.get('po_no'))}:{d}"] = (
+                "po", f"🔴 PO <b>{tg_esc(r.get('po_no'))}</b> · {tg_esc(r.get('partner'))} – {who} QUÁ HẠN {(today - d).days} ngày (hạn {d:%d/%m})", True)
+    for r, h in order_pending(data.get("tracking", []), now_utc):     # PO NCC quá 24h chưa xác nhận đặt hàng
+        if h >= ORDER_CONFIRM_HOURS:
+            out[f"late:order:{safe_str(r.get('po_no'))}"] = (
+                "po", f"🛒 PO NCC <b>{tg_esc(r.get('po_no'))}</b> · {tg_esc(r.get('partner'))} – {int(h)} giờ CHƯA xác nhận đã đặt hàng (quên đặt?)", True)
+    late_po = {}                                     # Đếm ngược PO (crm_po_follow): gộp theo PO, không mỗi dòng hàng 1 tin
+    for r in data.get("follow", []):
+        if safe_str(r.get("status")) == "delivered": continue
+        d = parse_po_date(r.get("deadline"))
+        if d and d < today:
+            k = (safe_str(r.get("customer")), safe_str(r.get("po_no")))
+            late_po.setdefault(k, []).append((d, r))
+    for (cus, po), lst in late_po.items():
+        d = min(x[0] for x in lst)
+        out[f"late:follow:{cus}:{po}:{d}"] = (
+            "po", f"🔴 PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} – {len(lst)} mặt hàng chưa giao, QUÁ HẠN {(today - d).days} ngày (hạn {d:%d/%m})", True)
+    for p in data.get("payments", []):
+        if is_paid_row(p): continue
+        d = parse_date(p.get("eta_payment"))
+        if d and d < today:
+            out[f"late:pay:{safe_str(p.get('po_no'))}:{safe_str(p.get('invoice_no'))}:{d}"] = (
+                "po", f"💰 Công nợ PO <b>{tg_esc(p.get('po_no'))}</b> · {tg_esc(p.get('partner'))} · HĐ {tg_esc(p.get('invoice_no')) or '-'} – "
+                      f"QUÁ HẠN {(today - d).days} ngày (hạn {d:%d/%m}), kế toán CHƯA xác nhận đã nhận tiền", True)
+    pname = {safe_str(p.get("project_code")): safe_str(p.get("project_name")) or safe_str(p.get("project_code")) for p in data.get("projects", [])}
+    for t in data.get("tasks", []):
+        if safe_str(t.get("status")) == "Done" or _task_pct(t.get("progress_pct")) >= 100: continue
+        d = parse_date(t.get("end_date"))
+        if d and d < today:
+            out[f"late:task:{safe_str(t.get('project_code'))}:{safe_str(t.get('task_name'))}:{d}"] = (
+                "project", f"🛠 <b>{tg_esc(pname.get(safe_str(t.get('project_code')), t.get('project_code')))}</b> · {tg_esc(t.get('task_name'))} "
+                           f"({tg_esc(t.get('assignee')) or 'chưa giao'}) – QUÁ HẠN {(today - d).days} ngày, đang {_task_pct(t.get('progress_pct'))}%", True)
+    for p in data.get("projects", []):              # Dự án: BƯỚC TIẾP THEO quá hạn (chống quên – user 24/10)
+        if not prj_is_open(p): continue
+        d = parse_date(p.get("next_due"))
+        if d and d < today:
+            out[f"late:prjnext:{safe_str(p.get('project_code'))}:{d}:{norm_key(p.get('next_action'))[:40]}"] = (
+                "project", f"⏰ <b>{tg_esc(p.get('project_name') or p.get('project_code'))}</b> · bước tiếp theo "
+                           f"<i>{tg_esc(p.get('next_action')) or '(chưa ghi)'}</i> ({tg_esc(p.get('owner')) or 'chưa giao'}) – QUÁ HẠN {(today - d).days} ngày", True)
+    for i in data.get("issues", []):
+        if safe_str(i.get("status")) in ("Resolved", "Closed"): continue
+        d = parse_date(safe_str(i.get("last_updated"))[:10])
+        if d and (today - d).days >= 2:
+            out[f"stale:issue:{i.get('id')}:{d}"] = (
+                "issue", f"⚠️ Issue <b>{tg_esc(safe_str(i.get('description'))[:80])}</b> ({tg_esc(i.get('assignee')) or 'chưa giao'}) – "
+                         f"{(today - d).days} ngày chưa cập nhật", True)
+    return out
+
+def tg_digest(data, today, now=None):
+    """BẢN TỔNG HỢP buổi sáng: 1 tin duy nhất – việc quá hạn + việc team đang theo dõi (📌)."""
+    items = tg_watch_items(data, today)
+    now = now or vn_now()
+    lines = [f"☀️ <b>TỔNG HỢP CRM</b> · {today:%d/%m/%Y}"]
+    for kind, title in TG_SECTIONS[:3]:
+        ls = [v[1] for v in items.values() if v[0] == kind]
+        if not ls: continue
+        lines += ["", f"<b>{title}</b> ({len(ls)})"] + [f"• {x}" for x in ls[:TG_MAX_LINES]]
+        if len(ls) > TG_MAX_LINES: lines.append(f"<i>… +{len(ls) - TG_MAX_LINES} việc khác (xem Tracking / Dự án / Issue)</i>")
+    soon = []
+    for r in data.get("tracking", []):
+        if safe_str(r.get("status")) in ("Arrived", "Delivered"): continue
+        d = parse_date(r.get("eta"))
+        if d and 0 <= (d - today).days <= 3:
+            soon.append(f"🟠 PO <b>{tg_esc(r.get('po_no'))}</b> · {tg_esc(r.get('partner'))} – còn {(d - today).days} ngày (hạn {d:%d/%m})")
+    fsoon = {}
+    for r in data.get("follow", []):
+        d = parse_po_date(r.get("deadline"))
+        if safe_str(r.get("status")) != "delivered" and d and 0 <= (d - today).days <= 3:
+            fsoon.setdefault((safe_str(r.get("customer")), safe_str(r.get("po_no"))), []).append(d)
+    for (cus, po), ds in fsoon.items():
+        soon.append(f"🟠 PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} – {len(ds)} mặt hàng, còn {(min(ds) - today).days} ngày (hạn {min(ds):%d/%m})")
+    for p in data.get("projects", []):
+        d = parse_date(p.get("next_due"))
+        if prj_is_open(p) and d and 0 <= (d - today).days <= 3:
+            soon.append(f"⏰ Dự án <b>{tg_esc(p.get('project_name') or p.get('project_code'))}</b> · {tg_esc(p.get('next_action'))} "
+                        f"({tg_esc(p.get('owner')) or '-'}) – {'HÔM NAY' if d == today else f'còn {(d - today).days} ngày'}")
+    if soon: lines += ["", f"<b>⏳ SẮP ĐẾN HẠN ≤ 3 NGÀY</b> ({len(soon)})"] + [f"• {x}" for x in soon[:TG_MAX_LINES]]
+    rem = tg_pay_reminders(data, today)
+    if rem: lines += ["", f"<b>💰 SẮP ĐẾN HẠN THANH TOÁN ≤ {PAY_REMIND_DAYS} NGÀY</b> ({len(rem)})"] + [f"• {x}" for x in list(rem.values())[:TG_MAX_LINES]]
+    if today.day >= INVOICE_REMIND_DAY:             # cuối tháng: nhắc xuất hoá đơn các đơn đã giao
+        w = invoice_waiting(data.get("payments", []))
+        if w:
+            lines += ["", f"<b>🧾 CUỐI THÁNG – CHỜ XUẤT HOÁ ĐƠN</b> ({sum(len(v) for v in w.values())} đơn)"]
+            lines += [f"• {tg_esc(c)}: {len(v)} đơn ({tg_esc(', '.join(safe_str(p.get('po_no')) for p in v[:5]))}{'…' if len(v) > 5 else ''})"
+                      for c, v in list(w.items())[:TG_MAX_LINES]]
+    watched = [f"📌 Dự án <b>{tg_esc(p.get('project_name') or p.get('project_code'))}</b> – {tg_esc(prj_stage(p))}"
+               + (f" · ➡️ {tg_esc(p.get('next_action'))}" if safe_str(p.get("next_action")) else "")
+               for p in data.get("projects", []) if p.get("watch") in (True, "true", "TRUE", 1) and prj_is_open(p)]
+    watched += [f"📌 Issue <b>{tg_esc(safe_str(i.get('description'))[:80])}</b> – {tg_esc(i.get('status'))} {_task_pct(i.get('progress_pct'))}%"
+                for i in data.get("issues", []) if i.get("watch") in (True, "true", "TRUE", 1) and safe_str(i.get("status")) != "Closed"]
+    if watched: lines += ["", "<b>📌 TEAM ĐANG THEO DÕI</b>"] + [f"• {x}" for x in watched[:TG_MAX_LINES]]
+    if len(lines) == 1: lines.append("✅ Không có việc quá hạn. Chúc cả team một ngày tốt lành!")
+    return "\n".join(lines), set(items)
+
+PAY_REMIND_DAYS = 2        # user 24/10: trước hạn thanh toán ~2 ngày -> nhắc hẹn (1 lần)
+
+def tg_pay_reminders(data, today):
+    """Công nợ đã xuất HĐ, chưa nhận tiền, còn ≤ 2 ngày đến hạn -> {key: dòng nhắc}. Hạn = ngày HĐ + điều khoản thanh toán của khách."""
+    out = {}
+    for p in data.get("payments", []):
+        if is_paid_row(p) or safe_str(p.get("payment_status")) == INVOICE_WAIT: continue
+        d = parse_date(p.get("eta_payment"))
+        if d and 0 <= (d - today).days <= PAY_REMIND_DAYS:
+            out[f"remind:pay:{safe_str(p.get('po_no'))}:{safe_str(p.get('invoice_no'))}:{d}"] = (
+                f"💰 PO <b>{tg_esc(p.get('po_no'))}</b> · {tg_esc(p.get('partner'))} · HĐ {tg_esc(p.get('invoice_no')) or '-'} – "
+                f"{'ĐẾN HẠN HÔM NAY' if d == today else f'còn {(d - today).days} ngày'} (hạn {d:%d/%m})")
+    return out
+
+def tg_new_overdue(data, sent, today, kinds=None):
+    """Việc MỚI quá hạn (chưa từng báo) -> (1 tin gộp, các key). Đã báo rồi thì thôi – sáng hôm sau có trong bản tổng hợp.
+    kinds: chỉ lấy các loại này (nhóm PO / Dự án / Issue riêng)."""
+    new = {k: v for k, v in tg_watch_items(data, today).items() if k not in sent and (kinds is None or v[0] in kinds)}
+    if not new: return "", set()
+    lines = ["🚨 <b>MỚI QUÁ HẠN</b>"]
+    for kind, title in TG_SECTIONS[:3]:
+        ls = [v[1] for v in new.values() if v[0] == kind]
+        if ls:
+            lines += [f"<b>{title}</b>"] + [f"• {x}" for x in ls[:TG_MAX_LINES]]
+            if len(ls) > TG_MAX_LINES: lines.append(f"<i>… +{len(ls) - TG_MAX_LINES} việc khác</i>")
+    return "\n".join(lines), set(new)
+
+def tg_task_changes(prj_name, old_rows, new_rows):
+    """So bảng công việc trước/sau khi sửa -> [(key, dòng)] chỉ những thay đổi THẬT (tiến độ, trạng thái, người làm, hạn)."""
+    def k(r): return safe_str(r.get("task_name")).strip()
+    old = {k(r): r for r in old_rows if k(r)}
+    new = {k(r): r for r in new_rows if k(r)}
+    out, P = [], tg_esc(prj_name)
+    for name, r in new.items():
+        o = old.get(name)
+        if o is None:
+            out.append((f"task:{prj_name}:{name}", f"<b>{P}</b> · ➕ việc mới <i>{tg_esc(name)}</i> ({tg_esc(r.get('assignee')) or 'chưa giao'})")); continue
+        ch = []
+        if _task_pct(o.get("progress_pct")) != _task_pct(r.get("progress_pct")):
+            ch.append(f"{_task_pct(o.get('progress_pct'))}% → <b>{_task_pct(r.get('progress_pct'))}%</b>")
+        if safe_str(o.get("status")) != safe_str(r.get("status")): ch.append(f"{tg_esc(o.get('status'))} → <b>{tg_esc(r.get('status'))}</b>")
+        if safe_str(o.get("assignee")) != safe_str(r.get("assignee")): ch.append(f"giao cho <b>{tg_esc(r.get('assignee'))}</b>")
+        if parse_date(o.get("end_date")) != parse_date(r.get("end_date")) and parse_date(r.get("end_date")):
+            ch.append(f"hạn mới {parse_date(r.get('end_date')):%d/%m}")
+        if ch: out.append((f"task:{prj_name}:{name}", f"<b>{P}</b> · {tg_esc(name)}: " + ", ".join(ch)))
+    for name in old.keys() - new.keys():
+        out.append((f"task:{prj_name}:{name}", f"<b>{P}</b> · 🗑 bỏ việc <i>{tg_esc(name)}</i>"))
+    return out
+
+def _tg_load(client):
+    def rows(t):
+        try:
+            out, a = [], 0
+            while True:
+                part = client.table(t).select("*").range(a, a + 999).execute().data or []
+                out += part; a += 1000
+                if len(part) < 1000: return out
+        except Exception: return []
+    return {"tracking": rows("crm_tracking"), "follow": rows("crm_po_follow"), "payments": rows("crm_payments"), "tasks": rows("crm_project_tasks"),
+            "projects": rows("crm_projects"), "issues": rows("crm_issues")}
+
+def _tg_sent_keys(client, sh):
+    """Key đã gửi: đọc DB (bền qua khởi động lại) + bộ nhớ (khi chưa chạy SQL tạo crm_notify_log)."""
+    mem = sh.setdefault("tg_sent", set())
+    try:
+        out, a = set(), 0
+        while True:
+            part = client.table("crm_notify_log").select("key").range(a, a + 999).execute().data or []
+            out |= {r["key"] for r in part}; a += 1000
+            if len(part) < 1000: break
+        sh["tg_db"] = True
+        return out | mem
+    except Exception:
+        sh["tg_db"] = False
+        return set(mem)
+
+def _tg_mark(client, sh, keys):
+    keys = [k for k in keys if k]
+    sh.setdefault("tg_sent", set()).update(keys)
+    if not keys or not sh.get("tg_db"): return
+    try:
+        for a in range(0, len(keys), 200):
+            client.table("crm_notify_log").upsert([{"key": k, "sent_at": datetime.utcnow().isoformat()} for k in keys[a:a + 200]]).execute()
+    except Exception: pass
+
+def tg_cycle(client, now=None, send=None, mail=None):
+    """1 vòng của luồng cảnh báo (tách riêng để test). Telegram: sự kiện gộp + tổng hợp + mới quá hạn + nhắc hẹn.
+    Email (nếu cấu hình): mỗi đợt MỚI QUÁ HẠN + bản tổng hợp sáng khi đang có việc quá hạn. Trả list tin đã gửi."""
+    tcfg, ecfg = tg_cfg(), email_cfg()
+    if not tcfg and not ecfg and send is None and mail is None: return []
+    cfg = tcfg or ("", "", 8, (21, 7))
+    if send is None: send = (lambda t, chat=None: tg_send(t, cfg, chat)) if tcfg else (lambda t, chat=None: True)
+    if mail is None:
+        def mail(subject, text):
+            if not ecfg: return True
+            try: rows = client.table("crm_notify_recipients").select("*").execute().data or []
+            except Exception: rows = []
+            return email_send(subject, text, email_recipients(rows, ecfg["to"]), ecfg)
+    chats = tg_chats(cfg[1])
+    sh, now = _shared(), now or vn_now()
+    sent_msgs = []
+    if tg_quiet(now, cfg[3]): return []                              # 21h–7h: giữ nguyên hàng đợi, sáng gửi
+    with sh["lock"]: due = tg_take_due(sh.setdefault("tg_q", {}), time.time())
+    by_chat = {}
+    for k, e in due.items(): by_chat.setdefault(chats.get(e["kind"], cfg[1]), {})[k] = e
+    for chat, evs in by_chat.items():                                  # mỗi nhóm 1 tin gộp
+        msg = tg_format_events(list(evs.values()), now)
+        if send(msg, chat): sent_msgs.append(msg)
+        else:                                                          # lỗi mạng: trả lại hàng đợi (bản mới hơn cùng key thắng)
+            with sh["lock"]:
+                for k, e in evs.items(): sh["tg_q"].setdefault(k, e)
+    if now.hour < cfg[2]: return sent_msgs                             # trước giờ tổng hợp: việc quá hạn qua đêm vào bản tổng hợp
+    if time.time() - sh.get("tg_last_check", 0) < TG_CHECK_EVERY and sh.get("tg_last_check"): return sent_msgs
+    sh["tg_last_check"] = time.time()
+    data, sent, today = _tg_load(client), _tg_sent_keys(client, sh), now.date()
+    if "init" not in sent:                                             # lần bật đầu tiên: KHÔNG xả cảnh báo cũ
+        _tg_mark(client, sh, ["init"] + list(tg_watch_items(data, today)))
+        return sent_msgs
+    dkey = f"digest:{today.isoformat()}"
+    if now.hour >= cfg[2] and dkey not in sent:                       # tổng hợp: gửi nhóm chung (toàn cảnh)
+        msg, keys = tg_digest(data, today, now)
+        if send(msg, cfg[1]):
+            sent_msgs.append(msg); _tg_mark(client, sh, [dkey] + list(keys))
+            if keys: mail(f"[CRM] Tổng hợp {today:%d/%m/%Y}: {len(keys)} việc QUÁ HẠN cần xử lý", msg)
+        return sent_msgs
+    mails = []
+    for chat in dict.fromkeys(chats.values()):                         # việc MỚI quá hạn: mỗi nhóm nhận đúng loại của mình
+        kinds = {k for k, c in chats.items() if c == chat}
+        msg, keys = tg_new_overdue(data, sent, today, kinds)
+        if msg and send(msg, chat): sent_msgs.append(msg); _tg_mark(client, sh, keys); mails.append((msg, len(keys)))
+    if mails:                                                          # email: 1 thư gộp mọi nhóm
+        mail(f"[CRM] CẢNH BÁO: {sum(n for _, n in mails)} việc MỚI QUÁ HẠN", "\n\n".join(m for m, _ in mails))
+    rem = {k: v for k, v in tg_pay_reminders(data, today).items() if k not in sent}    # nhắc hẹn thanh toán: 1 lần / khoản
+    if rem:
+        msg = "⏰ <b>NHẮC HẸN THANH TOÁN</b> (kế toán theo dõi, nhận tiền thì xác nhận trên CRM)\n" + "\n".join(f"• {x}" for x in rem.values())
+        if send(msg, chats.get("po", cfg[1])): sent_msgs.append(msg); _tg_mark(client, sh, list(rem))
+    return sent_msgs
+def _tg_loop(client):
+    while True:
+        try: tg_cycle(client)
+        except Exception: pass
+        time.sleep(60)
+
+def ensure_telegram_worker():
+    """Bật luồng nền Telegram 1 lần / tiến trình server (chỉ khi đã cấu hình secrets [telegram]; test / demo luôn tắt)."""
+    import threading, os
+    try: worker_on = str(dict(st.secrets.get("telegram", {})).get("worker", True)).lower() not in ("false", "0", "no")
+    except Exception: worker_on = False
+    if not (tg_cfg() or email_cfg()) or not worker_on or os.environ.get("CRM_DEMO"): return
+    sh = _shared()
+    with sh["lock"]:
+        t = sh.get("tg_thread")
+        if t is None or not t.is_alive():
+            sh["tg_thread"] = threading.Thread(target=_tg_loop, args=(_raw_supabase,), daemon=True, name="crm-telegram")
+            sh["tg_thread"].start()
+
+# =============================================================================
+# TRANG DỰ ÁN (user duyệt 24/10): hồ sơ theo GIAI ĐOẠN + bước tiếp theo/hạn (Telegram nhắc) + nhật ký + hạng mục nháp -> báo giá.
+# Dự án sửa chữa / cải tiến / phần mềm thường kéo dài, chưa đủ data báo giá -> theo dõi bằng nhật ký + bước tiếp theo, không bắt vẽ Gantt.
+# Task / Gantt chỉ dùng ở giai đoạn Thực hiện. Lưu TỪNG DÒNG (bản cũ xoá hết rồi ghi lại -> 2 người sửa cùng lúc mất dữ liệu).
+# Quyền theo tài khoản đăng nhập (bỏ mật khẩu riêng 'admin123' của tab cũ); chi phí / lãi chỉ Giám đốc xem.
+# =============================================================================
+PRJ_STAGES = ["1. Yêu cầu / khảo sát", "2. Chuẩn bị data / giải pháp", "3. Gửi KH đánh giá / thử nghiệm", "4. Báo giá", "5. Có PO",
+              "6. Thực hiện / giao", "7. Nghiệm thu / bảo hành", "Đóng – Thắng", "Đóng – Thua", "Đóng – Hoãn"]
+PRJ_TYPES = ["Sửa chữa", "Cải tiến", "Phần mềm", "Hàng mới", "Khác"]
+PRJ_LEGACY = {"Completed": "Đóng – Thắng", "Cancelled": "Đóng – Thua", "On Hold": "Đóng – Hoãn", "In Progress": "6. Thực hiện / giao"}
+TASK_STATUS = ["To-do", "Doing", "Review", "Done"]
+PRJ_ITEM_COLS = ["item_code", "description", "specs", "qty", "unit", "supplier_asked", "est_price", "note"]
+
+def prj_stage(p):
+    """Giai đoạn hiện tại; dự án cũ (chỉ có status In Progress / Completed…) -> quy đổi."""
+    s = safe_str(p.get("stage"))
+    return s if s in PRJ_STAGES else PRJ_LEGACY.get(safe_str(p.get("status")), PRJ_STAGES[0])
+
+def prj_is_open(p):
+    return not prj_stage(p).startswith("Đóng")
+
+def prj_advance(cur, target):
+    """Tự chuyển giai đoạn khi có báo giá / PO – chỉ TIẾN lên, không lùi, không mở lại dự án đã đóng. Trả giai đoạn mới hoặc None."""
+    if cur.startswith("Đóng") or cur not in PRJ_STAGES or target not in PRJ_STAGES: return None
+    return target if PRJ_STAGES.index(cur) < PRJ_STAGES.index(target) else None
+
+def refs_add(s, v):
+    items = [x.strip() for x in safe_str(s).split(",") if x.strip()]
+    if safe_str(v) and safe_str(v) not in items: items.append(safe_str(v))
+    return ", ".join(items)
+
+def prj_quote_key(q):
+    """Số báo giá bỏ đuôi bản sửa đổi, viết hoa: apl-valve-20261024-r2 -> APL-VALVE-20261024 (so khớp báo giá của dự án)."""
+    return re.sub(r"-R\d+$", "", safe_str(q).strip().upper())   # viết hoa TRƯỚC rồi mới bỏ đuôi (-r2 cũng là bản sửa đổi)
+
+def prj_next_code(existing, today):
+    """Mã dự án tự động PRJ-yymm-NN chưa dùng."""
+    pre = f"PRJ-{today:%y%m}-"
+    nums = [int(c[len(pre):]) for c in map(safe_str, existing) if c.upper().startswith(pre) and c[len(pre):].isdigit()]
+    return f"{pre}{(max(nums) + 1) if nums else 1:02d}"
+
+def diff_rows(old_rows, new_rows, cols, id_col="id"):
+    """Bảng sửa kiểu Excel -> lưu TỪNG DÒNG: (thêm mới, [(id, payload)] sửa, [id] xoá). Dòng trống bỏ qua; số 1 và 1.0 coi là như nhau."""
+    def norm(v):
+        if v is None or (isinstance(v, float) and v != v): return ""
+        if hasattr(v, "isoformat"): return v.isoformat()[:10]
+        if isinstance(v, (int, float)): return f"{float(v):g}"
+        return safe_str(v)
+    old = {r.get(id_col): r for r in old_rows if r.get(id_col) is not None}
+    ins, upd, seen = [], [], set()
+    for r in new_rows:
+        rid = r.get(id_col)
+        rid = None if rid is None or (isinstance(rid, float) and rid != rid) else (int(rid) if isinstance(rid, float) else rid)
+        vals = {c: r.get(c) for c in cols}
+        if all(norm(v) == "" for v in vals.values()): continue
+        if rid is None or rid not in old: ins.append(vals); continue
+        seen.add(rid)
+        pay = {c: v for c, v in vals.items() if norm(v) != norm(old[rid].get(c))}
+        if pay: upd.append((rid, pay))
+    return ins, upd, [i for i in old if i not in seen]
+
+def prj_items_to_quote(items):
+    """Hạng mục nháp (chưa báo giá) -> dòng đưa sang trang Báo giá: code, tên, specs, SL, giá vốn ước tính."""
+    out = []
+    for it in items:
+        if safe_str(it.get("status")) == "quoted" or not (safe_str(it.get("description")) or safe_str(it.get("item_code"))): continue
+        out.append({"id": it.get("id"), "code": safe_str(it.get("item_code")), "name": safe_str(it.get("description")),
+                    "specs": safe_str(it.get("specs")), "qty": to_float(it.get("qty")) or 1.0, "cost": to_float(it.get("est_price"))})
+    return out
+
+def prj_projects_for_quotes(projects, quote_nos):
+    """Dự án nào đã báo giá (quote_refs) khớp các số báo giá này (bỏ qua đuôi -R1, -R2)."""
+    want = {prj_quote_key(q) for q in quote_nos if safe_str(q)}
+    return [p for p in projects if want & {prj_quote_key(x) for x in safe_str(p.get("quote_refs")).split(",") if x.strip()}]
+
+def _me_name():
+    u = st.session_state.get("auth_user") or {}
+    return safe_str(u.get("full_name")) or safe_str(u.get("username"))
+
+def prj_log(code, note, kind="log", files=""):
+    """1 dòng nhật ký dự án (kind: log = người ghi, system = app tự ghi khi đổi giai đoạn / báo giá / PO)."""
+    try: db_insert("crm_project_logs", [{"project_code": code, "ts": vn_now().strftime("%Y-%m-%d %H:%M"), "username": _me_name(),
+                                         "kind": kind, "note": note, "files": files}])
+    except Exception: pass                                    # chưa chạy SQL tạo bảng nhật ký: không chặn thao tác chính
+
+def prj_link(code, field, value, target_stage, label):
+    """Gắn số báo giá / PO vào dự án + tự TIẾN giai đoạn + nhật ký + Telegram."""
+    p = next((x for x in fetch_all_rows("crm_projects") if safe_str(x.get("project_code")) == safe_str(code)), None)
+    if not p or safe_str(value) in [x.strip() for x in safe_str(p.get(field)).split(",")]: return False
+    pay = {field: refs_add(p.get(field), value), "updated_at": vn_now().strftime("%Y-%m-%d %H:%M")}
+    nxt = prj_advance(prj_stage(p), target_stage)
+    if nxt: pay["stage"] = nxt
+    try: db_update("crm_projects", pay, "project_code", code)
+    except Exception: return False
+    prj_log(code, f"{label} {value}" + (f" · giai đoạn → {nxt}" if nxt else ""), "system")
+    tg_event(f"prj:{field}:{code}:{value}", f"🔗 Dự án <b>{tg_esc(p.get('project_name') or code)}</b>: {label} <b>{tg_esc(value)}</b>"
+             + (f" · → {tg_esc(nxt)}" if nxt else ""), "project")
+    return True
+
+def prj_drive_folder(code, sub=None):
+    return ["CRM_PROJECT_DOCS", safe_fname(code)] + ([sub] if sub else [])
+
+# =============================================================================
+# GIAO HÀNG -> BẰNG CHỨNG -> XUẤT HOÁ ĐƠN (user 24/10): giao xong PHẢI có file bằng chứng (ảnh, PDF, Word, Excel… bất kỳ);
+# giao xong tự tạo phiếu 'Đợi xuất hóa đơn'; thường CUỐI THÁNG mới xuất -> gom nhiều PO của 1 khách vào 1 hoá đơn.
+# =============================================================================
+INVOICE_WAIT = "Đợi xuất hóa đơn"
+INVOICE_REMIND_DAY = 25            # từ ngày 25: tin tổng hợp Telegram nhắc xuất hoá đơn cuối tháng
+
+def po_key(po):
+    return safe_str(po).strip().upper()
+
+def upload_proof(po_no, files):
+    """Tải MỌI file bằng chứng giao hàng lên Drive CRM_PROOF/<PO>. Trả (link thư mục, link ảnh đầu tiên, tên các file đã lưu).
+    Thiếu link thư mục = Drive lỗi -> KHÔNG được chốt giao (tránh 'đã giao' mà mất bằng chứng)."""
+    folder, img, names = "", "", []
+    for k, f in enumerate(files or []):
+        data = f.getvalue()
+        lk, _ = upload_to_drive_structured(io.BytesIO(data), ["CRM_PROOF", safe_fname(po_key(po_no))], f.name)
+        if not lk: continue
+        folder = lk; names.append(f.name)
+        if not img and f.name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            img, _ = upload_to_drive_simple(io.BytesIO(data), "CRM_PROOF", f"PRF_{safe_fname(po_key(po_no))}_{int(time.time())}_{k}_{f.name}")
+    return folder, img, names
+
+def invoice_rows_needed(delivered, payments):
+    """PO vừa giao (list (po, khách, ngày giao, tiền)) -> các phiếu 'Đợi xuất hóa đơn' CẦN TẠO (PO đã có phiếu thì thôi)."""
+    have = {po_key(p.get("po_no")) for p in payments}
+    out = {}
+    for po, cus, dd, amt in delivered:
+        k = po_key(po)
+        if not k or k in have: continue
+        r = out.setdefault(k, {"po_no": safe_str(po).strip(), "partner": safe_str(cus), "payment_status": INVOICE_WAIT, "eta_payment": "",
+                               "delivered_date": dd, "amount": 0.0, "source": "giao hàng"})
+        r["amount"] += to_float(amt)
+        r["delivered_date"] = max(r["delivered_date"], dd)
+    return list(out.values())
+
+def invoice_waiting(payments, today=None):
+    """Đơn đã giao CHỜ XUẤT HOÁ ĐƠN gom theo khách: {khách: [phiếu…]} (khách nhiều đơn lên trước)."""
+    g = {}
+    for p in payments:
+        if safe_str(p.get("payment_status")) == INVOICE_WAIT: g.setdefault(safe_str(p.get("partner")) or "(chưa rõ khách)", []).append(p)
+    return dict(sorted(g.items(), key=lambda kv: (-len(kv[1]), kv[0])))
+
+def invoice_batch_payload(customer, inv_no, inv_date):
+    """1 hoá đơn cho nhiều PO của 1 khách: số + ngày HĐ, hạn thanh toán = ngày HĐ + điều khoản thanh toán của khách."""
+    return {"invoice_no": safe_str(inv_no).strip(), "payment_status": "Đợi thanh toán", "invoice_date": inv_date.strftime("%d/%m/%Y"),
+            "eta_payment": payment_due_date(customer, inv_date)[0].strftime("%d/%m/%Y"), "payment_date": ""}
+
+def prj_upload_files(code, files, sub=None):
+    """Tải file lên thư mục Drive của dự án. Trả link thư mục ('' nếu Drive lỗi)."""
+    link = ""
+    for f in files or []:
+        lk, _ = upload_to_drive_structured(io.BytesIO(f.getvalue()), prj_drive_folder(code, sub), f.name)
+        link = lk or link
+    return link
+
 def render_auto_images(rows):
     """Panel Kho › ⋯ › Tự tìm ảnh: hàng tiêu chuẩn CHƯA có ảnh → tìm ảnh đúng mã → xem trước → lưu Drive. Hàng khác: người dùng tự upload."""
     prov, key = image_search_cfg()
@@ -971,24 +1751,45 @@ def render_auto_images(rows):
                     except Exception as e:
                         if attempt == 2 or "pip install" in str(e): raise
                         time.sleep(5 * (attempt + 1))
-            try: hit = find_item_image(r, _search, 1.0 if prov == "free" else 0, kho_customer_codes(rows))
+            seen_res = []
+            try: hit = find_item_image(r, _search, 1.0 if prov == "free" else 0, kho_customer_codes(rows), collect=seen_res)
             except Exception as e:
                 st.error(f"Lỗi tìm ảnh (đã tìm xong {i} mặt hàng – bấm lại để tìm tiếp): {str(e)[:200]}"); bar.empty(); return
             found[r.get("id")] = hit; bar.progress((i + 1) / max(len(batch), 1))
-            if not hit: miss.append(safe_str(r.get("specs")) or safe_str(r.get("item_name")))
+            if not hit:
+                miss.append(safe_str(r.get("specs")) or safe_str(r.get("item_name")))
+                sug = loose_image_candidates(r, seen_res)
+                if sug: st.session_state.setdefault("_img_sug", {})[r.get("id")] = sug
         bar.empty()
         if miss: st.caption(f"Không tìm được ảnh khớp đúng mã ({len(miss)}): " + "; ".join(miss[:15]) + (" …" if len(miss) > 15 else ""))
     by_id = {r.get("id"): r for r in todo}
     hits = [(i, h) for i, h in found.items() if h and i in by_id]
-    if not hits: return
-    st.markdown(f'<span class="crm-eyebrow">TÌM THẤY {len(hits)} ẢNH KHỚP MÃ – BỎ TICK ẢNH SAI RỒI LƯU</span>', unsafe_allow_html=True)
-    cols = st.columns(4)
-    for k, (i, h) in enumerate(hits):
-        with cols[k % 4]:
-            st.image(h["img"], width="stretch")
-            st.checkbox(f"{h['pn']}", value=True, key=f"img_ok_{i}", help=f"{h.get('title', '')[:120]}")
-            st.caption(f"[nguồn]({h['page']})" if h.get("page") else "")
-    ok = [(i, h) for i, h in hits if st.session_state.get(f"img_ok_{i}", True)]
+    sugs = [(i, s) for i, s in st.session_state.get("_img_sug", {}).items() if i in by_id and not found.get(i)]
+    if not hits and not sugs: return
+    if hits:
+        st.markdown(f'<span class="crm-eyebrow">TÌM THẤY {len(hits)} ẢNH KHỚP MÃ – BỎ TICK ẢNH SAI RỒI LƯU</span>', unsafe_allow_html=True)
+        cols = st.columns(4)
+        for k, (i, h) in enumerate(hits):
+            with cols[k % 4]:
+                st.image(h["img"], width="stretch")
+                st.checkbox(f"{h['pn']}", value=True, key=f"img_ok_{i}", help=f"{h.get('title', '')[:120]}")
+                st.caption(f"[nguồn]({h['page']})" if h.get("page") else "")
+    picked = []
+    if sugs:
+        st.markdown(f'<span class="crm-eyebrow">GỢI Ý – CHƯA CHẮC ({len(sugs)} mặt hàng): tiêu đề trang không có mã. NHÌN ẢNH, ĐÚNG THÌ TICK</span>',
+                    unsafe_allow_html=True)
+        for i, s in sugs:
+            r = by_id[i]
+            st.caption(f"**{safe_str(r.get('item_name'))[:80]}** · {safe_str(r.get('specs'))[:80]}")
+            cols = st.columns(4)
+            for k, x in enumerate(s[:4]):
+                with cols[k]:
+                    st.image(x["img"], width="stretch")
+                    if st.checkbox("Đúng hàng này", value=False, key=f"img_sug_{i}_{k}", help=x.get("title", "")[:120]):
+                        picked.append((i, dict(x, pn=(row_part_numbers(r) or [""])[0], alts=[])))
+                    st.caption(f"[nguồn]({x['page']})" if x.get("page") else "")
+    picked = list({i: (i, h) for i, h in picked}.values())                 # 1 mặt hàng tick nhiều ảnh -> lấy ảnh tick sau cùng
+    ok = [(i, h) for i, h in hits if st.session_state.get(f"img_ok_{i}", True)] + picked
     if st.button(f"💾 Lưu {len(ok)} ảnh vào Google Drive", key="btn_img_save", type="primary", disabled=not ok):
         n_ok, n_bad = 0, []
         for i, h in ok:
@@ -997,7 +1798,8 @@ def render_auto_images(rows):
                 try: jpg = fetch_image_jpeg(u)
                 except Exception: jpg = None
                 if jpg: break
-            if jpg and save_item_image(by_id[i], jpg, h.get("page", ""), h.get("pn", "")): n_ok += 1; found.pop(i, None)
+            if jpg and save_item_image(by_id[i], jpg, h.get("page", ""), h.get("pn", "")):
+                n_ok += 1; found.pop(i, None); st.session_state.get("_img_sug", {}).pop(i, None)
             else: n_bad.append(h["pn"])
         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
         st.toast(f"Đã lưu {n_ok} ảnh lên Google Drive", icon="🖼️")
@@ -3292,6 +4094,10 @@ def read_po_file(fobj, known_codes=None):
     if df.empty: return df, f"⚠️ {fobj.name}: không tìm thấy bảng hàng (cần cột Item code/Item name và Q'ty)."
     return df, ""
 
+# ĐẶT HÀNG NCC (user 24/10): xuất PO NCC xong -> trong 24h người phụ trách phải XÁC NHẬN đã đặt hàng với NCC, quá hạn -> cảnh báo 'quên đặt hàng'
+ORDER_WAIT = "Chờ đặt hàng"
+ORDER_CONFIRM_HOURS = 24
+
 def upsert_tracking(po_no, partner, order_type, status, eta):
     """Tạo dòng tracking nếu chưa có; nếu đã có thì chỉ cập nhật ETA (giữ nguyên trạng thái đang theo dõi)."""
     exists = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("po_no")).upper() == safe_str(po_no).upper()]
@@ -3299,7 +4105,20 @@ def upsert_tracking(po_no, partner, order_type, status, eta):
         db_update("crm_tracking", {"eta": eta, "partner": partner}, "po_no", exists[0]["po_no"])
     else:
         db_insert("crm_tracking", [{"po_no": po_no, "partner": partner, "status": status, "order_type": order_type,
-                                    "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": eta}])
+                                    "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": eta,
+                                    "created_ts": datetime.utcnow().isoformat(timespec="seconds")}])
+
+def order_pending(trk, now_utc=None):
+    """PO NCC còn 'Chờ đặt hàng': [(dòng, số giờ đã chờ)]. Mốc = created_ts (app ghi) hoặc created_at (Supabase tự ghi)."""
+    now_utc = now_utc or datetime.utcnow()
+    out = []
+    for r in trk:
+        if safe_str(r.get("order_type")) != "NCC" or safe_str(r.get("status")) != ORDER_WAIT: continue
+        s = safe_str(r.get("created_ts")) or safe_str(r.get("created_at"))
+        try: t0 = datetime.fromisoformat(s.replace("Z", "+00:00")[:19])
+        except ValueError: t0 = None
+        out.append((r, (now_utc - t0).total_seconds() / 3600 if t0 else 0.0))
+    return out
 
 def max_eta(leadtimes):
     ds = [parse_date(calc_eta(datetime.now(), lt)) for lt in leadtimes]
@@ -3314,7 +4133,11 @@ def is_paid_row(r):
 def compute_alerts():
     """Cảnh báo theo workflow: giao hàng quá hạn/sắp đến hạn, hàng đã về cần giao, công nợ quá hạn."""
     trk = fetch_all_rows("crm_tracking"); pays = fetch_all_rows("crm_payments")
-    al = {"overdue": [], "due_soon": [], "ready": [], "pay_overdue": [], "pay_soon": [], "need_invoice": []}
+    al = {"overdue": [], "due_soon": [], "ready": [], "pay_overdue": [], "pay_soon": [], "need_invoice": [], "not_ordered": []}
+    for r, h in order_pending(trk):               # PO NCC quá 24h chưa xác nhận đã đặt hàng -> quên đặt hàng?
+        if h >= ORDER_CONFIRM_HOURS:
+            al["not_ordered"].append({"PO": r.get("po_no"), "Loại": "NCC", "Đối tác": r.get("partner"), "Trạng thái": ORDER_WAIT,
+                                      "ETA": r.get("eta"), "Hạn": f"🔴 Chưa đặt hàng {int(h)} giờ"})
     for r in trk:
         otype, status = safe_str(r.get("order_type")), safe_str(r.get("status"))
         done = (otype == "NCC" and status in ("Arrived", "Delivered")) or (otype == "KH" and status == "Delivered")
@@ -3345,7 +4168,7 @@ def compute_alerts():
 
 def render_alerts(al, key_prefix):
     """Cảnh báo dạng CHIP nhỏ trên 1 hàng + 1 khung 'Chi tiết' (thay các banner màu to chiếm màn hình)."""
-    labels = [("overdue", "🔴 Giao hàng QUÁ HẠN", "bad"), ("due_soon", f"🟠 Sắp đến hạn giao (≤{WARN_DAYS} ngày)", "warn"),
+    labels = [("not_ordered", f"🔴 PO NCC CHƯA ĐẶT HÀNG (> {ORDER_CONFIRM_HOURS}h)", "bad"), ("overdue", "🔴 Giao hàng QUÁ HẠN", "bad"), ("due_soon", f"🟠 Sắp đến hạn giao (≤{WARN_DAYS} ngày)", "warn"),
               ("ready", "📦 Hàng đã về – CẦN GIAO", "warn"), ("need_invoice", "🧾 Đã giao – CHỜ XUẤT HÓA ĐƠN", "info"),
               ("pay_overdue", "🔴 Công nợ QUÁ HẠN thanh toán", "bad"), ("pay_soon", f"🟠 Công nợ sắp đến hạn (≤{WARN_DAYS} ngày)", "warn")]
     hit = [(k, t, lv) for k, t, lv in labels if al[k]]
@@ -3467,12 +4290,12 @@ def parse_formula(formula, buying_price, ap_price):
 #          · Admin KHÔNG thấy giá bán (và doanh số/lãi/GAP – suy ra được giá bán), quản trị hệ thống & người dùng
 # =============================================================================
 ROLES = ["Giám đốc", "Sales", "Kế toán", "Admin"]
-ALL_PAGES = ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data", "Người dùng"]
+ALL_PAGES = ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Issue", "Master data", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
-    "Sales": ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"],
-    "Kế toán": ["Dashboard", "Tracking", "Master data"],                      # kho / báo giá / PO đầy giá vốn -> không vào
-    "Admin": ["Kho hàng", "Master data", "Người dùng"],                       # báo giá / PO / tracking / dashboard đầy giá bán
+    "Sales": ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Issue", "Master data"],
+    "Kế toán": ["Dashboard", "Tracking", "Issue", "Master data"],             # kho / báo giá / PO đầy giá vốn -> không vào
+    "Admin": ["Kho hàng", "Issue", "Master data", "Người dùng"],              # báo giá / PO / tracking / dashboard đầy giá bán
 }
 PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đốc", "Sales", "Kế toán"},
          "manage_users": {"Giám đốc", "Admin"}, "danger": {"Giám đốc", "Admin"}}
@@ -3592,6 +4415,7 @@ def require_login():
 # MENU CHÍNH: chỉ chạy trang đang mở (st.tabs chạy & render cả 7 tab mỗi lần bấm -> chậm, đọc DB thừa)
 CURRENT_USER = st.session_state.get("auth_user") or require_login()
 ensure_auto_image_worker()        # tự tìm ảnh đúng mã cho dòng kho chưa có ảnh (chạy nền, 1 luồng / server)
+ensure_telegram_worker()          # Telegram: gộp tin, chống trùng, tổng hợp mỗi sáng (chạy nền, 1 luồng / server)
 NAV_PAGES = [p for p in ALL_PAGES if p in ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])]
 _boot.empty()
 _drive_err = drive_health()
@@ -3605,7 +4429,8 @@ if CURRENT_USER["username"] == "admin-tam":
     notify("Đang vào TẠM bằng mật khẩu admin: chưa có bảng tài khoản. Chạy SUPABASE_MIGRATION.sql rồi tạo tài khoản ở trang Người dùng.", "warn", key="tmp")
 if "Tracking" in NAV_PAGES:      # việc cần xử lý (quá hạn giao / công nợ) – ai được xem Tracking thì thấy
     _al = compute_alerts()
-    for _k, _lv, _t in [("overdue", "bad", "đơn giao hàng QUÁ HẠN"), ("pay_overdue", "bad", "khoản công nợ QUÁ HẠN"),
+    for _k, _lv, _t in [("not_ordered", "bad", f"PO nhà cung cấp quá {ORDER_CONFIRM_HOURS}h CHƯA xác nhận đã đặt hàng (quên đặt?)"),
+                        ("overdue", "bad", "đơn giao hàng QUÁ HẠN"), ("pay_overdue", "bad", "khoản công nợ QUÁ HẠN"),
                         ("ready", "warn", "đơn hàng đã về – cần giao"), ("need_invoice", "info", "đơn đã giao – chờ xuất hóa đơn"),
                         ("due_soon", "info", f"đơn sắp đến hạn giao (≤{WARN_DAYS} ngày)"), ("pay_soon", "info", f"khoản công nợ sắp đến hạn (≤{WARN_DAYS} ngày)")]:
         if _al[_k]: notify(f"{len(_al[_k])} {_t} → xem ở Tracking / Dashboard", _lv, key=f"al:{_k}")
@@ -3630,22 +4455,25 @@ if MY_CUSTOMERS:
 _notices = list(st.session_state.get("_notices", {}).values())
 _n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn"))
 
-with st.container(key="crm_header"):
-    _hb, _hn, _hs, _hbell, _hu = st.columns([1.1, 6, 1.9, 0.65, 1.3], vertical_alignment="center")
-    with _hbell.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", width="stretch", help="Thông báo & cảnh báo"):
+# Thanh đầu trang 1 DÒNG GỌN (user 24/10: menu xuống 2 dòng, nút to, chật): logo · ☰ <trang> ▾ (bấm mới xổ danh sách trang) · 🔔 · 👤
+with st.container(key="crm_header", horizontal=True, vertical_alignment="center", gap="small"):
+    st.markdown(f'<div class="crm-brand"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
+                'stroke-width="1.6"><rect x="7" y="7" width="14" height="14" rx="2"></rect><rect x="11" y="11" width="6" height="6"></rect>'
+                '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg>APL CRM</div>',
+                unsafe_allow_html=True, width="content")
+    if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
+    # ô chọn có mũi tên ▾: bấm mới xổ danh sách trang, chọn xong TỰ ĐÓNG (popover không tự đóng được)
+    _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {p}", width=190)
+    st.space("stretch")
+    with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
         if not _notices: st.caption("Không có thông báo.")
         for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
             st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
-    _hb.markdown(f'<div class="crm-brand"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
-                 'stroke-width="1.6"><rect x="7" y="7" width="14" height="14" rx="2"></rect><rect x="11" y="11" width="6" height="6"></rect>'
-                 '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg>APL CRM</div>',
-                 unsafe_allow_html=True)
-    if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
-    with _hn: _nav = st.radio("Menu", NAV_PAGES, horizontal=True, key="main_nav", label_visibility="collapsed")
-    _hs.markdown(f'<div class="crm-status"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
-                 f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
-    with _hu.popover(f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}", width="stretch"):
-        st.caption(f"Đăng nhập: **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
+    _short = (safe_str(CURRENT_USER['full_name']).split() or [CURRENT_USER['username']])[-1]
+    with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
+        st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
+                    f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
+        st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
         with st.form("f_chpw", clear_on_submit=True):
             o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
             if st.form_submit_button("Đổi mật khẩu"):
@@ -3655,7 +4483,8 @@ with st.container(key="crm_header"):
                 else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
         if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
-t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ALL_PAGES[:7]]
+t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
+t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
@@ -4018,6 +4847,9 @@ if t2:
                       "buying_price_vnd": "Buying price (VND)", "leadtime": "Leadtime", "type": "Type", "note": "Ghi chú"})
                 _xo = io.BytesIO(); _xd.to_excel(_xo, index=False)
                 st.download_button("⬇️ Xuất kho ra Excel", _xo.getvalue(), f"KHO_HANG_{datetime.now():%Y%m%d}.xlsx", key="dl_inv", width="stretch")
+            if can("danger"):
+                st.button("🗑 Xoá toàn bộ ảnh…", key="tool_inv_imgreset", width="stretch", on_click=panel_cb("_panel_inv", "imgreset"),
+                          help="Ảnh sai hàng loạt: xoá ảnh trong app + cho file ảnh trên Google Drive vào Thùng rác, rồi tìm lại theo luật mới")
             if can("danger") and st.button("⚠️ Xóa sạch kho…", key="tool_inv_reset", width="stretch", on_click=panel_cb("_panel_inv", "reset")): pass
     _inv_panel = st.session_state.get("_panel_inv") or ("import" if st.session_state.get("import_step") else None)
     if st.session_state.get("_inv_msg"): st.success(st.session_state.pop("_inv_msg"))
@@ -4032,10 +4864,30 @@ if t2:
         _pb = st.container(key="card_panel_inv")
         with _pb:
             p1, p2 = st.columns([6, 1], vertical_alignment="center")
-            p1.markdown(f'<span class="crm-eyebrow">{ {"import": "IMPORT KHO TỪ EXCEL", "images": "TỰ TÌM ẢNH HÀNG TIÊU CHUẨN"}.get(_inv_panel, "XÓA SẠCH KHO")}</span>',
+            p1.markdown(f'<span class="crm-eyebrow">{ {"import": "IMPORT KHO TỪ EXCEL", "images": "TỰ TÌM ẢNH HÀNG TIÊU CHUẨN", "imgreset": "XOÁ TOÀN BỘ ẢNH ĐỂ TÌM LẠI"}.get(_inv_panel, "XÓA SẠCH KHO")}</span>',
                         unsafe_allow_html=True)
             if _inv_panel == "images": render_auto_images(_inv_rows)
             p2.button("✕ Đóng", key="close_panel_inv", on_click=panel_cb("_panel_inv", None, import_step=None))
+            if _inv_panel == "imgreset":
+                n_auto = len(image_reset_plan(_inv_rows, True)[0]); n_all = len(image_reset_plan(_inv_rows, False)[0])
+                scope = st.radio("Xoá ảnh nào?", [f"Chỉ ảnh app TỰ TÌM trên mạng ({n_auto} dòng)", f"TẤT CẢ ảnh, kể cả ảnh upload tay / ảnh trong file Excel ({n_all} dòng)"],
+                                 key="imgreset_scope")
+                only_auto = scope.startswith("Chỉ")
+                st.warning("Xoá link ảnh trong app + cho file ảnh trên Google Drive vào **Thùng rác** (khôi phục được trong 30 ngày). "
+                           "Sau đó app tự tìm lại ảnh theo luật mới (đúng mã + đúng chuyên ngành); hàng không chắc chắn để trống.")
+                rs_pass = st.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key="adm_imgreset")
+                if st.button("🗑 Xoá ảnh", key="btn_imgreset", type="primary"):
+                    if not verify_password(rs_pass): st.error("Sai mật khẩu – chưa xoá.")
+                    else:
+                        ids, files = image_reset_plan(_inv_rows, only_auto)
+                        for a in range(0, len(ids), 200):
+                            chunk = ids[a:a + 200]
+                            try: supabase.table("crm_purchases").update(IMAGE_RESET_PAYLOAD).in_("id", chunk).execute()
+                            except Exception: supabase.table("crm_purchases").update({"image_path": "", "image_source": ""}).in_("id", chunk).execute()
+                        n_tr = trash_drive_files(files)
+                        st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
+                        st.session_state["_inv_msg"] = f"Đã xoá ảnh ở {len(ids)} dòng · {n_tr}/{len(files)} file ảnh trên Google Drive đã vào Thùng rác."
+                        st.rerun()
             if _inv_panel == "reset":
                 st.warning(f"Xóa TOÀN BỘ {len(_inv_rows):,} dòng giá mua. Nên tải bản sao lưu trước (menu ⋯ › Xuất kho ra Excel).")
                 adm_pass = st.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key="adm_inv")
@@ -4227,12 +5079,19 @@ if t2:
             if "image_path" in df_pur.columns: df_pur["image_path"] = df_pur["image_path"].apply(drive_img_url)
 
             # --- 2. THỨ TỰ CỘT = FORM KHO MỚI (No. … New/Used) + ảnh; cột phụ (tên hàng, tỷ giá, giá VND, leadtime…) trong công tắc "Đủ cột" ---
-            full_cols = st.toggle("Đủ cột", key="inv_full", help="Hiện thêm: tên hàng, tỷ giá, giá mua VND, tổng, leadtime, loại, SKU, ghi chú")
+            _vc1, _vc2 = st.columns([1, 1]) if not IS_MOBILE else (st.container(), st.container())
+            fit_cols = _vc1.toggle("🖥 Vừa màn hình", value=True, key="inv_fit",
+                                   help="Bật: chỉ hiện cột chính – xem hết trong 1 màn hình, không phải kéo ngang. Tắt: đủ cột theo form kho "
+                                        "(kéo thanh cuộn ngang dưới bảng, hoặc giữ Shift + lăn chuột).")
+            full_cols = _vc2.toggle("Đủ cột", key="inv_full", disabled=fit_cols,
+                                    help="Hiện thêm: tên hàng, tỷ giá, giá mua VND, tổng, leadtime, loại, SKU, ghi chú")
             extra_cols = ["item_code", "total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd", "leadtime", "type", "note",
                           "image_auto"]
             col_order = ["Select", "_gop"] + [f for f, _ in KHO_FORM] + ["image_source"] + (extra_cols if full_cols else [])
-            if IS_MOBILE and not full_cols:      # điện thoại: cột chính, đỡ phải vuốt ngang
-                col_order = ["Select", "_gop", "item_name", "specs", "customer", "qty", "po_unit_price_vnd", "image_path"]
+            if fit_cols:      # user 24/10: ưu tiên xem hết trong 1 màn hình -> cột chính (điện thoại càng gọn hơn)
+                col_order = (["Select", "_gop", "item_name", "specs", "customer", "qty", "po_unit_price_vnd", "image_path"] if IS_MOBILE else
+                             ["Select", "_gop", "po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "qty",
+                              "po_unit_price_vnd", "buying_price_rmb", "image_path"])
             col_order = [c for c in col_order if c in df_pur.columns]
 
             # --- 3. CẤU HÌNH HIỂN THỊ ---
@@ -4347,17 +5206,35 @@ if t2:
                 for r in src: r.pop("id", None); r.pop("created_at", None)
                 if src: db_insert("crm_purchases", src)
                 st.toast(f"Đã sao chép {len(src)} dòng", icon="📋"); st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.rerun()
-            def _inv_img():   # tick 1 dòng -> tự upload ảnh (hàng không tìm được trên mạng)
-                if len(_sel_ids) != 1: return
-                with st.popover("🖼 Ảnh", help="Upload ảnh cho dòng đã chọn (lưu Google Drive)"):
-                    f = st.file_uploader("Ảnh sản phẩm", type=["png", "jpg", "jpeg", "webp"], key=f"inv_img_up_{_sel_ids[0]}")
-                    if f and st.button("Lưu ảnh", key="btn_inv_img_save", type="primary"):
+            def _inv_img():   # tick dòng (cả dòng gộp) -> XOÁ ảnh sai / upload ảnh đúng; áp cho mọi dòng cùng ảnh / cùng item
+                if not _sel_ids: return
+                tgt = image_targets(_inv_rows, _sel_ids)
+                has_img = [r for r in _inv_rows if r.get("id") in set(tgt) and safe_str(r.get("image_path")).startswith("http")]
+                with st.popover("🖼 Ảnh", help="Xoá ảnh sai / upload ảnh đúng cho dòng đã chọn (lưu Google Drive)"):
+                    if has_img:
+                        st.image(drive_img_url(has_img[0].get("image_path"), 400), width=160)
+                        if safe_str(has_img[0].get("image_source")): st.caption(f"[Nguồn ảnh]({has_img[0]['image_source']})")
+                        if st.button(f"🗑 Xoá ảnh ({len(has_img)} dòng)", key="btn_inv_img_del", width="stretch",
+                                     help="Ảnh sai: bỏ ảnh ở mọi dòng đang dùng ảnh này. App sẽ KHÔNG tự gắn lại ảnh cho các dòng này."):
+                            pay = image_clear_payload()
+                            for r in has_img:
+                                try: db_update("crm_purchases", pay, "id", r.get("id"))
+                                except Exception: db_update("crm_purchases", {"image_path": "", "image_source": ""}, "id", r.get("id"))
+                            st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
+                            st.toast(f"Đã xoá ảnh ở {len(has_img)} dòng", icon="🗑️"); st.rerun()
+                        st.divider()
+                    f = st.file_uploader("Ảnh đúng (thay / thêm mới)", type=["png", "jpg", "jpeg", "webp"], key=f"inv_img_up_{_sel_ids[0]}")
+                    if f and st.button(f"💾 Lưu ảnh cho {len(tgt)} dòng", key="btn_inv_img_save", type="primary"):
                         from PIL import Image as _Image
                         try:
                             im = _Image.open(io.BytesIO(f.getvalue())).convert("RGB"); im.thumbnail((1600, 1600))
                             b = io.BytesIO(); im.save(b, "JPEG", quality=92)
                             row = next(r for r in _inv_rows if r.get("id") == _sel_ids[0])
-                            if save_item_image(row, b.getvalue()):
+                            link, _fid = upload_to_drive_simple(io.BytesIO(b.getvalue()), "CRM_PRODUCT_IMAGES", item_image_name(row))
+                            if link:
+                                for rid in tgt:
+                                    try: db_update("crm_purchases", {"image_path": link, "image_source": "upload", "image_auto": "ok"}, "id", rid)
+                                    except Exception: db_update("crm_purchases", {"image_path": link}, "id", rid)
                                 st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.toast("Đã lưu ảnh lên Google Drive", icon="🖼️"); st.rerun()
                             else: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive.")
                         except Exception as e: st.error(f"Ảnh lỗi: {e}")
@@ -4947,7 +5824,7 @@ if t3:
                 st.rerun()
     if _qa.button("↺ Làm mới", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
         delete_draft()
-        st.session_state.quote_df = pd.DataFrame()
+        st.session_state.quote_df = pd.DataFrame(); st.session_state.pop("_quote_project", None)
         st.session_state.show_review = False
         st.rerun()
 
@@ -5109,6 +5986,25 @@ if t3:
                 bump_editor()
                 st.toast(f"✅ Đã thêm {a_code or a_name}" + (" (lấy giá từ kho)" if match else ""), icon="➕")
                 st.rerun()
+    # Từ trang Dự án › Hạng mục nháp › 📤 Tạo báo giá: khớp kho như thêm thủ công; chưa có trong kho -> giá vốn ước tính của dự án
+    _pq = st.session_state.pop("_prj_to_quote", None)
+    if _pq and _pq.get("lines"):
+        idx_m = build_master_index(load_data("crm_purchases").to_dict('records'))
+        cur, new_rows = st.session_state.quote_df, []
+        for ln in _pq["lines"]:
+            match, warning, sku = find_in_master(idx_m, ln["code"], ln["name"], ln["specs"], None, cust_name)
+            if not match: warning = "" if ln["cost"] > 0 else note_similar(idx_m, ln["code"], ln["name"], ln["specs"], warning)
+            else: warning = note_buy_options(idx_m, ln["code"], ln["name"], ln["specs"], None, cust_name, warning)
+            item = idx_m["items"].get(sku, {})
+            new_rows.append(make_quote_row(len(cur) + len(new_rows) + 1, ln["code"], ln["name"], ln["specs"], ln["qty"], match, warning,
+                                           0.0 if match else ln["cost"], sku=sku, vat=line_vat_default(item)))
+        st.session_state.quote_df = pd.concat([cur, pd.DataFrame(new_rows)], ignore_index=True) if not cur.empty else pd.DataFrame(new_rows)
+        st.session_state["_quote_project"] = {"project": _pq["project"], "items": [ln["id"] for ln in _pq["lines"] if ln.get("id") is not None]}
+        bump_editor()
+        st.session_state["_q_match_msg"] = f"📤 Đã đưa {len(new_rows)} hạng mục từ dự án {_pq['project']} vào báo giá. Lưu báo giá xong, dự án tự gắn số báo giá."
+        st.rerun()
+    if st.session_state.get("_quote_project"):
+        st.caption(f"🔗 Báo giá này thuộc dự án **{st.session_state['_quote_project']['project']}** – lưu xong sẽ tự gắn số báo giá vào dự án.")
     # --- KHỐI FORMULA BUTTONS ---
     FORMULA_HELP = ("Dùng BUY (giá mua VND), RMB (giá mua RMB), AP (giá AP); phép tính + − x * : / %, dấu phẩy thập phân. "
                     "VD: buy*1,1 · ap x 1.2 · RMB*3650*1.3 · (buy+50000)/0.9")
@@ -5814,6 +6710,12 @@ if t3:
                     old = prev != "new"
                     db_insert("crm_quotations_log", recs)
                     if save_no != quote_no.strip(): st.session_state["_pending_q_no"] = save_no
+                    _qp = st.session_state.pop("_quote_project", None)      # báo giá làm từ dự án -> gắn số BG + đánh dấu hạng mục đã báo giá
+                    if _qp:
+                        prj_link(_qp["project"], "quote_refs", save_no, "4. Báo giá", "Báo giá")
+                        for _iid in _qp.get("items", []):
+                            try: db_update("crm_project_items", {"status": "quoted", "quote_no": save_no}, "id", _iid)
+                            except Exception: pass
                     n_learn = learn_aliases(cust_name, st.session_state.quote_df, st.session_state.get("quote_code_labels") or [])
 
                     df_save = st.session_state.quote_df.copy()
@@ -6404,6 +7306,15 @@ if t4:
                                 "category": safe_str(r.get(CAT_COL)), "created_by": CURRENT_USER["username"],
                                 "quote_ref": safe_str(r.get("_quote_no")), "sales_owner": _owner})
             db_insert("db_customer_orders", db_recs)
+            if db_recs:   # Telegram: KHÔNG ghi giá trị tiền (nhóm có thể có người không được xem giá bán)
+                _etas = sorted(d for d in (parse_date(x["eta"]) for x in db_recs) if d)
+                tg_event(f"po:{cust_name}:{curr_po}", f"{'✏️ Sửa' if old_ids else '🆕 PO mới'} <b>{tg_esc(curr_po)}</b> · {tg_esc(cust_name)} · "
+                         f"{len(db_recs)} mặt hàng" + (f" · giao trước {_etas[0]:%d/%m}" if _etas else "")
+                         + (f" · Sales {tg_esc(_owner)}" if _owner else ""), "po")
+            try:       # PO từ báo giá của dự án -> dự án tự gắn số PO + chuyển giai đoạn 'Có PO'
+                for _p in prj_projects_for_quotes(fetch_all_rows("crm_projects"), {x["quote_ref"] for x in db_recs}):
+                    prj_link(_p.get("project_code"), "po_refs", curr_po, "5. Có PO", "PO")
+            except Exception: pass
             try: record_quote_wins(cust_name, curr_po, df, CURRENT_USER["username"])   # item của báo giá -> TRÚNG (số PO, SL)
             except Exception: pass
             path_list = ["PO_KHACH_HANG", curr_year, str(cust_name), curr_month, safe_fname(curr_po)]
@@ -6443,7 +7354,7 @@ if t4:
                                group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""])
                 try: upload_to_drive_structured(out, ["PO_NCC", curr_year, supp_name, curr_month, safe_fname(curr_po)], f"{safe_fname(ncc_po)}.xlsx")
                 except Exception: pass
-                upsert_tracking(ncc_po, supp_name, "NCC", "Ordered", max_eta(group["Leadtime"].tolist()))
+                upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist()))   # chờ xác nhận đã đặt (≤ 24h)
                 created.append(supp_name)
             return created
 
@@ -6689,25 +7600,47 @@ def render_po_follow():
         with st.popover(f"🚚 Giao hàng ({len(sel)})", help="Chốt đã giao – xóa trạng thái cảnh báo của đơn"):
             whole = st.checkbox("Giao cả PO (mọi dòng cùng số PO + khách)", value=True, key="pf_whole")
             dd = st.date_input("Ngày giao", value=today, format="DD/MM/YYYY", key="pf_dd")
-            if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary"):
+            proofs = st.file_uploader("📎 Bằng chứng giao hàng * (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
+                                      accept_multiple_files=True, key="pf_proof")
+            def _confirm():
                 targets = sel
                 if whole:
                     keys = {(safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in sel if safe_str(r.get("po_no"))}
                     targets = sel + [r for r in rows if (safe_str(r.get("po_no")), safe_str(r.get("customer"))) in keys and r not in sel]
+                targets = [r for r in targets if safe_str(r.get("status")) != "delivered"]
+                if not proofs: st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chốt giao."); return
+                folder, _img, names = {}, "", []
+                for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets):
+                    folder[po], _img, names = upload_proof(po, proofs)
+                if not all(folder.values()):
+                    st.error("☁️ Chưa lưu được bằng chứng lên Google Drive – CHƯA chốt giao. Kiểm tra kết nối Drive rồi thử lại."); return
                 n_late = 0
                 for r in targets:
-                    if safe_str(r.get("status")) == "delivered": continue
                     dl = parse_po_date(r.get("deadline")); late = max(0, (dd - dl).days) if dl else 0
                     n_late += late > 0
                     db_update("crm_po_follow", {"status": "delivered", "delivered_date": dd.isoformat(), "late_days": late,
-                                                "delivered_by": CURRENT_USER["username"]}, "id", r.get("id"))
+                                                "delivered_by": CURRENT_USER["username"], "proof_folder": folder[safe_str(r.get("po_no"))],
+                                                "proof_files": ", ".join(names)}, "id", r.get("id"))
+                # Giao xong -> phiếu 'Đợi xuất hóa đơn' (cuối tháng xuất HĐ ở Tracking › Thanh toán)
+                new_inv = invoice_rows_needed([(r.get("po_no"), r.get("customer"), dd.strftime("%d/%m/%Y"), r.get("amount")) for r in targets],
+                                              fetch_all_rows("crm_payments"))
+                if new_inv: db_insert("crm_payments", new_inv)
+                for (po, cus) in dict.fromkeys((safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in targets):
+                    n = sum(1 for r in targets if safe_str(r.get("po_no")) == po)
+                    tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → chờ xuất HĐ", "po")
                 st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1
-                st.session_state["_pf_msg"] = f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
+                st.session_state["_pf_msg"] = (f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
+                                               + f" · lưu {len(names)} file bằng chứng" + (f" · tạo {len(new_inv)} phiếu chờ xuất hoá đơn" if new_inv else ""))
                 st.rerun()
+            if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary"): _confirm()
         if can("danger") and any(safe_str(r.get("status")) == "delivered" for r in sel) and st.button("↩️ Bỏ đã giao", key="btn_pf_undo",
                                                                                      help="Đánh dấu nhầm -> trở lại đang chờ giao"):
             for r in sel:
                 db_update("crm_po_follow", {"status": "open", "delivered_date": "", "late_days": 0}, "id", r.get("id"))
+            _undo = {po_key(r.get("po_no")) for r in sel}           # phiếu chờ HĐ tạo nhầm (chưa xuất HĐ) -> gỡ
+            _ids = [p.get("id") for p in fetch_all_rows("crm_payments")
+                    if po_key(p.get("po_no")) in _undo and safe_str(p.get("payment_status")) == INVOICE_WAIT]
+            if _ids: supabase.table("crm_payments").delete().in_("id", _ids).execute()
             st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
     def _del():
         ids = [r.get("id") for r in sel if r.get("id") is not None]
@@ -6795,41 +7728,55 @@ if t5:
                     if curr.get('TRANG_THAI_TIEN') == "❌ CHƯA" and curr.get("status") == "Delivered":
                         st.caption("👉 Đã giao – đơn chỉ kết thúc khi nhận được thanh toán (tab THANH TOÁN).")
 
-                ops = ["Ordered", "Shipping", "Arrived", "Delivered", "Waiting"]
+                ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered", "Waiting"]
                 st_now = safe_str(curr.get("status")) or "Ordered"
+                if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
+                    _h = next((h for r_, h in order_pending([curr]) ), 0.0)
+                    (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(
+                        f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ). Đặt hàng xong bấm nút bên dưới.")
+                    if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
+                        db_update("crm_tracking", {"status": "Ordered", "ordered_at": vn_now().strftime("%Y-%m-%d %H:%M"),
+                                                   "ordered_by": CURRENT_USER["username"], "last_update": datetime.now().strftime("%d/%m/%Y")},
+                                  "po_no", sel_po)
+                        tg_event(f"ordered:{sel_po}", f"🛒 Đã đặt hàng NCC: PO <b>{tg_esc(sel_po)}</b> · {tg_esc(curr.get('partner'))} · "
+                                 f"{tg_esc(CURRENT_USER['full_name'])}", "po")
+                        st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
                 new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}")
                 new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
-                up_imgs = st.file_uploader("📸 Ảnh bằng chứng (sản phẩm, tem nhãn, biên bản giao hàng...)", type=["png", "jpg", "jpeg", "pdf"],
+                # Bằng chứng giao hàng: file BẤT KỲ (ảnh, biên bản PDF / Word, phiếu xuất kho…) – user 24/10
+                up_imgs = st.file_uploader("📎 Bằng chứng giao hàng (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
                                            accept_multiple_files=True, key=f"up_img_act_{sel_po}")
                 if has_link(curr.get("proof_image")): st.image(drive_img_url(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
+                if has_link(curr.get("proof_folder")): st.link_button("📂 Bằng chứng đã lưu", curr.get("proof_folder"))
 
                 if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act"):
-                    imgs = [f for f in (up_imgs or []) if f.name.lower().endswith((".png", ".jpg", ".jpeg"))]
-                    has_proof = bool(imgs) or has_link(curr.get("proof_image"))
+                    has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                     if otype == "KH" and new_st == "Delivered" and not has_proof:
-                        st.error("📸 Bắt buộc upload ảnh sản phẩm/tem nhãn trước khi chuyển sang 'Delivered' (để trace lại sau này).")
+                        st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
                     else:
                         load = {"status": new_st, "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": new_eta.strftime("%d/%m/%Y")}
                         folder_link = ""
-                        for k, f in enumerate(up_imgs or []):
-                            fname = f"PRF_{sv_clean_po(sel_po)}_{int(time.time())}_{k}_{f.name}"
-                            if f.name.lower().endswith((".png", ".jpg", ".jpeg")):
-                                lnk, _ = upload_to_drive_simple(io.BytesIO(f.getvalue()), "CRM_PROOF", fname)
-                                if lnk and "proof_image" not in load: load["proof_image"] = lnk
-                            folder_link, _ = upload_to_drive_structured(io.BytesIO(f.getvalue()), ["CRM_PROOF", sv_clean_po(sel_po)], f.name)
+                        if up_imgs:
+                            folder_link, img_link, names = upload_proof(sel_po, up_imgs)
+                            if img_link: load["proof_image"] = img_link
+                            if names: load["proof_files"] = ", ".join(names)
                         if folder_link: load["proof_folder"] = folder_link
-                        if up_imgs and not (load.get("proof_image") or folder_link):
+                        if up_imgs and not folder_link:
                             # ảnh chỉ lưu trên Google Drive (DB chỉ giữ link) -> Drive lỗi thì KHÔNG đổi trạng thái, tránh "Delivered" mà mất ảnh
                             st.error("☁️ Chưa lưu được ảnh lên Google Drive – trạng thái CHƯA đổi. Kiểm tra kết nối Drive rồi thử lại."); st.stop()
                         db_update("crm_tracking", load, "po_no", sel_po)
+                        _old_eta = parse_date(curr.get("eta"))
+                        if new_st != st_now or (_old_eta and _old_eta != new_eta):        # Telegram: chỉ khi trạng thái / hạn THẬT SỰ đổi
+                            _ic = {"Arrived": "📦 Hàng về", "Delivered": "✅ Đã giao", "Shipping": "🚚 Đang vận chuyển", "Waiting": "⏸ Chờ"}.get(new_st, "🔄")
+                            tg_event(f"trk:{sel_po}", f"{_ic} PO <b>{tg_esc(sel_po)}</b> · {tg_esc(curr.get('partner'))}"
+                                     + (f": {tg_esc(st_now)} → <b>{tg_esc(new_st)}</b>" if new_st != st_now else "")
+                                     + (f" · hạn mới {new_eta:%d/%m}" if _old_eta and _old_eta != new_eta else ""), "po")
 
                         # KH Delivered -> tự tạo phiếu theo dõi xuất hóa đơn / thanh toán
                         if new_st == "Delivered" and otype == "KH":
-                            po_clean = sv_clean_po(sel_po)
-                            chk_exist = not df_pay.empty and (po_clean in df_pay['po_no'].apply(sv_clean_po).values)
-                            if not chk_exist:
-                                db_insert("crm_payments", [{"po_no": sel_po, "partner": curr.get("partner", ""),
-                                                            "payment_status": "Đợi xuất hóa đơn", "eta_payment": ""}])
+                            _ni = invoice_rows_needed([(sel_po, curr.get("partner", ""), datetime.now().strftime("%d/%m/%Y"), 0)],
+                                                      df_pay.to_dict("records") if not df_pay.empty else [])
+                            if _ni: db_insert("crm_payments", _ni)
                         st.success("Đã lưu!")
                         time.sleep(0.5)
                         st.rerun()
@@ -6853,6 +7800,33 @@ if t5:
 
     # ==========================================================================
     with t5_2:
+        # --- XUẤT HOÁ ĐƠN CUỐI THÁNG: gom đơn đã giao chờ HĐ theo khách -> 1 số HĐ cho nhiều PO ---
+        _wait = invoice_waiting(fetch_all_rows("crm_payments"))
+        # khung LUÔN hiện (ô nhập không tự biến mất khi hết đơn chờ – tránh mất trạng thái ô đang nhập)
+        with st.expander(f"🧾 Xuất hoá đơn cuối tháng – {sum(len(v) for v in _wait.values())} đơn đã giao chờ hoá đơn · {len(_wait)} khách",
+                         expanded=bool(_wait) and datetime.now().day >= INVOICE_REMIND_DAY):
+            st.caption("Đơn giao xong (có bằng chứng) tự vào đây. Cuối tháng: chọn khách → tick các PO cùng 1 hoá đơn → nhập số + ngày HĐ → "
+                       "hạn thanh toán tự tính theo điều khoản của khách.")
+            _ic = st.selectbox("Khách hàng", list(_wait), key="inv_cus", format_func=lambda c: f"{c} ({len(_wait[c])} đơn)",
+                               placeholder="Không có đơn chờ xuất hoá đơn", disabled=not _wait)
+            _rows = _wait.get(_ic, [])
+            df_w = pd.DataFrame([{"Chọn": True, "id": r.get("id"), "PO": safe_str(r.get("po_no")), "Ngày giao": safe_str(r.get("delivered_date")),
+                                  "Giá trị": to_float(r.get("amount")) or None} for r in _rows], columns=["Chọn", "id", "PO", "Ngày giao", "Giá trị"])
+            ed_w = st.data_editor(df_w, hide_index=True, width="stretch", key=f"ed_inv_{_ic}", disabled=["id", "PO", "Ngày giao", "Giá trị"],
+                                  column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small"),
+                                                 "Giá trị": st.column_config.NumberColumn("Giá trị (VND)", format="%,.0f")})
+            i1, i2, i3 = st.columns([2, 1.3, 1], vertical_alignment="bottom")
+            _inv_no = i1.text_input("Số hoá đơn", key="inv_no_batch", disabled=not _wait)
+            _inv_dt = i2.date_input("Ngày hoá đơn", value=datetime.now().date(), format="DD/MM/YYYY", key="inv_dt_batch", disabled=not _wait)
+            _pick = [int(r["id"]) for r in ed_w.to_dict("records") if is_true(r.get("Chọn")) and r.get("id") is not None]
+            if i3.button(f"🧾 Xuất HĐ cho {len(_pick)} PO", key="btn_inv_batch", type="primary", disabled=not _pick):
+                if not _inv_no.strip(): st.error("Nhập số hoá đơn.")
+                else:
+                    pay = invoice_batch_payload(_ic, _inv_no, _inv_dt)
+                    for rid in _pick: db_update("crm_payments", pay, "id", rid)
+                    tg_event(f"inv:{_ic}:{_inv_no.strip()}", f"🧾 Đã xuất HĐ <b>{tg_esc(_inv_no.strip())}</b> · {tg_esc(_ic)} · {len(_pick)} PO · "
+                             f"hạn TT {tg_esc(pay['eta_payment'])}", "po")
+                    st.success(f"Đã ghi hoá đơn {_inv_no.strip()} cho {len(_pick)} PO – hạn thanh toán {pay['eta_payment']}."); time.sleep(0.5); st.rerun()
         if not df_pay_active.empty:
             c1, c2 = st.columns([1, 2])
             with c1:
@@ -7694,190 +8668,393 @@ if t6:
 # =============================================================================
 # --- TAB 7: PROJECT MANAGEMENT (FINAL FIX - NO MORE ERROR) ---
 # =============================================================================
+
 if t7:
-    # --- 1. TẢI DỮ LIỆU ---
-    df_projects = load_data("crm_projects", order_by="created_at", ascending=False)
-    df_costs_master = load_data("crm_project_costs")
-    cust_db = load_data("crm_customers")
+    _prj_all = fetch_all_rows("crm_projects")
+    _today = vn_now().date()
+    _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])} - {""})
+    _cdb = load_data("crm_customers")
+    _cust_opts = [""] + (sorted(_cdb["short_name"].dropna().astype(str).unique().tolist()) if not _cdb.empty and "short_name" in _cdb.columns else [])
+    _is_gd = CURRENT_USER["role"] == "Giám đốc"
+    _now_s = lambda: vn_now().strftime("%Y-%m-%d %H:%M")
+    sec("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án",
+        "Giai đoạn · bước tiếp theo (Telegram nhắc khi đến hạn) · nhật ký · hạng mục nháp → báo giá",
+        help="Dự án sửa chữa / cải tiến / phần mềm thường chưa đủ data để báo giá: ghi nhật ký + đặt bước tiếp theo có hạn; "
+             "khi đủ data thì Hạng mục nháp › Tạo báo giá. Báo giá / PO tự gắn ngược về dự án.")
+    if st.session_state.get("_prj_msg"): st.success(st.session_state.pop("_prj_msg"))
 
-    # --- 0. TIÊU ĐỀ & NÚT PHÂN QUYỀN (GÓC PHẢI) ---
-    c_tab_head1, c_tab_head2 = st.columns([8, 2])
-    with c_tab_head1:
-        sec("DỰ ÁN · PROJECT COMMAND CENTER", "Trung tâm quản lý dự án")
-    with c_tab_head2:
-        # Nút Phân quyền được tích hợp trực tiếp để Alex dễ thao tác
-        with st.popover("🔑 PHÂN QUYỀN", width="stretch"):
-            if not st.session_state.get('is_admin', False):
-                pwd_input = st.text_input("Mật khẩu Admin", type="password", key="pwd_tab7_v1")
-                if pwd_input == PRJ_ADMIN_PASS:
-                    st.session_state.is_admin = True
-                    st.success("Đã mở quyền!"); time.sleep(0.5); st.rerun()
-            else:
-                st.info("🔓 Quyền Admin đang mở")
-                if st.button("🔴 KHÓA QUYỀN", width="stretch", key="lock_tab7_v1"):
-                    st.session_state.is_admin = False; st.rerun()
-
-    # Popover tạo dự án (dùng cả khi chưa có dự án nào - trước đây không tạo được dự án đầu tiên)
-    def render_create_project_popover():
-        with st.popover("➕ TẠO DỰ ÁN MỚI", width="stretch"):
-            p_code = st.text_input("Mã Dự Án", key="new_p_code_v7")
-            p_name = st.text_input("Tên Dự Án", key="new_p_name_v7")
-            p_cust = st.selectbox("Khách Hàng", [""] + cust_db["short_name"].tolist() if not cust_db.empty else [], key="new_p_cust_v7")
-            p_bud = st.number_input("Ngân sách (VND)", min_value=0.0, key="new_p_bud_v7")
-            if st.button("💾 LƯU DỰ ÁN", width="stretch", type="primary"):
-                new_code = p_code.strip().upper()
-                existing = df_projects["project_code"].astype(str).str.strip().str.upper().tolist() if "project_code" in df_projects.columns else []
-                if not new_code: st.warning("⚠️ Chưa nhập Mã Dự Án!")
-                elif new_code in existing: st.warning(f"⚠️ Mã dự án '{new_code}' đã tồn tại!")
-                else:
-                    new_rec = {"project_code": new_code, "project_name": p_name, "customer_name": p_cust, "budget_vnd": float(p_bud), "status": "In Progress"}
-                    supabase.table("crm_projects").insert([new_rec]).execute()
-                    st.success("Thành công!"); time.sleep(0.5); st.rerun()
-
-    # --- 2. BỨC TRANH TOÀN CẢNH (MACRO VIEW) ---
-    if not df_projects.empty:
-        df_dash_calc = df_projects.copy()
-        # Bổ sung cột thiếu (dự án mới tạo chưa có ảnh/ngày) để không lỗi KeyError
-        for c in ['project_image', 'project_code', 'project_name', 'customer_name', 'start_date', 'end_date', 'status', 'budget_vnd']:
-            if c not in df_dash_calc.columns: df_dash_calc[c] = None
-        df_dash_calc['budget_vnd'] = df_dash_calc['budget_vnd'].apply(to_float)
-        df_dash_calc['customer_name'] = df_dash_calc['customer_name'].fillna("").astype(str)
-        # Tính chi phí từ bảng Project Costs
-        if not df_costs_master.empty:
-            df_costs_master['amount_vnd'] = pd.to_numeric(df_costs_master['amount_vnd'], errors='coerce').fillna(0)
-            cost_sum = df_costs_master.groupby('project_code')['amount_vnd'].sum().reset_index(name='total_cost')
-            df_dash_calc = pd.merge(df_dash_calc, cost_sum, on='project_code', how='left')
-        else: df_dash_calc['total_cost'] = 0.0
-        
-        df_dash_calc['total_cost'] = df_dash_calc['total_cost'].fillna(0)
-        df_dash_calc['profit'] = df_dash_calc['budget_vnd'].apply(to_float) - df_dash_calc['total_cost']
-        df_dash_calc['profit_pct_raw'] = (df_dash_calc['profit'] / df_dash_calc['budget_vnd'].apply(to_float) * 100).fillna(0)
-
-        m1, m2, m3 = st.columns(3)
-        m1.markdown(f"<div class='card-3d bg-sales'><h3>TỔNG DOANH THU ĐẦU TƯ</h3><h1>{fmt_num(df_dash_calc['budget_vnd'].sum())}</h1></div>", unsafe_allow_html=True)
-        
-        # Logic bảo mật Macro View
-        if st.session_state.get('is_admin', False):
-            m2.markdown(f"<div class='card-3d bg-cost'><h3>TỔNG CHI PHÍ THỰC TẾ</h3><h1>{fmt_num(df_dash_calc['total_cost'].sum())}</h1></div>", unsafe_allow_html=True)
-            m3.markdown(f"<div class='card-3d bg-profit'><h3>TỔNG LỢI NHUẬN DỰ KIẾN</h3><h1>{fmt_num(df_dash_calc['profit'].sum())}</h1></div>", unsafe_allow_html=True)
-        else:
-            m2.markdown(f"<div class='card-3d bg-cost'><h3>TỔNG CHI PHÍ THỰC TẾ</h3><h1>*******</h1></div>", unsafe_allow_html=True)
-            m3.markdown(f"<div class='card-3d bg-profit'><h3>TỔNG LỢI NHUẬN DỰ KIẾN</h3><h1>*******</h1></div>", unsafe_allow_html=True)
-
-        st.divider()
-
-        # --- 3. BỘ LỌC & DANH SÁCH DỰ ÁN ---
-        c_left, c_right = st.columns([1, 4])
-        with c_left:
-            st.markdown("📂 **TÊN KHÁCH HÀNG**")
-            selected_cust = st.selectbox("Lọc khách hàng:", ["TẤT CẢ"] + sorted(df_dash_calc["customer_name"].unique().tolist()), key="filter_cust_v7_final")
-            df_filtered = df_dash_calc.copy()
-            if selected_cust != "TẤT CẢ": df_filtered = df_filtered[df_filtered["customer_name"] == selected_cust]
-            
-            st.markdown("---")
-            st.markdown("🎯 **CHỌN DỰ ÁN CHI TIẾT**")
-            sel_prj_id = st.selectbox("Xem GANTT & Chi phí:", df_filtered["project_code"].tolist(), key="sel_active_prj_v7_final")
-
-        with c_right:
-            # Nút tạo dự án
-            col_t1, col_t2 = st.columns([4, 1])
-            col_t1.markdown("📋 **DANH SÁCH CÁC DỰ ÁN ĐANG TRIỂN KHAI**")
-            with col_t2:
-                render_create_project_popover()
-
-            # Bảng chính với Phân quyền che số
-            df_table = df_filtered[['project_image', 'project_code', 'project_name', 'start_date', 'end_date', 'status', 'budget_vnd', 'total_cost', 'profit', 'profit_pct_raw']].copy()
-            
-            def mask_data_v7(v, is_money=True):
-                if st.session_state.get('is_admin', False):
-                    return "{:,.0f}".format(float(v)) if is_money else f"{v:.1f}%"
-                return "*******"
-
-            df_table['budget_vnd'] = df_table['budget_vnd'].apply(lambda x: "{:,.0f}".format(float(x)))
-            df_table['total_cost'] = df_table['total_cost'].apply(lambda x: mask_data_v7(x))
-            df_table['profit'] = df_table['profit'].apply(lambda x: mask_data_v7(x))
-            df_table['% Profit'] = df_table['profit_pct_raw'].apply(lambda x: mask_data_v7(x, False))
-
-            st.dataframe(df_table.drop(columns=['profit_pct_raw']), column_config={"project_image": st.column_config.ImageColumn("Hình ảnh")}, width="stretch", hide_index=True)
-
-        # --- 4. QUẢN LÝ CHI TIẾT (AUTO-SAVE & GANTT) ---
-        if sel_prj_id:
-            active_prj = df_dash_calc[df_dash_calc['project_code'] == sel_prj_id].iloc[0]
-            st.markdown(f"🛠️ **QUẢN LÝ CHI TIẾT: {active_prj['project_name']} ({sel_prj_id})**")
-            
-            # Tải Task
-            tasks_all = load_data("crm_project_tasks")
-            tasks_data = tasks_all[tasks_all["project_code"] == sel_prj_id] if not tasks_all.empty else pd.DataFrame()
-            
-            # Tab phân quyền
-            tab_list = ["⏳ TIẾN ĐỘ & GANTT"]
-            if st.session_state.get('is_admin', False): tab_list.append("💸 CHI PHÍ (AUTO-CALC)")
-            tabs = st.tabs(tab_list)
-            
-            with tabs[0]: # TAB TIẾN ĐỘ
-                col_g1, col_g2 = st.columns([2, 3])
-                # Tính % tiến độ
-                avg_p = tasks_data['progress_pct'].apply(lambda x: to_float(str(x).split('%')[0])).mean() if not tasks_data.empty else 0
-
-                with col_g1:
-                    st.markdown("📈 **BIỂU ĐỒ GANTT**")
-                    if not tasks_data.empty:
-                        df_g = tasks_data.copy()
-                        df_g['start_date'] = pd.to_datetime(df_g['start_date'], errors='coerce')
-                        df_g['end_date'] = pd.to_datetime(df_g['end_date'], errors='coerce')
-                        m_row = pd.DataFrame([{'task_name': f'⭐ TỔNG DỰ ÁN ({avg_p:.0f}%)', 'start_date': pd.to_datetime(active_prj['start_date']), 'end_date': pd.to_datetime(active_prj['end_date']), 'status': 'Master'}])
-                        chart = alt.Chart(pd.concat([m_row, df_g])).mark_bar(cornerRadius=5, height=20).encode(
-                            x=alt.X('start_date', title='Thời gian'), x2='end_date', y=alt.Y('task_name', sort=None, title=None),
-                            color=alt.Color('status', scale=alt.Scale(domain=['Master', 'To-do', 'Doing', 'Review', 'Done'], range=['#000000', '#D3D3D3', '#FFA500', '#3498DB', '#2ECC71']))
-                        ).properties(height=350)
-                        st.altair_chart(chart, width="stretch")
-
-                with col_g2:
-                    st.markdown("📋 **BẢNG CÔNG VIỆC (AUTO-SAVE)**")
-                    # FIX TRIỆT ĐỂ LỖI STREAMLIT API EXCEPTION (DATE CONVERSION)
-                    if not tasks_data.empty:
-                        df_ed = tasks_data[["task_name", "assignee", "start_date", "end_date", "progress_pct", "status"]].copy()
-                        df_ed['start_date'] = pd.to_datetime(df_ed['start_date'], errors='coerce').dt.date
-                        df_ed['end_date'] = pd.to_datetime(df_ed['end_date'], errors='coerce').dt.date
+    # --- Thanh công cụ: tìm · hiện dự án đã đóng · tạo dự án mới ---
+    with toolbar():
+        _q = search_box("prj_q", "Tìm mã, tên, khách, bước tiếp theo…", 280)
+        _show_closed = st.toggle("Hiện dự án đã đóng", key="prj_closed")
+        with st.popover("➕ Dự án mới"):
+            with st.form("f_new_prj", clear_on_submit=True):
+                n_name = st.text_input("Tên dự án *")
+                a1, a2 = st.columns(2)
+                n_code = a1.text_input("Mã dự án", placeholder="để trống = tự tạo PRJ-yymm-NN")
+                n_cust = a2.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
+                a3, a4, a5 = st.columns(3)
+                n_type = a3.selectbox("Loại", PRJ_TYPES)
+                n_stage = a4.selectbox("Giai đoạn", PRJ_STAGES[:7])
+                n_owner = a5.selectbox("Phụ trách", _people, accept_new_options=True)
+                a6, a7 = st.columns([2, 1])
+                n_next = a6.text_input("Bước tiếp theo", placeholder="vd: Khảo sát hiện trạng máy")
+                n_due = a7.date_input("Hạn", value=None, format="DD/MM/YYYY")
+                n_img = st.file_uploader("Ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
+                n_docs = st.file_uploader("Tài liệu (bản vẽ, ảnh hiện trạng, yêu cầu KH…)", accept_multiple_files=True)
+                n_watch = st.checkbox("📌 Cả team theo dõi")
+                if st.form_submit_button("💾 Tạo dự án", type="primary"):
+                    codes = [safe_str(p.get("project_code")).upper() for p in _prj_all]
+                    code = safe_str(n_code).strip().upper() or prj_next_code(codes, _today)
+                    if not n_name.strip(): st.error("Chưa nhập tên dự án.")
+                    elif code in codes: st.error(f"Mã dự án {code} đã có.")
                     else:
-                        df_ed = pd.DataFrame(columns=["task_name", "assignee", "start_date", "end_date", "progress_pct", "status"])
+                        img = ""
+                        if n_img:
+                            img, _ = upload_to_drive_simple(io.BytesIO(n_img.getvalue()), "CRM_PROJECT_IMAGES", f"PRJ_{safe_fname(code)}_{n_img.name}")
+                        folder = prj_upload_files(code, n_docs)
+                        rec = {"project_code": code, "project_name": n_name.strip(), "customer_name": safe_str(n_cust), "ptype": n_type,
+                               "stage": n_stage, "status": "In Progress", "owner": safe_str(n_owner), "next_action": n_next.strip(),
+                               "next_due": n_due.isoformat() if n_due else "", "project_image": img, "project_docs": folder,
+                               "start_date": _today.isoformat(), "watch": bool(n_watch), "updated_at": _now_s()}
+                        db_insert("crm_projects", [rec])
+                        prj_log(code, f"Tạo dự án · {n_type} · {n_stage}" + (f" · bước tiếp theo: {n_next.strip()}" if n_next.strip() else ""), "system", folder)
+                        tg_event(f"prj:new:{code}", f"🆕 Dự án mới <b>{tg_esc(n_name.strip())}</b> ({tg_esc(code)}) · {tg_esc(n_type)} · "
+                                 f"KH {tg_esc(n_cust) or '-'} · PIC {tg_esc(n_owner) or '-'}" + (" · 📌" if n_watch else ""), "project")
+                        st.session_state["_prj_msg"] = f"Đã tạo dự án {code}."; st.session_state["prj_sel"] = code; st.rerun()
 
-                    # Chỉnh sửa bảng trực tiếp với thang màu 11 cấp độ
-                    ed_v7 = st.data_editor(df_ed, num_rows="dynamic", width="stretch", hide_index=True, 
-                        column_config={
-                            "progress_pct": st.column_config.SelectboxColumn("Tiến độ (%)", options=["0% ⚪", "10% 🔴", "20% 🔴", "30% 🟠", "40% 🟠", "50% 🟡", "60% 🟡", "70% 🔵", "80% 🔵", "90% 🔵", "100% 🟢"]),
-                            "status": st.column_config.SelectboxColumn("Trạng thái", options=["To-do", "Doing", "Review", "Done"]),
-                            "start_date": st.column_config.DateColumn("Bắt đầu"), "end_date": st.column_config.DateColumn("Kết thúc")
-                        }, key=f"ed_v7_final_fix_{sel_prj_id}")
-                    
-                    # Logic Auto-save
-                    if not df_ed.equals(ed_v7):
-                        supabase.table("crm_project_tasks").delete().eq("project_code", sel_prj_id).execute()
-                        save_list = [{"project_code": sel_prj_id, "task_name": r['task_name'], "assignee": r['assignee'], "start_date": str(r['start_date']), "end_date": str(r['end_date']), "progress_pct": r['progress_pct'], "status": r['status']} for r in ed_v7.to_dict('records') if r['task_name']]
-                        if save_list: supabase.table("crm_project_tasks").insert(save_list).execute()
-                        st.toast("🚀 Auto-saved!", icon="✅"); time.sleep(0.3); st.rerun()
+    # --- Tổng quan: số dự án theo giai đoạn + bước tiếp theo quá hạn ---
+    _open = [p for p in _prj_all if prj_is_open(p)]
+    _late = [p for p in _open if parse_date(p.get("next_due")) and parse_date(p.get("next_due")) < _today]
+    _chips = "".join(f'<span class="crm-chip info">{s.split(". ", 1)[-1]}: {n}</span>'
+                     for s in PRJ_STAGES[:7] for n in [sum(1 for p in _open if prj_stage(p) == s)] if n)
+    st.markdown(f'<div class="crm-chips"><span class="crm-chip warn">Đang mở: {len(_open)}</span>{_chips}'
+                f'<span class="crm-chip {"bad" if _late else "ok"}">Bước tiếp theo QUÁ HẠN: {len(_late)}</span></div>', unsafe_allow_html=True)
 
-            if st.session_state.get('is_admin', False):
-                with tabs[1]: # TAB CHI PHÍ (ADMIN ONLY)
-                    prj_costs = df_costs_master[df_costs_master["project_code"] == sel_prj_id] if not df_costs_master.empty else pd.DataFrame(columns=["cost_type", "amount_vnd", "ref_po", "description"])
-                    df_c_disp = prj_costs[["cost_type", "amount_vnd", "ref_po", "description"]].copy()
-                    df_c_disp['amount_vnd'] = df_c_disp['amount_vnd'].apply(lambda x: "{:,.0f}".format(float(x)) if x != 0 else "")
-                    ed_c = st.data_editor(df_c_disp, num_rows="dynamic", width="stretch", hide_index=True, key=f"cs_ed_tab7_fix_{sel_prj_id}")
-                    
-                    if not df_c_disp.equals(ed_c):
-                        def parse_v_v7(v):
-                            try:
-                                s = str(v).replace(",", "").strip()
-                                if s.startswith("="): s = s[1:]
-                                return safe_math_eval(re.sub(r'[^0-9.+\-*/()]', '', s.replace('%','/100')))
-                            except: return 0.0
-                        supabase.table("crm_project_costs").delete().eq("project_code", sel_prj_id).execute()
-                        new_cs = [{"project_code": sel_prj_id, "cost_type": r['cost_type'], "amount_vnd": parse_v_v7(r['amount_vnd']), "ref_po": r['ref_po'], "description": r['description']} for r in ed_c.to_dict('records')]
-                        if new_cs: supabase.table("crm_project_costs").insert(new_cs).execute()
-                        st.toast("💰 Cost saved!", icon="✅"); time.sleep(0.3); st.rerun()
+    _view = [p for p in _prj_all if (_show_closed or prj_is_open(p))
+             and (not _q or norm_key(_q) in norm_key(" ".join(safe_str(p.get(c)) for c in
+                  ("project_code", "project_name", "customer_name", "next_action", "owner", "ptype", "quote_refs", "po_refs"))))]
+    _view.sort(key=lambda p: (parse_date(p.get("next_due")) or datetime(2100, 1, 1).date(), safe_str(p.get("project_code"))))
+    if not _view:
+        st.caption("Chưa có dự án nào." if not _prj_all else "Không có dự án khớp bộ lọc.")
     else:
-        st.caption("Chưa có dự án nào.")
-        render_create_project_popover()
+        def _due_lbl(p):
+            d = parse_date(p.get("next_due"))
+            if not d: return ""
+            n = (d - _today).days
+            return f"⛔ Quá {-n} ngày" if n < 0 else ("🔴 Hôm nay" if n == 0 else f"{'🟠' if n <= 3 else '🟢'} {d:%d/%m}")
+        df_p = pd.DataFrame([{"Ảnh": drive_img_url(p.get("project_image"), 200) or None, "Mã": safe_str(p.get("project_code")),
+                              "Dự án": safe_str(p.get("project_name")), "Khách": safe_str(p.get("customer_name")), "Loại": safe_str(p.get("ptype")),
+                              "Giai đoạn": prj_stage(p), "Bước tiếp theo": safe_str(p.get("next_action")), "Hạn": _due_lbl(p),
+                              "PIC": safe_str(p.get("owner")), "📌": "📌" if p.get("watch") in (True, "true", 1) else ""} for p in _view])
+        st.dataframe(df_p, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(df_p)),
+                     column_config={"Ảnh": st.column_config.ImageColumn("Ảnh", width="small"),
+                                    "Dự án": st.column_config.TextColumn("Dự án", width="medium"),
+                                    "Bước tiếp theo": st.column_config.TextColumn("Bước tiếp theo", width="medium")},
+                     column_order=[c for c in df_p.columns if c != "Ảnh" or not IS_MOBILE])
+        _codes = [safe_str(p.get("project_code")) for p in _view]
+        if st.session_state.get("prj_sel") not in _codes: st.session_state["prj_sel"] = _codes[0]
+        _names = {safe_str(p.get("project_code")): safe_str(p.get("project_name")) for p in _view}
+        sel = st.selectbox("Mở dự án", _codes, key="prj_sel", format_func=lambda c: f"{c} · {_names.get(c, '')}")
+        P = next(p for p in _view if safe_str(p.get("project_code")) == sel)
+        _folder = safe_str(P.get("project_docs"))
+        st.markdown(f"#### {safe_str(P.get('project_name'))} <span style='font-size:.8em;opacity:.7'>({sel} · {prj_stage(P)})</span>", unsafe_allow_html=True)
+        _tabs = ["📋 Tổng quan", "📝 Nhật ký", "🧩 Hạng mục nháp", "⏳ Thực hiện"] + (["💸 Chi phí"] if _is_gd else [])
+        T_ = st.tabs(_tabs)
+
+        # ---------- TỔNG QUAN ----------
+        with T_[0]:
+            l, r = st.columns([1, 3])
+            with l:
+                if safe_str(P.get("project_image")).startswith("http"): st.image(drive_img_url(P.get("project_image"), 600), width="stretch")
+                if _folder.startswith("http"): st.link_button("📂 Thư mục tài liệu (Drive)", _folder, width="stretch")
+                if safe_str(P.get("quote_refs")): st.caption(f"🧾 Báo giá: {safe_str(P.get('quote_refs'))}")
+                if safe_str(P.get("po_refs")): st.caption(f"📦 PO: {safe_str(P.get('po_refs'))}")
+            with r, st.form(f"f_prj_edit_{sel}"):
+                b1, b2 = st.columns([2, 1])
+                e_name = b1.text_input("Tên dự án", safe_str(P.get("project_name")))
+                _co = _cust_opts if safe_str(P.get("customer_name")) in _cust_opts else _cust_opts + [safe_str(P.get("customer_name"))]
+                e_cust = b2.selectbox("Khách hàng", _co, index=_co.index(safe_str(P.get("customer_name"))), accept_new_options=True)
+                b3, b4, b5 = st.columns(3)
+                _t = safe_str(P.get("ptype"))
+                e_type = b3.selectbox("Loại", PRJ_TYPES, index=PRJ_TYPES.index(_t) if _t in PRJ_TYPES else len(PRJ_TYPES) - 1)
+                e_stage = b4.selectbox("Giai đoạn", PRJ_STAGES, index=PRJ_STAGES.index(prj_stage(P)))
+                _po = _people if safe_str(P.get("owner")) in _people else _people + [safe_str(P.get("owner"))]
+                e_owner = b5.selectbox("Phụ trách", _po, index=_po.index(safe_str(P.get("owner"))), accept_new_options=True)
+                b6, b7 = st.columns([2, 1])
+                e_next = b6.text_input("Bước tiếp theo", safe_str(P.get("next_action")))
+                e_due = b7.date_input("Hạn", value=parse_date(P.get("next_due")), format="DD/MM/YYYY")
+                e_close = st.text_input("Kết quả / lý do đóng (khi Thắng / Thua / Hoãn)", safe_str(P.get("close_note")))
+                e_watch = st.checkbox("📌 Cả team theo dõi", value=P.get("watch") in (True, "true", 1))
+                e_img = st.file_uploader("Đổi ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
+                e_docs = st.file_uploader("Thêm tài liệu", accept_multiple_files=True)
+                if st.form_submit_button("💾 Lưu", type="primary"):
+                    new = {"project_name": e_name.strip(), "customer_name": safe_str(e_cust), "ptype": e_type, "stage": e_stage,
+                           "owner": safe_str(e_owner), "next_action": e_next.strip(), "next_due": e_due.isoformat() if e_due else "",
+                           "close_note": e_close.strip(), "watch": bool(e_watch)}
+                    old = {k: (prj_stage(P) if k == "stage" else (P.get("watch") in (True, "true", 1) if k == "watch" else safe_str(P.get(k)))) for k in new}
+                    pay = {k: v for k, v in new.items() if v != old[k]}
+                    if e_img:
+                        pay["project_image"], _ = upload_to_drive_simple(io.BytesIO(e_img.getvalue()), "CRM_PROJECT_IMAGES", f"PRJ_{safe_fname(sel)}_{e_img.name}")
+                    if e_docs:
+                        lk = prj_upload_files(sel, e_docs)
+                        if lk: pay["project_docs"] = lk
+                    if pay:
+                        if "stage" in pay: pay["status"] = {"Đóng – Thắng": "Completed", "Đóng – Thua": "Cancelled", "Đóng – Hoãn": "On Hold"}.get(e_stage, "In Progress")
+                        pay["updated_at"] = _now_s()
+                        db_update("crm_projects", pay, "project_code", sel)
+                        notes = []
+                        if "stage" in pay: notes.append(f"Giai đoạn: {old['stage']} → {e_stage}")
+                        if "next_action" in pay or "next_due" in pay:
+                            notes.append(f"Bước tiếp theo: {e_next.strip() or '(trống)'}" + (f" – hạn {e_due:%d/%m/%Y}" if e_due else ""))
+                        if "owner" in pay: notes.append(f"Phụ trách: {safe_str(e_owner)}")
+                        if "close_note" in pay and e_close.strip(): notes.append(f"Kết quả: {e_close.strip()}")
+                        if e_docs: notes.append(f"Thêm {len(e_docs)} tài liệu")
+                        prj_log(sel, " · ".join(notes) or "Cập nhật thông tin dự án", "system", pay.get("project_docs", ""))
+                        if notes:
+                            tg_event(f"prj:upd:{sel}", f"🛠 <b>{tg_esc(e_name.strip())}</b>: " + tg_esc(" · ".join(notes)), "project")
+                        st.session_state["_prj_msg"] = "Đã lưu dự án."
+                    st.rerun()
+            if can("danger"):
+                with st.popover("🗑 Xoá dự án"):
+                    st.warning("Xoá VĨNH VIỄN dự án + nhật ký + hạng mục + task + chi phí. Thường chỉ cần chuyển giai đoạn sang Đóng.")
+                    _pw = st.text_input("Mật khẩu của bạn", type="password", key=f"prj_del_pw_{sel}")
+                    if st.button("Xoá vĩnh viễn", key=f"btn_prj_del_{sel}", type="primary"):
+                        if not verify_password(_pw): st.error("Sai mật khẩu – chưa xoá.")
+                        else:
+                            for t in ("crm_project_tasks", "crm_project_costs", "crm_project_logs", "crm_project_items", "crm_projects"):
+                                try: supabase.table(t).delete().eq("project_code", sel).execute()
+                                except Exception: pass
+                            audit("xoá dự án", "crm_projects", sel)
+                            st.session_state["_prj_msg"] = f"Đã xoá dự án {sel}."; st.session_state.pop("prj_sel", None); st.rerun()
+
+        # ---------- NHẬT KÝ ----------
+        with T_[1]:
+            with st.form(f"f_prj_log_{sel}", clear_on_submit=True):
+                lg_note = st.text_area("Hôm nay làm gì / khách phản hồi gì?", height=80)
+                lg_files = st.file_uploader("Ảnh / file đính kèm (lưu vào thư mục Drive của dự án)", accept_multiple_files=True)
+                c1, c2 = st.columns([2, 1])
+                lg_next = c1.text_input("Bước tiếp theo (để trống = giữ nguyên)", placeholder=safe_str(P.get("next_action")))
+                lg_due = c2.date_input("Hạn bước tiếp theo", value=None, format="DD/MM/YYYY")
+                if st.form_submit_button("➕ Ghi nhật ký", type="primary"):
+                    if not (lg_note.strip() or lg_files or lg_next.strip()): st.error("Chưa nhập nội dung.")
+                    else:
+                        lk = prj_upload_files(sel, lg_files, "NHAT_KY") if lg_files else ""
+                        prj_log(sel, lg_note.strip() or "(đính kèm file)", "log", lk)
+                        pay = {"updated_at": _now_s()}
+                        if lg_next.strip(): pay["next_action"] = lg_next.strip()
+                        if lg_due: pay["next_due"] = lg_due.isoformat()
+                        db_update("crm_projects", pay, "project_code", sel)
+                        tg_event(f"prj:log:{sel}:{_now_s()}", f"📝 <b>{tg_esc(P.get('project_name'))}</b>: {tg_esc(lg_note.strip()[:200])}"
+                                 + (f" · ➡️ {tg_esc(lg_next.strip())}" if lg_next.strip() else "") + (f" (hạn {lg_due:%d/%m})" if lg_due else ""), "project")
+                        st.session_state["_prj_msg"] = "Đã ghi nhật ký."; st.rerun()
+            _logs = sorted([x for x in fetch_all_rows("crm_project_logs") if safe_str(x.get("project_code")) == sel],
+                           key=lambda x: (safe_str(x.get("ts")), x.get("id") or 0), reverse=True)
+            if not _logs: st.caption("Chưa có nhật ký.")
+            for x in _logs[:200]:
+                d = safe_str(x.get("ts"))
+                when = f"{d[8:10]}/{d[5:7]} {d[11:16]}" if len(d) >= 16 else d
+                body = _esc(safe_str(x.get("note")))
+                body = f"<i>{body}</i>" if x.get("kind") == "system" else body
+                att = f' · <a href="{_esc(x["files"])}" target="_blank">📎 file</a>' if safe_str(x.get("files")).startswith("http") else ""
+                st.markdown(f'<div class="crm-notice"><span class="crm-ndot {"info" if x.get("kind") == "system" else "ok"}"></span>'
+                            f'<span><b>{when} · {_esc(safe_str(x.get("username")))}</b> — {body}{att}</span></div>', unsafe_allow_html=True)
+
+        # ---------- HẠNG MỤC NHÁP -> BÁO GIÁ ----------
+        with T_[2]:
+            st.caption("Hạng mục chưa đủ data để báo giá: ghi dần mô tả, SL ước tính, NCC đã hỏi, giá ước tính. Đủ data → **📤 Tạo báo giá từ dự án**.")
+            _items = [x for x in fetch_all_rows("crm_project_items") if safe_str(x.get("project_code")) == sel]
+            _cols = ["id"] + PRJ_ITEM_COLS + ["status", "quote_no", "image_link"]
+            df_it = pd.DataFrame([{c: x.get(c) for c in _cols} for x in _items], columns=_cols)
+            for c in ("item_code", "description", "specs", "unit", "supplier_asked", "note", "quote_no", "image_link"): df_it[c] = df_it[c].apply(safe_str)
+            for c in ("qty", "est_price"): df_it[c] = df_it[c].apply(lambda v: to_float(v) if safe_str(v) else None)
+            df_it["status"] = df_it["status"].apply(lambda v: "Đã báo giá" if safe_str(v) == "quoted" else "Nháp")
+            ed_it = st.data_editor(df_it, num_rows="dynamic", hide_index=True, width="stretch", key=f"ed_prj_items_{sel}",
+                                   disabled=["id", "status", "quote_no"], column_order=[c for c in _cols if c != "id"],
+                                   column_config={"item_code": st.column_config.TextColumn("Mã / P/N"),
+                                                  "description": st.column_config.TextColumn("Mô tả hạng mục", width="large"),
+                                                  "specs": "Specs", "qty": st.column_config.NumberColumn("SL ước tính", min_value=0),
+                                                  "unit": st.column_config.SelectboxColumn("ĐVT", options=UNIT_OPTS),
+                                                  "supplier_asked": st.column_config.TextColumn("NCC đã hỏi"),
+                                                  "est_price": st.column_config.NumberColumn("Giá vốn ước tính (VND)", format="%,.0f", min_value=0),
+                                                  "note": "Ghi chú", "status": "Trạng thái", "quote_no": "Số BG",
+                                                  "image_link": st.column_config.LinkColumn("Ảnh", display_text="🖼")})
+            c1, c2, c3 = st.columns([1, 1, 2])
+            if c1.button("💾 Lưu hạng mục", key=f"btn_it_save_{sel}", type="primary"):
+                ins, upd, dels = diff_rows(_items, ed_it.to_dict("records"), PRJ_ITEM_COLS)
+                if ins: db_insert("crm_project_items", [dict(x, project_code=sel, status="draft") for x in ins])
+                for rid, pay in upd: db_update("crm_project_items", pay, "id", rid)
+                if dels: supabase.table("crm_project_items").delete().in_("id", dels).execute()
+                if ins or upd or dels: prj_log(sel, f"Hạng mục nháp: +{len(ins)} · sửa {len(upd)} · xoá {len(dels)}", "system")
+                st.session_state["_prj_msg"] = "Đã lưu hạng mục." if (ins or upd or dels) else "Không có thay đổi."; st.rerun()
+            _to_q = prj_items_to_quote(_items)
+            if c2.button(f"📤 Tạo báo giá ({len(_to_q)} dòng)", key=f"btn_it_quote_{sel}", disabled=not _to_q,
+                         help="Đưa các hạng mục CHƯA báo giá sang trang Báo giá (khách = khách của dự án). Lưu báo giá xong, dự án tự gắn số BG."):
+                st.session_state["_prj_to_quote"] = {"project": sel, "customer": safe_str(P.get("customer_name")), "lines": _to_q}
+                if safe_str(P.get("customer_name")) in _cust_opts: st.session_state["_pending_q_cust"] = safe_str(P.get("customer_name"))
+                st.session_state["_pending_nav"] = "Báo giá"; st.rerun()
+            with c3.popover("🖼 Gắn ảnh cho hạng mục"):
+                _opts = {x.get("id"): f"{safe_str(x.get('item_code'))} {safe_str(x.get('description'))[:50]}" for x in _items}
+                if not _opts: st.caption("Lưu hạng mục trước.")
+                else:
+                    pid = st.selectbox("Hạng mục", list(_opts), format_func=lambda i: _opts[i], key=f"it_img_sel_{sel}")
+                    fimg = st.file_uploader("Ảnh", type=["png", "jpg", "jpeg", "webp"], key=f"it_img_up_{sel}")
+                    if fimg and st.button("Lưu ảnh", key=f"btn_it_img_{sel}"):
+                        lk, _ = upload_to_drive_simple(io.BytesIO(fimg.getvalue()), "CRM_PROJECT_IMAGES", f"ITEM_{safe_fname(sel)}_{pid}_{fimg.name}")
+                        if lk: db_update("crm_project_items", {"image_link": lk}, "id", pid); st.session_state["_prj_msg"] = "Đã gắn ảnh."; st.rerun()
+                        else: st.error("☁️ Chưa lưu được lên Google Drive.")
+
+        # ---------- THỰC HIỆN: task + Gantt (lưu từng dòng) ----------
+        with T_[3]:
+            _tasks = [x for x in fetch_all_rows("crm_project_tasks") if safe_str(x.get("project_code")) == sel]
+            _tc = ["id", "task_name", "assignee", "start_date", "end_date", "progress_pct", "status"]
+            df_t = pd.DataFrame([{c: x.get(c) for c in _tc} for x in _tasks], columns=_tc)
+            df_t["start_date"] = df_t["start_date"].apply(parse_date); df_t["end_date"] = df_t["end_date"].apply(parse_date)
+            df_t["progress_pct"] = df_t["progress_pct"].apply(_task_pct)
+            for c in ("task_name", "assignee", "status"): df_t[c] = df_t[c].apply(safe_str)
+            g = df_t.dropna(subset=["start_date", "end_date"])
+            if not g.empty:
+                st.altair_chart(alt.Chart(g.assign(start_date=pd.to_datetime(g["start_date"]), end_date=pd.to_datetime(g["end_date"]))).mark_bar(cornerRadius=4, height=16).encode(
+                    x=alt.X("start_date", title=None), x2="end_date", y=alt.Y("task_name", sort=None, title=None),
+                    color=alt.Color("status", scale=alt.Scale(domain=TASK_STATUS, range=["#B0B7C3", "#F59E0B", "#3B82F6", "#22C55E"]), legend=None),
+                    tooltip=["task_name", "assignee", "progress_pct", "status"]).properties(height=max(120, 28 * len(g))), width="stretch")
+            ed_t = st.data_editor(df_t, num_rows="dynamic", hide_index=True, width="stretch", key=f"ed_prj_tasks_{sel}", disabled=["id"],
+                                  column_order=[c for c in _tc if c != "id"],
+                                  column_config={"task_name": st.column_config.TextColumn("Công việc", width="large"),
+                                                 "assignee": st.column_config.SelectboxColumn("Người làm", options=_people),
+                                                 "start_date": st.column_config.DateColumn("Bắt đầu", format="DD/MM/YYYY"),
+                                                 "end_date": st.column_config.DateColumn("Hạn", format="DD/MM/YYYY"),
+                                                 "progress_pct": st.column_config.NumberColumn("Tiến độ %", min_value=0, max_value=100, step=10),
+                                                 "status": st.column_config.SelectboxColumn("Trạng thái", options=TASK_STATUS)})
+            if st.button("💾 Lưu công việc", key=f"btn_task_save_{sel}", type="primary"):
+                recs = [dict(r, start_date=r["start_date"].isoformat() if hasattr(r.get("start_date"), "isoformat") else safe_str(r.get("start_date")),
+                             end_date=r["end_date"].isoformat() if hasattr(r.get("end_date"), "isoformat") else safe_str(r.get("end_date")),
+                             progress_pct=f"{int(to_float(r.get('progress_pct')))}%", status=safe_str(r.get("status")) or "To-do")
+                        for r in ed_t.to_dict("records")]
+                ins, upd, dels = diff_rows(_tasks, recs, _tc[1:])
+                for _k, _tx in tg_task_changes(safe_str(P.get("project_name")) or sel, _tasks, [r for r in recs if safe_str(r.get("task_name"))]):
+                    tg_event(_k, _tx, "project")
+                if ins: db_insert("crm_project_tasks", [dict(x, project_code=sel) for x in ins if safe_str(x.get("task_name"))])
+                for rid, pay in upd: db_update("crm_project_tasks", pay, "id", rid)
+                if dels: supabase.table("crm_project_tasks").delete().in_("id", dels).execute()
+                if ins or upd or dels: db_update("crm_projects", {"updated_at": _now_s()}, "project_code", sel)
+                st.session_state["_prj_msg"] = "Đã lưu công việc." if (ins or upd or dels) else "Không có thay đổi."; st.rerun()
+
+        # ---------- CHI PHÍ (chỉ Giám đốc) ----------
+        if _is_gd:
+            with T_[4]:
+                _costs = [x for x in fetch_all_rows("crm_project_costs") if safe_str(x.get("project_code")) == sel]
+                _cc = ["id", "cost_type", "amount_vnd", "ref_po", "description"]
+                df_c = pd.DataFrame([{c: x.get(c) for c in _cc} for x in _costs], columns=_cc)
+                df_c["amount_vnd"] = df_c["amount_vnd"].apply(lambda v: to_float(v) if safe_str(v) else None)
+                for c in ("cost_type", "ref_po", "description"): df_c[c] = df_c[c].apply(safe_str)
+                bud = to_float(P.get("budget_vnd")); tot = sum(to_float(x.get("amount_vnd")) for x in _costs)
+                k1, k2, k3 = st.columns(3)
+                k1.metric("Giá trị / ngân sách", fmt_num(bud)); k2.metric("Chi phí thực tế", fmt_num(tot))
+                k3.metric("Lãi dự kiến", fmt_num(bud - tot), f"{(bud - tot) / bud * 100:.1f}%" if bud else None)
+                n_bud = st.number_input("Giá trị / ngân sách dự án (VND)", min_value=0.0, value=bud, step=1_000_000.0, key=f"prj_bud_{sel}")
+                ed_c = st.data_editor(df_c, num_rows="dynamic", hide_index=True, width="stretch", key=f"ed_prj_costs_{sel}", disabled=["id"],
+                                      column_order=_cc[1:], column_config={"cost_type": "Loại chi phí",
+                                      "amount_vnd": st.column_config.NumberColumn("Số tiền (VND)", format="%,.0f"), "ref_po": "PO / chứng từ",
+                                      "description": st.column_config.TextColumn("Diễn giải", width="large")})
+                if st.button("💾 Lưu chi phí", key=f"btn_cost_save_{sel}", type="primary"):
+                    ins, upd, dels = diff_rows(_costs, ed_c.to_dict("records"), _cc[1:])
+                    if ins: db_insert("crm_project_costs", [dict(x, project_code=sel, amount_vnd=to_float(x.get("amount_vnd"))) for x in ins])
+                    for rid, pay in upd: db_update("crm_project_costs", pay, "id", rid)
+                    if dels: supabase.table("crm_project_costs").delete().in_("id", dels).execute()
+                    if n_bud != bud: db_update("crm_projects", {"budget_vnd": n_bud}, "project_code", sel)
+                    st.session_state["_prj_msg"] = "Đã lưu chi phí."; st.rerun()
+
+
+# =============================================================================
+# TRANG ISSUE (sự cố / vấn đề): ai cũng thêm & cập nhật; 📌 = cả team cùng theo dõi; thay đổi gửi Telegram (gộp tin)
+# =============================================================================
+ISSUE_STATUS = ["Open", "In Progress", "Resolved", "Closed"]
+ISSUE_EDIT = ["watch", "description", "customer_name", "assignee", "status", "progress_pct", "resolution_note"]
+
+def issue_changes(old, new):
+    """1 issue trước/sau sửa -> (payload ghi DB, dòng Telegram hoặc ''). Chỉ thay đổi THẬT."""
+    pay, ch = {}, []
+    for c in ISSUE_EDIT:
+        a, b = old.get(c), new.get(c)
+        if c == "progress_pct": a, b = int(to_float(a)), int(to_float(b))
+        elif c == "watch": a, b = bool(a) if a == a else False, bool(b) if b == b else False
+        else: a, b = safe_str(a), safe_str(b)
+        if a != b: pay[c] = b
+    if not pay: return {}, ""
+    if "status" in pay: ch.append(f"{tg_esc(old.get('status'))} → <b>{tg_esc(pay['status'])}</b>")
+    if "progress_pct" in pay: ch.append(f"{int(to_float(old.get('progress_pct')))}% → <b>{pay['progress_pct']}%</b>")
+    if "assignee" in pay: ch.append(f"giao cho <b>{tg_esc(pay['assignee'])}</b>")
+    if "resolution_note" in pay and pay["resolution_note"]: ch.append(f"xử lý: <i>{tg_esc(pay['resolution_note'][:120])}</i>")
+    if "watch" in pay: ch.append("📌 team theo dõi" if pay["watch"] else "bỏ theo dõi")
+    icon = "✅" if pay.get("status") in ("Resolved", "Closed") else "🔄"
+    line = (f"{icon} Issue <b>{tg_esc(safe_str(new.get('description'))[:80])}</b> ({tg_esc(new.get('customer_name')) or '-'}): " + ", ".join(ch)) if ch else ""
+    return pay, line
+
+if t_issue:
+    sec("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
+    _iss = fetch_all_rows("crm_issues")
+    _has_watch = not _iss or "watch" in _iss[0]
+    _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])} - {""})
+    _custs = load_data("crm_customers")
+    _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
+    if st.session_state.get("_iss_msg"): st.success(st.session_state.pop("_iss_msg"))
+    _today = vn_now().date()
+    _open = [i for i in _iss if safe_str(i.get("status")) not in ("Resolved", "Closed")]
+    _stale = [i for i in _open if (parse_date(safe_str(i.get("last_updated"))[:10]) or _today) <= _today - timedelta(days=2)]
+    with toolbar():
+        st.markdown(f'<div class="crm-chips"><span class="crm-chip warn">Đang mở: {len(_open)}</span>'
+                    f'<span class="crm-chip {"bad" if _stale else "ok"}">≥ 2 ngày chưa cập nhật: {len(_stale)}</span></div>', unsafe_allow_html=True)
+        _show_all = st.toggle("Hiện cả issue đã xong", key="iss_all")
+        with st.popover("➕ Issue mới"):
+            with st.form("f_new_issue", clear_on_submit=True):
+                n_desc = st.text_area("Mô tả vấn đề *")
+                n_cust = st.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
+                n_pic = st.selectbox("Người phụ trách (PIC)", _people, accept_new_options=True)
+                n_watch = st.checkbox("📌 Cả team cùng theo dõi", disabled=not _has_watch,
+                                      help=None if _has_watch else "Chạy SUPABASE_MIGRATION.sql để bật cột 📌")
+                if st.form_submit_button("💾 Tạo issue", type="primary"):
+                    if not n_desc.strip(): st.error("Chưa nhập mô tả.")
+                    else:
+                        rec = {"description": n_desc.strip(), "customer_name": safe_str(n_cust), "assignee": safe_str(n_pic), "status": "Open",
+                               "progress_pct": 0, "date_reported": _today.isoformat(), "last_updated": datetime.utcnow().isoformat()}
+                        if _has_watch: rec["watch"] = bool(n_watch)
+                        db_insert("crm_issues", [rec])
+                        tg_event(f"issue:new:{n_desc.strip()[:60]}", f"🆕 Issue mới <b>{tg_esc(n_desc.strip()[:100])}</b> · KH {tg_esc(n_cust) or '-'} · "
+                                 f"PIC {tg_esc(n_pic) or 'chưa giao'}" + (" · 📌" if n_watch else ""), "issue")
+                        st.session_state["_iss_msg"] = "Đã tạo issue."; st.rerun()
+    _view = _iss if _show_all else _open
+    if not _view: st.caption("Không có issue đang mở. Bấm ➕ Issue mới để thêm.")
+    else:
+        _cols = ["id"] + [c for c in ISSUE_EDIT if c != "watch" or _has_watch] + ["date_reported", "last_updated"]
+        df_iss = pd.DataFrame([{c: r.get(c) for c in _cols} for r in _view])
+        df_iss["progress_pct"] = df_iss["progress_pct"].apply(lambda v: int(to_float(v)))
+        if _has_watch: df_iss["watch"] = df_iss["watch"].apply(lambda v: bool(v) if v == v and v is not None else False)
+        df_iss["last_updated"] = df_iss["last_updated"].apply(lambda v: safe_str(v)[:16].replace("T", " "))
+        for c in ("description", "customer_name", "assignee", "resolution_note", "status", "date_reported"):
+            df_iss[c] = df_iss[c].apply(safe_str)
+        ed_iss = st.data_editor(df_iss, hide_index=True, width="stretch", key="ed_issues", disabled=["id", "date_reported", "last_updated"],
+                                column_order=[c for c in _cols if c != "id"],
+                                column_config={"watch": st.column_config.CheckboxColumn("📌", help="Cả team cùng theo dõi", width="small"),
+                                               "description": st.column_config.TextColumn("Vấn đề", width="large"),
+                                               "customer_name": st.column_config.TextColumn("Khách hàng"),
+                                               "assignee": st.column_config.SelectboxColumn("PIC", options=_people),
+                                               "status": st.column_config.SelectboxColumn("Trạng thái", options=ISSUE_STATUS, required=True),
+                                               "progress_pct": st.column_config.NumberColumn("Tiến độ %", min_value=0, max_value=100, step=10),
+                                               "resolution_note": st.column_config.TextColumn("Cách xử lý / ghi chú", width="medium"),
+                                               "date_reported": st.column_config.TextColumn("Ngày báo"),
+                                               "last_updated": st.column_config.TextColumn("Cập nhật lúc")})
+        if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary"):
+            old_by = {r.get("id"): r for r in _view}
+            n_ch = 0
+            for r in ed_iss.to_dict("records"):
+                pay, line = issue_changes(old_by.get(r["id"], {}), r)
+                if not pay: continue
+                pay["last_updated"] = datetime.utcnow().isoformat()
+                if pay.get("status") in ("Resolved", "Closed") and not old_by[r["id"]].get("date_resolved"): pay["date_resolved"] = _today.isoformat()
+                db_update("crm_issues", pay, "id", r["id"]); n_ch += 1
+                if line: tg_event(f"issue:{r['id']}", line, "issue")
+            st.session_state["_iss_msg"] = f"Đã lưu {n_ch} issue." if n_ch else "Không có thay đổi."; st.rerun()
 
 # =============================================================================
 # TRANG NGƯỜI DÙNG (Giám đốc / Admin): tài khoản, phân quyền, nhật ký, sao lưu
@@ -7890,7 +9067,70 @@ if t_users:
         st.stop()
     is_gd = CURRENT_USER["role"] == "Giám đốc"
     grant = ROLES if is_gd else [r for r in ROLES if r != "Giám đốc"]
-    tab_u, tab_r, tab_a, tab_b = st.tabs(["Tài khoản", "Phân quyền", "Nhật ký thao tác", "Sao lưu dữ liệu"])
+    tab_u, tab_r, tab_a, tab_b, tab_tg = st.tabs(["Tài khoản", "Phân quyền", "Nhật ký thao tác", "Sao lưu dữ liệu", "📣 Thông báo"])
+    with tab_tg:
+        # ---------- EMAIL cảnh báo quá hạn ----------
+        st.markdown('<span class="crm-eyebrow">EMAIL · CẢNH BÁO QUÁ HẠN</span>', unsafe_allow_html=True)
+        _ecfg = email_cfg()
+        try: _rcp = supabase.table("crm_notify_recipients").select("*").execute().data or []; _rcp_ok = True
+        except Exception: _rcp, _rcp_ok = [], False
+        if not _ecfg:
+            st.info("Chưa bật email. Tạo **App Password** cho Gmail gửi (myaccount.google.com › Bảo mật › Xác minh 2 bước › Mật khẩu ứng dụng), "
+                    "rồi trên Streamlit Cloud › Settings › Secrets thêm:\n\n```toml\n[email]\nsmtp_user = \"tencongty@gmail.com\"\n"
+                    "smtp_password = \"<16 ký tự App Password>\"\n```\nMật khẩu để trong Secrets – KHÔNG ghi vào code.")
+        else:
+            _to = email_recipients(_rcp, _ecfg["to"])
+            st.markdown(f"Gửi từ **{_ecfg['user']}** tới **{len(_to)}** người · gửi khi có việc **MỚI quá hạn** (đặt hàng NCC, giao hàng, "
+                        "thanh toán, dự án, issue) + bản tổng hợp sáng khi đang có việc quá hạn.")
+            if _shared().get("mail_err"): st.warning(f"Lần gửi gần nhất bị lỗi: {_shared()['mail_err']}")
+            if st.button("📧 Gửi email thử", key="btn_mail_test", disabled=not _to):
+                ok = email_send("[CRM] Email thử", f"✅ CRM gửi email OK · {vn_now():%H:%M %d/%m/%Y} · bởi {tg_esc(CURRENT_USER['full_name'])}", _to, _ecfg)
+                (st.success if ok else st.error)(f"Đã gửi tới {len(_to)} người." if ok else f"Gửi KHÔNG được: {_shared().get('mail_err', '')}")
+        if not _rcp_ok: st.warning("Chưa có bảng `crm_notify_recipients` – chạy SUPABASE_MIGRATION.sql để lưu danh sách email.")
+        else:
+            st.caption("Danh sách nhận email (thêm dòng ở cuối bảng; Nhận = N để tạm ngừng):")
+            df_r = pd.DataFrame([{"id": r.get("id"), "name": safe_str(r.get("name")), "email": safe_str(r.get("email")),
+                                  "active": safe_str(r.get("active")) or "Y"} for r in _rcp], columns=["id", "name", "email", "active"])
+            ed_r = st.data_editor(df_r, num_rows="dynamic", hide_index=True, width="stretch", key="ed_recipients", disabled=["id"],
+                                  column_order=["name", "email", "active"],
+                                  column_config={"name": "Họ tên", "email": st.column_config.TextColumn("Email", width="medium"),
+                                                 "active": st.column_config.SelectboxColumn("Nhận", options=["Y", "N"], width="small")})
+            if st.button("💾 Lưu danh sách email", key="btn_rcp_save"):
+                bad = [safe_str(r.get("email")) for r in ed_r.to_dict("records") if safe_str(r.get("email")) and not EMAIL_RE.match(safe_str(r.get("email")))]
+                if bad: st.error(f"Email sai định dạng: {', '.join(bad)}")
+                else:
+                    ins, upd, dels = diff_rows(_rcp, ed_r.to_dict("records"), ["name", "email", "active"])
+                    if ins: db_insert("crm_notify_recipients", [dict(x, email=safe_str(x.get("email")).lower(), active=safe_str(x.get("active")) or "Y") for x in ins])
+                    for rid, pay in upd: db_update("crm_notify_recipients", pay, "id", rid)
+                    if dels: supabase.table("crm_notify_recipients").delete().in_("id", dels).execute()
+                    st.session_state["_msg_users"] = "Đã lưu danh sách email."; st.rerun()
+        st.divider()
+        st.markdown('<span class="crm-eyebrow">TELEGRAM</span>', unsafe_allow_html=True)
+        _cfg = tg_cfg(); _sh = _shared()
+        if not _cfg:
+            st.info("Chưa bật Telegram. Trên Streamlit Cloud › Settings › Secrets thêm:\n\n"
+                    "```toml\n[telegram]\nbot_token = \"<token bot từ @BotFather>\"\nchat_id = \"<ID nhóm, dạng -100…>\"\n"
+                    "digest_hour = 8        # giờ gửi bản tổng hợp mỗi sáng\nquiet = \"21-7\"         # không gửi từ 21h đến 7h\n```\n"
+                    "Thêm bot vào nhóm Telegram của team trước. Token để trong Secrets – KHÔNG ghi vào code.")
+        else:
+            _t = _sh.get("tg_thread")
+            st.markdown(f"Nhóm nhận tin: **…{_cfg[1][-4:]}** · Tổng hợp mỗi sáng lúc **{_cfg[2]}h** · Không gửi **{_cfg[3][0]}h–{_cfg[3][1]}h** · "
+                        f"Luồng gửi: **{'đang chạy' if _t and _t.is_alive() else 'chưa chạy'}** · "
+                        f"Đang chờ gộp: **{len(_sh.get('tg_q', {}))}** cập nhật")
+            if _sh.get("tg_db") is False:
+                st.warning("Chưa có bảng `crm_notify_log` – chống gửi trùng chỉ nhớ đến khi khởi động lại server. Chạy SUPABASE_MIGRATION.sql.")
+            st.caption("Cách gửi: mọi thay đổi (PO mới, đổi trạng thái giao, dự án, issue) được GỘP thành 1 tin sau 2 phút yên (chậm nhất 10 phút). "
+                       "Việc quá hạn báo 1 lần lúc mới quá hạn; sáng nào cũng có 1 tin tổng hợp. Mở app bao nhiêu lần cũng không gửi thêm.")
+            c1, c2, c3 = st.columns(3)
+            if c1.button("📨 Gửi tin thử", key="btn_tg_test", width="stretch"):
+                ok = tg_send(f"✅ CRM kết nối Telegram OK · {vn_now():%H:%M %d/%m/%Y} · gửi bởi {tg_esc(CURRENT_USER['full_name'])}", _cfg)
+                (st.success if ok else st.error)("Đã gửi – xem nhóm Telegram." if ok else "Gửi KHÔNG được – kiểm tra bot_token / chat_id và bot đã vào nhóm chưa.")
+            _dg = tg_digest(_tg_load(_raw_supabase), vn_now().date())[0]
+            if c2.button("☀️ Gửi bản tổng hợp ngay", key="btn_tg_digest", width="stretch"):
+                ok = tg_send(_dg, _cfg)
+                (st.success if ok else st.error)("Đã gửi bản tổng hợp." if ok else "Gửi KHÔNG được.")
+            with c3.popover("👁 Xem trước bản tổng hợp", width="stretch"):
+                st.markdown(re.sub(r"</?i>", "_", re.sub(r"</?b>", "**", _dg)).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("\n", "  \n"))
     with tab_u:
         if st.session_state.get("_msg_users"): st.success(st.session_state.pop("_msg_users"))
         df_u = pd.DataFrame([{"Tên đăng nhập": u.get("username"), "Họ tên": safe_str(u.get("full_name")), "Vai trò": u.get("role"),
@@ -7977,7 +9217,8 @@ if t_users:
         st.caption("Supabase gói Free KHÔNG tự sao lưu. Nên tải bản sao lưu ít nhất 1 lần/tuần và cất ở nơi an toàn (Drive / ổ cứng ngoài).")
         BK_TABLES = ["crm_customers", "crm_suppliers", "crm_items", "crm_item_aliases", "crm_purchases", "crm_quotations_log", "db_customer_orders",
                      "db_supplier_orders", "crm_shared_history", "crm_tracking", "crm_payments", "crm_code_registry", "crm_sales_targets",
-                     "crm_projects", "crm_project_tasks", "crm_project_costs", "crm_misa_stock", "crm_templates", "crm_users", "crm_audit"]
+                     "crm_projects", "crm_project_tasks", "crm_project_costs", "crm_issues", "crm_sales_assignments", "crm_misa_stock",
+                     "crm_templates", "crm_users", "crm_audit"]
         if st.button("📦 Tạo file sao lưu (Excel, mỗi bảng 1 sheet)", key="btn_backup", type="primary"):
             out, n_rows = io.BytesIO(), 0
             with pd.ExcelWriter(out) as xw:
