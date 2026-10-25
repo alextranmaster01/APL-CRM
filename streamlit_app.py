@@ -21,6 +21,45 @@ import mimetypes
 import numpy as np
 import altair as alt # Thêm thư viện vẽ biểu đồ
 
+# Bảng sửa được bắt đầu TRỐNG (dự án mới, danh sách email…): cột toàn rỗng bị Streamlit coi là kiểu "empty"
+# -> giá trị gõ vào trả về dạng LIST ['abc'] (lỗi 24/10: "Email sai định dạng: ['Alextran.master@gmail.com']").
+# Gán kiểu theo column_config trước khi hiện (số / ngày / tick / chữ), trả về lại kiểu thường (None thay cho NA).
+DEL_COL = "🗑"
+def _typed_editor(fn):
+    def kind(cfg):
+        t = ((cfg or {}).get("type_config") or {}).get("type") if isinstance(cfg, dict) else None
+        return {"number": "float64", "progress": "float64", "date": "datetime64[ns]", "datetime": "datetime64[ns]",
+                "checkbox": "boolean"}.get(t, "string")
+    def wrapped(data, *a, **kw):
+        fixed, add_del = [], False
+        # Bảng thêm dòng được (num_rows="dynamic") -> cột "🗑 Xoá": tick rồi bấm Lưu là xoá dòng (user 24/10: mọi thứ nhập được phải xoá được;
+        # nút xoá sẵn của Streamlit ẩn, không ai thấy). Dòng đã tick bị bỏ khỏi kết quả -> code lưu (diff_rows) tự xoá trong DB.
+        if isinstance(data, pd.DataFrame) and kw.get("num_rows") == "dynamic" and DEL_COL not in data.columns:
+            add_del = True
+            data = data.copy(); data.insert(0, DEL_COL, False)
+            kw["column_config"] = {DEL_COL: st.column_config.CheckboxColumn("🗑 Xoá", help="Tick rồi bấm Lưu để xoá dòng", width="small"),
+                                   **(kw.get("column_config") or {})}
+            if kw.get("column_order") is not None: kw["column_order"] = [DEL_COL] + [c for c in kw["column_order"] if c != DEL_COL]
+        if isinstance(data, pd.DataFrame):
+            cc = kw.get("column_config") or {}
+            empty = [c for c in data.columns if data[c].dtype == object and data[c].isna().all()]
+            if empty:
+                data = data.copy()
+                for c in empty: data[c] = data[c].astype(kind(cc.get(c))); fixed.append(c)
+        out = fn(data, *a, **kw)
+        if fixed and isinstance(out, pd.DataFrame):
+            out = out.copy()
+            for c in fixed:
+                if c not in out.columns: continue
+                dt = str(out[c].dtype).startswith("datetime")
+                out[c] = [None if pd.isna(v) else (v.date() if dt else (v.item() if hasattr(v, "item") else v)) for v in out[c]]
+        if add_del and isinstance(out, pd.DataFrame) and DEL_COL in out.columns:
+            out = out[~out[DEL_COL].apply(is_true)].drop(columns=[DEL_COL])
+        return out
+    wrapped._crm_orig = fn
+    return wrapped
+st.data_editor = _typed_editor(getattr(st.data_editor, "_crm_orig", st.data_editor))   # bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)
+
 # =============================================================================
 # GIAO DIỆN – theo mẫu "Semicon AI CRM" v3: nền tối #070A0E, thẻ #0D141B / ô #111B24, viền #1F2B38,
 # chữ #E6EDF3, phụ #A9B5C3 / #8B98A8, nhấn teal #3DD6C3 (chữ trên nền teal #062320), vàng #F5B54A, đỏ #E5706F,
@@ -116,6 +155,9 @@ div.st-key-main_nav div[role="radiogroup"] > label p { font-size: 13px !importan
 div.st-key-main_nav div[role="radiogroup"] > label:has(input:checked) p { color: #E6EDF3; }
 div.st-key-main_nav div[role="radiogroup"] > label > div:first-child { display: none; }
 .st-key-crm_header { border-bottom: 1px solid #18212B; padding-bottom: 10px; margin-bottom: 4px; }
+/* Ô chọn 8-9 mục: Streamlit chỉ cao 7,5 mục -> mục cuối (Người dùng) bị che, phải cuộn mới thấy. Cho cao đủ hết mục. */
+[data-testid="stSelectboxVirtualDropdown"] > div:has(> div[style*="height: 280px"]) { height: 280px !important; }
+[data-testid="stSelectboxVirtualDropdown"] > div:has(> div[style*="height: 315px"]) { height: 315px !important; }
 /* Chọn chế độ dạng pill (vd Hàng mới / Dịch vụ ở trang Báo giá) */
 div.st-key-quote_mode div[role="radiogroup"] { gap: 2px; background: #0E151C; border: 1px solid #1F2B38; border-radius: 9px; padding: 3px; flex-wrap: nowrap; }
 div.st-key-quote_mode div[role="radiogroup"] > label { border-radius: 7px; padding: 5px 12px; margin: 0; cursor: pointer; }
@@ -4097,6 +4139,7 @@ def read_po_file(fobj, known_codes=None):
 # ĐẶT HÀNG NCC (user 24/10): xuất PO NCC xong -> trong 24h người phụ trách phải XÁC NHẬN đã đặt hàng với NCC, quá hạn -> cảnh báo 'quên đặt hàng'
 ORDER_WAIT = "Chờ đặt hàng"
 ORDER_CONFIRM_HOURS = 24
+ORDER_SOON_HOURS = 4          # còn ≤ 4h tới hạn xác nhận -> cảnh báo sớm (chip cam)
 
 def upsert_tracking(po_no, partner, order_type, status, eta):
     """Tạo dòng tracking nếu chưa có; nếu đã có thì chỉ cập nhật ETA (giữ nguyên trạng thái đang theo dõi)."""
@@ -4120,6 +4163,11 @@ def order_pending(trk, now_utc=None):
         out.append((r, (now_utc - t0).total_seconds() / 3600 if t0 else 0.0))
     return out
 
+def order_left_txt(h):
+    """Thời gian còn lại tới hạn xác nhận đặt hàng: '3 giờ 20 phút'."""
+    m = max(0, int(round((ORDER_CONFIRM_HOURS - h) * 60)))
+    return f"{m // 60} giờ {m % 60:02d} phút" if m >= 60 else f"{m} phút"
+
 def max_eta(leadtimes):
     ds = [parse_date(calc_eta(datetime.now(), lt)) for lt in leadtimes]
     ds = [d for d in ds if d]
@@ -4133,11 +4181,14 @@ def is_paid_row(r):
 def compute_alerts():
     """Cảnh báo theo workflow: giao hàng quá hạn/sắp đến hạn, hàng đã về cần giao, công nợ quá hạn."""
     trk = fetch_all_rows("crm_tracking"); pays = fetch_all_rows("crm_payments")
-    al = {"overdue": [], "due_soon": [], "ready": [], "pay_overdue": [], "pay_soon": [], "need_invoice": [], "not_ordered": []}
+    al = {"overdue": [], "due_soon": [], "ready": [], "pay_overdue": [], "pay_soon": [], "need_invoice": [], "not_ordered": [], "order_soon": [], "late_ncc": []}
     for r, h in order_pending(trk):               # PO NCC quá 24h chưa xác nhận đã đặt hàng -> quên đặt hàng?
         if h >= ORDER_CONFIRM_HOURS:
             al["not_ordered"].append({"PO": r.get("po_no"), "Loại": "NCC", "Đối tác": r.get("partner"), "Trạng thái": ORDER_WAIT,
                                       "ETA": r.get("eta"), "Hạn": f"🔴 Chưa đặt hàng {int(h)} giờ"})
+        elif h >= ORDER_CONFIRM_HOURS - ORDER_SOON_HOURS:     # sắp hết 24h -> nhắc trước
+            al["order_soon"].append({"PO": r.get("po_no"), "Loại": "NCC", "Đối tác": r.get("partner"), "Trạng thái": ORDER_WAIT,
+                                     "ETA": r.get("eta"), "Hạn": f"🟠 Còn {order_left_txt(h)} để xác nhận đặt hàng"})
     for r in trk:
         otype, status = safe_str(r.get("order_type")), safe_str(r.get("status"))
         done = (otype == "NCC" and status in ("Arrived", "Delivered")) or (otype == "KH" and status == "Delivered")
@@ -4145,7 +4196,7 @@ def compute_alerts():
         n = days_left(r.get("eta"))
         row = {"PO": r.get("po_no"), "Loại": otype, "Đối tác": r.get("partner"), "Trạng thái": status,
                "ETA": r.get("eta"), "Hạn": deadline_badge(r.get("eta"))}
-        if n is not None and n < 0: al["overdue"].append(row)
+        if n is not None and n < 0: al["late_ncc" if otype == "NCC" else "overdue"].append(row)   # NCC giao trễ tách riêng giao khách trễ
         elif n is not None and n <= WARN_DAYS: al["due_soon"].append(row)
     # Hàng đã về đủ -> cần giao cho khách
     for r in trk:
@@ -4168,7 +4219,9 @@ def compute_alerts():
 
 def render_alerts(al, key_prefix):
     """Cảnh báo dạng CHIP nhỏ trên 1 hàng + 1 khung 'Chi tiết' (thay các banner màu to chiếm màn hình)."""
-    labels = [("not_ordered", f"🔴 PO NCC CHƯA ĐẶT HÀNG (> {ORDER_CONFIRM_HOURS}h)", "bad"), ("overdue", "🔴 Giao hàng QUÁ HẠN", "bad"), ("due_soon", f"🟠 Sắp đến hạn giao (≤{WARN_DAYS} ngày)", "warn"),
+    labels = [("not_ordered", f"🔴 PO NCC CHƯA ĐẶT HÀNG (> {ORDER_CONFIRM_HOURS}h)", "bad"),
+              ("order_soon", f"🟠 Sắp hết hạn đặt hàng NCC (≤ {ORDER_SOON_HOURS}h)", "warn"), ("late_ncc", "🔴 NCC giao về TRỄ", "bad"),
+              ("overdue", "🔴 Giao khách QUÁ HẠN", "bad"), ("due_soon", f"🟠 Sắp đến hạn giao (≤{WARN_DAYS} ngày)", "warn"),
               ("ready", "📦 Hàng đã về – CẦN GIAO", "warn"), ("need_invoice", "🧾 Đã giao – CHỜ XUẤT HÓA ĐƠN", "info"),
               ("pay_overdue", "🔴 Công nợ QUÁ HẠN thanh toán", "bad"), ("pay_soon", f"🟠 Công nợ sắp đến hạn (≤{WARN_DAYS} ngày)", "warn")]
     hit = [(k, t, lv) for k, t, lv in labels if al[k]]
@@ -4301,6 +4354,10 @@ PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đ
          "manage_users": {"Giám đốc", "Admin"}, "danger": {"Giám đốc", "Admin"}}
 SESSION_HOURS = 12
 
+def norm_role(r):
+    """Vai trò gõ tay trong DB (giam doc / GIÁM ĐỐC / dấu tổ hợp) -> đúng tên trong ROLES; lệch là mất trang Người dùng."""
+    return next((x for x in ROLES if norm_key(x) == norm_key(r)), safe_str(r))
+
 def can(perm, role=None):
     role = role or (st.session_state.get("auth_user") or {}).get("role", "")
     return role in PERMS.get(perm, set())
@@ -4334,7 +4391,7 @@ def _start_session(u):
                                     "expires_at": (datetime.now() + timedelta(hours=SESSION_HOURS)).strftime("%Y-%m-%d %H:%M:%S")}])
         st.query_params["s"] = tok           # giữ đăng nhập khi tải lại trang (F5) trong 12 giờ
     except Exception: pass
-    st.session_state["auth_user"] = {"username": u["username"], "full_name": safe_str(u.get("full_name")) or u["username"], "role": u["role"]}
+    st.session_state["auth_user"] = {"username": u["username"], "full_name": safe_str(u.get("full_name")) or u["username"], "role": norm_role(u["role"])}
     try: db_update("crm_users", {"last_login": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}, "username", u["username"])
     except Exception: pass
 
@@ -4346,7 +4403,7 @@ def _resume_session(users):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     s = next((r for r in rows if safe_str(r.get("expires_at")) > now), None)
     u = next((x for x in users if s and x.get("username") == s.get("username") and safe_str(x.get("active")) != "N"), None)
-    if u: st.session_state["auth_user"] = {"username": u["username"], "full_name": safe_str(u.get("full_name")) or u["username"], "role": u["role"]}
+    if u: st.session_state["auth_user"] = {"username": u["username"], "full_name": safe_str(u.get("full_name")) or u["username"], "role": norm_role(u["role"])}
     return u
 
 def logout():
@@ -4430,7 +4487,8 @@ if CURRENT_USER["username"] == "admin-tam":
 if "Tracking" in NAV_PAGES:      # việc cần xử lý (quá hạn giao / công nợ) – ai được xem Tracking thì thấy
     _al = compute_alerts()
     for _k, _lv, _t in [("not_ordered", "bad", f"PO nhà cung cấp quá {ORDER_CONFIRM_HOURS}h CHƯA xác nhận đã đặt hàng (quên đặt?)"),
-                        ("overdue", "bad", "đơn giao hàng QUÁ HẠN"), ("pay_overdue", "bad", "khoản công nợ QUÁ HẠN"),
+                        ("order_soon", "warn", f"PO nhà cung cấp sắp hết {ORDER_CONFIRM_HOURS}h chưa xác nhận đặt hàng"),
+                        ("late_ncc", "bad", "PO nhà cung cấp giao về TRỄ hạn"), ("overdue", "bad", "đơn giao khách QUÁ HẠN"), ("pay_overdue", "bad", "khoản công nợ QUÁ HẠN"),
                         ("ready", "warn", "đơn hàng đã về – cần giao"), ("need_invoice", "info", "đơn đã giao – chờ xuất hóa đơn"),
                         ("due_soon", "info", f"đơn sắp đến hạn giao (≤{WARN_DAYS} ngày)"), ("pay_soon", "info", f"khoản công nợ sắp đến hạn (≤{WARN_DAYS} ngày)")]:
         if _al[_k]: notify(f"{len(_al[_k])} {_t} → xem ở Tracking / Dashboard", _lv, key=f"al:{_k}")
@@ -4481,6 +4539,8 @@ with st.container(key="crm_header", horizontal=True, vertical_alignment="center"
                 if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
                 elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
                 else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
+        if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
+            st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
         if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
@@ -4611,21 +4671,22 @@ if t1:
             st.caption(f"Chưa đặt mục tiêu doanh số năm {year} – bấm **🎯 Đặt mục tiêu** (chỉ cần nhập số cả năm, app tự chia 12 tháng).")
             return
         p = target_progress(targets, list(zip(rev_all["date"], rev_all["Amount"])), year, today)
+        vnd = lambda x: fmt_num(round(to_float(x)))      # tiền VND: không lẻ (4,166,666,666.667 -> 4,166,666,667)
         m = p["month"]
         k1, k2, k3, k4 = st.columns(4)
-        k1.metric(f"Tháng {m}/{year} – đã đạt", fmt_num(p["month_actual"]), f"{p['pct_month']:.1f}% của {fmt_num(p['month_target'])}",
+        k1.metric(f"Tháng {m}/{year} – đã đạt", vnd(p["month_actual"]), f"{p['pct_month']:.1f}% của {vnd(p['month_target'])}",
                   delta_color="off", delta_arrow="off")
-        k2.metric(f"Tháng {m} – còn thiếu", fmt_num(p["remain_month"]), "✅ Đã đạt mục tiêu tháng" if p["remain_month"] <= 0 else
-                  f"đúng tiến độ đến hôm nay: {fmt_num(p['month_pace'])}", delta_color="off", delta_arrow="off")
-        k3.metric(f"Năm {year} – đã đạt", fmt_num(p["ytd"]), f"{p['pct_year']:.1f}% của {fmt_num(p['annual'])}", delta_color="off", delta_arrow="off")
-        k4.metric(f"Năm {year} – còn thiếu", fmt_num(p["remain_year"]), "✅ Đã đạt mục tiêu năm" if p["remain_year"] <= 0 else
-                  f"cần ~{fmt_num(p['need_per_month'])}/tháng × {p['months_left']} tháng", delta_color="off", delta_arrow="off")
+        k2.metric(f"Tháng {m} – còn thiếu", vnd(p["remain_month"]), "✅ Đã đạt mục tiêu tháng" if p["remain_month"] <= 0 else
+                  f"đúng tiến độ đến hôm nay: {vnd(p['month_pace'])}", delta_color="off", delta_arrow="off")
+        k3.metric(f"Năm {year} – đã đạt", vnd(p["ytd"]), f"{p['pct_year']:.1f}% của {vnd(p['annual'])}", delta_color="off", delta_arrow="off")
+        k4.metric(f"Năm {year} – còn thiếu", vnd(p["remain_year"]), "✅ Đã đạt mục tiêu năm" if p["remain_year"] <= 0 else
+                  f"cần ~{vnd(p['need_per_month'])}/tháng × {p['months_left']} tháng", delta_color="off", delta_arrow="off")
         b1, b2 = st.columns(2)
         b1.progress(min(p["pct_month"] / 100, 1.0), text=f"Tháng {m}: {p['pct_month']:.1f}%")
         b2.progress(min(p["pct_year"] / 100, 1.0), text=f"Năm {year}: {p['pct_year']:.1f}%")
         if p["remain_year"] > 0 and p["months_left"]:
-            st.caption((f"📈 Đang **NHANH** hơn tiến độ {fmt_num(p['pace_diff'])}" if p["pace_diff"] >= 0 else
-                        f"📉 Đang **CHẬM** hơn tiến độ {fmt_num(-p['pace_diff'])}") + f" (đúng tiến độ thì đến hôm nay phải đạt {fmt_num(p['pace'])}).")
+            st.caption((f"📈 Đang **NHANH** hơn tiến độ {vnd(p['pace_diff'])}" if p["pace_diff"] >= 0 else
+                        f"📉 Đang **CHẬM** hơn tiến độ {vnd(-p['pace_diff'])}") + f" (đúng tiến độ thì đến hôm nay phải đạt {vnd(p['pace'])}).")
         with st.expander("📊 Doanh số từng tháng so với mục tiêu"):
             df_t = pd.DataFrame(p["rows"])
             df_t["Tháng"] = df_t["month"].apply(lambda x: f"T{x:02d}")
@@ -7577,7 +7638,7 @@ def render_po_follow():
                                        "Tình trạng": st.column_config.TextColumn("Tình trạng", width="medium"),
                                        "Hạn giao": st.column_config.DateColumn("Hạn giao", format="DD/MM/YYYY", help="Sửa nếu khách hẹn khác 30 ngày"),
                                        "Tên hàng": st.column_config.TextColumn("Tên hàng", width="large"),
-                                       "Thành tiền": st.column_config.NumberColumn("Thành tiền", format="%,.0f")})
+                                       "Thành tiền": st.column_config.NumberColumn("Thành tiền", format="localized")})
     # Sửa hạn giao tay -> lưu (đánh dấu tay để lần đồng bộ sau không ghi đè)
     by_id = {r.get("id"): r for r in show}
     changed, n_hist_dl = [], 0
@@ -7733,7 +7794,8 @@ if t5:
                 if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
                     _h = next((h for r_, h in order_pending([curr]) ), 0.0)
                     (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(
-                        f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ). Đặt hàng xong bấm nút bên dưới.")
+                        f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ"
+                        + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + "). Đặt hàng xong bấm nút bên dưới.")
                     if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
                         db_update("crm_tracking", {"status": "Ordered", "ordered_at": vn_now().strftime("%Y-%m-%d %H:%M"),
                                                    "ordered_by": CURRENT_USER["username"], "last_update": datetime.now().strftime("%d/%m/%Y")},
@@ -7755,6 +7817,8 @@ if t5:
                         st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
                     else:
                         load = {"status": new_st, "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": new_eta.strftime("%d/%m/%Y")}
+                        if otype == "NCC" and st_now == ORDER_WAIT and new_st != ORDER_WAIT:   # đổi qua ô chọn cũng ghi ai đặt, lúc nào
+                            load.update(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"), ordered_by=CURRENT_USER["username"])
                         folder_link = ""
                         if up_imgs:
                             folder_link, img_link, names = upload_proof(sel_po, up_imgs)
@@ -7814,7 +7878,7 @@ if t5:
                                   "Giá trị": to_float(r.get("amount")) or None} for r in _rows], columns=["Chọn", "id", "PO", "Ngày giao", "Giá trị"])
             ed_w = st.data_editor(df_w, hide_index=True, width="stretch", key=f"ed_inv_{_ic}", disabled=["id", "PO", "Ngày giao", "Giá trị"],
                                   column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small"),
-                                                 "Giá trị": st.column_config.NumberColumn("Giá trị (VND)", format="%,.0f")})
+                                                 "Giá trị": st.column_config.NumberColumn("Giá trị (VND)", format="localized")})
             i1, i2, i3 = st.columns([2, 1.3, 1], vertical_alignment="bottom")
             _inv_no = i1.text_input("Số hoá đơn", key="inv_no_batch", disabled=not _wait)
             _inv_dt = i2.date_input("Ngày hoá đơn", value=datetime.now().date(), format="DD/MM/YYYY", key="inv_dt_batch", disabled=not _wait)
@@ -8309,7 +8373,7 @@ if t6:
                         db_insert("crm_item_aliases", [{"sku": sku, "partner_type": safe_str(r.get("partner_type")) or "KH", "partner": safe_str(r.get("partner")),
                                                         "code_type": safe_str(r.get("code_type")), "alias_code": safe_str(r.get("alias_code")),
                                                         "alias_name": ""} for r in rows_new])
-                        st.session_state["_msg_sku"] = f"✅ Đã lưu {len(rows_new)} mã bí danh cho {sku}."
+                        st.session_state["_msg_sku"] = (f"✅ Đã lưu {len(rows_new)} mã bí danh cho {sku}." if rows_new else f"✅ Đã xoá hết mã bí danh của {sku}.")
                         st.session_state["ver_alias"] = st.session_state.get("ver_alias", 0) + 1; st.rerun()
 
         with st.expander("🔗 GẮN MÃ MISA CHO BẢNG GIÁ MUA (Kho) – gợi ý tự động theo tên", expanded=False):
@@ -8876,7 +8940,7 @@ if t7:
                                                   "specs": "Specs", "qty": st.column_config.NumberColumn("SL ước tính", min_value=0),
                                                   "unit": st.column_config.SelectboxColumn("ĐVT", options=UNIT_OPTS),
                                                   "supplier_asked": st.column_config.TextColumn("NCC đã hỏi"),
-                                                  "est_price": st.column_config.NumberColumn("Giá vốn ước tính (VND)", format="%,.0f", min_value=0),
+                                                  "est_price": st.column_config.NumberColumn("Giá vốn ước tính (VND)", format="localized", min_value=0),
                                                   "note": "Ghi chú", "status": "Trạng thái", "quote_no": "Số BG",
                                                   "image_link": st.column_config.LinkColumn("Ảnh", display_text="🖼")})
             c1, c2, c3 = st.columns([1, 1, 2])
@@ -8952,10 +9016,10 @@ if t7:
                 k1, k2, k3 = st.columns(3)
                 k1.metric("Giá trị / ngân sách", fmt_num(bud)); k2.metric("Chi phí thực tế", fmt_num(tot))
                 k3.metric("Lãi dự kiến", fmt_num(bud - tot), f"{(bud - tot) / bud * 100:.1f}%" if bud else None)
-                n_bud = st.number_input("Giá trị / ngân sách dự án (VND)", min_value=0.0, value=bud, step=1_000_000.0, key=f"prj_bud_{sel}")
+                n_bud = st.number_input("Giá trị / ngân sách dự án (VND)", min_value=0.0, value=bud, step=1_000_000.0, format="%.0f", key=f"prj_bud_{sel}")
                 ed_c = st.data_editor(df_c, num_rows="dynamic", hide_index=True, width="stretch", key=f"ed_prj_costs_{sel}", disabled=["id"],
                                       column_order=_cc[1:], column_config={"cost_type": "Loại chi phí",
-                                      "amount_vnd": st.column_config.NumberColumn("Số tiền (VND)", format="%,.0f"), "ref_po": "PO / chứng từ",
+                                      "amount_vnd": st.column_config.NumberColumn("Số tiền (VND)", format="localized"), "ref_po": "PO / chứng từ",
                                       "description": st.column_config.TextColumn("Diễn giải", width="large")})
                 if st.button("💾 Lưu chi phí", key=f"btn_cost_save_{sel}", type="primary"):
                     ins, upd, dels = diff_rows(_costs, ed_c.to_dict("records"), _cc[1:])
@@ -9030,12 +9094,18 @@ if t_issue:
         df_iss = pd.DataFrame([{c: r.get(c) for c in _cols} for r in _view])
         df_iss["progress_pct"] = df_iss["progress_pct"].apply(lambda v: int(to_float(v)))
         if _has_watch: df_iss["watch"] = df_iss["watch"].apply(lambda v: bool(v) if v == v and v is not None else False)
-        df_iss["last_updated"] = df_iss["last_updated"].apply(lambda v: safe_str(v)[:16].replace("T", " "))
+        def _vn_ts(v):      # last_updated lưu giờ UTC dạng ISO (…T…) -> hiện giờ VN cho khớp 'Ngày báo'
+            v = safe_str(v)
+            try: return (datetime.fromisoformat(v[:19]) + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M") if "T" in v else v[:16]
+            except ValueError: return v[:16].replace("T", " ")
+        df_iss["last_updated"] = df_iss["last_updated"].apply(_vn_ts)
         for c in ("description", "customer_name", "assignee", "resolution_note", "status", "date_reported"):
             df_iss[c] = df_iss[c].apply(safe_str)
+        df_iss.insert(0, DEL_COL, False)
         ed_iss = st.data_editor(df_iss, hide_index=True, width="stretch", key="ed_issues", disabled=["id", "date_reported", "last_updated"],
-                                column_order=[c for c in _cols if c != "id"],
-                                column_config={"watch": st.column_config.CheckboxColumn("📌", help="Cả team cùng theo dõi", width="small"),
+                                column_order=[DEL_COL] + [c for c in _cols if c != "id"],
+                                column_config={DEL_COL: st.column_config.CheckboxColumn("🗑 Xoá", help="Tick rồi bấm Lưu để xoá issue", width="small"),
+                                               "watch": st.column_config.CheckboxColumn("📌", help="Cả team cùng theo dõi", width="small"),
                                                "description": st.column_config.TextColumn("Vấn đề", width="large"),
                                                "customer_name": st.column_config.TextColumn("Khách hàng"),
                                                "assignee": st.column_config.SelectboxColumn("PIC", options=_people),
@@ -9047,14 +9117,20 @@ if t_issue:
         if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary"):
             old_by = {r.get("id"): r for r in _view}
             n_ch = 0
+            _del = [r for r in ed_iss.to_dict("records") if is_true(r.get(DEL_COL))]
+            if _del:
+                supabase.table("crm_issues").delete().in_("id", [r["id"] for r in _del]).execute()
+                audit("xoá issue", "crm_issues", ", ".join(safe_str(r.get("description"))[:40] for r in _del))
             for r in ed_iss.to_dict("records"):
+                if is_true(r.get(DEL_COL)): continue
                 pay, line = issue_changes(old_by.get(r["id"], {}), r)
                 if not pay: continue
                 pay["last_updated"] = datetime.utcnow().isoformat()
                 if pay.get("status") in ("Resolved", "Closed") and not old_by[r["id"]].get("date_resolved"): pay["date_resolved"] = _today.isoformat()
                 db_update("crm_issues", pay, "id", r["id"]); n_ch += 1
                 if line: tg_event(f"issue:{r['id']}", line, "issue")
-            st.session_state["_iss_msg"] = f"Đã lưu {n_ch} issue." if n_ch else "Không có thay đổi."; st.rerun()
+            st.session_state["_iss_msg"] = (" · ".join(x for x in (f"Đã lưu {n_ch} issue" if n_ch else "", f"đã xoá {len(_del)} issue" if _del else "") if x).capitalize() + "."
+                                            if (n_ch or _del) else "Không có thay đổi."); st.rerun()
 
 # =============================================================================
 # TRANG NGƯỜI DÙNG (Giám đốc / Admin): tài khoản, phân quyền, nhật ký, sao lưu
@@ -9088,7 +9164,7 @@ if t_users:
                 (st.success if ok else st.error)(f"Đã gửi tới {len(_to)} người." if ok else f"Gửi KHÔNG được: {_shared().get('mail_err', '')}")
         if not _rcp_ok: st.warning("Chưa có bảng `crm_notify_recipients` – chạy SUPABASE_MIGRATION.sql để lưu danh sách email.")
         else:
-            st.caption("Danh sách nhận email (thêm dòng ở cuối bảng; Nhận = N để tạm ngừng):")
+            st.caption("Danh sách nhận email: thêm dòng ở cuối bảng · Nhận = N để tạm ngừng · tick 🗑 Xoá rồi bấm Lưu để xoá:")
             df_r = pd.DataFrame([{"id": r.get("id"), "name": safe_str(r.get("name")), "email": safe_str(r.get("email")),
                                   "active": safe_str(r.get("active")) or "Y"} for r in _rcp], columns=["id", "name", "email", "active"])
             ed_r = st.data_editor(df_r, num_rows="dynamic", hide_index=True, width="stretch", key="ed_recipients", disabled=["id"],
@@ -9096,10 +9172,13 @@ if t_users:
                                   column_config={"name": "Họ tên", "email": st.column_config.TextColumn("Email", width="medium"),
                                                  "active": st.column_config.SelectboxColumn("Nhận", options=["Y", "N"], width="small")})
             if st.button("💾 Lưu danh sách email", key="btn_rcp_save"):
-                bad = [safe_str(r.get("email")) for r in ed_r.to_dict("records") if safe_str(r.get("email")) and not EMAIL_RE.match(safe_str(r.get("email")))]
+                recs = [r for r in ed_r.to_dict("records") if safe_str(r.get("name")) or safe_str(r.get("email"))]   # dòng trống: bỏ qua
+                bad = [safe_str(r.get("email")) for r in recs if safe_str(r.get("email")) and not EMAIL_RE.match(safe_str(r.get("email")))]
+                miss = [safe_str(r.get("name")) for r in recs if not safe_str(r.get("email"))]
                 if bad: st.error(f"Email sai định dạng: {', '.join(bad)}")
+                elif miss: st.error(f"Thiếu email cho: {', '.join(miss)} – nhập email hoặc tick 🗑 Xoá dòng đó.")
                 else:
-                    ins, upd, dels = diff_rows(_rcp, ed_r.to_dict("records"), ["name", "email", "active"])
+                    ins, upd, dels = diff_rows(_rcp, recs, ["name", "email", "active"])
                     if ins: db_insert("crm_notify_recipients", [dict(x, email=safe_str(x.get("email")).lower(), active=safe_str(x.get("active")) or "Y") for x in ins])
                     for rid, pay in upd: db_update("crm_notify_recipients", pay, "id", rid)
                     if dels: supabase.table("crm_notify_recipients").delete().in_("id", dels).execute()
@@ -9134,16 +9213,25 @@ if t_users:
     with tab_u:
         if st.session_state.get("_msg_users"): st.success(st.session_state.pop("_msg_users"))
         df_u = pd.DataFrame([{"Tên đăng nhập": u.get("username"), "Họ tên": safe_str(u.get("full_name")), "Vai trò": u.get("role"),
-                              "Hoạt động": safe_str(u.get("active")) != "N", "Đăng nhập gần nhất": safe_str(u.get("last_login"))} for u in users])
+                              "Hoạt động": safe_str(u.get("active")) != "N", "Đăng nhập gần nhất": safe_str(u.get("last_login"))} for u in users],
+                            columns=["Tên đăng nhập", "Họ tên", "Vai trò", "Hoạt động", "Đăng nhập gần nhất"])
+        df_u.insert(0, DEL_COL, False)
         ed_u = st.data_editor(df_u, hide_index=True, width="stretch", key=f"ed_users_{st.session_state.get('ver_users', 0)}",
                               disabled=["Tên đăng nhập", "Đăng nhập gần nhất"],
-                              column_config={"Vai trò": st.column_config.SelectboxColumn(options=ROLES, required=True),
+                              column_config={DEL_COL: st.column_config.CheckboxColumn("🗑 Xoá", width="small",
+                                                 help="Xoá hẳn tài khoản (nhật ký cũ vẫn giữ tên). Muốn tạm ngừng thì bỏ tick 'Hoạt động'."),
+                                             "Vai trò": st.column_config.SelectboxColumn(options=ROLES, required=True),
                                              "Hoạt động": st.column_config.CheckboxColumn(help="Bỏ tick = khóa tài khoản (không xóa để giữ nhật ký)")})
         if st.button("💾 Lưu thay đổi tài khoản", key="btn_save_users"):
-            old = {u["username"]: u for u in users}; errs, changes = [], []
+            old = {u["username"]: u for u in users}; errs, changes, dels = [], [], []
             for r in ed_u.to_dict("records"):
                 o = old.get(r["Tên đăng nhập"])
                 if not o: continue
+                if is_true(r.get(DEL_COL)):
+                    if o["username"] == CURRENT_USER["username"]: errs.append("Không tự xoá tài khoản của chính mình")
+                    elif not is_gd and o.get("role") == "Giám đốc": errs.append(f"{o['username']}: chỉ Giám đốc xoá được Giám đốc")
+                    else: dels.append(o["username"])
+                    continue
                 pay = {}
                 if safe_str(r["Họ tên"]) != safe_str(o.get("full_name")): pay["full_name"] = safe_str(r["Họ tên"])
                 if r["Vai trò"] != o.get("role"):
@@ -9155,17 +9243,22 @@ if t_users:
                     elif not is_gd and o.get("role") == "Giám đốc": errs.append(f"{o['username']}: chỉ Giám đốc khóa được Giám đốc")
                     else: pay["active"] = act
                 if pay: changes.append((o["username"], pay))
-            after = {u["username"]: dict(u, **dict(changes).get(u["username"], {})) for u in users}
+            after = {u["username"]: dict(u, **dict(changes).get(u["username"], {})) for u in users if u["username"] not in dels}
             if not any(a.get("role") == "Giám đốc" and safe_str(a.get("active")) != "N" for a in after.values()):
                 errs.append("Phải còn ít nhất 1 Giám đốc đang hoạt động")
             if errs: st.error("Chưa lưu:\n\n" + "\n".join(f"- {e}" for e in errs))
             else:
+                for un in dels:
+                    supabase.table("crm_users").delete().eq("username", un).execute()
+                    try: supabase.table("crm_sessions").delete().eq("username", un).execute()
+                    except Exception: pass
+                    audit("xoá tài khoản", "crm_users", un)
                 for un, pay in changes:
                     db_update("crm_users", pay, "username", un)
                     if pay.get("active") == "N":   # khóa -> đăng xuất mọi phiên của người đó
                         try: supabase.table("crm_sessions").delete().eq("username", un).execute()
                         except Exception: pass
-                st.session_state["_msg_users"] = f"Đã lưu {len(changes)} tài khoản."
+                st.session_state["_msg_users"] = f"Đã lưu {len(changes)} tài khoản" + (f", xoá {len(dels)}: {', '.join(dels)}." if dels else ".")
                 st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; st.rerun()
         c_new, c_rs = st.columns(2, gap="large")
         with c_new:
@@ -9218,7 +9311,8 @@ if t_users:
         BK_TABLES = ["crm_customers", "crm_suppliers", "crm_items", "crm_item_aliases", "crm_purchases", "crm_quotations_log", "db_customer_orders",
                      "db_supplier_orders", "crm_shared_history", "crm_tracking", "crm_payments", "crm_code_registry", "crm_sales_targets",
                      "crm_projects", "crm_project_tasks", "crm_project_costs", "crm_issues", "crm_sales_assignments", "crm_misa_stock",
-                     "crm_templates", "crm_users", "crm_audit"]
+                     "crm_templates", "crm_users", "crm_audit", "crm_project_items", "crm_project_logs", "crm_po_follow", "crm_quote_outcomes",
+                     "crm_notify_recipients", "crm_import_data"]       # 25/10: thêm các bảng mới (dự án, đếm ngược PO, email…) – trước đó sao lưu thiếu
         if st.button("📦 Tạo file sao lưu (Excel, mỗi bảng 1 sheet)", key="btn_backup", type="primary"):
             out, n_rows = io.BytesIO(), 0
             with pd.ExcelWriter(out) as xw:
