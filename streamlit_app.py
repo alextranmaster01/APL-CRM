@@ -5351,7 +5351,8 @@ if t2:
         if step == "confirm":
             st.warning(f"⚠️ Có {len(st.session_state.import_dups)} item đã có trong kho.")
             with st.expander("Xem chi tiết"):
-                st.dataframe(pd.DataFrame(st.session_state.import_dups)[['item_code', 'item_name', 'specs']], hide_index=True)
+                _dv = ["po_no", "po_date", "customer", "item_code", "hev_code", "item_name", "specs", "qty", "po_unit_price_vnd"]   # file không có cột Code -> trước đây KeyError
+                st.dataframe(pd.DataFrame(st.session_state.import_dups).reindex(columns=_dv).dropna(axis=1, how="all"), hide_index=True)
 
             c1, c2 = st.columns(2)
             if c1.button("✅ Chỉ Import dòng mới"):
