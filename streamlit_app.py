@@ -3829,6 +3829,8 @@ def kho_sales_customers(r, customers):
     if hev:
         return ent, [((find("imarket", "imv") or "IMARKET") if safe_str(r.get("imv_code")) else (find("hansol") or "HANSOL"), 1.0)]
     first = norm_key(re.split(r"[\s\-_>/(]+", rest)[0]) if rest else ""
+    if first in ("imv", "imarket"): return ent, [(find("imarket", "imv") or "IMARKET", 1.0)]    # IMV-SEMV, IMV-HSL, IMV-HS... (user 25/10)
+    if first in ("hsl", "hansol"): return ent, [(find("hansol") or "HANSOL", 1.0)]              # HSL-IMV, HSL...
     is_drt = first in ("drt", "dreamtech")
     group = [c for c in customers if safe_str(c.get("short_name")) and (
              norm_key(re.split(r"[\s\-_>/(]+", safe_str(c.get("short_name")))[0]) in ({first} | ({"drt", "dreamtech"} if is_drt else set()))
@@ -3861,10 +3863,12 @@ def kho_sales_orders(kho_rows, cust_orders=(), customers=()):
         if not all(n for n, _ in split): continue          # không khách, không mã HEV -> không biết của ai
         cands = {norm_key(cust)} | {norm_key(n) for n, _ in split}
         if any(in_app(c, norm_key(po)) if norm_key(po) else (c, d.isoformat(), round(total)) in day_amt for c in cands): continue
-        for name, share in split:
+        left = total
+        for i, (name, share) in enumerate(split):
+            part = left if i == len(split) - 1 else round(total * share, 0); left -= part   # dòng cuối nhận phần lẻ -> tổng không lệch
             out.append({"po_number": po, "customer": name, "order_date": d.strftime("%d/%m/%Y"), "item_code": safe_str(r.get("item_code")) or safe_str(r.get("hev_code")),
                         "item_name": safe_str(r.get("item_name")), "qty": qty * share, "unit_price": price or (total / qty if qty else total),
-                        "total_price": round(total * share, 0), "category": "", "source": "KHO", "entity": ent, "kho_customer": cust})
+                        "total_price": part, "category": "", "source": "KHO", "entity": ent, "kho_customer": cust})
     return out
 
 def sales_report(orders, periods, year=None, names=None):
