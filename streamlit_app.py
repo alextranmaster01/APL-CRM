@@ -126,8 +126,9 @@ _css_raw = "\n".join(_l for _l in """
 @keyframes crmPulse{0%{box-shadow:0 0 0 0 rgba(61,214,195,.55)}70%{box-shadow:0 0 0 8px rgba(61,214,195,0)}100%{box-shadow:0 0 0 0 rgba(61,214,195,0)}}
 .stApp, [data-testid="stAppViewContainer"] { background: #070A0E; color: #E6EDF3; }
 html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button { font-family: 'IBM Plex Sans', system-ui, sans-serif; }
-[data-testid="stHeader"] { background: transparent; }
-.block-container { padding: 1.4rem 1.75rem 2.5rem !important; max-width: 1680px; }
+[data-testid="stHeader"] { background: transparent; pointer-events: none; }   /* Cloud hiện thanh công cụ -> header chặn click menu ☰ trên máy tính */
+[data-testid="stHeader"] [data-testid="stToolbar"] { pointer-events: auto; }
+.block-container { padding: 3.4rem 1.75rem 2.5rem !important; max-width: 1680px; }   /* chừa chỗ thanh công cụ Streamlit phía trên */
 [data-testid="stVerticalBlock"] { gap: 0.7rem; }
 hr { margin: 0.6rem 0 !important; border-color: #18212B !important; }
 a { color: #7FE3D6; } a:hover { color: #B3F0E8; }
