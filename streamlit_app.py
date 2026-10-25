@@ -3885,13 +3885,37 @@ def kho_sales_orders(kho_rows, cust_orders=(), customers=()):
         if d0: day_amt.add((c, d0.isoformat(), round(to_float(o.get("total_price")))))
     def in_app(c, p):
         return any(p == q or (min(len(p), len(q)) >= 6 and (p.startswith(q) or q.startswith(p))) for q in pos.get(c, ()) if q)
-    out = []
+    out, seen, near = [], set(), {}
+    kho_sales_orders.dups = 0
+    # File nguồn ghi 1 giao dịch iMarket 2 lần: dòng khách cuối (SEMV / HANSOL..., có số PO) + dòng 'IMV-xxx' hoặc trống khách
+    # (số PO nằm ở cột HEV CODE). Giữ dòng đầy đủ nhất trước, dòng còn lại coi là trùng.
+    pref = lambda r: (not safe_str(r.get("customer")), norm_key(r.get("customer")).startswith("imv"), not safe_str(r.get("po_no")))
+    via_imv = lambda c: not norm_key(c) or "imv" in norm_key(c)       # dòng trung gian iMarket: 'IMV-HSL', 'HSL-IMV', trống khách
+    end_idx = {}                                                      # dòng khách cuối: (mã HEV, SL, thành tiền) -> ngày
     for r in kho_rows:
+        hv, dd = norm_key(r.get("hev_code")), parse_po_date(r.get("po_date"))
+        if hv and dd and not via_imv(r.get("customer")):
+            _t = to_float(r.get("po_total_price_vnd")) or round(to_float(r.get("po_unit_price_vnd")) * (to_float(r.get("qty")) or 1), 0)
+            end_idx.setdefault((hv, round(to_float(r.get("qty")), 3), round(_t)), []).append(dd)
+    for ix, r in sorted(enumerate(kho_rows), key=lambda t: pref(t[1])):
         cust, po = safe_str(r.get("customer")), safe_str(r.get("po_no"))
         d = parse_po_date(r.get("po_date"))
         qty = to_float(r.get("qty")); price = to_float(r.get("po_unit_price_vnd"))
         total = to_float(r.get("po_total_price_vnd")) or round(price * (qty or 1), 0)
         if not (d and total > 0): continue
+        # 1 dòng PO chỉ tính 1 lần dù Kho có nhiều dòng giống hệt (import lại / gộp): PO + ngày + khách + mã HEV/mã + Specs + SL + thành tiền
+        k = (norm_key(po), d.isoformat(), norm_key(cust), norm_key(r.get("hev_code")),     # không dùng item_code: dòng cũ có mã nội bộ, dòng import lại thì không
+             norm_key(r.get("specs")), norm_key(r.get("item_name")), norm_key(r.get("imv_code")), round(qty, 3), round(total))
+        if k in seen: kho_sales_orders.dups += 1; continue
+        seen.add(k)
+        # trùng gần đúng: cùng SL + thành tiền + tên hàng (20 ký tự đầu), cách nhau ≤ 7 ngày, khác khách hoặc 1 dòng thiếu số PO
+        hk = (norm_key(r.get("hev_code")), round(qty, 3), round(total))
+        if via_imv(cust) and hk[0] and any(abs((d - d2).days) <= 60 for d2 in end_idx.get(hk, ())):   # cùng mã + SL + tiền với dòng khách cuối
+            kho_sales_orders.dups += 1; continue
+        nk2 = (round(qty, 3), round(total), norm_key(r.get("item_name"))[:20])
+        if any(abs((d - d2).days) <= 7 and (c2 != norm_key(cust) or not p2 or not norm_key(po)) for d2, c2, p2 in near.get(nk2, ())):
+            kho_sales_orders.dups += 1; continue
+        near.setdefault(nk2, []).append((d, norm_key(cust), norm_key(po)))
         ent, split = kho_sales_customers(r, customers)
         if not all(n for n, _ in split): continue          # không khách, không mã HEV -> không biết của ai
         cands = {norm_key(cust)} | {norm_key(n) for n, _ in split}
@@ -3901,7 +3925,9 @@ def kho_sales_orders(kho_rows, cust_orders=(), customers=()):
             part = left if i == len(split) - 1 else round(total * share, 0); left -= part   # dòng cuối nhận phần lẻ -> tổng không lệch
             out.append({"po_number": po, "customer": name, "order_date": d.strftime("%d/%m/%Y"), "item_code": safe_str(r.get("item_code")) or safe_str(r.get("hev_code")),
                         "item_name": safe_str(r.get("item_name")), "qty": qty * share, "unit_price": price or (total / qty if qty else total),
-                        "total_price": part, "category": "", "source": "KHO", "entity": ent, "kho_customer": cust})
+                        "total_price": part, "category": "", "source": "KHO", "entity": ent, "kho_customer": cust, "_ix": ix})
+    out.sort(key=lambda o: o["_ix"])                    # giữ thứ tự Kho
+    for o in out: o.pop("_ix")
     return out
 
 def sales_report(orders, periods, year=None, names=None):
@@ -5018,7 +5044,8 @@ if t1:
     sel_year = _yc[0].selectbox("Năm", ["Tất cả"] + years, key="dash_year")
     _yc[1].checkbox("Tính cả doanh số từ Kho hàng", value=True, key="dash_kho",
                     help="Cộng các dòng Kho có Khách + PO date + giá bán PO (PO cũ / PO chưa nhập vào app). PO đã lưu trong app không tính 2 lần."
-                         + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else ""))
+                         + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else "")
+                         + (f" Bỏ {kho_sales_orders.dups} dòng Kho trùng." if USE_KHO and getattr(kho_sales_orders, "dups", 0) else ""))
     if sel_year != "Tất cả":
         rev, cost, prof = rev[rev["Year"] == sel_year], cost[cost["Year"] == sel_year], prof[prof["Year"] == sel_year]
 
@@ -5047,7 +5074,8 @@ if t1:
     if _kr and SEE_PRICE:
         with st.expander(f"🏢 Doanh số từ Kho theo pháp nhân & khách ({len(_kr)} dòng)", expanded=False):
             st.caption("Luật (PO không qua quy trình báo giá): mã HEV không IMV CODE → HANSOL · HEV + IMV CODE → IMARKET · DRT chia đều các công ty "
-                       "Dreamtech trong Master data · 'OLP-DRT', 'CSG-DRT', 'NEXGA-AJAX' = pháp nhân + khách; khách nhiều xưởng → chia đều.")
+                       "Dreamtech trong Master data · 'OLP-DRT', 'CSG-DRT', 'NEXGA-AJAX' = pháp nhân + khách; khách nhiều xưởng → chia đều."
+                       + (f" · Đã bỏ {kho_sales_orders.dups} dòng Kho trùng (trùng y hệt, hoặc cùng hàng + SL + thành tiền trong 7 ngày ghi 2 lần qua iMarket)." if getattr(kho_sales_orders, "dups", 0) else ""))
             _kd = pd.DataFrame(_kr).groupby(["entity", "customer"], as_index=False)["total_price"].sum().sort_values(["entity", "total_price"], ascending=[True, False])
             _ke = _kd.groupby("entity", as_index=False)["total_price"].sum()
             st.dataframe(_ke.rename(columns={"entity": "Pháp nhân", "total_price": "Doanh số"}).style.format({"Doanh số": "{:,.0f}"}), hide_index=True, width="stretch")
