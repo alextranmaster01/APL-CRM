@@ -424,7 +424,7 @@ def del_ok(key, n, what="dòng"):
 
 def del_pass(ok):
     """Dùng: `if st.button('Lưu') and del_pass(ok):` – sai / thiếu mật khẩu khi có xoá -> báo lỗi, không lưu gì."""
-    if not ok: st.error("🔒 Có dữ liệu bị XOÁ (dòng hoặc ô xoá trắng) – nhập đúng mật khẩu ở ô phía trên rồi bấm lại. Chưa lưu gì.")
+    if not ok: st.error("🔒 Có dữ liệu bị XOÁ (dòng hoặc ô xoá trắng) – nhập đúng mật khẩu vào ô 🔒 rồi bấm Lưu lại. Chưa lưu gì.")
     return ok
 
 def pw_button(label, key, where=None, help=None):
