@@ -2339,16 +2339,27 @@ def price_history_index(logs, customer, exclude_quote=""):
                 "c:" + norm_key(r.get("item_code")) if norm_key(r.get("item_code")) else "",
                 "c:" + norm_key(r.get("cust_item_code")) if norm_key(r.get("cust_item_code")) else "",
                 "n:" + norm_key(r.get("item_name")) + "|" + norm_key(r.get("specs")) if norm_key(r.get("item_name")) else ""} - {""}
+        if not norm_key(r.get("item_code")): keys |= {"c:" + norm_key(c) for c in lead_codes(r.get("item_name"), r.get("specs"))}
         for k in keys: idx.setdefault(k, []).append(v)
     for k in idx: idx[k].sort(key=lambda v: (v["date"], v["quote_no"]), reverse=True)
     return idx
 
+def lead_codes(*texts):
+    """Mã nằm ở ĐẦU tên / specs khi file không có cột mã (RFQ AJAX: '213510\n(Vòi phun 3510)') -> ['213510'].
+    Chỉ nhận token đầu có số, >= 5 ký tự, không phải thông số (24VDC, 10MM…)."""
+    out = []
+    for t in texts:
+        m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9\-./_]{3,}[A-Za-z0-9])(?=\s|\(|$)", safe_str(t))
+        if m and re.search(r"\d", m.group(1)) and len(norm_key(m.group(1))) >= 5 and not is_spec_value(m.group(1)): out.append(m.group(1))
+    return out
+
 def find_old_price(idx, row):
-    """(khóa, list lần báo) cho 1 dòng báo giá – ưu tiên SKU, mã khách, mã hàng, rồi tên+quy cách."""
+    """(khóa, list lần báo) cho 1 dòng báo giá – ưu tiên SKU, mã khách, mã hàng, rồi tên+quy cách, rồi mã ở đầu tên (file không có cột mã)."""
     for k in ["sku:" + safe_str(row.get("SKU")).upper() if safe_str(row.get("SKU")) else "",
               "c:" + norm_key(row.get("Item code 2")) if norm_key(row.get("Item code 2")) else "",
               "c:" + norm_key(row.get("Item code")) if norm_key(row.get("Item code")) else "",
-              "n:" + norm_key(row.get("Item name")) + "|" + norm_key(row.get("Specs")) if norm_key(row.get("Item name")) else ""]:
+              "n:" + norm_key(row.get("Item name")) + "|" + norm_key(row.get("Specs")) if norm_key(row.get("Item name")) else ""] + \
+             ["c:" + norm_key(c) for c in lead_codes(row.get("Item name"), row.get("Specs"))]:
         if k and k in idx: return k, idx[k]
     return "", []
 
@@ -6051,6 +6062,7 @@ if t3:
     def master_hits(index, code, name, specs, codes=None, customer=""):
         """Các dòng kho khớp TUYỆT ĐỐI hàng này (qua SKU/bí danh, 3 biến, rồi theo Code). Trả (hits, ghi chú, SKU)."""
         all_codes = [c for c in ([code] + list((codes or {}).values())) if safe_str(c)]
+        if not all_codes: all_codes = lead_codes(name, specs)        # file không có cột mã: mã nằm đầu tên ('213510 (Vòi phun 3510)')
         sku = lookup_sku(index.get("alias", {}), all_codes, customer) if all_codes else ""
         note, hits = "", []
         if sku:
