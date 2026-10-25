@@ -4304,6 +4304,23 @@ def entity_quote_records(q, entity, customer, quote_no, batch_id, user=""):
              "total_price_vnd": round(to_float(ln.get("unit_price")) * (to_float(ln.get("qty")) or 1.0), 0),
              "leadtime": safe_str(ln.get("leadtime")), "created_by": user, "config_data": cfg} for ln in q.get("lines", [])]
 
+def rfq_auto_header(fobj, customers, cust_name="", quote_no="", entity=""):
+    """Form RFQ/báo giá khách gửi -> {customer (short_name CRM), quote_no} để điền khi người dùng CHƯA chọn/gõ (chỉ upload + chọn PN)."""
+    out = {}
+    name = safe_str(getattr(fobj, "name", ""))
+    if not safe_str(cust_name) and name.lower().endswith((".xlsx", ".xlsm")):
+        try:
+            for q in read_entity_quote_file(fobj.getvalue(), name):
+                c = match_customer_name(q.get("customer"), customers) if q.get("customer") else ""
+                if c: out["customer"] = c; break
+        except Exception: pass
+    if not safe_str(quote_no).strip() and entity:
+        stem = re.sub(r"\.(xlsx|xlsm|xls|csv|pdf)$", "", name, flags=re.I)
+        stem = re.sub(r"^(QT|RFQ|QUOTE|QUOTATION|BG)[-_ ]+", "", stem, flags=re.I)
+        stem = re.sub(r"[-_ ]*\d{6,}$", "", stem).strip(" -_") or "BG"
+        out["quote_no"] = entity_quote_no(entity, stem[:40])
+    return out
+
 def po_file_date(vals):
     """Ngày PO đầu tiên đọc được trong cột 'PO date' của file (chuỗi / serial Excel) -> date, không có -> None."""
     for v in vals:
@@ -6525,6 +6542,11 @@ if t3:
             if df_rfq.empty:
                 st.warning(msg or "⚠️ Không đọc được dòng hàng nào trong file RFQ.")
             else:
+                # Chỉ upload form + chọn pháp nhân (user 25/10): chưa chọn khách -> lấy khách theo nhãn trên form ('Customer:', 'Company Name'…);
+                # chưa có số BG -> <PN>-<tên file>-<yyyymmdd>
+                _auto = rfq_auto_header(rfq, cust_db.to_dict("records") if not cust_db.empty else [], cust_name, quote_no, entity)
+                if _auto.get("customer"): cust_name = _auto["customer"]; st.session_state["_pending_q_cust"] = cust_name
+                if _auto.get("quote_no"): st.session_state["_pending_q_no"] = _auto["quote_no"]
                 cur = st.session_state.quote_df if rfq_append else pd.DataFrame()
                 res = []
                 labels_seen = []
@@ -6545,9 +6567,25 @@ if t3:
                 if labels_seen: st.session_state["quote_code_labels"] = labels_seen[:2]
                 if not db_recs: st.session_state["quote_msg"] = "⚠️ Kho hàng (Master data) đang trống – chưa có giá mua để khớp."
                 new_df = pd.DataFrame(res)
+                # Giá đã báo cho khách này (lịch sử + giá cũ nhập) -> tự điền vào dòng chưa có giá bán (user 25/10)
+                n_old = 0
+                if cust_name and not new_df.empty:
+                    _px = price_history_index(fetch_all_rows("crm_quotations_log"), cust_name, safe_str(_auto.get("quote_no") or quote_no).strip())
+                    for i, r in enumerate(new_df.to_dict("records")):
+                        h = find_old_price(_px, r)[1]
+                        if not h or local_parse_money(r.get("Unit price(VND)")) > 0: continue
+                        if local_parse_money(r.get("Buying price(VND)")) > 0 or local_parse_money(r.get("Buying price(RMB)")) > 0: continue   # có giá vốn kho -> hỏi ở thẻ 'đã từng báo' (tránh giá cũ < vốn)
+                        p, ap = h[0]["price"], h[0]["ap"]
+                        new_df.at[i, "Unit price(VND)"] = p
+                        new_df.at[i, "AP price(VND)"] = ap if 0 < ap <= p else p
+                        w = safe_str(r.get("Cảnh báo"))
+                        new_df.at[i, "Cảnh báo"] = (w + " | " if w else "") + f"📜 Giá cũ {fmt_dmy(h[0]['date'])} ({h[0]['quote_no']})"
+                        n_old += 1
+                    if n_old: new_df = recalculate_quote_logic(new_df, params)
                 st.session_state.quote_df = pd.concat([cur, new_df], ignore_index=True) if not cur.empty else new_df
                 n_miss = sum(1 for x in res if "Không tìm thấy" in x["Cảnh báo"])
-                st.session_state["_q_match_msg"] = f"✅ Đọc {len(res)} dòng RFQ – khớp kho {len(res) - n_miss}/{len(res)}" + (f" ({n_miss} dòng chưa có giá mua)" if n_miss else "")
+                st.session_state["_q_match_msg"] = f"✅ Đọc {len(res)} dòng RFQ – khớp kho {len(res) - n_miss}/{len(res)}" + (f" ({n_miss} dòng chưa có giá mua)" if n_miss else "") + \
+                    (f" · tự điền giá đã báo cho {n_old} dòng" if n_old else "") + (f" · khách {cust_name} (theo form)" if _auto.get("customer") else "")
                 bump_editor()
                 st.rerun()
         if st.session_state.get("_q_match_msg"): st.success(st.session_state.pop("_q_match_msg"))
