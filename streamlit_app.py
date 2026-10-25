@@ -4072,8 +4072,8 @@ def extract_excel_images(file_bytes, sheet_index=0):
 PO_FIELD_KEYS = {
     "code": ["itemcode", "partnumber", "partno", "partnum", "materialcode", "mahang", "masp", "mavattu", "code", "sku", "part", "itemno"],
     "name": ["itemname", "productname", "itemdescription", "description", "tenhang", "tensanpham", "tenvattu", "diengiai", "desc", "name"],
-    "specs": ["specs", "spec", "specification", "quycach", "thongso", "model"],
-    "qty": ["qty", "quantity", "soluong", "sl", "qtypcs"],
+    "specs": ["specs", "spec", "specification", "quycach", "thongso", "model", "specspartnumber", "specpartnumber"],
+    "qty": ["qty", "quantity", "soluong", "sl", "qtypcs", "estqty", "estimatedqty", "orderqty", "requestqty", "rfqqty"],
     "unit_price": ["unitprice", "unitpricevnd", "dongia", "dongiavnd", "uprice", "unitcost", "price", "pricevnd"],
     "amount": ["amount", "amountvnd", "amt", "amtvnd", "thanhtien", "thanhtienvnd", "totalprice", "totalamount", "totalvnd", "total"],
     "po_no": ["pono", "ponumber", "sopo", "purchaseorderno", "orderno", "po"],
@@ -4108,6 +4108,12 @@ def _map_header_row(cells):
         for k in keys:
             idx = next((i for i, hs in enumerate(norm) if k in hs and i not in used), None)
             if idx is not None: m[field] = idx; used.add(idx); break
+    # Tên cột dài (form RFQ/báo giá NEXGA: 'Item Description & Detailed Specifications', 'Est. Qty', 'Specs/Part number') -> khớp đầu/cuối tên
+    for field, test in (("name", lambda h: h.startswith(("itemdescription", "description", "itemname"))),
+                        ("specs", lambda h: h.startswith(("specs", "specification"))), ("qty", lambda h: h.endswith("qty"))):
+        if field in m: continue
+        idx = next((i for i, hs in enumerate(norm) if i not in used and any(test(h) for h in hs)), None)
+        if idx is not None: m[field] = idx; used.add(idx)
     return m
 
 def table_to_po_lines(raw_rows):
@@ -4144,7 +4150,8 @@ def table_to_po_lines(raw_rows):
         if pn_col is not None and pn_col < len(row) and not specs: specs = safe_str(row[pn_col])
         codes = {lbl: safe_str(row[j]) for j, lbl in extra if j < len(row) and safe_str(row[j])}
         if not (code or name or specs or codes): continue          # dòng tổng / dòng trống / chữ ký
-        if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong") for x in (code, name)): continue
+        if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong")
+               or _norm_header(x).startswith(("grandtotal", "subtotal", "tongcong")) for x in (code, name, specs)): continue
         qty, price, amt = to_float(get("qty")), to_float(get("unit_price")), to_float(get("amount"))
         if price == 0 and amt > 0 and qty > 0: price = round(amt / qty, 2)     # PO chỉ ghi Thành tiền
         out.append({"code": code, "name": name, "specs": specs, "qty": qty,
