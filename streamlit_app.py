@@ -2957,6 +2957,7 @@ def follow_from_crm_po(po_no, customer, df, po_date=None):
 # No. | PO date | Customer | PO No | Supplier | P/N | Specs | HEV CODE | Q'ty | IMV CODE | PO Unit Price (VND) | PO Total Price (VND) |
 # Buying Unit Price (RMB) | Exchange | New/Used | SKU(Misa) | Image (user cập nhật 23/10 tối; 24/10: cột P/N đổi tên thành Name = tên hàng). File PROFIT CALCULATION dùng tên Việt: Ngày mua = PO date, Khách hàng = Customer,
 # PO KH = PO No, Nhà cung cấp = Supplier (user xác nhận). Đọc THEO TÊN CỘT (đổi thứ tự cột không sao); không có tiêu đề -> form cũ A→O.
+LEADTIME_DEFAULT = "2-4WKS"   # leadtime mặc định mọi dòng báo giá – sửa tay từng dòng khi cần (user 25/10)
 MISA_CODE_MAX = 25        # độ dài tối đa mã hàng (định danh item) theo MISA
 KHO_FORM = [("no", "No."), ("po_date", "PO date"), ("customer", "Customer"), ("po_no", "PO No"), ("supplier_name", "Supplier"),
             ("item_name", "Name"), ("specs", "Specs"), ("hev_code", "HEV CODE"), ("qty", "Q'ty"), ("imv_code", "IMV CODE"),
@@ -5981,7 +5982,7 @@ if t3:
             "Buying price(RMB)": float(buying_rmb), "Exchange rate": float(exchange_rate), "Buying price(VND)": float(buying_vnd),
             "AP price(VND)": 0.0, "Unit price(VND)": 0.0, "Total price(VND)": 0.0,
             "VAT %": float(vat if vat is not None else params_vat_default()),
-            "Leadtime": safe_str(match.get('leadtime')) if match else "", "Supplier": safe_str(match.get('supplier_name')) if match else ""
+            "Leadtime": LEADTIME_DEFAULT, "Supplier": safe_str(match.get('supplier_name')) if match else ""
         }
 
     def params_vat_default():
@@ -6638,7 +6639,9 @@ if t3:
             "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"
         ]
         if "Item code 2" in st.session_state.quote_df.columns and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
-            ordered_cols.remove("Item code 2")      # không có mã thứ 2 -> ẩn cột cho gọn
+            ordered_cols.remove("Item code 2")      # user 25/10: bỏ cột Item code 2 – chỉ hiện khi khách có mã thứ 2 (vd IMV: HEV + IMV CODE)
+        if "Leadtime" in st.session_state.quote_df.columns:      # ô trống (bản nháp / BG cũ) -> mặc định 2-4WKS
+            st.session_state.quote_df["Leadtime"] = st.session_state.quote_df["Leadtime"].apply(lambda v: safe_str(v) if safe_str(v) not in ("", "None", "nan") else LEADTIME_DEFAULT)
         display_cols = [c for c in ordered_cols if c in st.session_state.quote_df.columns]
         df_display = st.session_state.quote_df[display_cols].copy()
         if TAX_PCT_COL in df_display.columns: df_display[TAX_PCT_COL] = pd.to_numeric(df_display[TAX_PCT_COL], errors="coerce")   # cột số sửa được
@@ -6760,7 +6763,7 @@ if t3:
                             k = c["row"]; q = st.session_state.quote_df
                             rmb, rate = to_float(k.get("buying_price_rmb")), to_float(k.get("exchange_rate"))
                             q.at[i, "Buying price(RMB)"] = rmb; q.at[i, "Exchange rate"] = rate; q.at[i, "Buying price(VND)"] = _buy(k)
-                            q.at[i, "Supplier"] = safe_str(k.get("supplier_name")); q.at[i, "Leadtime"] = safe_str(k.get("leadtime"))
+                            q.at[i, "Supplier"] = safe_str(k.get("supplier_name")); q.at[i, "Leadtime"] = safe_str(q.at[i, "Leadtime"]) or LEADTIME_DEFAULT
                             if not safe_str(q.at[i, "SKU"]) and safe_str(k.get("sku")): q.at[i, "SKU"] = safe_str(k.get("sku")).upper()
                             old_w = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚠️ Không tìm thấy", "🔎 Giống kho"))]
                             age = (today - c["date"]).days if c["date"] else None
@@ -6818,7 +6821,7 @@ if t3:
                             q.at[i, "Buying price(RMB)"] = rmb if rmb > 0 and rate > 0 else 0.0
                             q.at[i, "Exchange rate"] = rate if rmb > 0 and rate > 0 else 0.0
                             q.at[i, "Buying price(VND)"] = float(kho_buy_vnd(o))
-                            q.at[i, "Supplier"] = safe_str(o.get("supplier_name")); q.at[i, "Leadtime"] = safe_str(o.get("leadtime"))
+                            q.at[i, "Supplier"] = safe_str(o.get("supplier_name")); q.at[i, "Leadtime"] = safe_str(q.at[i, "Leadtime"]) or LEADTIME_DEFAULT
                             d = kho_row_date(o)
                             ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚖️", "ℹ️"))]
                             q.at[i, "Cảnh báo"] = " | ".join(ws + [f"✔️ Chọn giá {kho_buy_vnd(o):,.0f} – {safe_str(o.get('supplier_name')) or '?'}" + (f" {d:%d/%m/%Y}" if d else "")])
@@ -7055,7 +7058,7 @@ if t3:
         ws.append(["Ngày:", datetime.now().strftime("%d/%m/%Y")]); ws.append(["Loại:", "Sửa chữa & Dịch vụ" if is_service else "Hàng mới"])
         ws.append([])
         lbls = st.session_state.get("quote_code_labels") or []
-        has2 = "Item code 2" in qdf.columns and qdf["Item code 2"].apply(safe_str).any()
+        has2 = "Item code 2" in qdf.columns and qdf["Item code 2"].apply(safe_str).any()   # trống -> không in cột
         # Mã hiện trên báo giá = mã của KHÁCH (HEV CODE / IMV CODE...), không bao giờ in SKU nội bộ hay NCC
         hdr = ["No", lbls[0] if lbls else "Item code"] + ([lbls[1] if len(lbls) > 1 else "Customer code"] if has2 else []) + \
               ["Item name", "Specs", "Q'ty", "Unit price (VND)", "Amount (VND)", "Leadtime"]
@@ -7094,6 +7097,8 @@ if t3:
         if st.session_state.get('show_review', False):
             st.write("### 📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)")
             valid_cols = [c for c in CUSTOMER_COLS if c in st.session_state.quote_df.columns]
+            if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
+                valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
             df_review = st.session_state.quote_df[valid_cols].copy()
             total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
             total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
