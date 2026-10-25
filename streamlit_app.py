@@ -4159,6 +4159,53 @@ def table_to_po_lines(raw_rows):
                     "customer": get("customer"), "leadtime": get("leadtime"), "po_date": get("po_date"), "codes": codes})
     return pd.DataFrame(out), hmap
 
+def read_entity_quote_file(data, fname=""):
+    """File báo giá ĐÃ LÀM của pháp nhân (form QUOTE-<PN>, vd QT-NOZZLE... của NEXGA) -> [{sheet, quote_no, date, customer, entity, lines}].
+    Bảng hàng đọc như RFQ (table_to_po_lines); số BG / ngày / khách lấy theo NHÃN ô phía trên ('Quotation No.: 123', 'Customer:' | giá trị).
+    Pháp nhân: tiền tố số BG -> tên PN trong phần đầu form (vd 'Supplier name: Nexga Co.,ltd') -> tên file."""
+    wb = load_workbook(io.BytesIO(data), data_only=True)
+    keys = {f: QF_LABELS[f][0] for f in ("quote_no", "date", "customer")}
+    out = []
+    for ws in wb.worksheets:
+        raw = [["" if v is None else v for v in r] for r in ws.iter_rows(values_only=True)]
+        df, _ = table_to_po_lines([[safe_str(v) for v in r] for r in raw])
+        if df.empty: continue
+        df = df[(df["qty"] > 0) | (df["unit_price"] > 0)]
+        if df.empty: continue
+        info, top = {}, []
+        for i, r in enumerate(raw[:40]):
+            for j, v in enumerate(r):
+                t = safe_str(v).strip()
+                if not t or isinstance(v, (int, float, datetime)): continue
+                top.append(t)
+                mt = re.match(r"^(.*?)\s*[:：]\s*(.*)$", t, re.S)
+                lab, val = (mt.group(1), mt.group(2).strip()) if mt else (t, "")
+                if not val:                                         # nhãn riêng 1 ô -> ô có giá trị kế bên phải (bỏ ô trống / ô gộp)
+                    val = next((x for x in r[j + 1:] if safe_str(x).strip()), "")
+                if norm_key(lab) in ("quoteto", "billto", "kinhguiden") and i + 1 < len(raw):
+                    info.setdefault("customer", next((safe_str(x) for x in raw[i + 1] if safe_str(x).strip()), "")); continue
+                for f, ks in keys.items():
+                    if f not in info and norm_key(lab) in ks and safe_str(val).strip(): info[f] = val
+        d = _cell_date(info.get("date")) if info.get("date") is not None else None
+        q = safe_str(info.get("quote_no")).strip()
+        ent = next((e for e in ENTITIES if q.upper().startswith(e + "-")), "") or \
+              next((e for e in ENTITIES if any(re.search(rf"\b{e}\b", t, re.I) for t in top)), "") or \
+              next((e for e in ENTITIES if re.search(rf"(?<![A-Z]){e}(?![A-Z])", safe_str(fname).upper())), "")
+        out.append({"sheet": ws.title, "quote_no": q, "date": d.strftime("%Y-%m-%d") if d else "", "customer": safe_str(info.get("customer")).strip(),
+                    "entity": ent, "lines": df.to_dict("records")})
+    wb.close()
+    return out
+
+def entity_quote_records(q, entity, customer, quote_no, batch_id, user=""):
+    """1 báo giá đọc từ file -> bản ghi crm_quotations_log (giá bán; không có giá mua). Pháp nhân lưu trong config_data.entity."""
+    cfg = json.dumps({"source": "import_entity", "entity": entity, "sheet": q.get("sheet"), "quote_type": "new"}, ensure_ascii=False)
+    d = q.get("date") or datetime.now().strftime("%Y-%m-%d")
+    return [{"history_id": batch_id, "date": d, "quote_no": quote_no, "customer": customer,
+             "item_code": safe_str(ln.get("code")), "item_name": safe_str(ln.get("name")), "specs": safe_str(ln.get("specs")),
+             "qty": to_float(ln.get("qty")) or 1.0, "unit_price": to_float(ln.get("unit_price")),
+             "total_price_vnd": round(to_float(ln.get("unit_price")) * (to_float(ln.get("qty")) or 1.0), 0),
+             "leadtime": safe_str(ln.get("leadtime")), "created_by": user, "config_data": cfg} for ln in q.get("lines", [])]
+
 def po_file_date(vals):
     """Ngày PO đầu tiên đọc được trong cột 'PO date' của file (chuỗi / serial Excel) -> date, không có -> None."""
     for v in vals:
@@ -8854,6 +8901,67 @@ if t6:
                 st.session_state["_msg_ph"] = f"✅ Đã nhập {len(recs):,} dòng giá cũ từ {fname} cho {len({r['customer'] for r in recs})} khách."
                 st.session_state.pop("_ph_data", None); st.rerun()
 
+    # ------------------------------------------------------------------ BÁO GIÁ PHÁP NHÂN (file đã làm) -> LỊCH SỬ + FORM (user 25/10)
+    def render_entity_quote_import():
+        sec("MASTER DATA · BÁO GIÁ PHÁP NHÂN", "Import file báo giá theo pháp nhân",
+            help="Upload file báo giá đã làm (form APL / CSG / OLP / NEXGA): app đọc số BG, ngày, khách, bảng hàng -> lưu vào Lịch sử báo giá gắn pháp nhân. "
+                 "Tùy chọn lưu luôn file làm form QUOTE-<PN> để xuất báo giá sau này (thay form đang có cần mật khẩu Admin).")
+        if st.session_state.get("_msg_eq"): st.success(st.session_state.pop("_msg_eq"))
+        files = st.file_uploader("File báo giá pháp nhân (.xlsx)", type=["xlsx", "xlsm"], accept_multiple_files=True, key=f"eq_up_{st.session_state.get('ver_eq', 0)}")
+        if not files: return
+        customers = fetch_all_rows("crm_customers")
+        shorts = sorted({safe_str(c.get("short_name")) for c in customers if safe_str(c.get("short_name"))})
+        logs = fetch_all_rows("crm_quotations_log")
+        tmpl_names = {safe_str(t.get("template_name")).strip().upper() for t in fetch_all_rows("crm_templates")}
+        plan, forms = [], []
+        for fi, f in enumerate(files):
+            try: qs = read_entity_quote_file(f.getvalue(), f.name)
+            except Exception as e: st.error(f"❌ {f.name}: không đọc được file ({e})"); continue
+            if not qs: st.warning(f"⚠️ {f.name}: không tìm thấy bảng hàng (cần cột Item / Description, Q'ty, Unit price)."); continue
+            for qi, q in enumerate(qs):
+                k = f"eq_{fi}_{qi}_{hash(f.name) % 10**6}"
+                with st.container(border=True):
+                    st.markdown(f"**{f.name}**" + (f" · sheet {q['sheet']}" if len(qs) > 1 else "") + f" – {len(q['lines'])} dòng hàng")
+                    c1, c2, c3, c4 = st.columns([1, 2, 2, 1])
+                    ent = c1.selectbox("Pháp nhân *", [""] + ENTITIES, index=([""] + ENTITIES).index(q["entity"]), key=f"{k}_ent")
+                    guess = match_customer_name(q["customer"], customers)
+                    cust = c2.selectbox("Khách *", [""] + shorts, index=([""] + shorts).index(guess) if guess in shorts else 0, key=f"{k}_cust",
+                                        help=f"Trong file: {q['customer'] or '(không thấy)'}")
+                    qn = q["quote_no"] or re.sub(r"\.xls[xm]?$", "", f.name, flags=re.I)
+                    qn = c3.text_input("Số báo giá", value=qn if not ent or qn.upper().startswith(ent + "-") else f"{ent}-{qn}", key=f"{k}_no")
+                    c4.text_input("Ngày", value=q["date"], key=f"{k}_date", disabled=True)
+                    st.dataframe(pd.DataFrame(q["lines"])[["code", "name", "specs", "qty", "unit_price"]].rename(columns={
+                        "code": "Mã", "name": "Tên hàng", "specs": "Specs", "qty": "SL", "unit_price": "Đơn giá"}), hide_index=True, width="stretch")
+                    if qi == 0 and ent and st.checkbox(f"Lưu file này làm form QUOTE-{ent} (xuất báo giá {ent} theo form này)", key=f"{k}_tmpl"):
+                        forms.append((f, ent))
+                    plan.append((q, ent, cust, qn.strip()))
+        if not plan: return
+        miss = [p for p in plan if not (p[1] and p[2] and p[3])]
+        overwrite = [e for _, e in forms if f"QUOTE-{e}" in tmpl_names]
+        pw = st.text_input("Mật khẩu Admin (thay form " + ", ".join(f"QUOTE-{e}" for e in overwrite) + " đang có)", type="password", key="eq_pw") if overwrite else ""
+        if st.button(f"✅ LƯU {len(plan)} BÁO GIÁ VÀO LỊCH SỬ" + (f" + {len(forms)} FORM" if forms else ""), type="primary", key="eq_save"):
+            if miss: st.error("Chọn đủ Pháp nhân, Khách và Số báo giá cho mọi file."); return
+            if overwrite and pw != ADMIN_PASS: st.error("Sai mật khẩu Admin – không thay form đang có."); return
+            done, same, me = [], [], CURRENT_USER.get("username", "")
+            for i, (q, ent, cust, qn) in enumerate(plan):
+                recs = entity_quote_records(q, ent, cust, qn, f"QIMP-{datetime.now().strftime('%y%m%d%H%M%S')}-{i}", me)
+                save_no, prev = plan_quote_save(qn, cust, recs, logs)
+                if save_no is None: same.append(qn); continue
+                for r in recs: r["quote_no"] = save_no
+                db_insert("crm_quotations_log", recs); logs += recs; done.append(f"{save_no} ({ent}, {cust}, {len(recs)} dòng)")
+            msg_f = []
+            for f, ent in forms:
+                try: fill_entity_quote(f.getvalue(), ent, {"quote_no": "TEST"}, [{"name": "Test", "qty": 1, "price": 1}])
+                except ValueError as e: st.error(f"❌ Form {f.name}: {e}"); continue
+                lnk, fid = upload_to_drive_simple(io.BytesIO(f.getvalue()), "CRM_TEMPLATES", f"TMP_QUOTE-{ent}.xlsx")
+                if fid:
+                    db_insert("crm_templates", [{"template_name": f"QUOTE-{ent}", "file_id": fid, "last_updated": datetime.now().strftime("%d/%m/%Y")}])
+                    msg_f.append(f"QUOTE-{ent}")
+                else: st.error(f"❌ Upload form QUOTE-{ent} lên Google Drive thất bại.")
+            st.session_state["_msg_eq"] = ("✅ Đã lưu lịch sử: " + "; ".join(done) if done else "Không có báo giá mới.") + \
+                (f" · Bỏ qua (đã có, giống hệt): {', '.join(same)}" if same else "") + (f" · Đã lưu form: {', '.join(msg_f)}" if msg_f else "")
+            st.session_state["ver_eq"] = st.session_state.get("ver_eq", 0) + 1; st.rerun()
+
     # ------------------------------------------------------------------ IMPORT MISA
     def render_misa_import():
         sec("MASTER DATA · MISA AMIS", "Đồng bộ với MISA AMIS", help="Xuất file từ MISA AMIS rồi upload vào đây. CRM nối khách/NCC theo mã số thuế, hàng hóa theo mã hàng MISA. Không xóa dữ liệu CRM.")
@@ -8957,6 +9065,7 @@ if t6:
             with st.container(horizontal=True, horizontal_alignment="right"):
                 reset_box("md_gia", "giá cũ đã import (giữ nguyên báo giá làm trong app)", [("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-"))])
             render_price_history_import()
+            st.divider(); render_entity_quote_import()
         else: st.info("🔒 Tab này chứa giá bán đã báo – vai trò của bạn không được xem.")
     with tmisa:
         with st.container(horizontal=True, horizontal_alignment="right"):
