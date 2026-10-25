@@ -3042,7 +3042,8 @@ def kho_sig(rec):
     c = lambda v: re.sub(r"\s+", "", safe_str(v)).lower()
     if c(rec.get("po_no")) or c(rec.get("po_date")) or c(rec.get("customer")):
         # + tên + quy cách: cùng PO, cùng HEV CODE / SL / giá nhưng khác Specs (Nozzle 2.0/4.5 vs 1.8/4.5) trước đây bị coi là trùng -> mất dòng (user 25/10)
-        return ("PO", c(rec.get("po_no")), c(rec.get("customer")), c(rec.get("po_date"))[:10], c(rec.get("item_code")), c(rec.get("hev_code")),
+        # KHÔNG xét Code nội bộ (gán sau khi import -> dòng import lại chưa có mã bị coi là mới -> 840 dòng trùng, user 25/10)
+        return ("PO", c(rec.get("po_no")), c(rec.get("customer")), c(rec.get("po_date"))[:10], c(rec.get("hev_code")),
                 c(rec.get("item_name")), c(rec.get("specs")), round(to_float(rec.get("qty")), 3), round(to_float(rec.get("po_unit_price_vnd"))))
     return (c(rec.get("item_code")), c(rec.get("item_name")), c(rec.get("specs")), c(rec.get("nuoc")))
 
@@ -3096,6 +3097,26 @@ def kho_price(r):
     return round(rmb * rate if rmb > 0 and rate > 0 else to_float(r.get("buying_price_vnd")))
 
 KHO_SEARCH_SKIP = {"id", "created_at", "row_order", "po_date", "image_path", "image_source", "image_auto", "Select"}
+
+KHO_DUP_SKIP = {"id", "created_at", "row_order", "no"}
+
+def kho_dup_plan(rows):
+    """Dòng kho trùng (cùng kho_sig) -> ({id giữ: payload điền ô trống từ dòng trùng}, [id bỏ]).
+    Giữ dòng có Code nội bộ, rồi có ảnh, rồi dòng cũ nhất; ô trống / 0 của dòng giữ lấy từ dòng bị bỏ (ảnh, giá VND, SKU…)."""
+    groups = {}
+    for r in rows: groups.setdefault(kho_sig(r), []).append(r)
+    upd, drop = {}, []
+    empty = lambda v: v is None or safe_str(v) == "" or (isinstance(v, (int, float)) and not v)
+    for g in groups.values():
+        if len(g) < 2: continue
+        g = sorted(g, key=lambda r: (not safe_str(r.get("item_code")), not safe_str(r.get("image_path")), to_float(r.get("id"))))
+        keep, pay = g[0], {}
+        for r in g[1:]:
+            drop.append(r.get("id"))
+            for k, v in r.items():
+                if k not in KHO_DUP_SKIP and k not in pay and empty(keep.get(k)) and not empty(v): pay[k] = v
+        if pay: upd[keep.get("id")] = pay
+    return upd, drop
 
 def kho_search_mask(df, q):
     """Tìm kho (user 25/10): bỏ dấu / ký tự đặc biệt, chỉ xét cột chữ (bỏ ngày, id, link ảnh, cột số -> '2.0' không khớp nhầm năm '2023').
@@ -5306,6 +5327,8 @@ if t2:
             if can("danger"):
                 st.button("🏷 Import mã nội bộ…", key="tool_inv_codeimp", width="stretch", on_click=panel_cb("_panel_inv", "codeimp"),
                           help="Upload Excel: cột Code + (id / HEV CODE / Name + Specs) – gán mã cho mọi dòng cùng sản phẩm, 1 mã = 1 sản phẩm")
+                st.button("♊ Dọn dòng trùng…", key="tool_inv_dedup", width="stretch", on_click=panel_cb("_panel_inv", "dedup"),
+                          help="Dòng PO giống hệt nhau (PO, khách, ngày, HEV, tên, quy cách, SL, giá) -> giữ 1 dòng, bỏ dòng thừa")
                 st.button("🧹 Xoá toàn bộ mã nội bộ…", key="tool_inv_codereset", width="stretch", on_click=panel_cb("_panel_inv", "codereset"),
                           help="Xoá trắng cột Code (nội bộ) của mọi dòng – giữ cột, sau này import mã lại")
             if can("danger") and st.button("⚠️ Xóa sạch kho…", key="tool_inv_reset", width="stretch", on_click=panel_cb("_panel_inv", "reset")): pass
@@ -5327,7 +5350,7 @@ if t2:
         _pb = st.container(key="card_panel_inv")
         with _pb:
             p1, p2 = st.columns([6, 1], vertical_alignment="center")
-            p1.markdown(f'<span class="crm-eyebrow">{ {"import": "IMPORT KHO TỪ EXCEL", "images": "TỰ TÌM ẢNH HÀNG TIÊU CHUẨN", "imgreset": "XOÁ TOÀN BỘ ẢNH ĐỂ TÌM LẠI", "codereset": "XOÁ TOÀN BỘ MÃ NỘI BỘ", "codeimp": "IMPORT MÃ NỘI BỘ"}.get(_inv_panel, "XÓA SẠCH KHO")}</span>',
+            p1.markdown(f'<span class="crm-eyebrow">{ {"import": "IMPORT KHO TỪ EXCEL", "images": "TỰ TÌM ẢNH HÀNG TIÊU CHUẨN", "imgreset": "XOÁ TOÀN BỘ ẢNH ĐỂ TÌM LẠI", "codereset": "XOÁ TOÀN BỘ MÃ NỘI BỘ", "codeimp": "IMPORT MÃ NỘI BỘ", "dedup": "DỌN DÒNG TRÙNG"}.get(_inv_panel, "XÓA SẠCH KHO")}</span>',
                         unsafe_allow_html=True)
             if _inv_panel == "images": render_auto_images(_inv_rows)
             p2.button("✕ Đóng", key="close_panel_inv", on_click=panel_cb("_panel_inv", None, import_step=None))
@@ -5369,6 +5392,25 @@ if t2:
                         st.cache_data.clear()
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                         st.session_state["_inv_msg"] = f"Đã gán mã nội bộ cho {len(plan):,} dòng ({len(by_code):,} sản phẩm)."; st.rerun()
+            if _inv_panel == "dedup":
+                _upd, _drop = kho_dup_plan(_inv_rows)
+                if not _drop: st.success("Kho không có dòng trùng.")
+                else:
+                    st.warning(f"Bỏ **{len(_drop):,} dòng trùng** (giữ dòng có Code nội bộ / ảnh; ô trống của dòng giữ được điền từ dòng bị bỏ). "
+                               "Tải file sao lưu trước – khôi phục được bằng Import kho.")
+                    _byid = {r.get("id"): r for r in _inv_rows}
+                    _bk = io.BytesIO(); pd.DataFrame([_byid[i] for i in _drop]).to_excel(_bk, index=False)
+                    st.download_button("⬇️ Tải sao lưu dòng trùng", _bk.getvalue(), f"SAOLUU_DONG_TRUNG_{datetime.now():%Y%m%d_%H%M}.xlsx", key="dl_dedupbk")
+                    dd_pass = st.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key="adm_dedup")
+                    if st.button(f"♊ Dọn {len(_drop):,} dòng trùng", key="btn_dedup", type="primary"):
+                        if not verify_password(dd_pass): st.error("Sai mật khẩu – chưa dọn.")
+                        else:
+                            with st.spinner("Đang dọn…"):
+                                for rid, pay in _upd.items(): db_update("crm_purchases", pay, "id", rid)
+                                for a in range(0, len(_drop), 200): supabase.table("crm_purchases").delete().in_("id", _drop[a:a + 200]).execute()
+                            st.cache_data.clear()
+                            st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
+                            st.session_state["_inv_msg"] = f"Đã dọn {len(_drop):,} dòng trùng · cập nhật {len(_upd):,} dòng giữ lại."; st.rerun()
             if _inv_panel == "codereset":
                 _has = [r for r in _inv_rows if safe_str(r.get("item_code"))]
                 st.warning(f"Xoá trắng Code (nội bộ) ở **{len(_has):,} dòng** (giữ cột, các thông tin khác không đổi). "
