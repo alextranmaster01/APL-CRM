@@ -1415,16 +1415,28 @@ def email_send(subject, text, to, cfg=None):
     if not cfg or not to: return False
     msg = MIMEText(tg_to_html(text), "html", "utf-8")
     msg["Subject"] = Header(subject, "utf-8"); msg["From"] = formataddr((str(Header(cfg["from_name"], "utf-8")), cfg["user"])); msg["To"] = cfg["user"]
-    try:
-        with smtplib.SMTP_SSL(cfg["host"], cfg["port"], context=ssl.create_default_context(), timeout=20) as s:
-            s.login(cfg["user"], cfg["password"]); s.sendmail(cfg["user"], [cfg["user"]] + list(to), msg.as_string())
-        _shared().pop("mail_err", None)
-        return True
-    except Exception as e:
-        hint = ("smtp_user / App Password sai – tạo lại App Password (cần bật Xác minh 2 bước), không dùng mật khẩu Gmail thường. "
-                if "535" in str(e) or "534" in str(e) or "Username and Password" in str(e) else "")
-        _shared()["mail_err"] = f"{vn_now():%d/%m %H:%M} – {hint}{str(e)[:200]}"
-        return False
+    errs = []
+    for port in dict.fromkeys([cfg["port"], 465, 587]):              # cổng 465 (SSL) bị chặn / đóng kết nối -> thử 587 (STARTTLS)
+        try:
+            if port == 587:
+                with smtplib.SMTP(cfg["host"], port, timeout=20) as s:
+                    s.starttls(context=ssl.create_default_context())
+                    s.login(cfg["user"], cfg["password"]); s.sendmail(cfg["user"], [cfg["user"]] + list(to), msg.as_string())
+            else:
+                with smtplib.SMTP_SSL(cfg["host"], port, context=ssl.create_default_context(), timeout=20) as s:
+                    s.login(cfg["user"], cfg["password"]); s.sendmail(cfg["user"], [cfg["user"]] + list(to), msg.as_string())
+            _shared().pop("mail_err", None)
+            return True
+        except Exception as e:
+            errs.append(f"cổng {port}: {str(e)[:150] or type(e).__name__}")
+            if isinstance(e, smtplib.SMTPAuthenticationError) or "535" in str(e) or "534" in str(e): break   # sai mật khẩu: thử cổng khác vô ích
+    e = " · ".join(errs)
+    hint = ("smtp_user / App Password sai – tạo lại App Password (cần bật Xác minh 2 bước), không dùng mật khẩu Gmail thường. "
+            if "535" in e or "534" in e or "Username and Password" in e else
+            "không kết nối được máy chủ Gmail – kiểm tra Secrets: smtp_host = \"smtp.gmail.com\" (hoặc xoá dòng smtp_host / smtp_port). "
+            if "closed" in e.lower() or "timed out" in e.lower() or "refused" in e.lower() else "")
+    _shared()["mail_err"] = f"{vn_now():%d/%m %H:%M} – {hint}{e}"
+    return False
 
 def tg_event(key, text, kind="other"):
     """Ghi 1 SỰ KIỆN vào hàng đợi chung (KHÔNG gửi ngay). Cùng key (vd 1 task sửa 5 lần) -> giữ trạng thái mới nhất.
@@ -9449,7 +9461,7 @@ if t_users:
                     "smtp_password = \"<16 ký tự App Password>\"\n```\nMật khẩu để trong Secrets – KHÔNG ghi vào code.")
         else:
             _to = email_recipients(_rcp, _ecfg["to"])
-            st.markdown(f"Gửi từ **{_ecfg['user']}** tới **{len(_to)}** người · gửi khi có việc **MỚI quá hạn** (đặt hàng NCC, giao hàng, "
+            st.markdown(f"Gửi từ **{_ecfg['user']}** (máy chủ `{_ecfg['host']}:{_ecfg['port']}`) tới **{len(_to)}** người · gửi khi có việc **MỚI quá hạn** (đặt hàng NCC, giao hàng, "
                         "thanh toán, dự án, issue) + bản tổng hợp sáng khi đang có việc quá hạn.")
             if _shared().get("mail_err"): st.warning(f"Lần gửi gần nhất bị lỗi: {_shared()['mail_err']}")
             if st.button("📧 Gửi email thử", key="btn_mail_test", disabled=not _to):
