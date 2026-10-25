@@ -3588,6 +3588,31 @@ def my_customers(periods, user, today=None):
     today = today or _dt.date.today()
     return sorted({p["customer"] for v in periods.values() for p in v if p["user"] == user and p["from"] <= today and (p["to"] is None or today <= p["to"])})
 
+def kho_sales_orders(kho_rows, cust_orders=()):
+    """Doanh số từ Kho hàng (user 25/10): dòng Kho có Khách + PO date + giá bán PO -> dạng db_customer_orders (source KHO).
+    CHỐNG TRÙNG (user 25/10): PO đã lưu đúng quy trình trong app thì dòng Kho của PO đó KHÔNG cộng nữa:
+    cùng khách + số PO trùng (bỏ dấu/ký tự, '2026030108' ~ '2026030108/MRO/HEV'); dòng Kho thiếu số PO -> trùng ngày + thành tiền."""
+    pos, day_amt = {}, set()
+    for o in cust_orders:
+        c = norm_key(o.get("customer")); pos.setdefault(c, set()).add(norm_key(o.get("po_number")))
+        d0 = parse_date(o.get("order_date"))
+        if d0: day_amt.add((c, d0.isoformat(), round(to_float(o.get("total_price")))))
+    def in_app(c, p):
+        return any(p == q or (min(len(p), len(q)) >= 6 and (p.startswith(q) or q.startswith(p))) for q in pos.get(c, ()) if q)
+    out = []
+    for r in kho_rows:
+        cust, po = safe_str(r.get("customer")), safe_str(r.get("po_no"))
+        d = parse_po_date(r.get("po_date"))
+        qty = to_float(r.get("qty")); price = to_float(r.get("po_unit_price_vnd"))
+        total = to_float(r.get("po_total_price_vnd")) or round(price * (qty or 1), 0)
+        if not (cust and d and total > 0): continue
+        c = norm_key(cust)
+        if (in_app(c, norm_key(po)) if norm_key(po) else (c, d.isoformat(), round(total)) in day_amt): continue
+        out.append({"po_number": po, "customer": cust, "order_date": d.strftime("%d/%m/%Y"), "item_code": safe_str(r.get("item_code")) or safe_str(r.get("hev_code")),
+                    "item_name": safe_str(r.get("item_name")), "qty": qty, "unit_price": price or (total / qty if qty else total),
+                    "total_price": total, "category": "", "source": "KHO"})
+    return out
+
 def sales_report(orders, periods, year=None, names=None):
     """Doanh số theo Sales (theo người phụ trách VÀO NGÀY PO): doanh số, số PO, khách lớn nhất, item bán nhiều nhất + ghi chú giai đoạn phụ trách."""
     import collections
@@ -3835,6 +3860,7 @@ PO_FIELD_KEYS = {
     "po_no": ["pono", "ponumber", "sopo", "purchaseorderno", "orderno", "po"],
     "customer": ["customer", "khachhang", "buyer"],
     "leadtime": ["leadtime", "deliverydate", "ngaygiao", "delivery"],
+    "po_date": ["podate", "orderdate", "ngaypo", "ngaydathang", "ngaydat", "issuedate"],
 }
 # File lịch sử giá cũ (Google Sheet / Excel) – xem read_price_history
 PRICE_HIST_KEYS = {
@@ -3904,8 +3930,16 @@ def table_to_po_lines(raw_rows):
         if price == 0 and amt > 0 and qty > 0: price = round(amt / qty, 2)     # PO chỉ ghi Thành tiền
         out.append({"code": code, "name": name, "specs": specs, "qty": qty,
                     "unit_price": price, "po_no": re.sub(r"^(số|so|no)\s*[:.]\s*", "", get("po_no"), flags=re.I).strip(),
-                    "customer": get("customer"), "leadtime": get("leadtime"), "codes": codes})
+                    "customer": get("customer"), "leadtime": get("leadtime"), "po_date": get("po_date"), "codes": codes})
     return pd.DataFrame(out), hmap
+
+def po_file_date(vals):
+    """Ngày PO đầu tiên đọc được trong cột 'PO date' của file (chuỗi / serial Excel) -> date, không có -> None."""
+    for v in vals:
+        s = safe_str(v)
+        d = parse_po_date(s) or (parse_po_date(to_float(s)) if re.fullmatch(r"\d{5}(\.0+)?", s) else None)
+        if d: return d
+    return None
 
 def _pdf_words_rows(page, gap=5.0):
     """Bảng PDF không kẻ khung: gom chữ thành dòng, gom chữ sát nhau thành ô, rồi xếp ô vào cột theo tọa độ dòng tiêu đề."""
@@ -4580,6 +4614,11 @@ if t1:
     db_supp_po = load_data("db_supplier_orders")
     db_hist = load_data("crm_shared_history")
     db_items = load_data("crm_purchases")
+    USE_KHO = st.session_state.get("dash_kho", True)   # + doanh số từ Kho hàng (PO KH chưa lưu trong app)
+    _cust_rows = db_cust_po.to_dict("records") if not db_cust_po.empty else []
+    kho_rev = kho_sales_orders(db_items.to_dict("records"), _cust_rows) if USE_KHO and not db_items.empty else []
+    sales_rows = _cust_rows + kho_rev
+    if kho_rev: db_cust_po = pd.DataFrame(sales_rows)
 
     def _prep(df, date_col, amount_col, who_col):
         if df.empty: return pd.DataFrame(columns=["date", "Year", "Month", "Amount", "Who", "item_code"])
@@ -4600,7 +4639,11 @@ if t1:
 
     rev_all = rev.copy()      # doanh số theo PO mọi năm (cho phần mục tiêu doanh số)
     years = sorted(set(rev["Year"]) | set(cost["Year"]) | set(prof["Year"]), reverse=True)
-    sel_year = st.columns([1, 6])[0].selectbox("Năm", ["Tất cả"] + years, key="dash_year")
+    _yc = st.columns([1, 6], vertical_alignment="bottom")
+    sel_year = _yc[0].selectbox("Năm", ["Tất cả"] + years, key="dash_year")
+    _yc[1].checkbox("Tính cả doanh số từ Kho hàng", value=True, key="dash_kho",
+                    help="Cộng các dòng Kho có Khách + PO date + giá bán PO (PO cũ / PO chưa nhập vào app). PO đã lưu trong app không tính 2 lần."
+                         + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else ""))
     if sel_year != "Tất cả":
         rev, cost, prof = rev[rev["Year"] == sel_year], cost[cost["Year"] == sel_year], prof[prof["Year"] == sel_year]
 
@@ -4721,7 +4764,7 @@ if t1:
                               if region_of(office) in ("Miền Bắc", "Miền Trung", "Miền Nam") else 3, key="terr_region")
         if basis == "Doanh số PO":
             rows = [{"customer": r.get("customer"), "amount": r.get("total_price"), "category": r.get("category")}
-                    for r in fetch_all_rows("db_customer_orders") if in_year(r.get("order_date"))]
+                    for r in sales_rows if in_year(r.get("order_date"))]
         else:   # báo giá đã gửi (không tính giá cũ nhập từ Sheet)
             rows = [{"customer": r.get("customer"), "amount": r.get("total_price_vnd"), "category": r.get("category")}
                     for r in fetch_all_rows("crm_quotations_log") if not safe_str(r.get("history_id")).startswith("IMP-") and in_year(r.get("date"))]
@@ -4817,7 +4860,7 @@ if t1:
                     st.caption("Lý do trượt: " + " · ".join(f"{k} **{v}**" for k, v in _lost.most_common()))
         # --- DOANH SỐ THEO SALES (người phụ trách khách VÀO NGÀY PO) ---
         with st.container(key="card_sales"):
-            render_sales_dashboard(fetch_all_rows("db_customer_orders"), None if sel_year == "Tất cả" else sel_year)
+            render_sales_dashboard(sales_rows, None if sel_year == "Tất cả" else sel_year)
 
     # --- 5. CHARTS ---
     sec("04 · BIỂU ĐỒ", "Doanh số, chi phí & cơ cấu")
@@ -6987,12 +7030,15 @@ if t4:
     # --- 3.1 INPUTS & CHỌN KHÁCH HÀNG (Số PO / Khách có thể tự điền từ file) ---
     if st.session_state.get("_pending_po_no"): st.session_state["po_no_input_val"] = st.session_state.pop("_pending_po_no")
     if st.session_state.get("_pending_po_cust"): st.session_state["po_cust_sel"] = st.session_state.pop("_pending_po_cust")
-    c_in1, c_in2, c_in3 = st.columns([1, 1, 2])
+    if st.session_state.get("_pending_po_date"): st.session_state["po_date_val"] = st.session_state.pop("_pending_po_date")
+    c_in1, c_in2, c_inD, c_in3 = st.columns([1, 1, 0.8, 2])
     po_no_input = c_in1.text_input("Số PO", key="po_no_input_val")
     st.session_state["po_no_input"] = po_no_input.strip()
     cust_db = load_data("crm_customers")
     cust_list = cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else []
     cust_name = c_in2.selectbox("Khách Hàng", [""] + cust_list, key="po_cust_sel")
+    po_date = c_inD.date_input("Ngày PO", value=datetime.now().date(), format="DD/MM/YYYY", key="po_date_val",
+                               help="Ngày trên PO của khách – doanh số tính theo ngày này (file có cột PO date thì tự điền)")
     uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Img)", type=["xlsx", "xls", "csv", "pdf", "png", "jpg", "jpeg"], accept_multiple_files=True)
 
     # --- 3.2 LOGIC TỰ ĐỘNG LOAD CẤU HÌNH TỪ LỊCH SỬ ---
@@ -7182,6 +7228,8 @@ if t4:
                     st.session_state["_po_load_msgs"] = msgs   # giữ thông báo (vd kết quả OCR) sau khi tải lại trang
                     file_po = next((p for p in df_po["po_no"] if p), "")
                     if file_po and not po_no_input.strip(): st.session_state["_pending_po_no"] = file_po
+                    file_date = po_file_date(df_po["po_date"]) if "po_date" in df_po.columns else None
+                    if file_date: st.session_state["_pending_po_date"] = file_date
                     if eff_cust != cust_name: st.session_state["_pending_po_cust"] = eff_cust
                     if _fq:
                         st.session_state["_po_quote_ref"] = _fq["quote_no"]
@@ -7337,7 +7385,8 @@ if t4:
         cols_cost = ["No", "Item code", "Item name", "SPECS", "Q'ty", "Buying price(RMB)", "Total buying price(rmb)", "Exchange rate",
                      "Buying price(VND)", "Total buying price(VND)", "GAP", "End user(%)", "Buyer(%)", "Import tax(%)", "VAT",
                      "Transportation", "Management fee(%)", "Profit(%)"]
-        now = datetime.now(); curr_year = now.strftime("%Y"); curr_month = now.strftime("%m"); today_s = now.strftime("%d/%m/%Y")
+        now = datetime.combine(po_date, datetime.now().time())   # ngày PO thật (doanh số / ETA / thư mục Drive theo ngày này)
+        curr_year = now.strftime("%Y"); curr_month = now.strftime("%m"); today_s = now.strftime("%d/%m/%Y")
 
         def _same_po(r, field="po_number"):
             return safe_str(r.get(field)).upper() == st.session_state["po_no_input"].upper() and safe_str(r.get("customer")).lower() == str(cust_name).lower()
@@ -7354,7 +7403,7 @@ if t4:
             ws.append(total_vals)
             out = io.BytesIO(); wb.save(out); out.seek(0); return out
 
-        def save_customer_po():
+        def save_customer_po(track=True):
             curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df
             old_ids = [r["id"] for r in fetch_all_rows("db_customer_orders") if _same_po(r) and r.get("id") is not None]
             if old_ids: supabase.table("db_customer_orders").delete().in_("id", old_ids).execute()
@@ -7391,9 +7440,10 @@ if t4:
             for up_file in (uploaded_files or []):   # Lưu PDF/ảnh/Excel gốc của PO
                 try: upload_to_drive_structured(io.BytesIO(up_file.getvalue()), path_list, up_file.name)
                 except Exception: pass
-            upsert_tracking(curr_po, cust_name, "KH", "Waiting", max_eta(df["Leadtime"].tolist()))
-            try: follow_from_crm_po(curr_po, cust_name, df)       # PO theo quy trình cũng vào bảng đếm ngược giao hàng
-            except Exception as _e: st.session_state["_follow_err"] = str(_e)[:300]   # chưa chạy SQL -> không chặn lưu PO
+            if track:   # 'Chỉ lưu doanh số' (PO không qua báo giá / PO cũ): bỏ tracking + đếm ngược
+                upsert_tracking(curr_po, cust_name, "KH", "Waiting", max_eta(df["Leadtime"].tolist()))
+                try: follow_from_crm_po(curr_po, cust_name, df, now.date())   # PO theo quy trình cũng vào bảng đếm ngược giao hàng
+                except Exception as _e: st.session_state["_follow_err"] = str(_e)[:300]   # chưa chạy SQL -> không chặn lưu PO
             return lnk, bool(old_ids)
 
         def create_supplier_pos():
@@ -7463,6 +7513,20 @@ if t4:
                             _fn, _fb = st.session_state["_po_std_file"]
                             st.download_button("📥 Tải form PO chuẩn", data=_fb, file_name=_fn, key="dl_po_std",
                                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                    except Exception as e: st.error(f"Lỗi lưu PO: {e}")
+        if st.button("💰 Chỉ lưu doanh số (không đặt NCC)", key="btn_po_sales_only",
+                     help="PO không qua báo giá / PO cũ: chỉ lưu PO khách vào doanh số theo Ngày PO. Không tạo PO NCC, chi phí, tracking."):
+            if check_ready():
+                if saved_before and not overwrite: st.error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại.")
+                else:
+                    try:
+                        _df = st.session_state.po_main_df
+                        n0 = int((_df["Unit price(VND)"].apply(to_float) <= 0).sum())
+                        lnk, _ = save_customer_po(track=False)
+                        st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']} vào doanh số: {len(_df)} dòng · "
+                                   f"{_df['Total price(VND)'].apply(to_float).sum():,.0f} VND · ngày {today_s}.")
+                        if n0: st.warning(f"⚠️ {n0} dòng giá bán = 0 → chưa có doanh số. Sửa cột Unit price rồi lưu lại (ghi đè).")
+                        if lnk: st.markdown(f"📂 [Link File Drive]({lnk})")
                     except Exception as e: st.error(f"Lỗi lưu PO: {e}")
 
         # Lưu từng phần (nâng cao): panel ẨN, mở từ ⋯ Công cụ
