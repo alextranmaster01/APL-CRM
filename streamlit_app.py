@@ -4476,6 +4476,19 @@ def read_po_file(fobj, known_codes=None):
     except Exception as e:
         return pd.DataFrame(), f"⚠️ Lỗi đọc file {fobj.name}: {e}"
     df, hmap = table_to_po_lines(raw)
+    if df.empty and name.endswith((".xlsx", ".xls")):                 # sheet đầu không có bảng (vd sheet DIRECT ẩn của form NEXGA) -> thử sheet khác, sheet đang hiện trước
+        try:
+            sheets = pd.read_excel(io.BytesIO(data), header=None, dtype=str, sheet_name=None)
+            order = list(sheets)
+            try:
+                wb = load_workbook(io.BytesIO(data), read_only=True)
+                vis = {ws.title for ws in wb.worksheets if ws.sheet_state == "visible"}; act = wb.active.title if wb.active else ""; wb.close()
+                order.sort(key=lambda t: (t != act, t not in vis))
+            except Exception: pass
+            for t in order[:12]:
+                df, hmap = table_to_po_lines(sheets[t].fillna("").values.tolist())
+                if not df.empty: break
+        except Exception: pass
     if df.empty: return df, f"⚠️ {fobj.name}: không tìm thấy bảng hàng (cần cột Item code/Item name và Q'ty)."
     return df, ""
 
