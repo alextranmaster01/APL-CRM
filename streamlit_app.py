@@ -58,7 +58,34 @@ def _typed_editor(fn):
         return out
     wrapped._crm_orig = fn
     return wrapped
-st.data_editor = _typed_editor(getattr(st.data_editor, "_crm_orig", st.data_editor))   # bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)
+# MỌI BẢNG TỰ XUỐNG DÒNG (user 25/10): bảng của Streamlit chỉ xuống dòng khi dòng đủ cao -> tự tăng row_height theo chữ dài nhất / độ rộng cột
+_COL_PX = {"small": 75, "medium": 200, "large": 400}
+def _auto_row_height(df, cfg):
+    lines = 1
+    for c in df.columns:
+        if not (df[c].dtype == object or str(df[c].dtype) == "string"): continue
+        try: n = int(df[c].astype(str).str.len().max() or 0)
+        except Exception: continue
+        w = (cfg.get(c) or {}).get("width") if isinstance(cfg.get(c), dict) else None
+        px = _COL_PX.get(w, w if isinstance(w, int) else 260)       # cột tự co giãn: rộng tối đa ~260px rồi xuống dòng
+        lines = max(lines, -(-n * 7 // max(px - 16, 40)))             # ~7px / ký tự
+    return None if lines <= 1 else 16 + 19 * min(lines, 5)            # tối đa 5 hàng chữ / dòng
+
+def _wrap_rows(fn):
+    def wrapped(data, *a, **kw):
+        df = data if isinstance(data, pd.DataFrame) else getattr(data, "data", None)      # DataFrame hoặc Styler (.data)
+        if kw.get("row_height") is None and isinstance(df, pd.DataFrame) and len(df):
+            try: rh = _auto_row_height(df, kw.get("column_config") or {})
+            except Exception: rh = None
+            if rh: kw["row_height"] = rh
+        return fn(data, *a, **kw)
+    wrapped._crm_orig = fn
+    return wrapped
+def _st_base(f):
+    while hasattr(f, "_crm_orig"): f = f._crm_orig
+    return f
+st.dataframe = _wrap_rows(_st_base(st.dataframe))
+st.data_editor = _typed_editor(_wrap_rows(_st_base(st.data_editor)))   # bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)
 
 # =============================================================================
 # GIAO DIỆN – theo mẫu "Semicon AI CRM" v3: nền tối #070A0E, thẻ #0D141B / ô #111B24, viền #1F2B38,
@@ -6993,7 +7020,7 @@ if t3:
                               "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)"}
         col_cfg = {
             "Select": st.column_config.CheckboxColumn("✅", width="small"),
-            "Cảnh báo": st.column_config.TextColumn("Cảnh báo", disabled=True, width="small"),
+            "Cảnh báo": st.column_config.TextColumn("Cảnh báo", disabled=True, width="medium"),
             "No": st.column_config.TextColumn("No", width="small", disabled=True, help="Tự đánh số 1, 2, 3… theo thứ tự dòng"),
             "Q'ty": st.column_config.NumberColumn("Q'ty", width="small"),   # không dùng %d: 2.5 m bị hiện thành 2
             "Profit(%)": st.column_config.TextColumn("Profit(%)", width="small"), 
