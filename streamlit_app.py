@@ -284,7 +284,9 @@ button[data-baseweb="tab"] p { color: #A9B5C3; } button[data-baseweb="tab"][aria
 [data-testid="stMarkdownContainer"] table { display: block; max-width: 100%; overflow-x: auto; }
 .block-container pre, .block-container code { white-space: pre-wrap; word-break: break-all; }
 [data-testid="stElementContainer"], [data-testid="stVerticalBlock"], [data-testid="stColumn"] { max-width: 100%; }
-[data-testid="stDataFrame"], [data-testid="stDataEditor"], [data-testid="stTable"] { max-width: 100%; overflow-x: auto; }
+[data-testid="stTable"] { max-width: 100%; overflow-x: auto; }
+/* Bảng glide: KHÔNG overflow-x:auto ở khung ngoài (user 25/10: khung ngoài dư ~10px -> mọc thanh cuộn giả full-width che thanh cuộn thật của bảng, kéo không sang phải được) */
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] { max-width: 100%; overflow: hidden !important; }
 div[data-testid="stPopoverBody"], [data-baseweb="popover"] { max-width: min(96vw, 900px) !important; }
 /* ===== ĐIỆN THOẠI (user 24/10: dùng CRM trên điện thoại khi không có máy tính) ===== */
 @media (max-width: 768px) {
