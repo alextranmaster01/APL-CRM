@@ -1301,10 +1301,28 @@ def tg_cfg():
     """(token, chat_id, digest_hour, (quiet_from, quiet_to)) hoặc None nếu chưa cấu hình. Tắt: [telegram] enabled = false."""
     try: c = dict(st.secrets.get("telegram", {}))
     except Exception: c = {}
-    tok, chat = re.sub(r"^bot", "", safe_str(c.get("bot_token"))), safe_str(c.get("chat_id"))   # dán nhầm 'bot123:ABC' vẫn chạy
+    tok, chat = tg_clean_token(c.get("bot_token")), safe_str(c.get("chat_id"))
     if not tok or not chat or str(c.get("enabled", True)).lower() in ("false", "0", "no"): return None
     q = re.findall(r"\d+", safe_str(c.get("quiet")) or "21-7")
     return tok, chat, int(to_float(c.get("digest_hour")) or 8), (int(q[0]), int(q[1])) if len(q) >= 2 else (21, 7)
+
+TG_TOKEN_RE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{30,}")
+
+def tg_clean_token(raw):
+    """Token dán từ BotFather / link getMe: bỏ ký tự ẩn, dấu cách, '<>', chữ 'bot', ':' full-width; lấy đúng đoạn 123456:ABC…"""
+    import unicodedata
+    s = unicodedata.normalize("NFKC", safe_str(raw))
+    m = TG_TOKEN_RE.search(re.sub(r"\s+", "", s))
+    return m.group(0) if m else re.sub(r"^bot", "", re.sub(r"[^0-9A-Za-z:_-]", "", s))
+
+def tg_token_shape(tok):
+    """Dạng token đã che (để soát lỗi, không lộ token): độ dài + đầu/cuối + có đúng mẫu không."""
+    if not tok: return "trống"
+    a, _, b = tok.partition(":")
+    look = f"{a[:3]}…{a[-1:]}:{b[:3]}…{b[-2:]}" if b else f"{tok[:3]}…{tok[-2:]}"
+    bad = [] if TG_TOKEN_RE.fullmatch(tok) else (["thiếu dấu ':'"] if not b else []) + (["phần trước ':' phải toàn số"] if not a.isdigit() else []) + \
+          ([f"phần sau ':' chỉ {len(b)} ký tự (đúng ~35)"] if b and len(b) < 30 else [])
+    return f"{len(tok)} ký tự, dạng {look}" + (f" – SAI: {', '.join(bad)}" if bad else " – đúng mẫu")
 
 def tg_chats(default_chat):
     """Nhóm nhận theo loại tin (bản cũ dùng 3 nhóm: PO / Dự án / Issue): secrets chat_id_po, chat_id_project, chat_id_issue; trống -> nhóm chung."""
@@ -1344,6 +1362,7 @@ def tg_send(text, cfg=None, chat=None):
                 r = httpx.post(f"https://api.telegram.org/bot{cfg[0]}/sendMessage", json=body, timeout=15)
             if r.status_code != 200:
                 ok = False; err = tg_err_text(r.status_code, safe_str(_tg_json(r).get("description")))
+                if r.status_code in (401, 404): err += f" · token đang dùng: {tg_token_shape(cfg[0])}"
         except Exception as e: ok, err = False, f"mất kết nối tới Telegram ({str(e)[:120]})"
         if k < len(parts) - 1: time.sleep(1.1)
     if ok: _shared().pop("tg_err", None)
@@ -9471,6 +9490,7 @@ if t_users:
             st.markdown(f"Nhóm nhận tin: **…{_cfg[1][-4:]}** · Tổng hợp mỗi sáng lúc **{_cfg[2]}h** · Không gửi **{_cfg[3][0]}h–{_cfg[3][1]}h** · "
                         f"Luồng gửi: **{'đang chạy' if _t and _t.is_alive() else 'chưa chạy'}** · "
                         f"Đang chờ gộp: **{len(_sh.get('tg_q', {}))}** cập nhật")
+            st.caption(f"Token trong Secrets: {tg_token_shape(_cfg[0])}")
             if _sh.get("tg_err"): st.warning(f"Lần gửi Telegram gần nhất bị lỗi: {_sh['tg_err']}")
             if _sh.get("tg_db") is False:
                 st.warning("Chưa có bảng `crm_notify_log` – chống gửi trùng chỉ nhớ đến khi khởi động lại server. Chạy SUPABASE_MIGRATION.sql.")
