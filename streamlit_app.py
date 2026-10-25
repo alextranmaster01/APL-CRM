@@ -233,6 +233,9 @@ div.stButton > button p, div.stDownloadButton > button p, div.stFormSubmitButton
 .crm-help:hover { border-color: #3DD6C3; color: #3DD6C3; }
 /* Thanh hành động khi tick chọn dòng */
 [class*="st-key-selbar_"] { background: #0F1E22; border: 1px solid #1E4A46; border-radius: 10px; padding: 6px 12px !important; }
+[class*="st-key-selslot_"] { min-height: 46px; justify-content: center; }
+[class*="st-key-selbar_"] button { min-height: 32px; padding: 2px 10px; }
+.crm-selhint { font-size: 12px; color: #6F7C8C; }
 .crm-selcount { font-size: 13px; color: #A9B5C3; margin-right: 6px; } .crm-selcount b { color: #3DD6C3; font-family: 'IBM Plex Mono', monospace; }
 /* Cảnh báo dạng chip (thay banner màu to) */
 .crm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
@@ -375,16 +378,32 @@ def verify_password(pw):
     me = next((x for x in users if x.get("username") == u.get("username")), None)
     return check_pw(pw, me.get("pw_hash")) if me else pw == ADMIN_PASS
 
-def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True):
-    """Hiện khi có dòng được tick: 'Đã chọn N dòng · ⧉ Sao chép · 🗑 Xóa'. Xóa mở hộp nhỏ yêu cầu MẬT KHẨU (chống xóa nhầm).
-    on_delete / on_copy: hàm không tham số (tự rerun). extra: hàm vẽ thêm nút (vd 'Xuất Excel')."""
-    if n <= 0: return
-    with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"selbar_{key}"):
-        st.markdown(f'<span class="crm-selcount">Đã chọn <b>{n}</b> {what}</span>', unsafe_allow_html=True)
-        if on_copy and st.button("⧉ Sao chép", key=f"{key}_copy", help=f"Nhân bản {n} {what} đã chọn"): on_copy()
-        if extra: extra()
+def sel_slot(key):
+    """Chỗ đặt thanh tick NGAY TRÊN bảng (gọi trước st.data_editor) -> không phải cuộn xuống dưới bảng mới thấy nút (user 25/10)."""
+    return st.container(key=f"selslot_{key}")
+
+def clear_ticks(ver_key, ed_key=None, col=None, before=None):
+    """Callback bỏ tick (nút ✕ / phím Esc): đổi key bảng. Bảng còn ô sửa chưa lưu (ngoài cột tick) -> không reset, báo lưu trước."""
+    def _f():
+        rows = (st.session_state.get(ed_key) or {}).get("edited_rows", {}) if ed_key else {}
+        if any(c != col for r in rows.values() for c in r):
+            st.toast("Còn ô đã sửa chưa lưu – bấm Lưu trước rồi mới bỏ chọn", icon="⚠️"); return
+        if before: before()
+        st.session_state[ver_key] = st.session_state.get(ver_key, 0) + 1
+    return _f
+
+def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None):
+    """Hiện khi có dòng được tick: 'Đã chọn N · 📋 · 🗑 · ✕'. Xóa mở hộp nhỏ yêu cầu MẬT KHẨU (chống xóa nhầm).
+    on_delete / on_copy: hàm không tham số (tự rerun). extra: hàm vẽ thêm nút (vd 'Ảnh').
+    slot: sel_slot() đặt trên bảng. on_clear: callback bỏ tick – nút ✕ và phím Esc."""
+    if n <= 0:
+        if slot: slot.markdown('<span class="crm-selhint">☐ Tick dòng để 📋 sao chép / 🗑 xóa · Esc = bỏ chọn</span>', unsafe_allow_html=True)
+        return
+    with (slot or st.container()), st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"selbar_{key}"):
+        st.markdown(f'<span class="crm-selcount">Đã chọn <b>{n}</b> {what}</span>', unsafe_allow_html=True, width="content")
+        if on_copy and st.button("📋", key=f"{key}_copy", help=f"Sao chép (nhân bản) {n} {what} đã chọn"): on_copy()
         if on_delete:
-            with st.popover(f"🗑 Xóa {n} {what}"):
+            with st.popover("🗑", help=f"Xóa {n} {what} đã chọn"):
                 if not need_pw:
                     st.markdown(f"**Bỏ {n} {what} khỏi bảng đang soạn?**")
                     if st.button("Xóa", key=f"{key}_delok", type="primary"): on_delete()
@@ -394,6 +413,8 @@ def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None
                     if st.button("Xóa vĩnh viễn", key=f"{key}_delok", type="primary"):
                         if verify_password(pw): on_delete()
                         else: st.error("Sai mật khẩu – chưa xóa.")
+        if extra: extra()
+        if on_clear: st.button("✕", key=f"{key}_clr", help="Bỏ chọn (phím Esc)", on_click=on_clear, shortcut="Esc")
 
 def panel_cb(name, value=None, **extra):
     """Callback mở/đóng panel ẩn. Dùng on_click (KHÔNG st.rerun giữa trang) để ô đang nhập phía dưới (số PO, khách…) không bị mất."""
@@ -5232,6 +5253,7 @@ if t2:
             if _inv_group:                              # dòng gộp: SL là tổng nhiều lần -> không sửa ở chế độ gọn
                 column_config["qty"] = st.column_config.NumberColumn("Q'ty", disabled=True, help="Tổng SL các lần cùng giá – sửa ở 'Xem toàn bộ lịch sử'")
 
+            _slot_inv = sel_slot("inv")
             edited_df = st.data_editor(
                 df_pur,
                 column_config=column_config, column_order=col_order,
@@ -5343,7 +5365,8 @@ if t2:
                                 st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.toast("Đã lưu ảnh lên Google Drive", icon="🖼️"); st.rerun()
                             else: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive.")
                         except Exception as e: st.error(f"Ảnh lỗi: {e}")
-            selection_bar(len(_sel_ids), "sel_inv", on_delete=_inv_del, on_copy=_inv_copy, what="dòng", extra=_inv_img)
+            selection_bar(len(_sel_ids), "sel_inv", on_delete=_inv_del, on_copy=_inv_copy, what="dòng", extra=_inv_img, slot=_slot_inv,
+                          on_clear=clear_ticks("inv_ver", f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}", "Select"))
         else: st.caption("Kho hàng trống – bấm ⋯ Công cụ › Import kho từ Excel.")
 
 
@@ -6459,6 +6482,7 @@ if t3:
         col_cfg[CAT_COL] = st.column_config.SelectboxColumn(CAT_COL, options=PRODUCT_CATS, width="small",
                                                             help="Machine / Spare part / Service / Solution… – để xem doanh số theo loại hàng ở Dashboard")
 
+        _slot_q = sel_slot("q")
         edited_df = st.data_editor(
             df_display,
             column_config=col_cfg, column_order=None if full_cols else (
@@ -6555,7 +6579,8 @@ if t3:
             q["No"] = range(1, len(q) + 1)
             st.session_state.quote_df = q
             bump_editor(); st.rerun()
-        selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False)
+        selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_slot_q,
+                      on_clear=clear_ticks("editor_ver", before=lambda: st.session_state.quote_df.__setitem__("Select", False)))
     # 6. TOOLBAR & SAVING
     CUSTOMER_COLS = ["No", "Item code", "Item code 2", "Item name", "Specs", "Q'ty", "Unit price(VND)", "Total price(VND)", "Leadtime"]
 
@@ -7308,6 +7333,7 @@ if t4:
                     col_cfg[c] = st.column_config.TextColumn(c, width="small", disabled=True)
                 else: col_cfg[c] = st.column_config.TextColumn(c, width="small")
 
+        _slot_po = sel_slot("po")
         edited_po = st.data_editor(df_show, column_config=col_cfg, width="stretch", height=600, hide_index=True,
                                    key=f"po_editor_fix_string_fmt_{st.session_state.get('po_editor_ver', 0)}")
 
@@ -7375,7 +7401,8 @@ if t4:
             dup = _po[_po_sel].copy(); dup["✅"] = False
             q = pd.concat([_po.assign(**{"✅": False}), dup], ignore_index=True); q["No"] = range(1, len(q) + 1)
             st.session_state.po_main_df = recalculate_po_logic_final(q); bump_po_editor(); st.rerun()
-        selection_bar(int(_po_sel.sum()), "sel_po", on_delete=_po_del, on_copy=_po_copy, what="dòng", need_pw=False)
+        selection_bar(int(_po_sel.sum()), "sel_po", on_delete=_po_del, on_copy=_po_copy, what="dòng", need_pw=False, slot=_slot_po,
+                      on_clear=clear_ticks("po_editor_ver", before=lambda: st.session_state.po_main_df.__setitem__("✅", False)))
         total_box("Tổng cộng (VND)", local_fmt_vnd(total_po_val))
 
         # --- CÁC HÀM LƯU (dùng chung cho nút riêng lẻ & nút XÁC NHẬN PO) ---
@@ -7696,6 +7723,7 @@ def render_po_follow():
         strong = lv.iloc[row.name] in ("overdue", "today")
         return [f"background-color:{bg};color:{fg};" + ("font-weight:600;" if strong else "") for _ in row]
     styled = df.style.apply(_style, axis=1).format({"SL": "{:,.0f}", "Thành tiền": "{:,.0f}"})
+    _slot_pf = sel_slot("pf")
     ed = st.data_editor(styled, hide_index=True, width="stretch", key=f"ed_pf_{st.session_state.get('pf_ver', 0)}",
                         height=min(620, 38 + 35 * (len(df) + 1)),
                         disabled=[c for c in df.columns if c not in ("Chọn", "Hạn giao")],
@@ -7772,7 +7800,8 @@ def render_po_follow():
         ids = [r.get("id") for r in sel if r.get("id") is not None]
         if ids: supabase.table("crm_po_follow").delete().in_("id", ids).execute()
         st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
-    selection_bar(len(sel), "sel_pf", on_delete=_del if can("danger") else None, what="dòng", extra=_deliver)
+    selection_bar(len(sel), "sel_pf", on_delete=_del if can("danger") else None, what="dòng", extra=_deliver, slot=_slot_pf,
+                  on_clear=clear_ticks("pf_ver", f"ed_pf_{st.session_state.get('pf_ver', 0)}", "Chọn"))
 
 if t5:
     tk_l, tk_r = st.columns([3, 2], vertical_alignment="bottom")
@@ -8198,6 +8227,7 @@ if t6:
             _per = sales_periods(load_sales_assignments()[0]); _nm = sales_user_names()
             df_edit.insert(3 if len(df_edit.columns) > 3 else len(df_edit.columns), "_sales",
                            [_nm.get(sales_of(_per, s, datetime.now().date()), sales_of(_per, s, datetime.now().date())) for s in df_edit["short_name"]])
+        _slot_m = sel_slot(key)
         ed = st.data_editor(df_edit, num_rows="fixed", width="stretch", hide_index=True, key=f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}",
                             height=min(560, 38 + 35 * (len(df_edit) + 1)),
                             column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small", help="Tick để sao chép / xóa"),
@@ -8234,7 +8264,8 @@ if t6:
             st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
 
         selection_bar(len(sel), f"sel_{key}", on_delete=_delete if can("danger") or CURRENT_USER["role"] in ("Sales", "Kế toán") else None,
-                      on_copy=_copy, what=who)
+                      on_copy=_copy, what=who, slot=_slot_m,
+                      on_clear=clear_ticks(f"ver_{key}", f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", "Chọn"))
         if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary"):
             before = {r["id"]: r for r in df_edit.drop(columns=["Chọn"]).to_dict("records") if pd.notna(r.get("id"))}
             n_up, n_ins = 0, 0
