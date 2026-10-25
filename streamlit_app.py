@@ -407,6 +407,16 @@ def gone(old, new):
     keep = {r.get("id") for r in new if r.get("id") is not None and not (isinstance(r.get("id"), float) and pd.isna(r.get("id")))}
     return sum(1 for r in old if r.get("id") is not None and r.get("id") not in keep)
 
+def cleared(ed_key, df):
+    """Số ô ĐANG CÓ dữ liệu bị xoá trắng (bôi đen + phím Delete) trong bảng sửa ed_key, so với dữ liệu gốc df."""
+    n = 0
+    for i, ch in ((st.session_state.get(ed_key) or {}).get("edited_rows") or {}).items():
+        i = int(i)
+        if i >= len(df): continue
+        for c, v in ch.items():
+            if c in df.columns and safe_str(v) in ("", "None", "nan") and safe_str(df.iloc[i][c]) not in ("", "0", "None", "nan", "False"): n += 1
+    return n
+
 def del_ok(key, n, what="dòng"):
     """Đặt TRƯỚC nút Lưu: có n>0 dòng sắp bị xoá -> hiện ô mật khẩu. True = được phép lưu."""
     if n <= 0: return True
@@ -414,7 +424,7 @@ def del_ok(key, n, what="dòng"):
 
 def del_pass(ok):
     """Dùng: `if st.button('Lưu') and del_pass(ok):` – sai / thiếu mật khẩu khi có xoá -> báo lỗi, không lưu gì."""
-    if not ok: st.error("🔒 Có dòng bị XOÁ – nhập đúng mật khẩu ở ô phía trên rồi bấm lại. Chưa lưu gì.")
+    if not ok: st.error("🔒 Có dữ liệu bị XOÁ (dòng hoặc ô xoá trắng) – nhập đúng mật khẩu ở ô phía trên rồi bấm lại. Chưa lưu gì.")
     return ok
 
 def pw_button(label, key, where=None, help=None):
@@ -5480,7 +5490,8 @@ if t2:
             if changes:
                 _eb = st.container(horizontal=True, vertical_alignment="center", gap="small", key="selbar_inv_edit")
                 _eb.markdown(f'<span class="crm-selcount">✏️ Có <b>{len(changes)}</b> dòng đã sửa – chưa lưu</span>', unsafe_allow_html=True)
-                if _eb.button("💾 Lưu chỉnh sửa kho", key="btn_save_inv_edits", type="primary"):
+                _ok_inv = del_ok("inv", cleared(f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}", df_pur), "ô đang có dữ liệu (xoá trắng)")
+                if _eb.button("💾 Lưu chỉnh sửa kho", key="btn_save_inv_edits", type="primary") and del_pass(_ok_inv):
                     try:
                         for rid, diff, r in changes:
                             pay = {}
@@ -8459,7 +8470,8 @@ if t6:
         selection_bar(len(sel), f"sel_{key}", on_delete=_delete if can("danger") or CURRENT_USER["role"] in ("Sales", "Kế toán") else None,
                       on_copy=_copy, what=who, slot=_slot_m,
                       total=len(df_edit), on_clear=set_ticks(f"ver_{key}", f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", "Chọn"))
-        if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary"):
+        _ok_m = del_ok(f"m_{key}", cleared(f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", df_edit), "ô đang có dữ liệu (xoá trắng)")
+        if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary") and del_pass(_ok_m):
             before = {r["id"]: r for r in df_edit.drop(columns=["Chọn"]).to_dict("records") if pd.notna(r.get("id"))}
             n_up, n_ins = 0, 0
             # 1) Kiểm tra / cấp mã kín cho cả bảng TRƯỚC khi ghi -> sai 1 dòng thì không ghi dòng nào
@@ -8587,7 +8599,8 @@ if t6:
                                            "source": st.column_config.TextColumn("Nguồn", disabled=True),
                                            "misa_synced": st.column_config.CheckboxColumn("Đã có trong MISA")})
         if len(view) > 500: st.caption(f"Đang hiện 500/{len(view)} dòng – gõ ô tìm kiếm để lọc.")
-        if st.button("💾 Lưu danh mục mã hàng", key="btn_save_sku"):
+        _ok_sku = del_ok("sku", cleared(f"ed_sku_{st.session_state.get('ver_sku', 0)}", view.head(500)), "ô đang có dữ liệu (xoá trắng)")
+        if st.button("💾 Lưu danh mục mã hàng", key="btn_save_sku") and del_pass(_ok_sku):
             orig = view.set_index("id"); n = 0
             for r in ed.to_dict("records"):
                 if r["id"] not in orig.index: continue
@@ -9235,7 +9248,7 @@ if t7:
                                                   "note": "Ghi chú", "status": "Trạng thái", "quote_no": "Số BG",
                                                   "image_link": st.column_config.LinkColumn("Ảnh", display_text="🖼")})
             c1, c2, c3 = st.columns([1, 1, 2])
-            _ok_it = del_ok(f"it_{sel}", gone(_items, ed_it.to_dict("records")), "hạng mục")
+            _ok_it = del_ok(f"it_{sel}", gone(_items, ed_it.to_dict("records")) + cleared(f"ed_prj_items_{sel}", df_it), "dòng / ô dữ liệu")
             if c1.button("💾 Lưu hạng mục", key=f"btn_it_save_{sel}", type="primary") and del_pass(_ok_it):
                 ins, upd, dels = diff_rows(_items, ed_it.to_dict("records"), PRJ_ITEM_COLS)
                 if ins: db_insert("crm_project_items", [dict(x, project_code=sel, status="draft") for x in ins])
@@ -9282,7 +9295,7 @@ if t7:
                                                  "end_date": st.column_config.DateColumn("Hạn", format="DD/MM/YYYY"),
                                                  "progress_pct": st.column_config.NumberColumn("Tiến độ %", min_value=0, max_value=100, step=10),
                                                  "status": st.column_config.SelectboxColumn("Trạng thái", options=TASK_STATUS)})
-            _ok_t = del_ok(f"task_{sel}", gone(_tasks, ed_t.to_dict("records")), "công việc")
+            _ok_t = del_ok(f"task_{sel}", gone(_tasks, ed_t.to_dict("records")) + cleared(f"ed_prj_tasks_{sel}", df_t), "dòng / ô dữ liệu")
             if st.button("💾 Lưu công việc", key=f"btn_task_save_{sel}", type="primary") and del_pass(_ok_t):
                 recs = [dict(r, start_date=r["start_date"].isoformat() if hasattr(r.get("start_date"), "isoformat") else safe_str(r.get("start_date")),
                              end_date=r["end_date"].isoformat() if hasattr(r.get("end_date"), "isoformat") else safe_str(r.get("end_date")),
@@ -9314,7 +9327,7 @@ if t7:
                                       column_order=_cc[1:], column_config={"cost_type": "Loại chi phí",
                                       "amount_vnd": st.column_config.NumberColumn("Số tiền (VND)", format="localized"), "ref_po": "PO / chứng từ",
                                       "description": st.column_config.TextColumn("Diễn giải", width="large")})
-                _ok_c = del_ok(f"cost_{sel}", gone(_costs, ed_c.to_dict("records")), "chi phí")
+                _ok_c = del_ok(f"cost_{sel}", gone(_costs, ed_c.to_dict("records")) + cleared(f"ed_prj_costs_{sel}", df_c), "dòng / ô dữ liệu")
                 if st.button("💾 Lưu chi phí", key=f"btn_cost_save_{sel}", type="primary") and del_pass(_ok_c):
                     ins, upd, dels = diff_rows(_costs, ed_c.to_dict("records"), _cc[1:])
                     if ins: db_insert("crm_project_costs", [dict(x, project_code=sel, amount_vnd=to_float(x.get("amount_vnd"))) for x in ins])
@@ -9408,7 +9421,7 @@ if t_issue:
                                                "resolution_note": st.column_config.TextColumn("Cách xử lý / ghi chú", width="medium"),
                                                "date_reported": st.column_config.TextColumn("Ngày báo"),
                                                "last_updated": st.column_config.TextColumn("Cập nhật lúc")})
-        _ok_iss = del_ok("iss", sum(is_true(r.get(DEL_COL)) for r in ed_iss.to_dict("records")), "vấn đề")
+        _ok_iss = del_ok("iss", sum(is_true(r.get(DEL_COL)) for r in ed_iss.to_dict("records")) + cleared("ed_issues", df_iss), "dòng / ô dữ liệu")
         if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary") and del_pass(_ok_iss):
             old_by = {r.get("id"): r for r in _view}
             n_ch = 0
