@@ -1400,11 +1400,13 @@ def email_cfg():
     try: c = dict(st.secrets.get("email", {}))
     except Exception: c = {}
     u, pw = safe_str(c.get("smtp_user")), re.sub(r"\s+", "", safe_str(c.get("smtp_password")))   # App Password copy có dấu cách
-    if not u or not pw or str(c.get("enabled", True)).lower() in ("false", "0", "no"): return None
+    hook, hkey = safe_str(c.get("webhook_url")), safe_str(c.get("webhook_key"))   # Google Apps Script (Streamlit Cloud chặn SMTP)
+    if not ((u and pw) or hook) or str(c.get("enabled", True)).lower() in ("false", "0", "no"): return None
     extra = c.get("to") or []
     if isinstance(extra, str): extra = re.split(r"[,;\s]+", extra)
     return {"user": u, "password": pw, "host": safe_str(c.get("smtp_host")) or "smtp.gmail.com", "port": int(to_float(c.get("smtp_port")) or 465),
-            "from_name": safe_str(c.get("from_name")) or "APL CRM", "to": [safe_str(x) for x in extra if safe_str(x)]}
+            "from_name": safe_str(c.get("from_name")) or "APL CRM", "to": [safe_str(x) for x in extra if safe_str(x)],
+            "webhook": hook, "webhook_key": hkey}
 
 def email_recipients(rows, extra=()):
     """Email người nhận: bảng crm_notify_recipients (active khác 'N') + secrets; bỏ trùng / sai định dạng."""
@@ -1423,6 +1425,7 @@ def email_send(subject, text, to, cfg=None):
     from email.utils import formataddr
     cfg = cfg or email_cfg()
     if not cfg or not to: return False
+    if cfg.get("webhook"): return _email_webhook(subject, text, to, cfg)
     msg = MIMEText(tg_to_html(text), "html", "utf-8")
     msg["Subject"] = Header(subject, "utf-8"); msg["From"] = formataddr((str(Header(cfg["from_name"], "utf-8")), cfg["user"])); msg["To"] = cfg["user"]
     errs = []
@@ -1446,6 +1449,20 @@ def email_send(subject, text, to, cfg=None):
             "không kết nối được máy chủ Gmail – kiểm tra Secrets: smtp_host = \"smtp.gmail.com\" (hoặc xoá dòng smtp_host / smtp_port). "
             if "closed" in e.lower() or "timed out" in e.lower() or "refused" in e.lower() else "")
     _shared()["mail_err"] = f"{vn_now():%d/%m %H:%M} – {hint}{e}"
+    return False
+
+def _email_webhook(subject, text, to, cfg):
+    """Gửi qua Google Apps Script web app (HTTPS) – dùng khi máy chủ chặn SMTP. Script trả 'ok' nếu MailApp gửi được."""
+    import httpx
+    try:
+        r = httpx.post(cfg["webhook"], json={"key": cfg.get("webhook_key", ""), "bcc": list(to), "subject": subject,
+                                             "html": tg_to_html(text), "name": cfg["from_name"]}, timeout=30, follow_redirects=True)
+        body = r.text.strip()[:200]
+        if r.status_code == 200 and body.startswith("ok"):
+            _shared().pop("mail_err", None); return True
+        err = f"Apps Script trả: {body or r.status_code}" + (" – webhook_key không khớp KEY trong script" if "key" in body.lower() else "")
+    except Exception as e: err = f"không gọi được Apps Script ({str(e)[:150]})"
+    _shared()["mail_err"] = f"{vn_now():%d/%m %H:%M} – {err}"
     return False
 
 def tg_event(key, text, kind="other"):
@@ -9476,7 +9493,8 @@ if t_users:
                     "smtp_password = \"<16 ký tự App Password>\"\n```\nMật khẩu để trong Secrets – KHÔNG ghi vào code.")
         else:
             _to = email_recipients(_rcp, _ecfg["to"])
-            st.markdown(f"Gửi từ **{_ecfg['user']}** (máy chủ `{_ecfg['host']}:{_ecfg['port']}`) tới **{len(_to)}** người · gửi khi có việc **MỚI quá hạn** (đặt hàng NCC, giao hàng, "
+            _via = "qua **Google Apps Script**" if _ecfg.get("webhook") else f"từ **{_ecfg['user']}** (`{_ecfg['host']}:{_ecfg['port']}`)"
+            st.markdown(f"Gửi {_via} tới **{len(_to)}** người · gửi khi có việc **MỚI quá hạn** (đặt hàng NCC, giao hàng, "
                         "thanh toán, dự án, issue) + bản tổng hợp sáng khi đang có việc quá hạn.")
             if _shared().get("mail_err"): st.warning(f"Lần gửi gần nhất bị lỗi: {_shared()['mail_err']}")
             if st.button("📧 Gửi email thử", key="btn_mail_test", disabled=not _to):
