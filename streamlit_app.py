@@ -3758,7 +3758,35 @@ def my_customers(periods, user, today=None):
     today = today or _dt.date.today()
     return sorted({p["customer"] for v in periods.values() for p in v if p["user"] == user and p["from"] <= today and (p["to"] is None or today <= p["to"])})
 
-def kho_sales_orders(kho_rows, cust_orders=()):
+HEV_CODE_RE = re.compile(r"\d{5}-[A-Z0-9]{5}-\d{3}")     # mã HEV thật của Hansol (vd 02006-NOZZL-002); cột HEV CODE của khách khác hay chứa tên hàng
+
+def kho_sales_customers(r, customers):
+    """Luật phân doanh số cho dòng Kho (PO KHÔNG qua quy trình báo giá, user 25/10) -> (pháp nhân, [(khách, tỷ lệ)]):
+    1) có mã HEV, không IMV CODE -> HANSOL · 2) có mã HEV + IMV CODE -> IMARKET
+    3) DRT -> chia đều cho các công ty Dreamtech trong Master data
+    4) 'OLP-DRT', 'CSG-DRT', 'NEXGA-AJAX' = pháp nhân OLP/CSG/NEXGA + khách; khách có nhiều xưởng trong Master -> chia đều."""
+    names = [safe_str(c.get("short_name")) for c in customers if safe_str(c.get("short_name"))]
+    def find(*keys):
+        return next((n for n in names if norm_key(n) in keys), None) or next(
+            (safe_str(c.get("short_name")) for c in customers if any(k in norm_key(c.get("eng_name")) + norm_key(c.get("vn_name")) for k in keys if len(k) > 4)), None)
+    raw = safe_str(r.get("customer"))
+    m = re.match(r"^\s*(" + "|".join(ENTITIES) + r")\s*-\s*(.+)$", raw, re.I)
+    ent, rest = (m.group(1).upper(), m.group(2).strip()) if m else ("APL", raw)
+    hev = HEV_CODE_RE.search(safe_str(r.get("hev_code")).upper()) or HEV_CODE_RE.search(safe_str(r.get("item_code")).upper())
+    if hev:
+        return ent, [((find("imarket", "imv") or "IMARKET") if safe_str(r.get("imv_code")) else (find("hansol") or "HANSOL"), 1.0)]
+    first = norm_key(re.split(r"[\s\-_>/(]+", rest)[0]) if rest else ""
+    is_drt = first in ("drt", "dreamtech")
+    group = [c for c in customers if safe_str(c.get("short_name")) and (
+             norm_key(re.split(r"[\s\-_>/(]+", safe_str(c.get("short_name")))[0]) in ({first} | ({"drt", "dreamtech"} if is_drt else set()))
+             or (is_drt and "dreamtech" in norm_key(c.get("eng_name")) + norm_key(c.get("vn_name"))))]
+    gnames = list(dict.fromkeys(safe_str(c.get("short_name")) for c in group))
+    exact = next((n for n in names if norm_key(n) == norm_key(rest)), None)
+    if exact and not is_drt: return ent, [(exact, 1.0)]
+    if gnames: return ent, [(n, 1.0 / len(gnames)) for n in gnames]
+    return ent, [(rest or raw, 1.0)]
+
+def kho_sales_orders(kho_rows, cust_orders=(), customers=()):
     """Doanh số từ Kho hàng (user 25/10): dòng Kho có Khách + PO date + giá bán PO -> dạng db_customer_orders (source KHO).
     CHỐNG TRÙNG (user 25/10): PO đã lưu đúng quy trình trong app thì dòng Kho của PO đó KHÔNG cộng nữa:
     cùng khách + số PO trùng (bỏ dấu/ký tự, '2026030108' ~ '2026030108/MRO/HEV'); dòng Kho thiếu số PO -> trùng ngày + thành tiền."""
@@ -3775,12 +3803,15 @@ def kho_sales_orders(kho_rows, cust_orders=()):
         d = parse_po_date(r.get("po_date"))
         qty = to_float(r.get("qty")); price = to_float(r.get("po_unit_price_vnd"))
         total = to_float(r.get("po_total_price_vnd")) or round(price * (qty or 1), 0)
-        if not (cust and d and total > 0): continue
-        c = norm_key(cust)
-        if (in_app(c, norm_key(po)) if norm_key(po) else (c, d.isoformat(), round(total)) in day_amt): continue
-        out.append({"po_number": po, "customer": cust, "order_date": d.strftime("%d/%m/%Y"), "item_code": safe_str(r.get("item_code")) or safe_str(r.get("hev_code")),
-                    "item_name": safe_str(r.get("item_name")), "qty": qty, "unit_price": price or (total / qty if qty else total),
-                    "total_price": total, "category": "", "source": "KHO"})
+        if not (d and total > 0): continue
+        ent, split = kho_sales_customers(r, customers)
+        if not all(n for n, _ in split): continue          # không khách, không mã HEV -> không biết của ai
+        cands = {norm_key(cust)} | {norm_key(n) for n, _ in split}
+        if any(in_app(c, norm_key(po)) if norm_key(po) else (c, d.isoformat(), round(total)) in day_amt for c in cands): continue
+        for name, share in split:
+            out.append({"po_number": po, "customer": name, "order_date": d.strftime("%d/%m/%Y"), "item_code": safe_str(r.get("item_code")) or safe_str(r.get("hev_code")),
+                        "item_name": safe_str(r.get("item_name")), "qty": qty * share, "unit_price": price or (total / qty if qty else total),
+                        "total_price": round(total * share, 0), "category": "", "source": "KHO", "entity": ent, "kho_customer": cust})
     return out
 
 def sales_report(orders, periods, year=None, names=None):
@@ -4786,7 +4817,7 @@ if t1:
     db_items = load_data("crm_purchases")
     USE_KHO = st.session_state.get("dash_kho", True)   # + doanh số từ Kho hàng (PO KH chưa lưu trong app)
     _cust_rows = db_cust_po.to_dict("records") if not db_cust_po.empty else []
-    kho_rev = kho_sales_orders(db_items.to_dict("records"), _cust_rows) if USE_KHO and not db_items.empty else []
+    kho_rev = kho_sales_orders(db_items.to_dict("records"), _cust_rows, fetch_all_rows("crm_customers")) if USE_KHO and not db_items.empty else []
     sales_rows = _cust_rows + kho_rev
     if kho_rev: db_cust_po = pd.DataFrame(sales_rows)
 
@@ -4837,6 +4868,17 @@ if t1:
             "good" if margin_pct >= 15 else "warn" if margin_pct >= 10 else "bad" if revenue_total else "")
     else:
         kpi(c3, "Lợi nhuận sau phí", LOCK, "Không có quyền xem"); kpi(c4, "Biên lợi nhuận", LOCK, "Không có quyền xem")
+
+    _kr = [o for o in kho_rev if sel_year == "Tất cả" or (parse_date(o["order_date"]) and str(parse_date(o["order_date"]).year) == sel_year)]
+    if _kr and SEE_PRICE:
+        with st.expander(f"🏢 Doanh số từ Kho theo pháp nhân & khách ({len(_kr)} dòng)", expanded=False):
+            st.caption("Luật (PO không qua quy trình báo giá): mã HEV không IMV CODE → HANSOL · HEV + IMV CODE → IMARKET · DRT chia đều các công ty "
+                       "Dreamtech trong Master data · 'OLP-DRT', 'CSG-DRT', 'NEXGA-AJAX' = pháp nhân + khách; khách nhiều xưởng → chia đều.")
+            _kd = pd.DataFrame(_kr).groupby(["entity", "customer"], as_index=False)["total_price"].sum().sort_values(["entity", "total_price"], ascending=[True, False])
+            _ke = _kd.groupby("entity", as_index=False)["total_price"].sum()
+            st.dataframe(_ke.rename(columns={"entity": "Pháp nhân", "total_price": "Doanh số"}).style.format({"Doanh số": "{:,.0f}"}), hide_index=True, width="stretch")
+            st.dataframe(_kd.rename(columns={"entity": "Pháp nhân", "customer": "Khách hàng", "total_price": "Doanh số"}).style.format({"Doanh số": "{:,.0f}"}),
+                         hide_index=True, width="stretch")
 
     # --- 3b. MỤC TIÊU DOANH SỐ (theo PO khách): năm / tháng – đạt bao nhiêu %, còn thiếu bao nhiêu ---
     def load_targets(year):
