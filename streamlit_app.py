@@ -4214,6 +4214,15 @@ def _map_header_row(cells):
         if idx is not None: m[field] = idx; used.add(idx)
     return m
 
+# Dòng ĐIỀU KIỆN THƯƠNG MẠI nằm lẫn dưới bảng hàng ('Bảo hành: 12 tháng', 'Giao hàng tại: …', 'Thời hạn thanh toán: …') – không phải hàng (user 25/10)
+TERMS_RE = re.compile(r"^\W*(bảo hành|bao hanh|warranty|guarantee|giao hàng|địa điểm giao|nơi giao|thời gian giao|delivery|"
+                      r"thời hạn thanh toán|hình thức thanh toán|điều khoản thanh toán|thanh toán|payment|hiệu lực|validity|valid|"
+                      r"điều kiện|xuất xứ|origin|ghi chú|lưu ý|note|remark|giá trên|giá chưa|price (?:is|are|excl|incl))\b[^:：]{0,40}[:：]", re.I)
+
+def is_terms_line(code, name, specs=""):
+    """'Bảo hành: 12 tháng', 'Giao hàng tại: Giao hàng tận nơi'… -> True (điều kiện đi kèm, không đưa vào bảng báo giá)."""
+    return not safe_str(code) and bool(TERMS_RE.match(safe_str(name) or safe_str(specs)))
+
 def table_to_po_lines(raw_rows):
     """raw_rows: list các dòng (list ô). Trả về (DataFrame chuẩn, thông tin header)."""
     def code_cols(row, used):
@@ -4250,6 +4259,7 @@ def table_to_po_lines(raw_rows):
         if not (code or name or specs or codes): continue          # dòng tổng / dòng trống / chữ ký
         if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong")
                or _norm_header(x).startswith(("grandtotal", "subtotal", "tongcong")) for x in (code, name, specs)): continue
+        if is_terms_line(code, name, specs): continue
         qty, price, amt = to_float(get("qty")), to_float(get("unit_price")), to_float(get("amount"))
         if price == 0 and amt > 0 and qty > 0: price = round(amt / qty, 2)     # PO chỉ ghi Thành tiền
         out.append({"code": code, "name": name, "specs": specs, "qty": qty,
@@ -6094,6 +6104,9 @@ if t3:
                 if k_alt and k_alt != k_code: idx["code"].setdefault(k_alt, []).append(c)
             if safe_str(c.get("sku")): idx["sku"].setdefault(safe_str(c["sku"]).upper(), []).append(c)
         idx["sim"] = kho_sim_prep(db_recs)
+        for c in db_recs:      # mã hàng nằm trong tên/specs ('Vaccum pad ZP3-T10UMNK6-B5') -> tra được khi RFQ không có cột mã
+            for pn in {_pn_norm(t) for f in ("item_code", "item_name", "specs", "hev_code") for t in part_numbers(c.get(f))}:
+                idx.setdefault("pn", {}).setdefault(pn, []).append(c)
         return idx
 
     def note_similar(index, code, name, specs, warning):
@@ -6167,7 +6180,23 @@ if t3:
                 for cc in [code] + [c for c in all_codes if c != code]:      # mã chính, rồi mã thứ 2 (HEV CODE / IMV CODE…)
                     hits = index["code"].get(normalize_match_str(cc), []) if normalize_match_str(cc) else []
                     if hits: note = (note + " | " if note else "") + "ℹ️ Khớp theo Code"; break
+        if not hits and not any(safe_str(c) for c in [code] + list((codes or {}).values())):   # chỉ khi RFQ KHÔNG có cột mã (có mã mà sai -> để '🔎 Giống kho' xác nhận)
+            hits, pn = pn_hits(index, name, specs)
+            if hits: note = (note + " | " if note else "") + f"ℹ️ Khớp theo mã trong tên ({pn})"
         return hits, note, sku
+
+    def pn_hits(index, name, specs):
+        """Mã hàng nằm trong tên/specs RFQ ('Tool hút ZP3-T10UMNK6-B5', 'LM GUIDE MGN12C2R520Z0CM(E10)') -> dòng kho cùng mã.
+        Không khớp đúng -> mã RFQ bị cắt ngắn (>= 8 ký tự) là đầu của ĐÚNG 1 mã kho ('2MGTCA002' -> '2MGTCA002500')."""
+        pidx = index.get("pn", {})
+        pns = [_pn_norm(t) for t in part_numbers(f"{safe_str(name)} {safe_str(specs)}")]
+        for pn in pns:
+            if pidx.get(pn): return pidx[pn], pn
+        for pn in pns:
+            if len(pn) < 8: continue
+            ks = [k for k in pidx if k.startswith(pn)]
+            if len(ks) == 1: return pidx[ks[0]], ks[0]
+        return [], ""
 
     # -------------------------------------------------------------------------
     # UI TAB 3
