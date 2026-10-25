@@ -384,24 +384,38 @@ def sel_slot(key):
     """Chỗ đặt thanh tick NGAY TRÊN bảng (gọi trước st.data_editor) -> không phải cuộn xuống dưới bảng mới thấy nút (user 25/10)."""
     return st.container(key=f"selslot_{key}")
 
-def clear_ticks(ver_key, ed_key=None, col=None, before=None):
-    """Callback bỏ tick (nút ✕ / phím Esc): đổi key bảng. Bảng còn ô sửa chưa lưu (ngoài cột tick) -> không reset, báo lưu trước."""
-    def _f():
+def set_ticks(ver_key, ed_key=None, col=None, before=None):
+    """Callback tick TẤT CẢ (on=True) / bỏ tick (on=False – nút ✕, phím Esc): đổi key bảng. Bảng còn ô sửa chưa lưu (ngoài cột tick)
+    -> không làm, báo lưu trước. before(on): bảng giữ dữ liệu trong session (báo giá, PO) tự đặt cột tick. Bảng khác đọc ticks_all()."""
+    def _f(on=False):
         rows = (st.session_state.get(ed_key) or {}).get("edited_rows", {}) if ed_key else {}
         if any(c != col for r in rows.values() for c in r):
-            st.toast("Còn ô đã sửa chưa lưu – bấm Lưu trước rồi mới bỏ chọn", icon="⚠️"); return
-        if before: before()
+            st.toast("Còn ô đã sửa chưa lưu – bấm Lưu trước", icon="⚠️"); return
+        if before: before(on)
         st.session_state[ver_key] = st.session_state.get(ver_key, 0) + 1
+        if on: st.session_state[f"_all_{ver_key}"] = st.session_state[ver_key]
+        else: st.session_state.pop(f"_all_{ver_key}", None)
     return _f
 
-def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None):
+def ticks_all(ver_key):
+    """True nếu vừa bấm 'Tất cả' cho đúng phiên bản bảng này (đổi key bảng vì lý do khác -> tự hết)."""
+    return st.session_state.get(f"_all_{ver_key}") == st.session_state.get(ver_key, 0)
+
+def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None, total=0):
     """Hiện khi có dòng được tick: 'Đã chọn N · 📋 · 🗑 · ✕'. Xóa mở hộp nhỏ yêu cầu MẬT KHẨU (chống xóa nhầm).
     on_delete / on_copy: hàm không tham số (tự rerun). extra: hàm vẽ thêm nút (vd 'Ảnh').
-    slot: sel_slot() đặt trên bảng. on_clear: callback bỏ tick – nút ✕ và phím Esc."""
-    if n <= 0:
+    slot: sel_slot() đặt trên bảng. on_clear: set_ticks(...) – nút ☑ Tất cả (bấm lần 2 = bỏ hết), nút ✕ và phím Esc. total: số dòng của bảng."""
+    if n <= 0 and not (slot and on_clear and total):
         if slot: slot.markdown('<span class="crm-selhint">☐ Tick dòng để 📋 sao chép / 🗑 xóa · Esc = bỏ chọn</span>', unsafe_allow_html=True)
         return
-    with (slot or st.container()), st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"selbar_{key}"):
+    with (slot or st.container()), st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"selbar_{key}" if n > 0 else f"selidle_{key}"):
+        if on_clear and total:
+            all_on = n >= total
+            st.button("☐ Bỏ tất cả" if all_on else "☑ Tất cả", key=f"{key}_all", on_click=on_clear, args=(not all_on,),
+                      help=f"Bỏ chọn cả {total} {what}" if all_on else f"Chọn cả {total} {what} đang hiện")
+        if n <= 0:
+            st.markdown('<span class="crm-selhint">hoặc tick từng dòng để 📋 sao chép / 🗑 xóa · Esc = bỏ chọn</span>', unsafe_allow_html=True, width="content")
+            return
         st.markdown(f'<span class="crm-selcount">Đã chọn <b>{n}</b> {what}</span>', unsafe_allow_html=True, width="content")
         if on_copy and st.button("📋", key=f"{key}_copy", help=f"Sao chép (nhân bản) {n} {what} đã chọn"): on_copy()
         if on_delete:
@@ -416,7 +430,7 @@ def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None
                         if verify_password(pw): on_delete()
                         else: st.error("Sai mật khẩu – chưa xóa.")
         if extra: extra()
-        if on_clear: st.button("✕", key=f"{key}_clr", help="Bỏ chọn (phím Esc)", on_click=on_clear, shortcut="Esc")
+        if on_clear: st.button("✕", key=f"{key}_clr", help="Bỏ chọn (phím Esc)", on_click=on_clear, args=(False,), shortcut="Esc")
 
 def panel_cb(name, value=None, **extra):
     """Callback mở/đóng panel ẩn. Dùng on_click (KHÔNG st.rerun giữa trang) để ô đang nhập phía dưới (số PO, khách…) không bị mất."""
@@ -1965,6 +1979,7 @@ def fmt_num(x):
     try:
         if x is None: return "0"
         val = float(x)
+        if val != val: return "0"          # NaN -> '0' (trước đây hiện chữ 'nan')
         if val.is_integer(): return "{:,.0f}".format(val)
         else:
             s = "{:,.3f}".format(val)
@@ -2819,6 +2834,7 @@ def follow_from_crm_po(po_no, customer, df, po_date=None):
 # No. | PO date | Customer | PO No | Supplier | P/N | Specs | HEV CODE | Q'ty | IMV CODE | PO Unit Price (VND) | PO Total Price (VND) |
 # Buying Unit Price (RMB) | Exchange | New/Used | SKU(Misa) | Image (user cập nhật 23/10 tối; 24/10: cột P/N đổi tên thành Name = tên hàng). File PROFIT CALCULATION dùng tên Việt: Ngày mua = PO date, Khách hàng = Customer,
 # PO KH = PO No, Nhà cung cấp = Supplier (user xác nhận). Đọc THEO TÊN CỘT (đổi thứ tự cột không sao); không có tiêu đề -> form cũ A→O.
+MISA_CODE_MAX = 25        # độ dài tối đa mã hàng (định danh item) theo MISA
 KHO_FORM = [("no", "No."), ("po_date", "PO date"), ("customer", "Customer"), ("po_no", "PO No"), ("supplier_name", "Supplier"),
             ("item_name", "Name"), ("specs", "Specs"), ("hev_code", "HEV CODE"), ("qty", "Q'ty"), ("imv_code", "IMV CODE"),
             ("po_unit_price_vnd", "PO Unit Price (VND)"), ("po_total_price_vnd", "PO Total Price (VND)"),
@@ -2876,7 +2892,8 @@ def read_kho_file(data, default_rate=0.0):
         if not (d.get("item_code") or d.get("item_name") or d.get("specs") or d.get("hev_code")): continue
         if norm_key(d.get("item_code")) in ("total", "tongcong", "tong"): continue
         if not d.get("item_name"): d["item_name"] = d.get("item_code", "")
-        if not d.get("item_code"): d["item_code"] = d.get("hev_code") or d.get("item_name", "")      # mã nội bộ: HEV CODE, không có thì tên
+        # mã nội bộ: KHÔNG tự điền HEV CODE / tên nữa (user 25/10) – chỉ lấy từ cột Code của file, tối đa MISA_CODE_MAX ký tự
+        if len(d.get("item_code", "")) > MISA_CODE_MAX: d["item_code"] = ""
         if not safe_str(d.get("image_path")).lower().startswith("http"): d["image_path"] = ""
         rate = d.get("exchange_rate") or to_float(default_rate)
         if rate and not d.get("exchange_rate") and d.get("buying_price_rmb"): d["exchange_rate"] = rate
@@ -2890,7 +2907,7 @@ def read_kho_file(data, default_rate=0.0):
     return recs, {"format": fmt, "header_row": hi + 1, "map": m}
 
 # Dòng kho có số PO / ngày PO = LỊCH SỬ giao dịch -> khóa các cột lịch sử (chỉ sửa No., Exchange, SKU, ảnh, ghi chú)
-KHO_HISTORY_LOCK = {"po_date", "customer", "po_no", "supplier_name", "item_code", "item_name", "specs", "hev_code", "qty", "imv_code",
+KHO_HISTORY_LOCK = {"po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "hev_code", "qty", "imv_code",
                     "po_unit_price_vnd", "po_total_price_vnd", "buying_price_rmb", "nuoc"}
 
 def is_kho_history(r):
@@ -2907,6 +2924,41 @@ def kho_sig(rec):
 # Bảng kho XEM GỌN (user 24/10): cùng 1 item bán cho cùng 1 khách nhiều lần -> chỉ hiện 3 mức giá: CAO NHẤT, THẤP THỨ 2, THẤP NHẤT;
 # các lần cùng giá gộp 1 dòng (cộng tổng SL, lấy lần gần nhất). Chỉ là cách XEM – lịch sử gốc trong DB giữ nguyên, bật 'Xem toàn bộ' để thấy hết.
 KHO_COMPACT_KEEP = 3
+
+def code_import_plan(rows, data):
+    """File Excel mã nội bộ -> ({id dòng kho: mã}, [lỗi]). Cột: Code (bắt buộc) + id, hoặc HEV CODE, hoặc Name + Specs.
+    1 mã = 1 sản phẩm (cùng Name + Specs): mã gán cho MỌI dòng của sản phẩm đó; mã trùng sản phẩm khác / dài quá MISA_CODE_MAX -> bỏ, báo lỗi."""
+    raw = pd.read_excel(io.BytesIO(data), dtype=str).fillna("")
+    col = {norm_key(c).replace(" ", ""): c for c in raw.columns}
+    pick = lambda *ks: next((col[k] for k in ks if k in col), None)
+    c_code, c_id, c_hev = pick("code", "itemcode", "manoibo", "codenoibo", "mahang"), pick("id"), pick("hevcode")
+    c_name, c_specs = pick("name", "itemname", "tenhang"), pick("specs", "spec", "quycach")
+    if not c_code: return {}, ["File thiếu cột Code"]
+    item = lambda r: (norm_key(r.get("item_name")), norm_key(r.get("specs")))
+    by_id = {safe_str(r.get("id")): r for r in rows}
+    by_hev, by_item = {}, {}
+    for r in rows:
+        if safe_str(r.get("hev_code")): by_hev.setdefault(norm_key(r["hev_code"]), []).append(r)
+        by_item.setdefault(item(r), []).append(r)
+    owner = {}                                   # mã -> sản phẩm đang giữ (mã cũ trong kho + mã trong file)
+    for r in rows:
+        if safe_str(r.get("item_code")): owner.setdefault(norm_key(r["item_code"]), item(r))
+    plan, errs = {}, []
+    for i, x in enumerate(raw.to_dict("records"), start=2):
+        code = safe_str(x.get(c_code)).strip()
+        if not code: continue
+        if len(code) > MISA_CODE_MAX: errs.append(f"Dòng {i}: mã '{code}' dài quá {MISA_CODE_MAX} ký tự"); continue
+        hit = ([by_id[safe_str(x[c_id])]] if c_id and safe_str(x.get(c_id)) in by_id else
+               by_hev.get(norm_key(x.get(c_hev)), []) if c_hev and safe_str(x.get(c_hev)) else
+               by_item.get((norm_key(x.get(c_name)), norm_key(x.get(c_specs))), []) if c_name else [])
+        if not hit: errs.append(f"Dòng {i}: không tìm thấy item trong kho cho mã '{code}'"); continue
+        its = {item(r) for r in hit}
+        if len(its) > 1: errs.append(f"Dòng {i}: '{code}' khớp nhiều sản phẩm khác nhau – dùng cột id hoặc Name + Specs"); continue
+        it = its.pop(); k = norm_key(code)
+        if owner.get(k, it) != it: errs.append(f"Dòng {i}: mã '{code}' đã dùng cho sản phẩm khác – 1 mã chỉ cho 1 sản phẩm"); continue
+        owner[k] = it
+        for r in by_item[it]: plan[r.get("id")] = code
+    return plan, errs
 
 def kho_item_key(r):
     return (norm_key(r.get("item_code")), norm_key(r.get("item_name")), norm_key(r.get("specs")))
@@ -4978,6 +5030,11 @@ if t2:
             if can("danger"):
                 st.button("🗑 Xoá toàn bộ ảnh…", key="tool_inv_imgreset", width="stretch", on_click=panel_cb("_panel_inv", "imgreset"),
                           help="Ảnh sai hàng loạt: xoá ảnh trong app + cho file ảnh trên Google Drive vào Thùng rác, rồi tìm lại theo luật mới")
+            if can("danger"):
+                st.button("🏷 Import mã nội bộ…", key="tool_inv_codeimp", width="stretch", on_click=panel_cb("_panel_inv", "codeimp"),
+                          help="Upload Excel: cột Code + (id / HEV CODE / Name + Specs) – gán mã cho mọi dòng cùng sản phẩm, 1 mã = 1 sản phẩm")
+                st.button("🧹 Xoá toàn bộ mã nội bộ…", key="tool_inv_codereset", width="stretch", on_click=panel_cb("_panel_inv", "codereset"),
+                          help="Xoá trắng cột Code (nội bộ) của mọi dòng – giữ cột, sau này import mã lại")
             if can("danger") and st.button("⚠️ Xóa sạch kho…", key="tool_inv_reset", width="stretch", on_click=panel_cb("_panel_inv", "reset")): pass
     _inv_panel = st.session_state.get("_panel_inv") or ("import" if st.session_state.get("import_step") else None)
     if st.session_state.get("_inv_msg"): st.success(st.session_state.pop("_inv_msg"))
@@ -4992,7 +5049,7 @@ if t2:
         _pb = st.container(key="card_panel_inv")
         with _pb:
             p1, p2 = st.columns([6, 1], vertical_alignment="center")
-            p1.markdown(f'<span class="crm-eyebrow">{ {"import": "IMPORT KHO TỪ EXCEL", "images": "TỰ TÌM ẢNH HÀNG TIÊU CHUẨN", "imgreset": "XOÁ TOÀN BỘ ẢNH ĐỂ TÌM LẠI"}.get(_inv_panel, "XÓA SẠCH KHO")}</span>',
+            p1.markdown(f'<span class="crm-eyebrow">{ {"import": "IMPORT KHO TỪ EXCEL", "images": "TỰ TÌM ẢNH HÀNG TIÊU CHUẨN", "imgreset": "XOÁ TOÀN BỘ ẢNH ĐỂ TÌM LẠI", "codereset": "XOÁ TOÀN BỘ MÃ NỘI BỘ", "codeimp": "IMPORT MÃ NỘI BỘ"}.get(_inv_panel, "XÓA SẠCH KHO")}</span>',
                         unsafe_allow_html=True)
             if _inv_panel == "images": render_auto_images(_inv_rows)
             p2.button("✕ Đóng", key="close_panel_inv", on_click=panel_cb("_panel_inv", None, import_step=None))
@@ -5016,6 +5073,41 @@ if t2:
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                         st.session_state["_inv_msg"] = f"Đã xoá ảnh ở {len(ids)} dòng · {n_tr}/{len(files)} file ảnh trên Google Drive đã vào Thùng rác."
                         st.rerun()
+            if _inv_panel == "codeimp":
+                st.caption(f"File Excel có cột **Code** + 1 trong: **id** (từ file sao lưu mã) / **HEV CODE** / **Name + Specs**. "
+                           f"Mã tối đa {MISA_CODE_MAX} ký tự (MISA); 1 mã chỉ cho 1 sản phẩm – trùng sản phẩm khác sẽ bị bỏ qua.")
+                f_code = st.file_uploader("File mã nội bộ", type=["xlsx", "xls"], key="up_codeimp")
+                if f_code:
+                    try: plan, errs = code_import_plan(_inv_rows, f_code.getvalue())
+                    except Exception as e: plan, errs = {}, [f"Không đọc được file: {e}"]
+                    st.markdown(f"Sẽ gán mã cho **{len(plan):,} dòng** kho" + (f" · {len(errs)} dòng lỗi" if errs else ""))
+                    if errs:
+                        with st.expander(f"⚠️ {len(errs)} dòng bị bỏ qua"): st.text("\n".join(errs[:300]))
+                    if plan and st.button(f"💾 Gán mã cho {len(plan):,} dòng", key="btn_codeimp", type="primary"):
+                        by_code = {}
+                        for rid, c in plan.items(): by_code.setdefault(c, []).append(rid)
+                        for c, ids in by_code.items():
+                            for a in range(0, len(ids), 200): supabase.table("crm_purchases").update({"item_code": c}).in_("id", ids[a:a + 200]).execute()
+                        st.cache_data.clear()
+                        st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
+                        st.session_state["_inv_msg"] = f"Đã gán mã nội bộ cho {len(plan):,} dòng ({len(by_code):,} sản phẩm)."; st.rerun()
+            if _inv_panel == "codereset":
+                _has = [r for r in _inv_rows if safe_str(r.get("item_code"))]
+                st.warning(f"Xoá trắng Code (nội bộ) ở **{len(_has):,} dòng** (giữ cột, các thông tin khác không đổi). "
+                           "Tải file sao lưu trước – khôi phục được bằng cách import lại.")
+                _bk = io.BytesIO(); pd.DataFrame([{"id": r.get("id"), "item_code": r.get("item_code"), "item_name": r.get("item_name"),
+                                                    "specs": r.get("specs"), "hev_code": r.get("hev_code")} for r in _has]).to_excel(_bk, index=False)
+                st.download_button("⬇️ Tải sao lưu mã nội bộ", _bk.getvalue(), f"SAOLUU_MA_NOI_BO_{datetime.now():%Y%m%d_%H%M}.xlsx", key="dl_codebk")
+                cr_pass = st.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key="adm_codereset")
+                if st.button("🧹 Xoá mã nội bộ", key="btn_codereset", type="primary", disabled=not _has):
+                    if not verify_password(cr_pass): st.error("Sai mật khẩu – chưa xoá.")
+                    else:
+                        ids = [r.get("id") for r in _has]
+                        for a in range(0, len(ids), 200):
+                            supabase.table("crm_purchases").update({"item_code": ""}).in_("id", ids[a:a + 200]).execute()
+                        st.cache_data.clear()
+                        st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
+                        st.session_state["_inv_msg"] = f"Đã xoá mã nội bộ ở {len(ids):,} dòng."; st.rerun()
             if _inv_panel == "reset":
                 st.warning(f"Xóa TOÀN BỘ {len(_inv_rows):,} dòng giá mua. Nên tải bản sao lưu trước (menu ⋯ › Xuất kho ra Excel).")
                 adm_pass = st.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key="adm_inv")
@@ -5182,7 +5274,7 @@ if t2:
 
             # --- 1. CHUẨN HÓA DỮ LIỆU (FIX TRIỆT ĐỂ LỖI TYPE) ---
             # Thêm cột Select (Boolean)
-            df_pur.insert(0, "Select", False)
+            df_pur.insert(0, "Select", ticks_all("inv_ver"))
             
             # Ép kiểu cột Qty (Float/Int)
             if 'qty' in df_pur.columns:
@@ -5191,6 +5283,14 @@ if t2:
             # Định dạng các cột tiền (Về String)
             for f, _ in KHO_FORM:                      # DB chưa chạy SQL mới -> vẫn hiện đủ cột của form (trống)
                 if f not in df_pur.columns: df_pur[f] = ""
+            # TỔNG TIỀN MUA luôn tính lại = đơn giá × SL đang hiện (user 25/10: dòng gộp ×N lần cộng SL nhưng Total vẫn là của 1 lần -> sai)
+            if "qty" in df_pur.columns:
+                _num = lambda c: pd.to_numeric(df_pur[c], errors="coerce").fillna(0) if c in df_pur.columns else pd.Series(0.0, index=df_pur.index)
+                _rmb, _rate, _vnd = _num("buying_price_rmb"), _num("exchange_rate"), _num("buying_price_vnd")
+                _vnd = _vnd.where(_vnd > 0, (_rmb * _rate).round(0))       # chưa có giá VND -> RMB × tỷ giá
+                df_pur["buying_price_vnd"] = _vnd
+                df_pur["total_buying_price_rmb"] = (_rmb * df_pur["qty"]).round(2)
+                df_pur["total_buying_price_vnd"] = (_vnd * df_pur["qty"]).round(0)
             cols_money = ["buying_price_vnd", "total_buying_price_vnd", "buying_price_rmb", "total_buying_price_rmb",
                           "po_unit_price_vnd", "po_total_price_vnd", "exchange_rate"]
             for c in cols_money:
@@ -5212,10 +5312,13 @@ if t2:
                                    help="Bật: chỉ hiện cột chính – xem hết trong 1 màn hình, không phải kéo ngang. Tắt: đủ cột theo form kho "
                                         "(kéo thanh cuộn ngang dưới bảng, hoặc giữ Shift + lăn chuột).")
             full_cols = _vc2.toggle("Đủ cột", key="inv_full", disabled=fit_cols,
-                                    help="Hiện thêm: tên hàng, tỷ giá, giá mua VND, tổng, leadtime, loại, SKU, ghi chú")
-            extra_cols = ["item_code", "total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd", "leadtime", "type", "note",
-                          "image_auto"]
-            col_order = ["Select", "_gop"] + [f for f, _ in KHO_FORM] + ["image_source"] + (extra_cols if full_cols else [])
+                                    help="Hiện thêm: mã nội bộ, tổng tiền RMB, giá mua VND, tổng VND, leadtime, ghi chú")
+            inv_wrap = _vc2.toggle("↵ Xuống dòng", value=True, key="inv_wrap",
+                                   help="Bật: chữ dài tự xuống dòng như Excel (mỗi dòng cao ~3 hàng chữ). Tắt: 1 hàng chữ / dòng, xem được nhiều dòng hơn")
+            _rh = 72 if inv_wrap else 35
+            # user 25/10: bỏ cột type (đã có ở báo giá); Nguồn ảnh dời ra cuối bên phải
+            extra_cols = ["item_code", "total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd", "leadtime", "note", "image_auto"]
+            col_order = ["Select", "_gop"] + [f for f, _ in KHO_FORM] + (extra_cols if full_cols else []) + ["image_source"]
             if fit_cols:      # user 24/10: ưu tiên xem hết trong 1 màn hình -> cột chính (điện thoại càng gọn hơn)
                 col_order = (["Select", "_gop", "item_name", "specs", "customer", "qty", "po_unit_price_vnd", "image_path"] if IS_MOBILE else
                              ["Select", "_gop", "po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "qty",
@@ -5238,7 +5341,8 @@ if t2:
                 "image_auto": st.column_config.TextColumn("Tự tìm ảnh", disabled=True, help="ok = đã tự lấy ảnh; none = chưa có ảnh khớp đúng mã (thử lại sau 30 ngày)"),
                 "image_source": st.column_config.LinkColumn("Nguồn ảnh", width="small", display_text="nguồn", disabled=True,
                                                             help="Trang web lấy ảnh (ảnh tự tìm)"),
-                "item_code": st.column_config.TextColumn("Code (nội bộ)", width="medium", help="Mã dùng để khớp báo giá: HEV CODE, không có thì tên hàng"),
+                "item_code": st.column_config.TextColumn("Code (nội bộ)", width="medium", max_chars=MISA_CODE_MAX,
+                                                         help=f"Mã định danh item theo MISA (tối đa {MISA_CODE_MAX} ký tự) – 1 mã cho 1 sản phẩm. Import ở ⋯ Công cụ"),
                 "item_name": st.column_config.TextColumn("Name", width="large"),
                 "specs": st.column_config.TextColumn("Specs", width="large"),
                 "nuoc": st.column_config.TextColumn("New/Used", width="small"),
@@ -5260,7 +5364,7 @@ if t2:
                 df_pur,
                 column_config=column_config, column_order=col_order,
                 width="stretch",
-                height=min(640, 38 + 35 * (len(df_pur) + 1)),
+                height=min(680, 38 + _rh * (len(df_pur) + 1)), row_height=_rh,
                 hide_index=True,
                 key=f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}"
             )
@@ -5274,7 +5378,7 @@ if t2:
                          "po_unit_price_vnd", "po_total_price_vnd", "note"]
             NUM_EDIT = ("qty", "buying_price_rmb", "exchange_rate", "buying_price_vnd", "po_unit_price_vnd", "po_total_price_vnd")
             orig = df_pur.set_index("id") if "id" in df_pur.columns else None
-            changes, n_locked, n_bad_f = [], 0, 0
+            changes, n_locked, n_bad_f, n_long = [], 0, 0, 0
             if orig is not None:
                 for r in edited_df.to_dict("records"):
                     rid = r.get("id")
@@ -5289,12 +5393,14 @@ if t2:
                             if val is None: r[c] = o.get(c); n_bad_f += 1
                             else: r[c] = fmt_num(round(val, nd)); fv[k] = round(val, nd)
                     diff = {c: r[c] for c in EDIT_COLS if c in r and safe_str(r[c]) != safe_str(o.get(c))}
+                    if len(safe_str(diff.get("item_code"))) > MISA_CODE_MAX: diff.pop("item_code"); n_long += 1
                     if is_kho_history(o):        # dòng LỊCH SỬ PO: không cho sửa dữ liệu lịch sử (user 23/10)
                         locked = [c for c in diff if c in KHO_HISTORY_LOCK]
                         n_locked += len(locked)
                         for c in locked: diff.pop(c)
                     if diff: changes.append((rid, diff, r))
             if n_locked: st.caption(f"🔒 {n_locked} ô thuộc dòng LỊCH SỬ PO không sửa được (đã bỏ qua) – chỉ sửa được No., Exchange, SKU(Misa), ảnh, ghi chú.")
+            if n_long: st.caption(f"⚠️ {n_long} mã nội bộ dài quá {MISA_CODE_MAX} ký tự (giới hạn mã hàng MISA) – không lưu, sửa ngắn lại.")
             if n_bad_f: st.caption(f"⚠️ {n_bad_f} ô có công thức không hiểu – giữ số cũ. Dùng: RMB, RATE, BUY, QTY (vd =RMB*RATE)")
             if changes:
                 _eb = st.container(horizontal=True, vertical_alignment="center", gap="small", key="selbar_inv_edit")
@@ -5307,6 +5413,9 @@ if t2:
                                 pay[c] = parse_number(r[c]) if c in NUM_EDIT else (safe_str(r[c]).upper() if c == "sku" else safe_str(r[c]))
                             rmb, rate = parse_number(r.get("buying_price_rmb")), parse_number(r.get("exchange_rate"))
                             vnd, qty = parse_number(r.get("buying_price_vnd")), parse_number(r.get("qty")) or 1
+                            grp = _inv_group.get(rid, [rid])
+                            own_q = {x.get("id"): to_float(x.get("qty")) or 1 for x in _inv_rows if x.get("id") in set(grp)}
+                            if len(grp) > 1: qty = own_q.get(rid, qty)     # dòng gộp: SL hiện là TỔNG -> tổng tiền mỗi lần tính theo SL của lần đó
                             if ("buying_price_rmb" in diff or "exchange_rate" in diff) and "buying_price_vnd" not in diff and rmb > 0 and rate > 0:
                                 vnd = round(rmb * rate, 0); pay["buying_price_vnd"] = vnd
                             pay["total_buying_price_rmb"] = round(rmb * qty, 2); pay["total_buying_price_vnd"] = round(vnd * qty, 0)
@@ -5314,8 +5423,12 @@ if t2:
                                 pay["po_total_price_vnd"] = round(parse_number(r.get("po_unit_price_vnd")) * qty, 0)
                             db_update("crm_purchases", pay, "id", rid)
                             same = {c: v for c, v in pay.items() if c in ("exchange_rate", "sku", "note", "nuoc", "leadtime", "supplier_name")}
-                            for oid in _inv_group.get(rid, [rid]):            # dòng gộp (cùng giá): SKU / tỷ giá / ghi chú áp cho mọi lần
-                                if oid != rid and same: db_update("crm_purchases", same, "id", oid)
+                            if {"buying_price_rmb", "exchange_rate", "buying_price_vnd"} & set(diff): same["buying_price_vnd"] = vnd
+                            for oid in grp:            # dòng gộp (cùng giá): SKU / tỷ giá / giá / ghi chú áp cho mọi lần, tổng tiền theo SL từng lần
+                                if oid == rid or not same: continue
+                                q = own_q.get(oid, 1)
+                                tot = {"total_buying_price_rmb": round(rmb * q, 2), "total_buying_price_vnd": round(vnd * q, 0)} if "buying_price_vnd" in same else {}
+                                db_update("crm_purchases", {**same, **tot}, "id", oid)
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
                         st.success(f"✅ Đã lưu {len(changes)} dòng!"); st.rerun()
                     except Exception as e: st.error(f"Lỗi lưu: {e}")
@@ -5368,7 +5481,7 @@ if t2:
                             else: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive.")
                         except Exception as e: st.error(f"Ảnh lỗi: {e}")
             selection_bar(len(_sel_ids), "sel_inv", on_delete=_inv_del, on_copy=_inv_copy, what="dòng", extra=_inv_img, slot=_slot_inv,
-                          on_clear=clear_ticks("inv_ver", f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}", "Select"))
+                          total=len(df_pur), on_clear=set_ticks("inv_ver", f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}", "Select"))
         else: st.caption("Kho hàng trống – bấm ⋯ Công cụ › Import kho từ Excel.")
 
 
@@ -6582,7 +6695,8 @@ if t3:
             st.session_state.quote_df = q
             bump_editor(); st.rerun()
         selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_slot_q,
-                      on_clear=clear_ticks("editor_ver", before=lambda: st.session_state.quote_df.__setitem__("Select", False)))
+                      total=len(st.session_state.quote_df),
+                      on_clear=set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on)))
     # 6. TOOLBAR & SAVING
     CUSTOMER_COLS = ["No", "Item code", "Item code 2", "Item name", "Specs", "Q'ty", "Unit price(VND)", "Total price(VND)", "Leadtime"]
 
@@ -7404,7 +7518,8 @@ if t4:
             q = pd.concat([_po.assign(**{"✅": False}), dup], ignore_index=True); q["No"] = range(1, len(q) + 1)
             st.session_state.po_main_df = recalculate_po_logic_final(q); bump_po_editor(); st.rerun()
         selection_bar(int(_po_sel.sum()), "sel_po", on_delete=_po_del, on_copy=_po_copy, what="dòng", need_pw=False, slot=_slot_po,
-                      on_clear=clear_ticks("po_editor_ver", before=lambda: st.session_state.po_main_df.__setitem__("✅", False)))
+                      total=len(_po),
+                      on_clear=set_ticks("po_editor_ver", before=lambda on: st.session_state.po_main_df.__setitem__("✅", on)))
         total_box("Tổng cộng (VND)", local_fmt_vnd(total_po_val))
 
         # --- CÁC HÀM LƯU (dùng chung cho nút riêng lẻ & nút XÁC NHẬN PO) ---
@@ -7713,7 +7828,7 @@ def render_po_follow():
     if not show: st.caption("Không có dòng nào khớp bộ lọc."); return
 
     fmt_d = lambda s: (parse_po_date(s).strftime("%d/%m/%Y") if parse_po_date(s) else "")
-    df = pd.DataFrame([{"Chọn": False, "Tình trạng": r["_lbl"], "Hạn giao": parse_po_date(r.get("deadline")),
+    df = pd.DataFrame([{"Chọn": ticks_all("pf_ver"), "Tình trạng": r["_lbl"], "Hạn giao": parse_po_date(r.get("deadline")),
                         "Ngày PO": fmt_d(r.get("po_date")), "Số PO": safe_str(r.get("po_no")) or "(chưa có số)", "Khách": safe_str(r.get("customer")),
                         "Mã": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "SL": to_float(r.get("qty")),
                         "ĐVT": safe_str(r.get("unit")), "Thành tiền": to_float(r.get("amount")), "Ghi chú": safe_str(r.get("note")),
@@ -7803,7 +7918,7 @@ def render_po_follow():
         if ids: supabase.table("crm_po_follow").delete().in_("id", ids).execute()
         st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
     selection_bar(len(sel), "sel_pf", on_delete=_del if can("danger") else None, what="dòng", extra=_deliver, slot=_slot_pf,
-                  on_clear=clear_ticks("pf_ver", f"ed_pf_{st.session_state.get('pf_ver', 0)}", "Chọn"))
+                  total=len(df), on_clear=set_ticks("pf_ver", f"ed_pf_{st.session_state.get('pf_ver', 0)}", "Chọn"))
 
 if t5:
     tk_l, tk_r = st.columns([3, 2], vertical_alignment="bottom")
@@ -8224,7 +8339,7 @@ if t6:
 
         if q:
             df_edit = df_edit[df_edit[data_cols].apply(lambda col: col.astype(str).str.contains(q, case=False, na=False, regex=False)).any(axis=1)]
-        df_edit.insert(0, "Chọn", False)
+        df_edit.insert(0, "Chọn", ticks_all(f"ver_{key}"))
         if kind == "KH":                     # Sales đang phụ trách (chỉ xem – đổi ở ⋯ Công cụ › 👤 Gán Sales, có lưu lịch sử)
             _per = sales_periods(load_sales_assignments()[0]); _nm = sales_user_names()
             df_edit.insert(3 if len(df_edit.columns) > 3 else len(df_edit.columns), "_sales",
@@ -8267,7 +8382,7 @@ if t6:
 
         selection_bar(len(sel), f"sel_{key}", on_delete=_delete if can("danger") or CURRENT_USER["role"] in ("Sales", "Kế toán") else None,
                       on_copy=_copy, what=who, slot=_slot_m,
-                      on_clear=clear_ticks(f"ver_{key}", f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", "Chọn"))
+                      total=len(df_edit), on_clear=set_ticks(f"ver_{key}", f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", "Chọn"))
         if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary"):
             before = {r["id"]: r for r in df_edit.drop(columns=["Chọn"]).to_dict("records") if pd.notna(r.get("id"))}
             n_up, n_ins = 0, 0
