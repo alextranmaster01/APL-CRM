@@ -1276,7 +1276,7 @@ def tg_cfg():
     """(token, chat_id, digest_hour, (quiet_from, quiet_to)) hoặc None nếu chưa cấu hình. Tắt: [telegram] enabled = false."""
     try: c = dict(st.secrets.get("telegram", {}))
     except Exception: c = {}
-    tok, chat = safe_str(c.get("bot_token")), safe_str(c.get("chat_id"))
+    tok, chat = re.sub(r"^bot", "", safe_str(c.get("bot_token"))), safe_str(c.get("chat_id"))   # dán nhầm 'bot123:ABC' vẫn chạy
     if not tok or not chat or str(c.get("enabled", True)).lower() in ("false", "0", "no"): return None
     q = re.findall(r"\d+", safe_str(c.get("quiet")) or "21-7")
     return tok, chat, int(to_float(c.get("digest_hour")) or 8), (int(q[0]), int(q[1])) if len(q) >= 2 else (21, 7)
@@ -1306,14 +1306,36 @@ def tg_send(text, cfg=None, chat=None):
         if len(cur) + len(line) > 3900: parts.append(cur); cur = ""
         cur += line + "\n"
     parts.append(cur)
+    err = ""
     for k, p in enumerate(parts):
         try:
-            r = httpx.post(f"https://api.telegram.org/bot{cfg[0]}/sendMessage",
-                           json={"chat_id": chat, "text": p, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=15)
-            ok = ok and r.status_code == 200
-        except Exception: ok = False
+            body = {"chat_id": chat, "text": p, "parse_mode": "HTML", "disable_web_page_preview": True}
+            r = httpx.post(f"https://api.telegram.org/bot{cfg[0]}/sendMessage", json=body, timeout=15)
+            if r.status_code == 400:
+                j = _tg_json(r); new_id = (j.get("parameters") or {}).get("migrate_to_chat_id")
+                if new_id: body["chat_id"] = chat = str(new_id)                     # nhóm đã nâng cấp supergroup -> ID mới
+                elif "parse" in safe_str(j.get("description")).lower():             # lỗi thẻ HTML -> gửi chữ thường
+                    body.pop("parse_mode"); body["text"] = re.sub(r"</?[a-z]+>", "", p).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+                r = httpx.post(f"https://api.telegram.org/bot{cfg[0]}/sendMessage", json=body, timeout=15)
+            if r.status_code != 200:
+                ok = False; err = tg_err_text(r.status_code, safe_str(_tg_json(r).get("description")))
+        except Exception as e: ok, err = False, f"mất kết nối tới Telegram ({str(e)[:120]})"
         if k < len(parts) - 1: time.sleep(1.1)
+    if ok: _shared().pop("tg_err", None)
+    else: _shared()["tg_err"] = f"{vn_now():%d/%m %H:%M} – {err}"
     return ok
+
+def _tg_json(r):
+    try: return r.json() or {}
+    except Exception: return {}
+
+def tg_err_text(code, desc):
+    """Lỗi Telegram -> câu dễ hiểu + cách sửa."""
+    hint = {401: "bot_token SAI hoặc đã /revoke – lấy token mới ở @BotFather rồi sửa Secrets",
+            403: "bot bị xoá khỏi nhóm / bị chặn – thêm lại bot vào nhóm",
+            404: "bot_token sai định dạng – copy lại nguyên token từ @BotFather"}.get(code)
+    if code == 400 and "chat not found" in desc.lower(): hint = "chat_id sai hoặc bot chưa vào nhóm – thêm bot vào nhóm, lấy lại chat_id (dạng -100…)"
+    return f"{hint or 'Telegram từ chối'} [{code}: {desc}]"
 
 # --- EMAIL cảnh báo QUÁ HẠN (user 24/10: ngoài Telegram gửi Gmail cho cả danh sách) ---
 # Gmail SMTP + App Password (miễn phí, ~500 thư/ngày). secrets [email] smtp_user, smtp_password (+ to = [...] tuỳ chọn).
@@ -1323,7 +1345,7 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 def email_cfg():
     try: c = dict(st.secrets.get("email", {}))
     except Exception: c = {}
-    u, pw = safe_str(c.get("smtp_user")), safe_str(c.get("smtp_password"))
+    u, pw = safe_str(c.get("smtp_user")), re.sub(r"\s+", "", safe_str(c.get("smtp_password")))   # App Password copy có dấu cách
     if not u or not pw or str(c.get("enabled", True)).lower() in ("false", "0", "no"): return None
     extra = c.get("to") or []
     if isinstance(extra, str): extra = re.split(r"[,;\s]+", extra)
@@ -1355,7 +1377,9 @@ def email_send(subject, text, to, cfg=None):
         _shared().pop("mail_err", None)
         return True
     except Exception as e:
-        _shared()["mail_err"] = f"{vn_now():%d/%m %H:%M} – {str(e)[:200]}"
+        hint = ("smtp_user / App Password sai – tạo lại App Password (cần bật Xác minh 2 bước), không dùng mật khẩu Gmail thường. "
+                if "535" in str(e) or "534" in str(e) or "Username and Password" in str(e) else "")
+        _shared()["mail_err"] = f"{vn_now():%d/%m %H:%M} – {hint}{str(e)[:200]}"
         return False
 
 def tg_event(key, text, kind="other"):
@@ -1588,7 +1612,7 @@ def tg_cycle(client, now=None, send=None, mail=None):
     if send is None: send = (lambda t, chat=None: tg_send(t, cfg, chat)) if tcfg else (lambda t, chat=None: True)
     if mail is None:
         def mail(subject, text):
-            if not ecfg: return True
+            if not ecfg: return False
             try: rows = client.table("crm_notify_recipients").select("*").execute().data or []
             except Exception: rows = []
             return email_send(subject, text, email_recipients(rows, ecfg["to"]), ecfg)
@@ -1615,17 +1639,22 @@ def tg_cycle(client, now=None, send=None, mail=None):
     dkey = f"digest:{today.isoformat()}"
     if now.hour >= cfg[2] and dkey not in sent:                       # tổng hợp: gửi nhóm chung (toàn cảnh)
         msg, keys = tg_digest(data, today, now)
-        if send(msg, cfg[1]):
-            sent_msgs.append(msg); _tg_mark(client, sh, [dkey] + list(keys))
-            if keys: mail(f"[CRM] Tổng hợp {today:%d/%m/%Y}: {len(keys)} việc QUÁ HẠN cần xử lý", msg)
+        t_ok = send(msg, cfg[1])                                       # Telegram lỗi vẫn gửi email (bản cũ: Tele lỗi -> mất luôn email)
+        m_ok = bool(keys) and mail(f"[CRM] Tổng hợp {today:%d/%m/%Y}: {len(keys)} việc QUÁ HẠN cần xử lý", msg)
+        if t_ok: sent_msgs.append(msg)
+        if t_ok or m_ok: _tg_mark(client, sh, [dkey] + list(keys))
         return sent_msgs
     mails = []
     for chat in dict.fromkeys(chats.values()):                         # việc MỚI quá hạn: mỗi nhóm nhận đúng loại của mình
         kinds = {k for k, c in chats.items() if c == chat}
         msg, keys = tg_new_overdue(data, sent, today, kinds)
-        if msg and send(msg, chat): sent_msgs.append(msg); _tg_mark(client, sh, keys); mails.append((msg, len(keys)))
-    if mails:                                                          # email: 1 thư gộp mọi nhóm
-        mail(f"[CRM] CẢNH BÁO: {sum(n for _, n in mails)} việc MỚI QUÁ HẠN", "\n\n".join(m for m, _ in mails))
+        if not msg: continue
+        t_ok = send(msg, chat)
+        if t_ok: sent_msgs.append(msg); _tg_mark(client, sh, keys)
+        mails.append((msg, keys, t_ok))
+    if mails:                                                          # email: 1 thư gộp mọi nhóm (kể cả khi Telegram lỗi)
+        if mail(f"[CRM] CẢNH BÁO: {sum(len(k) for _, k, _ in mails)} việc MỚI QUÁ HẠN", "\n\n".join(m for m, _, _ in mails)):
+            _tg_mark(client, sh, [x for _, k, t in mails if not t for x in k])
     rem = {k: v for k, v in tg_pay_reminders(data, today).items() if k not in sent}    # nhắc hẹn thanh toán: 1 lần / khoản
     if rem:
         msg = "⏰ <b>NHẮC HẸN THANH TOÁN</b> (kế toán theo dõi, nhận tiền thì xác nhận trên CRM)\n" + "\n".join(f"• {x}" for x in rem.values())
@@ -9409,6 +9438,7 @@ if t_users:
             st.markdown(f"Nhóm nhận tin: **…{_cfg[1][-4:]}** · Tổng hợp mỗi sáng lúc **{_cfg[2]}h** · Không gửi **{_cfg[3][0]}h–{_cfg[3][1]}h** · "
                         f"Luồng gửi: **{'đang chạy' if _t and _t.is_alive() else 'chưa chạy'}** · "
                         f"Đang chờ gộp: **{len(_sh.get('tg_q', {}))}** cập nhật")
+            if _sh.get("tg_err"): st.warning(f"Lần gửi Telegram gần nhất bị lỗi: {_sh['tg_err']}")
             if _sh.get("tg_db") is False:
                 st.warning("Chưa có bảng `crm_notify_log` – chống gửi trùng chỉ nhớ đến khi khởi động lại server. Chạy SUPABASE_MIGRATION.sql.")
             st.caption("Cách gửi: mọi thay đổi (PO mới, đổi trạng thái giao, dự án, issue) được GỘP thành 1 tin sau 2 phút yên (chậm nhất 10 phút). "
@@ -9416,7 +9446,7 @@ if t_users:
             c1, c2, c3 = st.columns(3)
             if c1.button("📨 Gửi tin thử", key="btn_tg_test", width="stretch"):
                 ok = tg_send(f"✅ CRM kết nối Telegram OK · {vn_now():%H:%M %d/%m/%Y} · gửi bởi {tg_esc(CURRENT_USER['full_name'])}", _cfg)
-                (st.success if ok else st.error)("Đã gửi – xem nhóm Telegram." if ok else "Gửi KHÔNG được – kiểm tra bot_token / chat_id và bot đã vào nhóm chưa.")
+                (st.success if ok else st.error)("Đã gửi – xem nhóm Telegram." if ok else f"Gửi KHÔNG được: {_shared().get('tg_err', '')}")
             _dg = tg_digest(_tg_load(_raw_supabase), vn_now().date())[0]
             if c2.button("☀️ Gửi bản tổng hợp ngay", key="btn_tg_digest", width="stretch"):
                 ok = tg_send(_dg, _cfg)
