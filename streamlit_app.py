@@ -3005,7 +3005,7 @@ def read_kho_file(data, default_rate=0.0):
         if norm_key(d.get("item_code")) in ("total", "tongcong", "tong"): continue
         if not d.get("item_name"): d["item_name"] = d.get("item_code", "")
         # mã nội bộ: KHÔNG tự điền HEV CODE / tên nữa (user 25/10) – chỉ lấy từ cột Code của file, tối đa MISA_CODE_MAX ký tự
-        if len(d.get("item_code", "")) > MISA_CODE_MAX: d["item_code"] = ""
+        d["item_code"] = d.get("item_code", "") if len(d.get("item_code", "")) <= MISA_CODE_MAX else ""   # luôn có khoá (bảng 'trùng' cần cột này)
         if not safe_str(d.get("image_path")).lower().startswith("http"): d["image_path"] = ""
         rate = d.get("exchange_rate") or to_float(default_rate)
         if rate and not d.get("exchange_rate") and d.get("buying_price_rmb"): d["exchange_rate"] = rate
