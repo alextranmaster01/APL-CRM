@@ -3029,8 +3029,9 @@ def kho_sig(rec):
     """Khóa trùng: dòng PO (có PO/ngày/khách) = PO + khách + ngày + mã + SL + giá bán; dòng giá mua kiểu cũ = mã + tên + quy cách + N/U."""
     c = lambda v: re.sub(r"\s+", "", safe_str(v)).lower()
     if c(rec.get("po_no")) or c(rec.get("po_date")) or c(rec.get("customer")):
+        # + tên + quy cách: cùng PO, cùng HEV CODE / SL / giá nhưng khác Specs (Nozzle 2.0/4.5 vs 1.8/4.5) trước đây bị coi là trùng -> mất dòng (user 25/10)
         return ("PO", c(rec.get("po_no")), c(rec.get("customer")), c(rec.get("po_date"))[:10], c(rec.get("item_code")), c(rec.get("hev_code")),
-                round(to_float(rec.get("qty")), 3), round(to_float(rec.get("po_unit_price_vnd"))))
+                c(rec.get("item_name")), c(rec.get("specs")), round(to_float(rec.get("qty")), 3), round(to_float(rec.get("po_unit_price_vnd"))))
     return (c(rec.get("item_code")), c(rec.get("item_name")), c(rec.get("specs")), c(rec.get("nuoc")))
 
 # Bảng kho XEM GỌN (user 24/10): cùng 1 item bán cho cùng 1 khách nhiều lần -> chỉ hiện 3 mức giá: CAO NHẤT, THẤP THỨ 2, THẤP NHẤT;
@@ -5409,9 +5410,10 @@ if t2:
         if not df_pur.empty:
             if search:
                 # Không dùng regex (gõ 'M3 (' trước đây làm crash) + không phân biệt dấu: 'day quay' tìm ra 'Dây quay'
-                kw = norm_key(search)
-                row_txt = df_pur.astype(str).apply(lambda r: norm_key(" ".join(r.values)), axis=1)
-                df_pur = df_pur[row_txt.str.contains(kw, regex=False)] if kw else df_pur
+                # Tách từ: mỗi từ phải có trong dòng (không cần đúng thứ tự / cùng cột): 'nozzle 3510' tìm ra Name 213510 + Specs Nozzle…
+                kws = [k for k in map(norm_key, search.split()) if k]
+                row_txt = df_pur.fillna("").astype(str).apply(lambda r: norm_key(" ".join(r.values)), axis=1)
+                if kws: df_pur = df_pur[row_txt.apply(lambda t: all(k in t for k in kws))]
             # XEM GỌN (mặc định): cùng item + cùng khách -> 3 mức giá (cao nhất / thấp thứ 2 / thấp nhất), cùng giá gộp SL. DB không đổi.
             _vc1, _vc2 = st.columns([4, 1.4], vertical_alignment="center")
             full_hist = _vc2.toggle(f"📚 Xem toàn bộ lịch sử ({len(df_pur)} dòng)", key="inv_full_hist",
