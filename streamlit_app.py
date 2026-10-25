@@ -401,6 +401,31 @@ def ticks_all(ver_key):
     """True nếu vừa bấm 'Tất cả' cho đúng phiên bản bảng này (đổi key bảng vì lý do khác -> tự hết)."""
     return st.session_state.get(f"_all_{ver_key}") == st.session_state.get(ver_key, 0)
 
+# ===== CHẾ ĐỘ BẢO VỆ DỮ LIỆU (user 25/10): mọi thao tác XOÁ dữ liệu phải xác nhận + nhập mật khẩu của chính người đang dùng =====
+def gone(old, new):
+    """Số dòng có id trong dữ liệu cũ nhưng đã bị bỏ khỏi bảng sửa (xoá dòng ở bảng num_rows='dynamic')."""
+    keep = {r.get("id") for r in new if r.get("id") is not None and not (isinstance(r.get("id"), float) and pd.isna(r.get("id")))}
+    return sum(1 for r in old if r.get("id") is not None and r.get("id") not in keep)
+
+def del_ok(key, n, what="dòng"):
+    """Đặt TRƯỚC nút Lưu: có n>0 dòng sắp bị xoá -> hiện ô mật khẩu. True = được phép lưu."""
+    if n <= 0: return True
+    return verify_password(st.text_input(f"🔒 Sẽ XOÁ {n} {what} – nhập mật khẩu của bạn để xác nhận", type="password", key=f"delpw_{key}"))
+
+def del_pass(ok):
+    """Dùng: `if st.button('Lưu') and del_pass(ok):` – sai / thiếu mật khẩu khi có xoá -> báo lỗi, không lưu gì."""
+    if not ok: st.error("🔒 Có dòng bị XOÁ – nhập đúng mật khẩu ở ô phía trên rồi bấm lại. Chưa lưu gì.")
+    return ok
+
+def pw_button(label, key, where=None, help=None):
+    """Nút xoá dạng hộp xác nhận + mật khẩu. True khi bấm 'Xác nhận xoá' với đúng mật khẩu."""
+    with (where or st).popover(label, help=help):
+        pw = st.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key=f"{key}_pw")
+        if st.button("Xác nhận xoá", key=key, type="primary"):
+            if verify_password(pw): return True
+            st.error("Sai mật khẩu – chưa xoá.")
+    return False
+
 def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None, total=0):
     """Hiện khi có dòng được tick: 'Đã chọn N · 📋 · 🗑 · ✕'. Xóa mở hộp nhỏ yêu cầu MẬT KHẨU (chống xóa nhầm).
     on_delete / on_copy: hàm không tham số (tự rerun). extra: hàm vẽ thêm nút (vd 'Ảnh').
@@ -5132,8 +5157,8 @@ if t2:
                     if not verify_password(cr_pass): st.error("Sai mật khẩu – chưa xoá.")
                     else:
                         ids = [r.get("id") for r in _has]
-                        for a in range(0, len(ids), 200):
-                            supabase.table("crm_purchases").update({"item_code": ""}).in_("id", ids[a:a + 200]).execute()
+                        with st.spinner(f"Đang xoá mã ở {len(ids):,} dòng…"):     # 1 lệnh cho cả bảng (trước: 200 dòng / lệnh -> chậm)
+                            supabase.table("crm_purchases").update({"item_code": ""}).neq("item_code", "").execute()
                         st.cache_data.clear()
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                         st.session_state["_inv_msg"] = f"Đã xoá mã nội bộ ở {len(ids):,} dòng."; st.rerun()
@@ -5225,7 +5250,7 @@ if t2:
                 st.session_state.final_import_list = st.session_state.import_non_dups
                 st.session_state.final_delete_ids = []
                 st.session_state.import_step = "executing"; st.rerun()
-            if c2.button("♻️ Import & GHI ĐÈ dòng trùng"):
+            if pw_button("♻️ Import & GHI ĐÈ dòng trùng", "btn_imp_overwrite", c2, help="Xoá các dòng trùng cũ rồi ghi dòng mới – cần mật khẩu"):
                 st.session_state.final_import_list = st.session_state.import_dups + st.session_state.import_non_dups
                 st.session_state.final_delete_ids = st.session_state.import_dup_ids
                 st.session_state.import_step = "executing"; st.rerun()
@@ -5485,7 +5510,8 @@ if t2:
                     if has_img:
                         st.image(drive_img_url(has_img[0].get("image_path"), 400), width=160)
                         if safe_str(has_img[0].get("image_source")): st.caption(f"[Nguồn ảnh]({has_img[0]['image_source']})")
-                        if st.button(f"🗑 Xoá ảnh ({len(has_img)} dòng)", key="btn_inv_img_del", width="stretch",
+                        _img_pw = st.text_input("Mật khẩu (để xoá ảnh)", type="password", key="inv_img_del_pw")
+                        if st.button(f"🗑 Xoá ảnh ({len(has_img)} dòng)", key="btn_inv_img_del", width="stretch", disabled=not verify_password(_img_pw),
                                      help="Ảnh sai: bỏ ảnh ở mọi dòng đang dùng ảnh này. App sẽ KHÔNG tự gắn lại ảnh cho các dòng này."):
                             pay = image_clear_payload()
                             for r in has_img:
@@ -5713,7 +5739,7 @@ if t3:
                 st.session_state[f"_draft_key_{quote_mode}"] = d["draft_key"]
                 st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                 st.rerun()
-            if dc2.button("🗑️ Xóa bản nháp này", key="btn_del_draft"):
+            if pw_button("🗑️ Xóa bản nháp này", "btn_del_draft", dc2):
                 supabase.table("crm_quote_drafts").delete().eq("draft_key", labels_d[pick]["draft_key"]).execute(); st.rerun()
 
     # Danh sách cột đầy đủ của 1 dòng báo giá
@@ -6016,7 +6042,7 @@ if t3:
                                   if old_o: db_update("crm_quote_outcomes", rec, "id", old_o.get("id"))
                                   else: db_insert("crm_quote_outcomes", [rec])
                               st.toast(f"Đã ghi {len(_sel_lines)} item TRƯỢT ({_lr})", icon="❌"); st.rerun()
-                      if can("danger") and any(_ocs[i] for i in _sel_lines) and _pb.button("↩️ Bỏ trạng thái", key="btn_qh_reset_oc",
+                      if can("danger") and any(_ocs[i] for i in _sel_lines) and pw_button("↩️ Bỏ trạng thái", "btn_qh_reset_oc", _pb,
                                                                        help="Đưa item đã chọn về 'Chờ PO' (đánh dấu nhầm)"):
                           ids = [_ocs[i].get("id") for i in _sel_lines if _ocs[i] and _ocs[i].get("id") is not None]
                           if ids: supabase.table("crm_quote_outcomes").delete().in_("id", ids).execute()
@@ -8601,7 +8627,8 @@ if t6:
                                                     "partner": st.column_config.SelectboxColumn("Khách / NCC", options=partners),
                                                     "code_type": st.column_config.TextColumn("Tên loại mã (vd HEV CODE)"),
                                                     "alias_code": st.column_config.TextColumn("Mã")})
-                if st.button("💾 Lưu mã bí danh", key="btn_save_alias"):
+                _ok_al = del_ok("alias", len(als) - sum(1 for r in aed.to_dict("records") if safe_str(r.get("alias_code"))), "mã bí danh")
+                if st.button("💾 Lưu mã bí danh", key="btn_save_alias") and del_pass(_ok_al):
                     clash = []
                     other = {(safe_str(a.get("partner")).lower(), norm_key(a.get("alias_code"))): safe_str(a.get("sku"))
                              for a in fetch_all_rows("crm_item_aliases") if safe_str(a.get("sku")).upper() != sku.upper()}
@@ -8933,7 +8960,8 @@ if t6:
             st.caption("Yêu cầu file có 10 cột theo đúng thứ tự: No, Name Forwarder, Name Supplier, Name Customer, Qty, UoM, Price, Tax, HSCode, Info")
             up_i = st.file_uploader("Upload Excel IMPORT DATA", type=["xlsx"], key="up_import_data_master")
 
-            if up_i and st.button("🚀 CẬP NHẬT IMPORT DATA"):
+            _ok_imp = del_ok("import_data", len(fetch_all_rows("crm_import_data")) if up_i else 0, "dòng IMPORT DATA cũ (thay bằng file mới)")
+            if up_i and st.button("🚀 CẬP NHẬT IMPORT DATA") and del_pass(_ok_imp):
                 try:
                     # 1. Read Excel
                     df = pd.read_excel(up_i, dtype=str).fillna("")
@@ -9186,7 +9214,8 @@ if t7:
                                                   "note": "Ghi chú", "status": "Trạng thái", "quote_no": "Số BG",
                                                   "image_link": st.column_config.LinkColumn("Ảnh", display_text="🖼")})
             c1, c2, c3 = st.columns([1, 1, 2])
-            if c1.button("💾 Lưu hạng mục", key=f"btn_it_save_{sel}", type="primary"):
+            _ok_it = del_ok(f"it_{sel}", gone(_items, ed_it.to_dict("records")), "hạng mục")
+            if c1.button("💾 Lưu hạng mục", key=f"btn_it_save_{sel}", type="primary") and del_pass(_ok_it):
                 ins, upd, dels = diff_rows(_items, ed_it.to_dict("records"), PRJ_ITEM_COLS)
                 if ins: db_insert("crm_project_items", [dict(x, project_code=sel, status="draft") for x in ins])
                 for rid, pay in upd: db_update("crm_project_items", pay, "id", rid)
@@ -9232,7 +9261,8 @@ if t7:
                                                  "end_date": st.column_config.DateColumn("Hạn", format="DD/MM/YYYY"),
                                                  "progress_pct": st.column_config.NumberColumn("Tiến độ %", min_value=0, max_value=100, step=10),
                                                  "status": st.column_config.SelectboxColumn("Trạng thái", options=TASK_STATUS)})
-            if st.button("💾 Lưu công việc", key=f"btn_task_save_{sel}", type="primary"):
+            _ok_t = del_ok(f"task_{sel}", gone(_tasks, ed_t.to_dict("records")), "công việc")
+            if st.button("💾 Lưu công việc", key=f"btn_task_save_{sel}", type="primary") and del_pass(_ok_t):
                 recs = [dict(r, start_date=r["start_date"].isoformat() if hasattr(r.get("start_date"), "isoformat") else safe_str(r.get("start_date")),
                              end_date=r["end_date"].isoformat() if hasattr(r.get("end_date"), "isoformat") else safe_str(r.get("end_date")),
                              progress_pct=f"{int(to_float(r.get('progress_pct')))}%", status=safe_str(r.get("status")) or "To-do")
@@ -9263,7 +9293,8 @@ if t7:
                                       column_order=_cc[1:], column_config={"cost_type": "Loại chi phí",
                                       "amount_vnd": st.column_config.NumberColumn("Số tiền (VND)", format="localized"), "ref_po": "PO / chứng từ",
                                       "description": st.column_config.TextColumn("Diễn giải", width="large")})
-                if st.button("💾 Lưu chi phí", key=f"btn_cost_save_{sel}", type="primary"):
+                _ok_c = del_ok(f"cost_{sel}", gone(_costs, ed_c.to_dict("records")), "chi phí")
+                if st.button("💾 Lưu chi phí", key=f"btn_cost_save_{sel}", type="primary") and del_pass(_ok_c):
                     ins, upd, dels = diff_rows(_costs, ed_c.to_dict("records"), _cc[1:])
                     if ins: db_insert("crm_project_costs", [dict(x, project_code=sel, amount_vnd=to_float(x.get("amount_vnd"))) for x in ins])
                     for rid, pay in upd: db_update("crm_project_costs", pay, "id", rid)
@@ -9356,7 +9387,8 @@ if t_issue:
                                                "resolution_note": st.column_config.TextColumn("Cách xử lý / ghi chú", width="medium"),
                                                "date_reported": st.column_config.TextColumn("Ngày báo"),
                                                "last_updated": st.column_config.TextColumn("Cập nhật lúc")})
-        if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary"):
+        _ok_iss = del_ok("iss", sum(is_true(r.get(DEL_COL)) for r in ed_iss.to_dict("records")), "vấn đề")
+        if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary") and del_pass(_ok_iss):
             old_by = {r.get("id"): r for r in _view}
             n_ch = 0
             _del = [r for r in ed_iss.to_dict("records") if is_true(r.get(DEL_COL))]
@@ -9413,7 +9445,8 @@ if t_users:
                                   column_order=["name", "email", "active"],
                                   column_config={"name": "Họ tên", "email": st.column_config.TextColumn("Email", width="medium"),
                                                  "active": st.column_config.SelectboxColumn("Nhận", options=["Y", "N"], width="small")})
-            if st.button("💾 Lưu danh sách email", key="btn_rcp_save"):
+            _ok_r = del_ok("rcp", gone(_rcp, ed_r.to_dict("records")), "người nhận")
+            if st.button("💾 Lưu danh sách email", key="btn_rcp_save") and del_pass(_ok_r):
                 recs = [r for r in ed_r.to_dict("records") if safe_str(r.get("name")) or safe_str(r.get("email"))]   # dòng trống: bỏ qua
                 bad = [safe_str(r.get("email")) for r in recs if safe_str(r.get("email")) and not EMAIL_RE.match(safe_str(r.get("email")))]
                 miss = [safe_str(r.get("name")) for r in recs if not safe_str(r.get("email"))]
@@ -9465,7 +9498,8 @@ if t_users:
                                                  help="Xoá hẳn tài khoản (nhật ký cũ vẫn giữ tên). Muốn tạm ngừng thì bỏ tick 'Hoạt động'."),
                                              "Vai trò": st.column_config.SelectboxColumn(options=ROLES, required=True),
                                              "Hoạt động": st.column_config.CheckboxColumn(help="Bỏ tick = khóa tài khoản (không xóa để giữ nhật ký)")})
-        if st.button("💾 Lưu thay đổi tài khoản", key="btn_save_users"):
+        _ok_u = del_ok("users", sum(is_true(r.get(DEL_COL)) for r in ed_u.to_dict("records")), "tài khoản")
+        if st.button("💾 Lưu thay đổi tài khoản", key="btn_save_users") and del_pass(_ok_u):
             old = {u["username"]: u for u in users}; errs, changes, dels = [], [], []
             for r in ed_u.to_dict("records"):
                 o = old.get(r["Tên đăng nhập"])
