@@ -5385,13 +5385,15 @@ if t2:
                                    help="Bật: chỉ hiện cột chính – xem hết trong 1 màn hình, không phải kéo ngang. Tắt: đủ cột theo form kho "
                                         "(kéo thanh cuộn ngang dưới bảng, hoặc giữ Shift + lăn chuột).")
             full_cols = _vc2.toggle("Đủ cột", key="inv_full", disabled=fit_cols,
-                                    help="Hiện thêm: mã nội bộ, tổng tiền RMB, giá mua VND, tổng VND, leadtime, ghi chú")
+                                    help="Hiện thêm: tổng tiền RMB, giá mua VND, tổng VND, leadtime, ghi chú")
             inv_wrap = _vc2.toggle("↵ Xuống dòng", value=True, key="inv_wrap",
                                    help="Bật: chữ dài tự xuống dòng như Excel (mỗi dòng cao ~3 hàng chữ). Tắt: 1 hàng chữ / dòng, xem được nhiều dòng hơn")
             _rh = 72 if inv_wrap else 35
             # user 25/10: bỏ cột type (đã có ở báo giá); Nguồn ảnh dời ra cuối bên phải
-            extra_cols = ["item_code", "total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd", "leadtime", "note", "image_auto"]
-            col_order = ["Select", "_gop"] + [f for f, _ in KHO_FORM] + (extra_cols if full_cols else []) + ["image_source"]
+            extra_cols = ["total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd", "leadtime", "note", "image_auto"]
+            _main = [f for f, _ in KHO_FORM]
+            _main.insert(_main.index("sku") + 1, "item_code")          # mã nội bộ luôn hiện cạnh SKU(Misa) (user 25/10)
+            col_order = ["Select", "_gop"] + _main + (extra_cols if full_cols else []) + ["image_source"]
             if fit_cols:      # user 24/10: ưu tiên xem hết trong 1 màn hình -> cột chính (điện thoại càng gọn hơn)
                 col_order = (["Select", "_gop", "item_name", "specs", "customer", "qty", "po_unit_price_vnd", "image_path"] if IS_MOBILE else
                              ["Select", "_gop", "po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "qty",
