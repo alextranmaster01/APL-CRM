@@ -612,6 +612,13 @@ def _shared():
     import threading, queue
     return {"ver": collections.defaultdict(int), "lock": threading.Lock(), "audit_q": queue.Queue(), "audit_thread": None}
 
+@st.cache_resource(show_spinner=False)
+def _quote_save_lock():
+    """1 khoá chung cho mọi người dùng: lưu báo giá lần lượt từng người (đọc số BG mới nhất -> chọn số / -R -> ghi) – 20 người bấm Lưu cùng lúc
+    không lấy trùng số, không nhập 2 báo giá khác nhau vào cùng 1 số."""
+    import threading
+    return threading.Lock()
+
 def _bump(table):
     sh = _shared()
     with sh["lock"]: sh["ver"][table] += 1
@@ -3731,6 +3738,8 @@ def read_partner_file(data, kind="KH"):
 # Kết quả từng item của báo giá (crm_quote_outcomes): won (có PO khách – ghi số PO, SL) / lost (trượt + lý do); không có dòng = chờ PO.
 LOST_REASONS = ["Giá cao", "Giao hàng chậm", "Khách hủy / đổi nhu cầu", "Đối thủ khác", "Hàng không đạt / không đúng", "Khác"]
 
+class _QuoteNoTaken(Exception): pass
+
 class _QuoteUnchanged(Exception):
     pass
 
@@ -6136,8 +6145,11 @@ if t3:
                 idx.setdefault("pn", {}).setdefault(pn, []).append(c)
         return idx
 
+    PN_MATCH_TAG = "ℹ️ Khớp theo mã trong tên"
+
     def note_similar(index, code, name, specs, warning):
         """Không khớp tuyệt đối -> tìm hàng kho giống >= 95%; nhớ ứng viên để người bán xác nhận ở khung '🔎 Có thể đã có trong kho'."""
+        if sim_line_key(code, name, specs) in (st.session_state.get("_q_pnconf") or {}): return warning   # đã chờ xác nhận mã trong tên
         cands = similar_kho(index.get("sim"), code, name, specs)
         if not cands: return warning
         st.session_state.setdefault("_q_sim", {})[sim_line_key(code, name, specs)] = cands
@@ -6160,6 +6172,12 @@ if t3:
         Kho có nhiều dòng cùng mã (nhiều NCC/giá) -> lấy giá mua MỚI NHẤT (giá NCC báo gần đây) và báo giá thấp nhất trước đây để tham khảo."""
         hits, note, sku = master_hits(index, code, name, specs, codes, customer)
         if not hits: return None, (note or "⚠️ Không tìm thấy data"), sku
+        if PN_MATCH_TAG in note:      # khớp nhờ mã nằm trong tên -> CHƯA dùng, người làm báo giá kiểm tra rồi bấm OK (user 25/10)
+            pn = re.search(r"\((.*?)\)", note.split(PN_MATCH_TAG, 1)[1]).group(1)
+            lk = sim_line_key(code, name, specs)
+            st.session_state.setdefault("_q_pnconf", {})[lk] = {"pn": pn, "hits": hits}
+            st.session_state.setdefault("_pnconf_decided", set()).discard(lk)      # Matching lại -> hỏi lại
+            return None, f"❓ Khớp mã trong tên ({pn}) – kiểm tra & bấm OK", sku
         priced = [h for h in hits if to_float(h.get("buying_price_rmb")) > 0 or to_float(h.get("buying_price_vnd")) > 0]
         hits = priced or hits          # Kho giờ có cả dòng lịch sử PO chưa có giá mua -> ưu tiên dòng có giá mua
         best = pick_latest_buy(hits) if len(hits) > 1 else hits[0]
@@ -6209,7 +6227,7 @@ if t3:
                     if hits: note = (note + " | " if note else "") + "ℹ️ Khớp theo Code"; break
         if not hits and not any(safe_str(c) for c in [code] + list((codes or {}).values())):   # chỉ khi RFQ KHÔNG có cột mã (có mã mà sai -> để '🔎 Giống kho' xác nhận)
             hits, pn = pn_hits(index, name, specs)
-            if hits: note = (note + " | " if note else "") + f"ℹ️ Khớp theo mã trong tên ({pn})"
+            if hits: note = (note + " | " if note else "") + f"{PN_MATCH_TAG} ({pn})"
         return hits, note, sku
 
     def pn_hits(index, name, specs):
@@ -6473,7 +6491,7 @@ if t3:
     def suggest_quote_no():
         if entity: return entity_quote_no(entity, "BG")
         prefix = f"BG{datetime.now().strftime('%y%m%d')}-"
-        used = [safe_str(r.get("quote_no")) for r in fetch_all_rows("crm_quotations_log")]
+        used = [safe_str(r.get("quote_no")) for t in ("crm_quotations_log", "crm_quote_drafts") for r in fetch_all_rows(t)]   # cả số đang làm dở của người khác
         nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
 
@@ -6885,6 +6903,66 @@ if t3:
                     bump_editor(); st.toast(f"Đã dùng giá cũ cho {n_used} dòng", icon="📜"); st.rerun()
                 if b_no.button("✖ Bỏ qua – tính như hàng mới", key="btn_oldpx_no"):
                     decided.update(d for _, d, _, _ in offers); st.rerun()
+
+        # Khớp kho nhờ MÃ NẰM TRONG TÊN (RFQ không có cột mã) -> người làm báo giá kiểm tra: OK = lấy giá mua + giá ĐÃ BÁN của kho / lịch sử;
+        # bỏ tick = hàng mới chưa bán bao giờ (user 25/10). Áp dụng mọi pháp nhân (không phụ thuộc form).
+        pn_map = st.session_state.get("_q_pnconf") or {}
+        pn_done = st.session_state.setdefault("_pnconf_decided", set())
+        pn_rows = []
+        for i, r in enumerate(st.session_state.quote_df.to_dict("records")):
+            lk = sim_line_key(r.get("Item code"), r.get("Item name"), r.get("Specs"))
+            if lk in pn_map and lk not in pn_done: pn_rows.append((i, lk, r, pn_map[lk]))
+        if pn_rows:
+            _logs = fetch_all_rows("crm_quotations_log")
+            _px = price_history_index(_logs, cust_name) if cust_name else {}
+            def _same_cust(k):
+                a, b = norm_key(k.get("customer")), norm_key(cust_name)
+                return bool(a and b and (a in b or b in a))
+            def _sold(hits):
+                """Giá đã bán: lịch sử báo giá của khách này (theo mã/tên của hàng kho), rồi giá PO trong kho (ưu tiên khách này). -> (giá, ngày, nguồn) | None"""
+                for k in sorted(hits, key=lambda k: kho_row_date(k) or datetime.min.date(), reverse=True):
+                    h = find_old_price(_px, {"SKU": k.get("sku"), "Item code": k.get("item_code") or k.get("hev_code"), "Item name": k.get("item_name"), "Specs": k.get("specs")})[1]
+                    if h: return h[0]["price"], h[0]["date"], f"BG {h[0]['quote_no']}", h[0]["ap"]
+                sold = [k for k in hits if to_float(k.get("po_unit_price_vnd")) > 0]
+                k = max(sold, key=lambda k: (_same_cust(k), kho_row_date(k) or datetime.min.date())) if sold else None
+                if k: return to_float(k["po_unit_price_vnd"]), safe_str(k.get("po_date")), " · ".join(v for v in (f"PO {safe_str(k.get('po_no'))}" if safe_str(k.get("po_no")) else "", safe_str(k.get("customer"))) if v), 0.0
+                return None
+            with st.container(key="card_pnconf"):
+                st.markdown(f"❓ **{len(pn_rows)} mặt hàng khớp kho nhờ MÃ TRONG TÊN** (file không có cột mã). Kiểm tra lại: "
+                            "**đúng** thì để tick và bấm OK (lấy giá mua + giá đã bán); **sai** thì bỏ tick – dòng đó tính là hàng mới chưa bán bao giờ.")
+                lines = []
+                for i, lk, r, c in pn_rows:
+                    k = pick_latest_buy(c["hits"]); sd = _sold(c["hits"])
+                    lines.append((i, lk, c, k, sd, {"Đúng (OK)": True, "No": safe_str(r.get("No")), "Hàng báo giá": safe_str(r.get("Item name")) or safe_str(r.get("Specs")),
+                                  "Hàng trong kho": " · ".join(dict.fromkeys(v for v in (safe_str(k.get("item_name")), safe_str(k.get("specs"))) if v)),
+                                  "Mã khớp": c["pn"], "Khách đã mua": safe_str(k.get("customer")),
+                                  "Giá đã bán (VND)": f"{local_fmt_vnd(sd[0])} ({fmt_dmy(sd[1])} · {sd[2]})" if sd else "chưa có",
+                                  "Giá mua (VND)": local_fmt_vnd(kho_buy_vnd(k)) if kho_buy_vnd(k) > 0 else "chưa có giá mua"}))
+                df_pn = pd.DataFrame([x[5] for x in lines])
+                ed_pn = st.data_editor(df_pn, hide_index=True, width="stretch", disabled=[c for c in df_pn.columns if c != "Đúng (OK)"],
+                                       key=f"pnconf_ed_{st.session_state.get('editor_ver', 0)}")
+                bp = st.container(horizontal=True, gap="small")
+                if bp.button("✅ OK – dùng data kho cho dòng đã tick", key="btn_pnconf_ok", type="primary"):
+                    q, n_ok = st.session_state.quote_df, 0
+                    for (i, lk, c, k, sd, _), ok in zip(lines, ed_pn["Đúng (OK)"].tolist()):
+                        ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("❓ Khớp mã trong tên", "⚠️ Không tìm thấy"))]
+                        if is_true(ok):
+                            rmb, rate = to_float(k.get("buying_price_rmb")), to_float(k.get("exchange_rate"))
+                            q.at[i, "Buying price(RMB)"] = rmb if rmb > 0 and rate > 0 else 0.0
+                            q.at[i, "Exchange rate"] = rate if rmb > 0 and rate > 0 else 0.0
+                            q.at[i, "Buying price(VND)"] = float(kho_buy_vnd(k))
+                            q.at[i, "Supplier"] = safe_str(k.get("supplier_name"))
+                            if not safe_str(q.at[i, "SKU"]) and safe_str(k.get("sku")): q.at[i, "SKU"] = safe_str(k.get("sku")).upper()
+                            ws.append(f"✔️ Data kho (mã {c['pn']})" + ("" if kho_buy_vnd(k) > 0 else " – chưa có giá mua"))
+                            if sd and local_parse_money(q.at[i, "Unit price(VND)"]) <= 0:
+                                q.at[i, "Unit price(VND)"] = sd[0]; q.at[i, "AP price(VND)"] = sd[3] if 0 < sd[3] <= sd[0] else sd[0]
+                                ws.append(f"📜 Giá đã bán {fmt_dmy(sd[1])} ({sd[2]})")
+                            n_ok += 1
+                        else: ws.append("🆕 Hàng mới (không phải hàng trong kho)")
+                        q.at[i, "Cảnh báo"] = " | ".join(ws)
+                    pn_done.update(lk for _, lk, *_ in lines)
+                    st.session_state.quote_df = recalculate_quote_logic(q, params)
+                    bump_editor(); st.toast(f"Đã lấy data kho cho {n_ok}/{len(lines)} dòng", icon="✔️"); st.rerun()
 
         # Hàng mới GIỐNG hàng trong kho >= 95% (không khớp tuyệt đối) -> người bán xác nhận đúng item thì lấy giá mua / NCC / leadtime của kho
         sim_map = st.session_state.get("_q_sim") or {}
@@ -7374,7 +7452,8 @@ if t3:
                 quote_type = "service" if is_service else "new"
                 config_json = json.dumps({"params": clean_params, "quote_type": quote_type, "vat_mode": "buy", "entity": entity,
                                           "code_labels": st.session_state.get("quote_code_labels") or [], "full_data": full_data_list}, ensure_ascii=False)
-                history_id_gen = f"{cust_name}_{int(time.time())}"
+                import uuid
+                history_id_gen = f"{cust_name}_{int(time.time())}_{uuid.uuid4().hex[:6]}"      # 2 người lưu cùng giây không chung history_id
                 now_str = datetime.now().strftime("%Y-%m-%d")
                 recs = []
                 for r in st.session_state.quote_df.to_dict('records'):
@@ -7401,12 +7480,17 @@ if t3:
                     })
                 try:
                     # Lịch sử KHÔNG ghi đè: số đã có + nội dung đổi -> bản sửa đổi …-R1, -R2; giống hệt bản mới nhất -> không lưu thêm
-                    save_no, prev = plan_quote_save(quote_no.strip(), cust_name, recs, fetch_all_rows("crm_quotations_log"))
-                    if save_no is None:
-                        raise _QuoteUnchanged(prev)
-                    for rr in recs: rr["quote_no"] = save_no
-                    old = prev != "new"
-                    db_insert("crm_quotations_log", recs)
+                    with _quote_save_lock():     # đọc thẳng DB (không cache) trong khoá -> người lưu sau thấy ngay số người trước vừa lưu
+                        _fresh = _read_table("crm_quotations_log")
+                        _taken = sorted({safe_str(h.get("customer")) for h in _fresh if safe_str(h.get("quote_no")) == quote_no.strip()
+                                         and safe_str(h.get("customer")) != cust_name and not safe_str(h.get("history_id")).startswith("IMP-")})
+                        if _taken: raise _QuoteNoTaken(", ".join(_taken))
+                        save_no, prev = plan_quote_save(quote_no.strip(), cust_name, recs, _fresh)
+                        if save_no is None:
+                            raise _QuoteUnchanged(prev)
+                        for rr in recs: rr["quote_no"] = save_no
+                        old = prev != "new"
+                        db_insert("crm_quotations_log", recs)
                     if save_no != quote_no.strip(): st.session_state["_pending_q_no"] = save_no
                     _qp = st.session_state.pop("_quote_project", None)      # báo giá làm từ dự án -> gắn số BG + đánh dấu hạng mục đã báo giá
                     if _qp:
@@ -7432,6 +7516,8 @@ if t3:
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                 except _QuoteUnchanged as e:
                     st.info(f"Không có thay đổi so với bản {e} đã lưu – không tạo bản mới.")
+                except _QuoteNoTaken as e:
+                    st.error(f"Số báo giá {quote_no.strip()} vừa được người khác lưu cho khách {e} – bấm '🔢 Số tự động' để lấy số mới rồi lưu lại.")
                 except Exception as e:
                     st.error(f"Lỗi lưu DB: {e}")
 
