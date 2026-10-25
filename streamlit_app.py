@@ -3083,6 +3083,41 @@ def kho_price(r):
     rmb, rate = to_float(r.get("buying_price_rmb")), to_float(r.get("exchange_rate"))
     return round(rmb * rate if rmb > 0 and rate > 0 else to_float(r.get("buying_price_vnd")))
 
+KHO_SEARCH_SKIP = {"id", "created_at", "row_order", "po_date", "image_path", "image_source", "image_auto", "Select"}
+
+def kho_search_mask(df, q):
+    """Tìm kho (user 25/10): bỏ dấu / ký tự đặc biệt, chỉ xét cột chữ (bỏ ngày, id, link ảnh, cột số -> '2.0' không khớp nhầm năm '2023').
+    1) Có dòng chứa NGUYÊN cụm trong 1 ô ('Nozzle 2.0/4.5' == 'nozzle 2.0 / 4.5') -> chỉ hiện các dòng đó.
+    2) Không có -> từng từ phải có trong dòng, khác cột / khác thứ tự đều được ('nozzle 3510')."""
+    cols = [c for c in df.columns if c not in KHO_SEARCH_SKIP and c not in KHO_NUM]
+    phrase, kws = norm_key(q), [k for k in map(norm_key, safe_str(q).split()) if k]
+    if not phrase or df.empty or not cols: return pd.Series(True, index=df.index)
+    cells = df[cols].fillna("").astype(str).map(norm_key)
+    hit = cells.apply(lambda col: col.str.contains(phrase, regex=False)).any(axis=1)
+    if hit.any(): return hit
+    txt = cells.agg("|".join, axis=1)
+    return txt.apply(lambda t: all(k in t for k in kws))
+
+def db_insert_each(table, rows, chunk=100):
+    """Insert theo lô; lô lỗi -> thử TỪNG dòng để 1 dòng hỏng không làm mất cả phần còn lại (trước: 2.900 dòng rồi dừng).
+    Làm sạch ký tự NUL / số NaN-inf mà Postgres / JSON không nhận. Trả [(dòng, lỗi)]."""
+    def clean(r):
+        out = {}
+        for k, v in r.items():
+            if isinstance(v, str): v = v.replace("\x00", "")
+            elif isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))): v = None
+            out[k] = v
+        return out
+    rows, bad = [clean(r) for r in rows], []
+    for k in range(0, len(rows), chunk):
+        part = rows[k:k + chunk]
+        try: db_insert(table, part)
+        except Exception:
+            for r in part:
+                try: db_insert(table, [r])
+                except Exception as e: bad.append((r, str(e)[:200]))
+    return bad
+
 def kho_compact(rows):
     """Trả (dòng hiển thị, số dòng gốc bị gộp/ẩn). Mỗi dòng hiển thị có _ids (các dòng gốc cùng giá), _n (số lần), _hidden (số mức giá ẩn).
     Thứ tự giữ như bảng gốc (theo dòng đầu tiên của mỗi nhóm)."""
@@ -5247,6 +5282,11 @@ if t2:
             if can("danger") and st.button("⚠️ Xóa sạch kho…", key="tool_inv_reset", width="stretch", on_click=panel_cb("_panel_inv", "reset")): pass
     _inv_panel = st.session_state.get("_panel_inv") or ("import" if st.session_state.get("import_step") else None)
     if st.session_state.get("_inv_msg"): st.success(st.session_state.pop("_inv_msg"))
+    if st.session_state.get("_inv_bad"):
+        _bad = st.session_state["_inv_bad"]
+        with st.expander(f"⚠️ {len(_bad)} dòng import bị lỗi – chưa vào kho", expanded=True):
+            st.dataframe(pd.DataFrame(_bad).reindex(columns=["po_no", "customer", "item_name", "specs", "hev_code", "_loi"]), hide_index=True)
+            if st.button("Đã xem, ẩn", key="hide_inv_bad"): st.session_state.pop("_inv_bad", None); st.rerun()
     
     # --- HÀM LÀM SẠCH DỮ LIỆU ---
     def clean_strict(val):
@@ -5429,9 +5469,10 @@ if t2:
                         if not safe_str(rec.get("sku")):
                             hit = auto_link_sku([rec], _aidx)
                             if hit: rec["sku"] = hit[0][1]; n_sku += 1
-                    for k in range(0, len(final_list), 100):
-                        db_insert("crm_purchases", final_list[k:k+100])
-                    msg = f"✅ Đã import {len(final_list)} dòng" + (f" · tự gắn SKU MISA {n_sku} dòng" if n_sku else "") + (f" (ghi đè {len(del_ids)} dòng cũ)" if del_ids else "")
+                    bad = db_insert_each("crm_purchases", final_list)
+                    if bad:
+                        st.session_state["_inv_bad"] = [dict(r, _loi=e) for r, e in bad]
+                    msg = f"✅ Đã import {len(final_list) - len(bad)} dòng" + (f" · ⚠️ {len(bad)} dòng LỖI (xem bảng bên dưới)" if bad else "") + (f" · tự gắn SKU MISA {n_sku} dòng" if n_sku else "") + (f" (ghi đè {len(del_ids)} dòng cũ)" if del_ids else "")
                     hist = st.session_state.pop("_inv_hist_src", None)
                     if hist:   # giá bán thật theo PO -> Lịch sử giá đã báo (làm báo giá tự hiện "đã bán bao giờ, giá bao nhiêu")
                         custs = fetch_all_rows("crm_customers")
@@ -5466,9 +5507,7 @@ if t2:
             if search:
                 # Không dùng regex (gõ 'M3 (' trước đây làm crash) + không phân biệt dấu: 'day quay' tìm ra 'Dây quay'
                 # Tách từ: mỗi từ phải có trong dòng (không cần đúng thứ tự / cùng cột): 'nozzle 3510' tìm ra Name 213510 + Specs Nozzle…
-                kws = [k for k in map(norm_key, search.split()) if k]
-                row_txt = df_pur.fillna("").astype(str).apply(lambda r: norm_key(" ".join(r.values)), axis=1)
-                if kws: df_pur = df_pur[row_txt.apply(lambda t: all(k in t for k in kws))]
+                df_pur = df_pur[kho_search_mask(df_pur, search)]
             # XEM GỌN (mặc định): cùng item + cùng khách -> 3 mức giá (cao nhất / thấp thứ 2 / thấp nhất), cùng giá gộp SL. DB không đổi.
             _vc1, _vc2 = st.columns([4, 1.4], vertical_alignment="center")
             full_hist = _vc2.toggle(f"📚 Xem toàn bộ lịch sử ({len(df_pur)} dòng)", key="inv_full_hist",
