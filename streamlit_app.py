@@ -6871,15 +6871,33 @@ if t3:
     with in2:
         # Nhập tay NHIỀU dòng như Excel (user 26/10): gõ / dán (Ctrl+V từ Excel) -> Matching kho như Import RFQ; giá vốn / AP / giá bán nhập luôn được
         MAN_COLS = ["Part number / Code", "Tên hàng / Hạng mục", "Specs", "Q'ty", "Giá vốn VND", "AP VND", "Giá bán VND", "NCC"]
+        # Chế độ ĐỦ CỘT (user 26/10, giống bảng báo giá): thêm các ô nhập của bảng chính – cột nhập tay -> cột bảng báo giá
+        MAN_EXTRA = {"Mã khách (2)": "Item code 2", "SKU": "SKU", CAT_COL: CAT_COL, UNIT_COL: UNIT_COL, "Giá mua RMB": "Buying price(RMB)",
+                     "Tỷ giá": "Exchange rate", "VAT %": "VAT %", TAX_PCT_COL: TAX_PCT_COL, **{c: c for c in LINE_PARAM_COLS.values()}, "Leadtime": "Leadtime"}
+        MAN_NUM = ["Q'ty", "Giá mua RMB", "Tỷ giá", "Giá vốn VND", "AP VND", "Giá bán VND", "VAT %", TAX_PCT_COL, *LINE_PARAM_COLS.values()]
+        MAN_FULL = ["Part number / Code", "Mã khách (2)", "SKU", "Tên hàng / Hạng mục", "Specs", CAT_COL, "Q'ty", UNIT_COL, "Giá mua RMB", "Tỷ giá",
+                    "Giá vốn VND", "AP VND", "Giá bán VND", "VAT %", TAX_PCT_COL, *LINE_PARAM_COLS.values(), "NCC", "Leadtime"]
         man_ver = st.session_state.get("q_man_ver", 0)
-        df_man = pd.DataFrame({c: [1.0 if c == "Q'ty" else np.nan] * 3 if c in MAN_COLS[3:7] else [""] * 3 for c in MAN_COLS})   # 3 dòng sẵn, thêm dòng ở cuối bảng
-        num = lambda c, h: st.column_config.NumberColumn(c, min_value=0.0, format=",.0f", help=h)
-        st.caption("Gõ 1-2 item hoặc dán nhiều dòng từ Excel (Ctrl+V). Giá vốn trống = lấy giá kho; gõ giá vốn = dùng giá mới (lưu vào kho bằng nút 💲 Lưu giá mua mới). "
-                   "AP / Giá bán trống = tính bằng công thức như bình thường.")
+        df_man = pd.DataFrame({c: [1.0 if c == "Q'ty" else np.nan] * 3 if c in MAN_NUM else [None if c in (CAT_COL, UNIT_COL) else ""] * 3
+                               for c in MAN_FULL})   # 3 dòng sẵn, thêm dòng ở cuối bảng
+        num = lambda c, h, f=",.0f": st.column_config.NumberColumn(c, min_value=0.0, format=f, help=h)
+        mv1, mv2 = st.columns([5, 1])
+        mv1.caption("Gõ 1-2 item hoặc dán nhiều dòng từ Excel (Ctrl+V). Giá vốn trống = lấy giá kho; gõ giá vốn = dùng giá mới (lưu vào kho bằng nút 💲 Lưu giá mua mới). "
+                    "AP / Giá bán trống = tính bằng công thức như bình thường. Ô trống ở chế độ Đủ cột = theo mặc định / Cấu hình chi phí.")
+        man_full = mv2.toggle("Đủ cột", key="q_man_full", help="Nhập cả Mã khách (2), SKU, Loại hàng, ĐVT, giá RMB + tỷ giá, VAT %, Thuế NK %, "
+                              "End user / Buyer / Quản lý / Payback %, Ship/dòng, Leadtime")
         ed_man = st.data_editor(df_man, num_rows="dynamic", hide_index=True, width="stretch", key=f"q_man_ed_{man_ver}",
-                                column_config={"Q'ty": st.column_config.NumberColumn("Q'ty", min_value=0.0, format="%g", width="small"),
-                                               "Giá vốn VND": num("Giá vốn VND", "Giá mua mới. Trống = lấy giá mua trong kho"),
-                                               "AP VND": num("AP VND", "Trống = theo giá bán / công thức AP"), "Giá bán VND": num("Giá bán VND", "Trống = tính bằng công thức Unit")})
+                                column_order=MAN_FULL if man_full and not IS_MOBILE else MAN_COLS,
+                                column_config={"Q'ty": num("Q'ty", None, "%g"), "Giá vốn VND": num("Giá vốn VND", "Giá mua mới. Trống = lấy giá mua trong kho"),
+                                               "AP VND": num("AP VND", "Trống = theo giá bán / công thức AP"), "Giá bán VND": num("Giá bán VND", "Trống = tính bằng công thức Unit"),
+                                               "Giá mua RMB": num("Giá mua RMB", "Có RMB + tỷ giá -> giá vốn VND = RMB × tỷ giá", "%g"),
+                                               "Tỷ giá": num("Tỷ giá", "Trống = tỷ giá kho / tỷ giá chung của báo giá"),
+                                               "VAT %": st.column_config.SelectboxColumn("VAT %", options=[0.0, 8.0, 10.0], help="Trống = VAT mặc định"),
+                                               TAX_PCT_COL: num(TAX_PCT_COL, "Trống = ô THUẾ NK chung", "%g"),
+                                               **{c: num(c, "Trống = ô chung ở Cấu hình chi phí", ",.0f" if k == "trans" else "%g") for k, c in LINE_PARAM_COLS.items()},
+                                               UNIT_COL: st.column_config.SelectboxColumn(UNIT_COL, options=UNIT_OPTS, help="Trống = EA"),
+                                               CAT_COL: st.column_config.SelectboxColumn(CAT_COL, options=PRODUCT_CATS),
+                                               "Leadtime": st.column_config.TextColumn("Leadtime", help=f"Trống = {LEADTIME_DEFAULT}")})
         if st.button("➕ Matching & thêm vào bảng báo giá", key="btn_q_man_add"):
             lines = [r for r in ed_man.to_dict("records") if safe_str(r.get(MAN_COLS[0])).strip() or safe_str(r.get(MAN_COLS[1])).strip()]
             if not lines:
@@ -6890,6 +6908,8 @@ if t3:
                 for r in lines:
                     a_code, a_name, a_specs = (safe_str(r.get(c)).strip() for c in MAN_COLS[:3])
                     a_qty, a_cost, a_ap, a_unit = (local_parse_money(r.get(c)) for c in MAN_COLS[3:7])
+                    m_rmb, m_rate = local_parse_money(r.get("Giá mua RMB")), local_parse_money(r.get("Tỷ giá")) or to_float(params.get("rate"))
+                    if m_rmb > 0 and m_rate > 0: a_cost = round(m_rmb * m_rate)       # giá RMB nhập tay = giá vốn mới (RMB × tỷ giá)
                     match, warning, sku = (None, "", "") if (is_service and a_cost > 0) else find_in_master(idx_m, a_code, a_name, a_specs, None, cust_name)
                     if is_service and not match: warning = "" if a_cost > 0 else "⚠️ Chưa có giá vốn"
                     if match and not (a_name or a_specs): warning = warning.replace("ℹ️ Khớp theo Code", "").strip(" |")   # chỉ nhập Code -> khớp theo Code là đúng ý
@@ -6904,11 +6924,21 @@ if t3:
                         row.update({"Buying price(RMB)": 0.0, "Exchange rate": 0.0, "Buying price(VND)": a_cost})
                         row["Cảnh báo"] = (row["Cảnh báo"] + " | " if row["Cảnh báo"] else "") + "✍️ Giá mua nhập tay"
                     if safe_str(r.get("NCC")).strip(): row["Supplier"] = safe_str(r.get("NCC")).strip()
+                    for mc, qc in MAN_EXTRA.items():          # ô nhập ở chế độ Đủ cột: có gõ mới ghi đè
+                        v = r.get(mc)
+                        if mc in MAN_NUM: v = None if safe_str(v) == "" else local_parse_money(v)
+                        else: v = safe_str(v).strip() or None
+                        if v is not None: row[qc] = v.upper() if qc == "SKU" else v
+                    if m_rmb > 0:                              # RMB nhập tay: tỷ giá gõ / tỷ giá chung / tỷ giá kho
+                        rate = m_rate or (to_float(match.get("exchange_rate")) if match else 0.0)
+                        row.update({"Buying price(RMB)": m_rmb, "Exchange rate": rate})
+                        if rate > 0: row["Buying price(VND)"] = round(m_rmb * rate)
+                        else: row["Cảnh báo"] = (row["Cảnh báo"] + " | " if row["Cảnh báo"] else "") + "⚠️ Thiếu tỷ giá RMB"
                     if a_unit > 0: row["Unit price(VND)"] = a_unit
                     if a_ap > 0: row["AP price(VND)"] = a_ap
                     new_rows.append(row)
                 new_df = pd.DataFrame(new_rows)
-                if (new_df[["Unit price(VND)", "AP price(VND)"]] > 0).any().any(): new_df = recalculate_quote_logic(new_df, params)
+                new_df = recalculate_quote_logic(new_df, params)
                 st.session_state.quote_df = pd.concat([cur, new_df], ignore_index=True) if not cur.empty else new_df
                 st.session_state["q_man_ver"] = man_ver + 1      # xoá bảng nhập sau khi thêm
                 st.session_state["_q_match_msg"] = f"✅ Đã thêm {len(new_rows)} dòng nhập tay – khớp kho {n_hit}/{len(new_rows)}"
