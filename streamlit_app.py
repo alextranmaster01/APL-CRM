@@ -6792,8 +6792,7 @@ if t3:
         st.session_state.quote_df = pd.concat([cur, pd.DataFrame(new_rows)], ignore_index=True) if not cur.empty else pd.DataFrame(new_rows)
         st.session_state["_quote_project"] = {"project": _pq["project"], "items": [ln["id"] for ln in _pq["lines"] if ln.get("id") is not None]}
         bump_editor()
-        st.session_state["_q_match_msg"] = f"📤 Đã đưa {len(new_rows)} hạng mục từ dự án {_pq['project']} vào báo giá. Lưu báo giá xong, dự án tự gắn số báo giá."
-        st.rerun()
+        st.success(f"📤 Đã đưa {len(new_rows)} hạng mục từ dự án {_pq['project']} vào báo giá. Lưu báo giá xong, dự án tự gắn số báo giá.")   # không rerun: bảng bên dưới vẽ luôn dữ liệu mới
     if st.session_state.get("_quote_project"):
         st.caption(f"🔗 Báo giá này thuộc dự án **{st.session_state['_quote_project']['project']}** – lưu xong sẽ tự gắn số báo giá vào dự án.")
     # --- KHỐI FORMULA BUTTONS ---
