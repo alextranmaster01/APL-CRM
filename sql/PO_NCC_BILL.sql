@@ -23,3 +23,6 @@ alter table crm_bill_inbox add column if not exists status text default 'new';  
 alter table crm_bill_inbox add column if not exists po_no text;
 alter table crm_bill_inbox add column if not exists note text;
 create unique index if not exists ux_crm_bill_inbox_msg on crm_bill_inbox (msg_id);   -- Apps Script gửi lại không bị trùng
+
+-- SL đã nhận từng dòng PO NCC (nhận thiếu / nhiều đợt) -> bảng Matching PO khách ↔ PO NCC (26/10/2026)
+alter table db_supplier_orders add column if not exists qty_received numeric;
