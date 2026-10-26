@@ -2400,7 +2400,15 @@ def pn_index(rows):
     for c in rows:
         for pn in {_pn_norm(t) for f in ("item_code", "item_name", "specs", "hev_code", "imv_code") for t in part_numbers(c.get(f))}:
             idx.setdefault(pn, []).append(c)
+        for k in {spec_key(c.get(f)) for f in ("specs", "item_name", "hev_code")} - {""}:
+            idx.setdefault(k, []).append(c)
     return idx
+
+def spec_key(text):
+    """Khoá quy cách (user 26/10: RFQ '263686 (Vòi phun 3686)' + 'Nozzle 16.0/20.0', kho chỉ có 'Nozzle 16.0/20.0' -> trước đây 'Không tìm thấy').
+    Chỉ nhận quy cách đủ đặc trưng: có chữ + số, >= 6 ký tự sau khi bỏ dấu / ký tự đặc biệt."""
+    k = norm_key(text)
+    return "~" + k if len(k) >= 6 and re.search(r"\d", k) and re.search(r"[a-z]", k) else ""
 
 def main_codes(codes, name, specs):
     """Mã chính của 1 dòng báo giá (dạng gốc): mã ở cột mã (cả mã ngắn), rồi mã trong tên/specs (khi đã có cột mã thì chỉ mã dài >= PN_STRONG)."""
@@ -2425,6 +2433,10 @@ def pn_candidates(pidx, codes, name, specs, limit=6):
     for p in (p for p in mains if len(p) >= PN_STRONG):
         out += sorted(({"pn": k, "kind": "prefix", "hits": pidx[k]} for k in pidx
                        if k != p and (k.startswith(p) or (len(k) >= PN_STRONG and p.startswith(k)))), key=lambda o: (-sum(1 for x, y in zip(o["pn"], p) if x == y), o["pn"]))
+    if not out:      # không có mã nào khớp -> cùng QUY CÁCH (specs / tên) với 1 dòng kho -> ứng viên để người làm báo giá xác nhận
+        for t in (specs, name):
+            k = spec_key(t)
+            if k and pidx.get(k): out.append({"pn": safe_str(t).strip(), "kind": "specs", "hits": pidx[k]}); break
     seen, uniq = set(), []
     for o in out:
         if o["pn"] not in seen: seen.add(o["pn"]); uniq.append(o)
@@ -6228,7 +6240,7 @@ if t3:
             st.session_state.setdefault("_q_pnconf", {})[lk] = {"opts": hits, "texts": [name, specs]}
             st.session_state.setdefault("_pnconf_decided", set()).discard(lk)      # Matching lại -> hỏi lại
             o = hits[0]
-            return None, f"❓ Khớp mã chính {o['pn']}" + (f" (+{len(hits) - 1} mã gần giống)" if len(hits) > 1 else "") + " – kiểm tra & bấm OK", sku
+            return None, f"❓ Khớp {'quy cách' if o['kind'] == 'specs' else 'mã chính'} {o['pn']}" + (f" (+{len(hits) - 1} mã gần giống)" if len(hits) > 1 else "") + " – kiểm tra & bấm OK", sku
         priced = [h for h in hits if to_float(h.get("buying_price_rmb")) > 0 or to_float(h.get("buying_price_vnd")) > 0]
         hits = priced or hits          # Kho giờ có cả dòng lịch sử PO chưa có giá mua -> ưu tiên dòng có giá mua
         best = pick_latest_buy(hits) if len(hits) > 1 else hits[0]
@@ -6984,7 +6996,7 @@ if t3:
                             "Chọn": j == 0 and o["kind"] == "exact" and not sub.startswith("⚠️"),
                             "No": safe_str(r.get("No")), "Hàng báo giá": safe_str(r.get("Item name")) or safe_str(r.get("Specs")),
                             "Hàng trong kho": " · ".join(dict.fromkeys(v for v in (safe_str(k.get("item_name")), safe_str(k.get("specs"))) if v)),
-                            "Mã chính": o["pn"] + ("" if o["kind"] == "exact" else " (gần giống)"), "Mã phụ": sub,
+                            "Mã chính": o["pn"] + {"exact": "", "specs": " (cùng quy cách)"}.get(o["kind"], " (gần giống)"), "Mã phụ": sub,
                             "Ảnh kho": drive_img_url(k.get("image_path")) or None,
                             "Ảnh trên mạng": "https://www.google.com/search?tbm=isch&q=" + __import__("urllib.parse").parse.quote(f"{o['pn']} {' '.join(sorted(text_types(*c['texts'])))}".strip()),
                             "Khách đã mua": safe_str(k.get("customer")),
