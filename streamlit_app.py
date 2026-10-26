@@ -4794,6 +4794,14 @@ NONDEDUCT_OPTS = {"GAP": "GAP", "End user": "End user(%)", "Buyer": "Buyer(%)", 
 NONDEDUCT_DEFAULT = ["GAP", "End user", "Buyer"]
 AP_OVER_TAG = "🔴 AP > GIÁ BÁN"
 TAX_PCT_COL = "Thuế NK %"                 # % thuế nhập khẩu TỪNG DÒNG (ô chung = áp cho tất cả, sửa tay từng dòng được)
+# Biến số TỪNG DÒNG như Excel: ô trống -> theo ô chung ở Cấu hình chi phí; sửa tay / gõ công thức / kéo xuống từng dòng được
+LINE_PARAM_COLS = {"end": "End user %", "buy": "Buyer %", "mgmt": "Quản lý %", "pay": "Payback %", "trans": "Ship/dòng"}
+LP_FKEY = {"end": "END", "buy": "BUYER", "mgmt": "MGMT", "pay": "PAY", "trans": "SHIP"}   # tên dùng trong công thức ô (=BUYER*2)
+
+def line_param(row, k, params):
+    """Biến số k của dòng (% hoặc VND với 'trans'); ô trống -> giá trị chung trong params."""
+    v = row.get(LINE_PARAM_COLS[k])
+    return to_float(params.get(k, 0)) if safe_str(v) == "" else to_float(v)
 
 def ap_over_rows(df):
     """Các dòng AP > giá bán (GAP âm) -> lãi bị thổi phồng. Trả list số thứ tự (No)."""
@@ -4821,7 +4829,8 @@ CELL_FORMULA_NAMES = {          # tên dài trước (thay theo thứ tự) – 
     "BUYING PRICE RMB": "RMB", "BUYING PRICE VND": "BUY", "BUYING PRICE": "BUY", "AP PRICE": "AP", "UNIT PRICE": "UNIT",
     "EXCHANGE RATE": "RATE", "EXCHANGE": "RATE", "TY GIA": "RATE", "PRICE": "UNIT", "GIA BAN": "UNIT", "GIA MUA": "BUY",
     "Q'TY": "QTY", "QUANTITY": "QTY", "SO LUONG": "QTY", "SL": "QTY", "VND": "BUY", "TAX": "TAX", "VAT": "VAT",
-    "BUY": "BUY", "RMB": "RMB", "RATE": "RATE", "AP": "AP", "UNIT": "UNIT", "QTY": "QTY"}
+    "BUY": "BUY", "RMB": "RMB", "RATE": "RATE", "AP": "AP", "UNIT": "UNIT", "QTY": "QTY",
+    "END USER": "END", "END": "END", "BUYER": "BUYER", "QUAN LY": "MGMT", "MGMT": "MGMT", "PAYBACK": "PAY", "PAY": "PAY", "SHIP": "SHIP"}
 
 def is_cell_formula(v):
     return isinstance(v, str) and v.strip().startswith("=")
@@ -6018,15 +6027,12 @@ if t3:
     # --- B. HÀM TÍNH TOÁN LOGIC TAB 3 ---
     def recalculate_quote_logic(df, params):
         if df.empty: return df
-        p_end = params.get('end', 0) / 100.0
-        p_buy = params.get('buy', 0) / 100.0
         p_tax = params.get('tax', 0) / 100.0
         p_vat = params.get('vat', 0) / 100.0
-        p_mgmt = params.get('mgmt', 0) / 100.0
-        p_pay = params.get('pay', 0) / 100.0
-        v_trans = float(params.get('trans', 0))
         rate_override = float(params.get('rate', 0) or 0)   # tỷ giá RMB áp dụng cho cả báo giá (0 = theo kho)
         if TAX_PCT_COL not in df.columns: df[TAX_PCT_COL] = None
+        for c in LINE_PARAM_COLS.values():
+            if c not in df.columns: df[c] = None
 
         for idx, row in df.iterrows():
             try:
@@ -6051,6 +6057,9 @@ if t3:
                 ap_total = round(ap_vnd_unit * qty, 0)
 
                 total_price = round(unit_price * qty, 0)
+                lp = {k: line_param(row, k, params) for k in LINE_PARAM_COLS}
+                for k, c in LINE_PARAM_COLS.items(): df.at[idx, c] = float(lp[k])
+                p_end, p_buy, p_mgmt, p_pay = (lp[k] / 100.0 for k in ("end", "buy", "mgmt", "pay")); v_trans = lp["trans"]
                 
                 gap = total_price - ap_total
 
@@ -6631,6 +6640,12 @@ if t3:
             qdf_[TAX_PCT_COL] = float(params["tax"])
             st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1   # bỏ ô sửa tay cũ của bảng
             st.toast(f"Đã áp thuế NK {params['tax']:g}% cho {len(qdf_)} dòng", icon="✅")
+        # Đổi ô chung End user/Buyer/Quản lý/Payback/Vận chuyển -> áp cho TẤT CẢ dòng (như Thuế NK); sửa riêng từng dòng ở cột tương ứng trong bảng
+        for k, c in LINE_PARAM_COLS.items():
+            seen = st.session_state.get(f"_q_{k}_seen"); st.session_state[f"_q_{k}_seen"] = params[k]
+            if not qdf_.empty and seen is not None and seen != params[k]:
+                qdf_[c] = float(params[k]); st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+                st.toast(f"Đã áp {labels[k]} = {params[k]:g} cho {len(qdf_)} dòng", icon="✅")
         # Loại hàng (Machine / Spare part / Service...): mặc định cho dòng chưa chọn + nút áp cho tất cả; sửa từng dòng ở cột 'Loại hàng'
         lc1, lc2 = st.columns([1.2, 3], vertical_alignment="bottom")
         cat_default = lc1.selectbox("LOẠI HÀNG mặc định", PRODUCT_CATS, index=PRODUCT_CATS.index("Service" if is_service else "Spare part"),
@@ -6782,11 +6797,7 @@ if t3:
                     buy = local_parse_money(row.get("Buying price(VND)", 0))
                     ap = local_parse_money(row.get("AP price(VND)", 0))
                     new_ap = local_eval_formula(ap_f, buy, ap, local_parse_money(row.get("Buying price(RMB)", 0)))
-                    st.session_state.quote_df.at[idx, "AP price(VND)"] = new_ap
-                    old_unit = local_parse_money(row.get("Unit price(VND)", 0))
-                    markup = old_unit/ap if ap > 0 else 1.1
-                    if new_ap > 0:
-                        st.session_state.quote_df.at[idx, "Unit price(VND)"] = round_price(new_ap * markup)
+                    st.session_state.quote_df.at[idx, "AP price(VND)"] = new_ap   # AP và Unit độc lập: chỉ đổi Unit khi gõ công thức Unit
                 bump_editor()
                 st.toast("✅ Đã áp dụng công thức AP!", icon="✨")
                 st.rerun()
@@ -6819,6 +6830,8 @@ if t3:
                 trans = float(params.get("trans", 0))
                 n_fail = 0
                 for idx, row in st.session_state.quote_df.iterrows():
+                    lp = {k: line_param(row, k, params) for k in LINE_PARAM_COLS}    # biến số của TỪNG dòng
+                    pe, pb, pm, pp = (lp[k] / 100.0 for k in ("end", "buy", "mgmt", "pay")); trans = lp["trans"]
                     qty = local_parse_money(row.get("Q'ty", 0)) or 1.0
                     buy_rmb = local_parse_money(row.get("Buying price(RMB)", 0)); rate = local_parse_money(row.get("Exchange rate", 0))
                     if params.get("rate", 0) > 0 and buy_rmb > 0: rate = params["rate"]
@@ -6868,8 +6881,8 @@ if t3:
             "Buying price(VND)", "Total buying price(VND)",
             "AP price(VND)", "AP total price(VND)",
             "Unit price(VND)", "Total price(VND)", "GAP",
-            "End user(%)", "Buyer(%)", TAX_PCT_COL, "Import tax(%)", "VAT %", "VAT",
-            "Transportation", "Management fee(%)", "Payback(%)",
+            LINE_PARAM_COLS["end"], "End user(%)", LINE_PARAM_COLS["buy"], "Buyer(%)", TAX_PCT_COL, "Import tax(%)", "VAT %", "VAT",
+            LINE_PARAM_COLS["trans"], "Transportation", LINE_PARAM_COLS["mgmt"], "Management fee(%)", LINE_PARAM_COLS["pay"], "Payback(%)",
             "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"
         ]
         if "Item code 2" in st.session_state.quote_df.columns and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
@@ -6879,6 +6892,8 @@ if t3:
         display_cols = [c for c in ordered_cols if c in st.session_state.quote_df.columns]
         df_display = st.session_state.quote_df[display_cols].copy()
         if TAX_PCT_COL in df_display.columns: df_display[TAX_PCT_COL] = pd.to_numeric(df_display[TAX_PCT_COL], errors="coerce")   # cột số sửa được
+        for c in LINE_PARAM_COLS.values():      # dạng chữ -> gõ được số hoặc công thức (=BUYER*2) như Excel
+            if c in df_display.columns: df_display[c] = df_display[c].apply(lambda v: "" if safe_str(v) == "" else f"{to_float(v):,.10g}")
 
         # Giá đã báo gần nhất cho KHÁCH NÀY cùng mã hàng -> giữ giá nhất quán, tránh báo lệch lần trước
         # (gồm cả giá cũ nhập từ Google Sheet / Excel – Master Data > GIÁ CŨ)
@@ -7169,7 +7184,7 @@ if t3:
                    "rồi kéo xuống – mỗi dòng tự tính theo số của dòng đó · tick ✅ để xóa dòng")
         full_cols = v2.toggle("Đủ cột", key="q_full_cols", help="Hiện cả RMB, tỷ giá, tổng giá mua, GAP, End user, Buyer, Thuế NK (tiền), VAT, Ship, Quản lý, Payback")
         QUOTE_COMPACT_HIDE = {"Buying price(RMB)", "Total buying price(rmb)", "Exchange rate", "Total buying price(VND)", "AP total price(VND)", "GAP",
-                              "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)"}
+                              "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", *LINE_PARAM_COLS.values()}
         col_cfg = {
             "Select": st.column_config.CheckboxColumn("✅", width="small"),
             "Cảnh báo": st.column_config.TextColumn("Cảnh báo", disabled=True, width="medium"),
@@ -7195,6 +7210,9 @@ if t3:
         col_cfg[TAX_PCT_COL] = st.column_config.NumberColumn(TAX_PCT_COL, min_value=0.0, max_value=100.0, step=0.5, format="%g", width="small",
                                                              help="% thuế nhập khẩu của dòng này (sửa tay). Đổi ô THUẾ NK (%) phía trên = áp cho tất cả dòng.")
         col_cfg["Import tax(%)"] = st.column_config.TextColumn("Thuế NK (tiền)", width="small", disabled=True)
+        for k, c in LINE_PARAM_COLS.items():
+            col_cfg[c] = st.column_config.TextColumn(c, width="small", help=f"{labels[k]} của dòng này – sửa tay, gõ công thức (=…) hoặc kéo xuống. "
+                                                     "Đổi ô chung ở Cấu hình chi phí = áp cho tất cả dòng.")
         col_cfg[UNIT_COL] = st.column_config.SelectboxColumn(UNIT_COL, options=UNIT_OPTS, width="small", help="Đơn vị tính in trên báo giá (EA, PCS, SET, PACK, BOX…)")
         col_cfg[CAT_COL] = st.column_config.SelectboxColumn(CAT_COL, options=PRODUCT_CATS, width="small",
                                                             help="Machine / Spare part / Service / Solution… – để xem doanh số theo loại hàng ở Dashboard")
@@ -7220,9 +7238,10 @@ if t3:
                 fv = {"BUY": local_parse_money(o.get("Buying price(VND)", 0)), "RMB": local_parse_money(o.get("Buying price(RMB)", 0)),
                       "RATE": local_parse_money(o.get("Exchange rate", 0)), "AP": local_parse_money(o.get("AP price(VND)", 0)),
                       "UNIT": local_parse_money(o.get("Unit price(VND)", 0)), "QTY": local_parse_money(o.get("Q'ty", 0)),
-                      "TAX": local_parse_money(o.get(TAX_PCT_COL, 0)), "VAT": local_parse_money(o.get("VAT %", 0))}
+                      "TAX": local_parse_money(o.get(TAX_PCT_COL, 0)), "VAT": local_parse_money(o.get("VAT %", 0)),
+                      **{fk: local_parse_money(o.get(LINE_PARAM_COLS[k], 0)) for k, fk in LP_FKEY.items()}}
                 for col, key, nd in [("Buying price(RMB)", "RMB", 2), ("Exchange rate", "RATE", 2), ("Buying price(VND)", "BUY", 0),
-                                     ("AP price(VND)", "AP", 0), ("Unit price(VND)", "UNIT", 0)]:
+                                     ("AP price(VND)", "AP", 0), ("Unit price(VND)", "UNIT", 0)] + [(LINE_PARAM_COLS[k], fk, 4) for k, fk in LP_FKEY.items()]:
                     if col in df_new_data.columns and is_cell_formula(df_new_data.at[i, col]):
                         val = eval_cell_formula(df_new_data.at[i, col], fv)
                         if val is None: df_new_data.at[i, col] = o.get(col, 0); n_bad_f += 1      # công thức sai -> giữ số cũ
@@ -7240,12 +7259,8 @@ if t3:
                     nd = DISP[col]
                     return abs(new_v - (old_v if nd is None else round(old_v, nd))) > (1e-9 if nd is None else 0.5 * 10 ** -nd)
                 if changed("AP price(VND)"):
-                    new_ap = local_parse_money(row_new["AP price(VND)"]); old_ap = local_parse_money(row_old.get("AP price(VND)", 0))
-                    st.session_state.quote_df.at[i, "AP price(VND)"] = new_ap
-                    if not changed("Unit price(VND)"):   # giữ tỉ lệ Unit/AP nếu người bán không tự sửa Unit
-                        old_unit = local_parse_money(row_old.get("Unit price(VND)", 0))
-                        st.session_state.quote_df.at[i, "Unit price(VND)"] = round_price(new_ap * (old_unit / old_ap if old_ap > 0 and old_unit > 0 else 1.1))
-                    data_changed = True
+                    # AP và Unit là 2 giá độc lập (user 26/10): sửa AP không làm Unit nhảy; muốn liên kết thì gõ =AP*1.2 vào ô Unit
+                    st.session_state.quote_df.at[i, "AP price(VND)"] = local_parse_money(row_new["AP price(VND)"]); data_changed = True
                 for col in ["Q'ty", "Unit price(VND)", "Buying price(RMB)", "Exchange rate"]:
                     if changed(col):
                         st.session_state.quote_df.at[i, col] = local_parse_money(row_new[col]); data_changed = True
@@ -7268,6 +7283,10 @@ if t3:
                     st.session_state.quote_df.at[i, UNIT_COL] = safe_str(row_new[UNIT_COL]); data_changed = True
                 if CAT_COL in row_new and safe_str(row_new[CAT_COL]) and safe_str(row_new[CAT_COL]) != safe_str(row_old.get(CAT_COL)):
                     st.session_state.quote_df.at[i, CAT_COL] = safe_str(row_new[CAT_COL]); data_changed = True
+                for c in LINE_PARAM_COLS.values():     # biến số từng dòng: ô trống = theo ô chung
+                    if c in row_new and safe_str(row_new[c]) != safe_str(row_old.get(c)) and (safe_str(row_new[c]) == "" or safe_str(row_old.get(c)) == ""
+                                                                                           or abs(local_parse_money(row_new[c]) - local_parse_money(row_old.get(c))) > 1e-9):
+                        st.session_state.quote_df.at[i, c] = None if safe_str(row_new[c]) == "" else local_parse_money(row_new[c]); data_changed = True
                 if TAX_PCT_COL in row_new and safe_str(row_new[TAX_PCT_COL]) != "" and abs(local_parse_money(row_new[TAX_PCT_COL]) - local_parse_money(row_old.get(TAX_PCT_COL, 0))) > 1e-9:
                     st.session_state.quote_df.at[i, TAX_PCT_COL] = local_parse_money(row_new[TAX_PCT_COL]); data_changed = True
                 if "SKU" in row_new and safe_str(row_new["SKU"]).upper() != safe_str(row_old.get("SKU", "")).upper():
@@ -7541,10 +7560,10 @@ if t3:
                         "exchange_rate": get_num("Exchange rate"), "buying_price_vnd": get_num("Buying price(VND)"),
                         "total_buying_price_vnd": get_num("Total buying price(VND)"), "ap_price_vnd": get_num("AP price(VND)"),
                         "ap_total_price_vnd": get_num("AP total price(VND)"), "gap": get_num("GAP"),
-                        "end_user_pct": clean_params.get("end", 0), "buyer_pct": clean_params.get("buy", 0),
+                        "end_user_pct": line_param(r, "end", clean_params), "buyer_pct": line_param(r, "buy", clean_params),
                         "import_tax_pct": clean_params.get("tax", 0), "vat_pct": clean_params.get("vat", 0),
                         "vat_money": get_num("VAT"), "transportation": get_num("Transportation"),
-                        "management_fee_pct": clean_params.get("mgmt", 0), "payback_pct": clean_params.get("pay", 0),
+                        "management_fee_pct": line_param(r, "mgmt", clean_params), "payback_pct": line_param(r, "pay", clean_params),
                         "profit_pct_display": str(r.get("Profit(%)", "")),
                         "total_cogs_vnd": get_num("Total price(VND)") - get_num("Profit(VND)"),
                         "supplier_name": str(r.get("Supplier", "") or ""), "leadtime": str(r.get("Leadtime", "") or ""),
