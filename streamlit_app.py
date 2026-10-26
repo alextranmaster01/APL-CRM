@@ -8637,7 +8637,7 @@ if t4:
                 out = _wb_from(group, cols_ncc, "PO NCC", ["TOTAL", "", "", "", group["Q'ty"].apply(to_float).sum(), "",
                                group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""],
                                head=[["PO No.", ncc_po, "", "Date", today_s],
-                                     ["BẮT BUỘC ghi số PO này trên kiện hàng, packing list và hóa đơn / MUST write this PO No. on cartons, packing list and invoice"], []])
+                                     ["MUST write this PO No. on invoice, packing list, cartons and DHL Shipper's Reference / 请务必在发票、装箱单、外箱及DHL运单参考号上注明此PO号"], []])
                 try: upload_to_drive_structured(out, ["PO_NCC", curr_year, supp_name, curr_month, safe_fname(curr_po)], f"{safe_fname(ncc_po)}.xlsx")
                 except Exception: pass
                 upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist()))   # chờ xác nhận đã đặt (≤ 24h)
