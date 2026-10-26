@@ -5143,7 +5143,7 @@ def po_ncc_matching(po_khs, supp_rows, trk):
                         "Còn thiếu": short, "Trạng thái": status, "Bill": safe_str(t.get("awb")),
                         "Kết quả": "✅ Đủ" if rows and short <= 0 else ("🟡 Thiếu" if rec > 0 else "⏳ Chưa về")})
         out.append({"PO khách": po, "PO NCC": f"Σ {len(grp)} PO NCC", "Kết quả": f"{'✅' if done == len(grp) else '⚠️'} Đủ {done}/{len(grp)} PO NCC"})
-    return pd.DataFrame(out)
+    return pd.DataFrame(out).fillna("")
 
 # BILL / VẬN ĐƠN NCC (user 26/10): 2 đường vào, cùng 1 hàm gán bill_apply:
 #  (1) Apps Script đọc email DHL "THONG BAO HANG VE" -> bảng crm_bill_inbox -> bill_inbox_sync tự khớp PO NCC
