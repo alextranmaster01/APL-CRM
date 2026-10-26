@@ -1594,8 +1594,8 @@ def tg_watch_items(data, today, now_utc=None):
 
 def tg_digest(data, today, now=None):
     """BẢN TỔNG HỢP buổi sáng: 1 tin duy nhất – việc quá hạn + việc team đang theo dõi (📌)."""
-    items = tg_watch_items(data, today)
     now = now or vn_now()
+    items = tg_watch_items(data, today, now - timedelta(hours=7))   # now = giờ VN, created_ts = UTC
     lines = [f"☀️ <b>TỔNG HỢP CRM</b> · {today:%d/%m/%Y}"]
     for kind, title in TG_SECTIONS[:3]:
         ls = [v[1] for v in items.values() if v[0] == kind]
@@ -1652,10 +1652,10 @@ def tg_pay_reminders(data, today):
                 f"{'ĐẾN HẠN HÔM NAY' if d == today else f'còn {(d - today).days} ngày'} (hạn {d:%d/%m})")
     return out
 
-def tg_new_overdue(data, sent, today, kinds=None):
+def tg_new_overdue(data, sent, today, kinds=None, now_utc=None):
     """Việc MỚI quá hạn (chưa từng báo) -> (1 tin gộp, các key). Đã báo rồi thì thôi – sáng hôm sau có trong bản tổng hợp.
     kinds: chỉ lấy các loại này (nhóm PO / Dự án / Issue riêng)."""
-    new = {k: v for k, v in tg_watch_items(data, today).items() if k not in sent and (kinds is None or v[0] in kinds)}
+    new = {k: v for k, v in tg_watch_items(data, today, now_utc).items() if k not in sent and (kinds is None or v[0] in kinds)}
     if not new: return "", set()
     lines = ["🚨 <b>MỚI QUÁ HẠN</b>"]
     for kind, title in TG_SECTIONS[:3]:
@@ -1753,8 +1753,9 @@ def tg_cycle(client, now=None, send=None, mail=None):
     if time.time() - sh.get("tg_last_check", 0) < TG_CHECK_EVERY and sh.get("tg_last_check"): return sent_msgs
     sh["tg_last_check"] = time.time()
     data, sent, today = _tg_load(client), _tg_sent_keys(client, sh), now.date()
+    now_utc = now - timedelta(hours=7)                                 # created_ts PO NCC ghi giờ UTC
     if "init" not in sent:                                             # lần bật đầu tiên: KHÔNG xả cảnh báo cũ
-        _tg_mark(client, sh, ["init"] + list(tg_watch_items(data, today)))
+        _tg_mark(client, sh, ["init"] + list(tg_watch_items(data, today, now_utc)))
         return sent_msgs
     dkey = f"digest:{today.isoformat()}"
     if now.hour >= cfg[2] and dkey not in sent:                       # tổng hợp: gửi nhóm chung (toàn cảnh)
@@ -1767,7 +1768,7 @@ def tg_cycle(client, now=None, send=None, mail=None):
     mails = []
     for chat in dict.fromkeys(chats.values()):                         # việc MỚI quá hạn: mỗi nhóm nhận đúng loại của mình
         kinds = {k for k, c in chats.items() if c == chat}
-        msg, keys = tg_new_overdue(data, sent, today, kinds)
+        msg, keys = tg_new_overdue(data, sent, today, kinds, now_utc)
         if not msg: continue
         t_ok = send(msg, chat)
         if t_ok: sent_msgs.append(msg); _tg_mark(client, sh, keys)
