@@ -3306,6 +3306,13 @@ def kho_sim_prep(rows):
         if f: full.append((len(f), f, i))
     return {"rows": rows, "code": sorted(code), "full": sorted(full)}
 
+def _one_edit(a, b):
+    """a, b khác đúng 1 ký tự (thay / thêm / bớt)."""
+    if a == b or abs(len(a) - len(b)) > 1: return False
+    if len(a) > len(b): a, b = b, a
+    i = next((j for j, (x, y) in enumerate(zip(a, b)) if x != y), len(a))
+    return a[i + (len(a) == len(b)):] == b[i + 1:]
+
 def similar_kho(prep, code, name, specs, min_ratio=SIMILAR_KHO_MIN, top=3):
     """Hàng trong kho giống hàng hỏi >= min_ratio (so mã với mã, và mã+tên+specs với nhau). Trả [{row, score, date}] giống nhất trước;
     cùng mã/tên/specs chỉ giữ 1 dòng (có giá mua, mới nhất). Mã ngắn (< 6 ký tự) không so riêng để tránh nhầm 'M3' với 'M4'."""
@@ -3313,15 +3320,20 @@ def similar_kho(prep, code, name, specs, min_ratio=SIMILAR_KHO_MIN, top=3):
     if not prep: return []
     q_code, q_full = norm_key(code), norm_key(code) + norm_key(name) + norm_key(specs)
     scores = {}
-    for q, lst in ((q_code if len(q_code) >= 6 else "", prep["code"]), (q_full, prep["full"])):
+    for is_code, q, lst in ((True, q_code if len(q_code) >= 6 else "", prep["code"]), (False, q_full, prep["full"])):
         if not q: continue
         sm = difflib.SequenceMatcher(autojunk=False); sm.set_seq2(q); nq = re.findall(r"\d+", q)
         lo, hi = len(q) * min_ratio / (2 - min_ratio), len(q) * (2 - min_ratio) / min_ratio     # ngoài khoảng độ dài này không thể giống >= min_ratio
+        edit1 = is_code and len(q) >= 8      # mã >= 8 ký tự gõ sai đúng 1 chữ (khác số vẫn loại) -> vẫn hỏi lại dù < 95%
+        if edit1: lo, hi = min(lo, len(q) - 1), max(hi, len(q) + 1)
         for _, a, i in lst[bisect.bisect_left(lst, (lo,)):bisect.bisect_right(lst, (hi, "￿"))]:
             na = re.findall(r"\d+", a)
             if len(na) == len(nq) and na != nq: continue      # cùng cấu trúc, khác SỐ = model khác (MR-J4-20A ≠ 40A, M3 ≠ M4, 6204 ≠ 6205)
             sm.set_seq1(a)
-            if sm.real_quick_ratio() >= min_ratio and sm.quick_ratio() >= min_ratio:
+            if edit1 and na == nq and _one_edit(q, a):
+                s = sm.ratio()
+                if s > scores.get(i, 0): scores[i] = s
+            elif sm.real_quick_ratio() >= min_ratio and sm.quick_ratio() >= min_ratio:
                 s = sm.ratio()
                 if s >= min_ratio and s > scores.get(i, 0): scores[i] = s
 
@@ -6301,6 +6313,9 @@ if t3:
                     if hits: note = (note + " | " if note else "") + "ℹ️ Khớp theo Code"; break
         if not hits:      # mã chính (ô mã / trong tên / specs) -> danh sách ỨNG VIÊN cho người dùng chọn (find_in_master)
             hits = pn_candidates(index.get("pn", {}), [code] + list((codes or {}).values()), name, specs)
+            sim = similar_kho(index.get("sim"), code, name, specs, top=1) if hits else []
+            if sim and (all(o["kind"] == "specs" for o in hits) or not any(h is sim[0]["row"] for o in hits for h in o["hits"])):
+                hits = []      # mã gõ sai 1 ký tự (cùng tên/quy cách, hoặc ứng viên mã chính không có dòng đó) -> '🔎 Giống kho' (note_similar)
             if hits: note = (note + " | " if note else "") + PN_MATCH_TAG
         return hits, note, sku
 
