@@ -1018,7 +1018,7 @@ INDUSTRIAL_IMG_WORDS = {
 ITEM_TYPES = {   # loại: (từ nhận ra trong tên hàng – đã bỏ dấu, từ phải có trên trang nguồn)
     "belt": (["belt", "day curoa", "bang tai", "day dai", "curoa"], ["belt", "ベルト", "皮带", "同步带"]),
     "nozzle": (["nozzle", "voi hut", "voi phun", "dau hut"], ["nozzle", "ノズル", "吸嘴"]),
-    "pad": (["vacuum pad", "num hut", "num cao su", "giac hut", "suction cup"], ["pad", "vacuum", "suction", "吸盘", "パッド"]),
+    "pad": (["vacuum pad", "vaccum pad", "vacum pad", "tool hut", "num hut", "num cao su", "giac hut", "suction cup", "suction pad"], ["pad", "vacuum", "suction", "吸盘", "パッド"]),
     "sensor": (["sensor", "cam bien"], ["sensor", "photoelectric", "proximity", "fiber", "switch", "autoswitch", "photomicrosensor", "amplifier", "センサ", "传感器", "光电", "开关"]),
     "filter": (["filter", "loc"], ["filter", "element", "フィルタ", "过滤", "滤芯", "滤"]),
     "spring": (["spring", "lo xo", "gas spring"], ["spring", "damper", "スプリング", "ばね", "弹簧"]),
@@ -1037,6 +1037,8 @@ ITEM_TYPES = {   # loại: (từ nhận ra trong tên hàng – đã bỏ dấu,
     "memory": (["memory", "bo nho", "ram"], ["memory", "ram", "ddr", "dimm", "内存"]),
     "feeder": (["feeder", "bo cap linh kien"], ["feeder", "フィーダ", "飞达", "供料器"]),
     "cable": (["cable", "day cap", "day dien"], ["cable", "harness", "ケーブル", "电缆", "线"]),
+    "rail": (["lm guide", "linear guide", "sliding rail", "slide rail", "guide rail", "rail", "ray truot", "thanh truot", "thanh ray", "con truot"],
+             ["guide", "rail", "linear", "slide", "ガイド", "导轨", "滑轨"]),
     "seal": (["packing", "gasket", "seal", "oring", "o ring", "gioang", "ron"], ["packing", "gasket", "seal", "oring", "パッキン", "シール", "密封", "垫片"]),
 }
 
@@ -2386,6 +2388,57 @@ def lead_codes(*texts):
         m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9\-./_]{3,}[A-Za-z0-9])(?=\s|\(|$)", safe_str(t))
         if m and re.search(r"\d", m.group(1)) and len(norm_key(m.group(1))) >= 5 and not is_spec_value(m.group(1)): out.append(m.group(1))
     return out
+
+# --- KHỚP THEO MÃ CHÍNH + MÃ PHỤ (user 26/10) ---
+# Mã chính = part number nằm ở cột mã / trong tên / specs ('sensor  2MGTCA002600' -> 2MGTCA002600). Mã phụ = loại hàng (sensor = cảm biến,
+# vacuum pad = tool hút…) để kiểm tra lại. Kho hay ghi cả tên vào ô mã ('Vaccum pad  ZP3-T10UMNK6-B5') nên tra theo TỪNG mã chính trong mọi ô.
+PN_STRONG = 8          # mã >= 8 ký tự: đủ đặc trưng để tra trong tên khi đã có cột mã, và để tra mã bị cắt ngắn / thêm đuôi
+
+def pn_index(rows):
+    """{mã chính chuẩn hoá: [dòng kho]} từ mã / tên / specs / HEV / IMV của mỗi dòng kho."""
+    idx = {}
+    for c in rows:
+        for pn in {_pn_norm(t) for f in ("item_code", "item_name", "specs", "hev_code", "imv_code") for t in part_numbers(c.get(f))}:
+            idx.setdefault(pn, []).append(c)
+    return idx
+
+def main_codes(codes, name, specs):
+    """Mã chính của 1 dòng báo giá (dạng gốc): mã ở cột mã (cả mã ngắn), rồi mã trong tên/specs (khi đã có cột mã thì chỉ mã dài >= PN_STRONG)."""
+    out = []
+    for c in codes:
+        out += part_numbers(c) or ([safe_str(c).strip().upper()] if len(_pn_norm(c)) >= 4 else [])
+    out += [t for t in part_numbers(f"{safe_str(name)} {safe_str(specs)}") if not codes or len(_pn_norm(t)) >= PN_STRONG]
+    return list(dict.fromkeys(t for t in out if _pn_norm(t)))
+
+def pn_candidates(pidx, codes, name, specs, limit=6):
+    """Ứng viên kho theo mã chính: [{'pn', 'kind' ('exact' | 'prefix'), 'hits'}], khớp đúng mã trước, rồi:
+    - mã báo giá có thêm đuôi ('ZP3-08BN-Z9') -> bỏ dần đoạn cuối sau dấu - / . ('ZP3-08BN');
+    - mã bị cắt ngắn / kho có thêm đuôi (mã >= PN_STRONG là đầu của mã kho: '2MGTCA002' -> …500/…501/…600) -> người dùng chọn."""
+    raw = main_codes([c for c in codes if safe_str(c)], name, specs)
+    mains = [_pn_norm(t) for t in raw]
+    out = [{"pn": p, "kind": "exact", "hits": pidx[p]} for p in mains if pidx.get(p)]
+    for t in raw:
+        parts = re.split(r"[-/.]", t)
+        for i in range(len(parts) - 1, 0, -1):
+            p = _pn_norm("".join(parts[:i]))
+            if len(p) >= 5 and re.search(r"\d", p) and re.search(r"[A-Z]", p) and pidx.get(p): out.append({"pn": p, "kind": "prefix", "hits": pidx[p]}); break
+    for p in (p for p in mains if len(p) >= PN_STRONG):
+        out += sorted(({"pn": k, "kind": "prefix", "hits": pidx[k]} for k in pidx
+                       if k != p and (k.startswith(p) or (len(k) >= PN_STRONG and p.startswith(k)))), key=lambda o: (-sum(1 for x, y in zip(o["pn"], p) if x == y), o["pn"]))
+    seen, uniq = set(), []
+    for o in out:
+        if o["pn"] not in seen: seen.add(o["pn"]); uniq.append(o)
+    return uniq[:limit]
+
+def text_types(*texts):
+    """Mã phụ = loại hàng nhận ra trong chữ (Việt / Anh, bỏ dấu): {'sensor', 'pad', …}."""
+    return row_item_types({"item_name": " ".join(safe_str(t) for t in texts), "specs": ""})
+
+def sub_code_check(rfq_texts, kho_row):
+    """So mã phụ: ('same', loại) cùng loại · ('diff', loại báo giá, loại kho) khác loại · ('unknown', …) một bên không rõ loại."""
+    a, b = text_types(*rfq_texts), text_types(kho_row.get("item_name"), kho_row.get("specs"), kho_row.get("item_code"))
+    if a and b: return ("same", a & b) if a & b else ("diff", a, b)
+    return ("unknown", a or b)
 
 def find_old_price(idx, row):
     """(khóa, list lần báo) cho 1 dòng báo giá – ưu tiên SKU, mã khách, mã hàng, rồi tên+quy cách, rồi mã ở đầu tên (file không có cột mã)."""
@@ -6140,12 +6193,10 @@ if t3:
                 if k_alt and k_alt != k_code: idx["code"].setdefault(k_alt, []).append(c)
             if safe_str(c.get("sku")): idx["sku"].setdefault(safe_str(c["sku"]).upper(), []).append(c)
         idx["sim"] = kho_sim_prep(db_recs)
-        for c in db_recs:      # mã hàng nằm trong tên/specs ('Vaccum pad ZP3-T10UMNK6-B5') -> tra được khi RFQ không có cột mã
-            for pn in {_pn_norm(t) for f in ("item_code", "item_name", "specs", "hev_code") for t in part_numbers(c.get(f))}:
-                idx.setdefault("pn", {}).setdefault(pn, []).append(c)
+        idx["pn"] = pn_index(db_recs)      # mã chính nằm trong tên/specs/ô mã ('Vaccum pad  ZP3-T10UMNK6-B5')
         return idx
 
-    PN_MATCH_TAG = "ℹ️ Khớp theo mã trong tên"
+    PN_MATCH_TAG = "ℹ️ Khớp theo mã chính"
 
     def note_similar(index, code, name, specs, warning):
         """Không khớp tuyệt đối -> tìm hàng kho giống >= 95%; nhớ ứng viên để người bán xác nhận ở khung '🔎 Có thể đã có trong kho'."""
@@ -6172,12 +6223,12 @@ if t3:
         Kho có nhiều dòng cùng mã (nhiều NCC/giá) -> lấy giá mua MỚI NHẤT (giá NCC báo gần đây) và báo giá thấp nhất trước đây để tham khảo."""
         hits, note, sku = master_hits(index, code, name, specs, codes, customer)
         if not hits: return None, (note or "⚠️ Không tìm thấy data"), sku
-        if PN_MATCH_TAG in note:      # khớp nhờ mã nằm trong tên -> CHƯA dùng, người làm báo giá kiểm tra rồi bấm OK (user 25/10)
-            pn = re.search(r"\((.*?)\)", note.split(PN_MATCH_TAG, 1)[1]).group(1)
+        if PN_MATCH_TAG in note:      # khớp theo MÃ CHÍNH (không tuyệt đối) -> CHƯA dùng, người làm báo giá kiểm tra rồi bấm OK (user 25-26/10)
             lk = sim_line_key(code, name, specs)
-            st.session_state.setdefault("_q_pnconf", {})[lk] = {"pn": pn, "hits": hits}
+            st.session_state.setdefault("_q_pnconf", {})[lk] = {"opts": hits, "texts": [name, specs]}
             st.session_state.setdefault("_pnconf_decided", set()).discard(lk)      # Matching lại -> hỏi lại
-            return None, f"❓ Khớp mã trong tên ({pn}) – kiểm tra & bấm OK", sku
+            o = hits[0]
+            return None, f"❓ Khớp mã chính {o['pn']}" + (f" (+{len(hits) - 1} mã gần giống)" if len(hits) > 1 else "") + " – kiểm tra & bấm OK", sku
         priced = [h for h in hits if to_float(h.get("buying_price_rmb")) > 0 or to_float(h.get("buying_price_vnd")) > 0]
         hits = priced or hits          # Kho giờ có cả dòng lịch sử PO chưa có giá mua -> ưu tiên dòng có giá mua
         best = pick_latest_buy(hits) if len(hits) > 1 else hits[0]
@@ -6194,7 +6245,9 @@ if t3:
 
     def buy_options(index, code, name, specs, codes=None, customer=""):
         """Các mức giá mua KHÁC NHAU trong kho cho hàng này (mỗi giá + NCC 1 dòng, lần gần nhất), mới nhất trước. < 2 mức -> []."""
-        hits = [h for h in master_hits(index, code, name, specs, codes, customer)[0] if kho_buy_vnd(h) > 0]
+        hits, note, _ = master_hits(index, code, name, specs, codes, customer)
+        if PN_MATCH_TAG in note: return []           # ứng viên theo mã chính: chọn ở khung xác nhận riêng
+        hits = [h for h in hits if kho_buy_vnd(h) > 0]
         by = {}
         for h in hits:
             k = (round(kho_buy_vnd(h)), safe_str(h.get("supplier_name")).upper())
@@ -6225,23 +6278,10 @@ if t3:
                 for cc in [code] + [c for c in all_codes if c != code]:      # mã chính, rồi mã thứ 2 (HEV CODE / IMV CODE…)
                     hits = index["code"].get(normalize_match_str(cc), []) if normalize_match_str(cc) else []
                     if hits: note = (note + " | " if note else "") + "ℹ️ Khớp theo Code"; break
-        if not hits and not any(safe_str(c) for c in [code] + list((codes or {}).values())):   # chỉ khi RFQ KHÔNG có cột mã (có mã mà sai -> để '🔎 Giống kho' xác nhận)
-            hits, pn = pn_hits(index, name, specs)
-            if hits: note = (note + " | " if note else "") + f"{PN_MATCH_TAG} ({pn})"
+        if not hits:      # mã chính (ô mã / trong tên / specs) -> danh sách ỨNG VIÊN cho người dùng chọn (find_in_master)
+            hits = pn_candidates(index.get("pn", {}), [code] + list((codes or {}).values()), name, specs)
+            if hits: note = (note + " | " if note else "") + PN_MATCH_TAG
         return hits, note, sku
-
-    def pn_hits(index, name, specs):
-        """Mã hàng nằm trong tên/specs RFQ ('Tool hút ZP3-T10UMNK6-B5', 'LM GUIDE MGN12C2R520Z0CM(E10)') -> dòng kho cùng mã.
-        Không khớp đúng -> mã RFQ bị cắt ngắn (>= 8 ký tự) là đầu của ĐÚNG 1 mã kho ('2MGTCA002' -> '2MGTCA002500')."""
-        pidx = index.get("pn", {})
-        pns = [_pn_norm(t) for t in part_numbers(f"{safe_str(name)} {safe_str(specs)}")]
-        for pn in pns:
-            if pidx.get(pn): return pidx[pn], pn
-        for pn in pns:
-            if len(pn) < 8: continue
-            ks = [k for k in pidx if k.startswith(pn)]
-            if len(ks) == 1: return pidx[ks[0]], ks[0]
-        return [], ""
 
     # -------------------------------------------------------------------------
     # UI TAB 3
@@ -6904,8 +6944,8 @@ if t3:
                 if b_no.button("✖ Bỏ qua – tính như hàng mới", key="btn_oldpx_no"):
                     decided.update(d for _, d, _, _ in offers); st.rerun()
 
-        # Khớp kho nhờ MÃ NẰM TRONG TÊN (RFQ không có cột mã) -> người làm báo giá kiểm tra: OK = lấy giá mua + giá ĐÃ BÁN của kho / lịch sử;
-        # bỏ tick = hàng mới chưa bán bao giờ (user 25/10). Áp dụng mọi pháp nhân (không phụ thuộc form).
+        # Khớp kho theo MÃ CHÍNH (ô mã / trong tên / specs, không tuyệt đối) -> người làm báo giá kiểm tra mã phụ (loại hàng Việt/Anh), ảnh kho,
+        # ảnh trên mạng rồi CHỌN 1 ứng viên: OK = lấy giá mua + giá ĐÃ BÁN; không chọn = hàng mới chưa bán bao giờ (user 25-26/10). Mọi pháp nhân.
         pn_map = st.session_state.get("_q_pnconf") or {}
         pn_done = st.session_state.setdefault("_pnconf_decided", set())
         pn_rows = []
@@ -6919,7 +6959,7 @@ if t3:
                 a, b = norm_key(k.get("customer")), norm_key(cust_name)
                 return bool(a and b and (a in b or b in a))
             def _sold(hits):
-                """Giá đã bán: lịch sử báo giá của khách này (theo mã/tên của hàng kho), rồi giá PO trong kho (ưu tiên khách này). -> (giá, ngày, nguồn) | None"""
+                """Giá đã bán: lịch sử báo giá của khách này (theo mã/tên của hàng kho), rồi giá PO trong kho (ưu tiên khách này). -> (giá, ngày, nguồn, AP) | None"""
                 for k in sorted(hits, key=lambda k: kho_row_date(k) or datetime.min.date(), reverse=True):
                     h = find_old_price(_px, {"SKU": k.get("sku"), "Item code": k.get("item_code") or k.get("hev_code"), "Item name": k.get("item_name"), "Specs": k.get("specs")})[1]
                     if h: return h[0]["price"], h[0]["date"], f"BG {h[0]['quote_no']}", h[0]["ap"]
@@ -6927,42 +6967,64 @@ if t3:
                 k = max(sold, key=lambda k: (_same_cust(k), kho_row_date(k) or datetime.min.date())) if sold else None
                 if k: return to_float(k["po_unit_price_vnd"]), safe_str(k.get("po_date")), " · ".join(v for v in (f"PO {safe_str(k.get('po_no'))}" if safe_str(k.get("po_no")) else "", safe_str(k.get("customer"))) if v), 0.0
                 return None
+            def _sub(texts, k):
+                v = sub_code_check(texts, k)
+                if v[0] == "same": return "✅ cùng loại " + ", ".join(sorted(v[1]))
+                if v[0] == "diff": return f"⚠️ KHÁC loại: báo giá {', '.join(sorted(v[1]))} ≠ kho {', '.join(sorted(v[2]))}"
+                return "❔ chưa rõ loại"
             with st.container(key="card_pnconf"):
-                st.markdown(f"❓ **{len(pn_rows)} mặt hàng khớp kho nhờ MÃ TRONG TÊN** (file không có cột mã). Kiểm tra lại: "
-                            "**đúng** thì để tick và bấm OK (lấy giá mua + giá đã bán); **sai** thì bỏ tick – dòng đó tính là hàng mới chưa bán bao giờ.")
+                st.markdown(f"❓ **{len(pn_rows)} mặt hàng khớp kho theo MÃ CHÍNH** (không khớp tuyệt đối). Kiểm tra mã chính, mã phụ (loại hàng), "
+                            "ảnh kho / ảnh trên mạng rồi **tick 1 dòng đúng** cho mỗi mặt hàng và bấm OK (lấy giá mua + giá đã bán). "
+                            "Không tick dòng nào = **hàng mới** chưa bán bao giờ.")
                 lines = []
                 for i, lk, r, c in pn_rows:
-                    k = pick_latest_buy(c["hits"]); sd = _sold(c["hits"])
-                    lines.append((i, lk, c, k, sd, {"Đúng (OK)": True, "No": safe_str(r.get("No")), "Hàng báo giá": safe_str(r.get("Item name")) or safe_str(r.get("Specs")),
-                                  "Hàng trong kho": " · ".join(dict.fromkeys(v for v in (safe_str(k.get("item_name")), safe_str(k.get("specs"))) if v)),
-                                  "Mã khớp": c["pn"], "Khách đã mua": safe_str(k.get("customer")),
-                                  "Giá đã bán (VND)": f"{local_fmt_vnd(sd[0])} ({fmt_dmy(sd[1])} · {sd[2]})" if sd else "chưa có",
-                                  "Giá mua (VND)": local_fmt_vnd(kho_buy_vnd(k)) if kho_buy_vnd(k) > 0 else "chưa có giá mua"}))
+                    for j, o in enumerate(c["opts"]):
+                        k = pick_latest_buy(o["hits"]); sd = _sold(o["hits"]); sub = _sub(c["texts"], k)
+                        lines.append((i, lk, o, k, sd, {
+                            "Chọn": j == 0 and o["kind"] == "exact" and not sub.startswith("⚠️"),
+                            "No": safe_str(r.get("No")), "Hàng báo giá": safe_str(r.get("Item name")) or safe_str(r.get("Specs")),
+                            "Hàng trong kho": " · ".join(dict.fromkeys(v for v in (safe_str(k.get("item_name")), safe_str(k.get("specs"))) if v)),
+                            "Mã chính": o["pn"] + ("" if o["kind"] == "exact" else " (gần giống)"), "Mã phụ": sub,
+                            "Ảnh kho": drive_img_url(k.get("image_path")) or None,
+                            "Ảnh trên mạng": "https://www.google.com/search?tbm=isch&q=" + __import__("urllib.parse").parse.quote(f"{o['pn']} {' '.join(sorted(text_types(*c['texts'])))}".strip()),
+                            "Khách đã mua": safe_str(k.get("customer")),
+                            "Giá đã bán (VND)": f"{local_fmt_vnd(sd[0])} ({fmt_dmy(sd[1])} · {sd[2]})" if sd else "chưa có",
+                            "Giá mua (VND)": local_fmt_vnd(kho_buy_vnd(k)) if kho_buy_vnd(k) > 0 else "chưa có (kho chỉ có giá bán)"}))
                 df_pn = pd.DataFrame([x[5] for x in lines])
-                ed_pn = st.data_editor(df_pn, hide_index=True, width="stretch", disabled=[c for c in df_pn.columns if c != "Đúng (OK)"],
+                ed_pn = st.data_editor(df_pn, hide_index=True, width="stretch", disabled=[c for c in df_pn.columns if c != "Chọn"],
+                                       column_config={"Ảnh kho": st.column_config.ImageColumn("Ảnh kho", width="small"),
+                                                      "Ảnh trên mạng": st.column_config.LinkColumn("Ảnh trên mạng", display_text="🔎 Xem ảnh", width="small"),
+                                                      "Mã phụ": st.column_config.TextColumn("Mã phụ (loại hàng)", width="medium")},
                                        key=f"pnconf_ed_{st.session_state.get('editor_ver', 0)}")
                 bp = st.container(horizontal=True, gap="small")
                 if bp.button("✅ OK – dùng data kho cho dòng đã tick", key="btn_pnconf_ok", type="primary"):
-                    q, n_ok = st.session_state.quote_df, 0
-                    for (i, lk, c, k, sd, _), ok in zip(lines, ed_pn["Đúng (OK)"].tolist()):
-                        ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("❓ Khớp mã trong tên", "⚠️ Không tìm thấy"))]
-                        if is_true(ok):
-                            rmb, rate = to_float(k.get("buying_price_rmb")), to_float(k.get("exchange_rate"))
-                            q.at[i, "Buying price(RMB)"] = rmb if rmb > 0 and rate > 0 else 0.0
-                            q.at[i, "Exchange rate"] = rate if rmb > 0 and rate > 0 else 0.0
-                            q.at[i, "Buying price(VND)"] = float(kho_buy_vnd(k))
-                            q.at[i, "Supplier"] = safe_str(k.get("supplier_name"))
-                            if not safe_str(q.at[i, "SKU"]) and safe_str(k.get("sku")): q.at[i, "SKU"] = safe_str(k.get("sku")).upper()
-                            ws.append(f"✔️ Data kho (mã {c['pn']})" + ("" if kho_buy_vnd(k) > 0 else " – chưa có giá mua"))
-                            if sd and local_parse_money(q.at[i, "Unit price(VND)"]) <= 0:
-                                q.at[i, "Unit price(VND)"] = sd[0]; q.at[i, "AP price(VND)"] = sd[3] if 0 < sd[3] <= sd[0] else sd[0]
-                                ws.append(f"📜 Giá đã bán {fmt_dmy(sd[1])} ({sd[2]})")
-                            n_ok += 1
-                        else: ws.append("🆕 Hàng mới (không phải hàng trong kho)")
-                        q.at[i, "Cảnh báo"] = " | ".join(ws)
-                    pn_done.update(lk for _, lk, *_ in lines)
-                    st.session_state.quote_df = recalculate_quote_logic(q, params)
-                    bump_editor(); st.toast(f"Đã lấy data kho cho {n_ok}/{len(lines)} dòng", icon="✔️"); st.rerun()
+                    picks = {}
+                    for (i, lk, o, k, sd, _), ok in zip(lines, ed_pn["Chọn"].tolist()):
+                        if is_true(ok): picks.setdefault(i, []).append((o, k, sd))
+                    multi = sorted({safe_str(st.session_state.quote_df.at[i, "No"]) for i, v in picks.items() if len(v) > 1})
+                    if multi: st.error(f"Dòng {', '.join(multi)}: chỉ tick 1 mã kho cho mỗi mặt hàng.")
+                    else:
+                        q, n_ok = st.session_state.quote_df, 0
+                        for i in dict.fromkeys(i for i, *_ in lines):
+                            ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("❓ Khớp mã", "⚠️ Không tìm thấy"))]
+                            if i in picks:
+                                (o, k, sd), = picks[i]
+                                rmb, rate = to_float(k.get("buying_price_rmb")), to_float(k.get("exchange_rate"))
+                                q.at[i, "Buying price(RMB)"] = rmb if rmb > 0 and rate > 0 else 0.0
+                                q.at[i, "Exchange rate"] = rate if rmb > 0 and rate > 0 else 0.0
+                                q.at[i, "Buying price(VND)"] = float(kho_buy_vnd(k))
+                                q.at[i, "Supplier"] = safe_str(k.get("supplier_name"))
+                                if not safe_str(q.at[i, "SKU"]) and safe_str(k.get("sku")): q.at[i, "SKU"] = safe_str(k.get("sku")).upper()
+                                ws.append(f"✔️ Data kho (mã {o['pn']}, người dùng xác nhận)" + ("" if kho_buy_vnd(k) > 0 else " – chưa có giá mua"))
+                                if sd and local_parse_money(q.at[i, "Unit price(VND)"]) <= 0:
+                                    q.at[i, "Unit price(VND)"] = sd[0]; q.at[i, "AP price(VND)"] = sd[3] if 0 < sd[3] <= sd[0] else sd[0]
+                                    ws.append(f"📜 Giá đã bán {fmt_dmy(sd[1])} ({sd[2]})")
+                                n_ok += 1
+                            else: ws.append("🆕 Hàng mới (không phải hàng trong kho)")
+                            q.at[i, "Cảnh báo"] = " | ".join(ws)
+                        pn_done.update(lk for _, lk, *_ in lines)
+                        st.session_state.quote_df = recalculate_quote_logic(q, params)
+                        bump_editor(); st.toast(f"Đã lấy data kho cho {n_ok}/{len({i for i, *_ in lines})} mặt hàng", icon="✔️"); st.rerun()
 
         # Hàng mới GIỐNG hàng trong kho >= 95% (không khớp tuyệt đối) -> người bán xác nhận đúng item thì lấy giá mua / NCC / leadtime của kho
         sim_map = st.session_state.get("_q_sim") or {}
