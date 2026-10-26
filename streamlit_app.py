@@ -1966,7 +1966,7 @@ def prj_upload_files(code, files, sub=None):
 # file Drive không bao giờ bị app xoá. Mỗi file có mã SHA-256: chặn tải trùng + kiểm file sao lưu còn nguyên vẹn.
 # =============================================================================
 DOC_TABLE, DOC_ROOT = "crm_documents", "CRM_CHUNG_TU"
-DOC_TYPES = {"Hóa đơn GTGT": "HD", "Biên bản nghiệm thu": "BBNT", "Biên bản giao hàng": "BBGH", "Phiếu xuất kho": "PXK",
+DOC_TYPES = {"Hóa đơn GTGT": "HD", "Biên bản nghiệm thu": "BBNT", "Biên bản giao hàng": "BBGH", "Biên bản giao hàng (bản in)": "BBGH-IN", "Phiếu xuất kho": "PXK",
              "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Chứng từ khác": "CT"}
 DOC_MOVE_COLS = ("entity", "customer", "po_no", "doc_date")       # đổi các cột này -> chuyển file sang đúng thư mục mới
 
@@ -2121,6 +2121,78 @@ def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount
             "entity": ent, "customer": safe_str(customer), "po_no": "; ".join(pos), "amount": float(amount or 0), "note": note}
     _saved, _dups, errs = doc_save(files, meta, existing)
     return (not errs), (f"chưa lưu được vào kho chứng từ: {', '.join(errs)}" if errs else "")
+
+# --- TẠO BIÊN BẢN GIAO HÀNG (user 26/10): theo PO / khách cũ chưa có PO / khách mới. Bản in (chưa ký) lưu loại "Biên bản giao hàng (bản in)";
+# bản KÝ chụp / scan lại nộp ở bước 🚚 Giao hàng (Đếm ngược / Tracking) -> loại "Biên bản giao hàng" (tab Theo PO chỉ tính bản ký).
+BBGH_COLS = ["Mã hàng", "Tên hàng", "Quy cách", "ĐVT", "SL", "Ghi chú"]
+
+def bbgh_number(entity, day, docs):
+    """BBGH-<PN>-<yyyymmdd>-<NN>: NN = số bản in cùng PN + ngày + 1."""
+    pre = f"BBGH-{entity or 'APL'}-{day:%Y%m%d}-"
+    n = sum(1 for d in docs if safe_str(d.get("doc_no")).startswith(pre))
+    return f"{pre}{n + 1:02d}"
+
+def bbgh_lines_from_po(po_no, follow, orders):
+    """Dòng hàng của PO: bảng đếm ngược (có ĐVT) trước, không có thì PO khách đã lưu."""
+    k = po_key(po_no)
+    rows = [r for r in follow if po_key(r.get("po_no")) == k]
+    if rows:
+        return [{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Quy cách": "",
+                 "ĐVT": safe_str(r.get("unit")), "SL": to_float(r.get("qty")), "Ghi chú": ""} for r in rows]
+    return [{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Quy cách": safe_str(r.get("specs")),
+             "ĐVT": "", "SL": to_float(r.get("qty")), "Ghi chú": ""} for r in orders if po_key(r.get("po_number")) == k]
+
+def build_bbgh_wb(info, lines):
+    """Form biên bản giao hàng A4 dọc. info: no, date, entity, seller, seller_addr, customer, cust_addr, receiver, phone, place, po, note."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    wb = Workbook(); ws = wb.active; ws.title = "BBGH"
+    thin = Side(style="thin", color="888888"); box = Border(top=thin, bottom=thin, left=thin, right=thin)
+    wrap = Alignment(vertical="center", wrap_text=True); mid = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    def line(r, text, bold=False, size=11, center=False):
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
+        c = ws.cell(r, 1, text); c.font = Font(bold=bold, size=size); c.alignment = mid if center else wrap
+    line(1, "CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM", True, 12, True)
+    line(2, "Độc lập – Tự do – Hạnh phúc", True, 11, True)
+    line(4, "BIÊN BẢN GIAO HÀNG", True, 16, True)
+    line(5, f"Số: {info['no']}    Ngày: {info['date']:%d/%m/%Y}" + (f"    Theo PO: {info['po']}" if info.get("po") else ""), False, 11, True)
+    r = 7
+    for title, rows in (("BÊN GIAO (BÊN A)", [("Công ty", info.get("seller") or info.get("entity")), ("Địa chỉ", info.get("seller_addr"))]),
+                        ("BÊN NHẬN (BÊN B)", [("Công ty", info.get("customer")), ("Địa chỉ", info.get("cust_addr")),
+                                              ("Người nhận", info.get("receiver")), ("Điện thoại", info.get("phone")), ("Địa điểm giao", info.get("place"))])):
+        line(r, title, True); r += 1
+        for k, v in rows:
+            ws.cell(r, 1, k).font = Font(bold=True)
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
+            ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=7)
+            ws.cell(r, 3, safe_str(v)).alignment = wrap; r += 1
+        r += 1
+    line(r, "Hai bên cùng xác nhận Bên A đã giao, Bên B đã nhận đủ số hàng dưới đây, đúng chủng loại, số lượng và tình trạng tốt:"); r += 1
+    hdr = ["STT"] + BBGH_COLS
+    for j, h in enumerate(hdr, start=1):
+        c = ws.cell(r, j, h); c.font = Font(bold=True); c.fill = PatternFill("solid", fgColor="EEEEEE"); c.border = box; c.alignment = mid
+    for i, ln in enumerate(lines, start=1):
+        r += 1
+        vals = [i] + [ln.get(k) if k == "SL" else safe_str(ln.get(k)) for k in BBGH_COLS]
+        for j, v in enumerate(vals, start=1):
+            c = ws.cell(r, j, v); c.border = box; c.alignment = mid if j in (1, 5, 6) else wrap
+            if j == 6: c.number_format = "#,##0.##"
+    r += 1
+    c = ws.cell(r, 5, "Tổng SL"); c.font = Font(bold=True); c.border = box
+    c = ws.cell(r, 6, sum(to_float(ln.get("SL")) for ln in lines)); c.font = Font(bold=True); c.border = box; c.number_format = "#,##0.##"
+    if safe_str(info.get("note")): r += 2; line(r, f"Ghi chú: {info['note']}")
+    r += 2
+    line(r, "Biên bản lập thành 02 bản, mỗi bên giữ 01 bản, có giá trị như nhau."); r += 2
+    for col, t in ((1, "ĐẠI DIỆN BÊN GIAO"), (5, "ĐẠI DIỆN BÊN NHẬN")):
+        ws.merge_cells(start_row=r, start_column=col, end_row=r, end_column=col + 2)
+        c = ws.cell(r, col, t); c.font = Font(bold=True); c.alignment = mid
+        ws.merge_cells(start_row=r + 1, start_column=col, end_row=r + 1, end_column=col + 2)
+        c = ws.cell(r + 1, col, "(Ký, ghi rõ họ tên)"); c.font = Font(italic=True, size=9); c.alignment = mid
+    for col, w in zip("ABCDEFG", [6, 16, 34, 22, 8, 9, 18]): ws.column_dimensions[col].width = w
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4; ws.page_setup.orientation = "portrait"
+    ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0; ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_options.horizontalCentered = True
+    out = io.BytesIO(); wb.save(out); return out.getvalue()
 
 def render_auto_images(rows):
     """Panel Kho › ⋯ › Tự tìm ảnh: hàng tiêu chuẩn CHƯA có ảnh → tìm ảnh đúng mã → xem trước → lưu Drive. Hàng khác: người dùng tự upload."""
@@ -10659,7 +10731,7 @@ if t_docs:
                         "Thanh toán": safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
                         "Chứng từ khác": len(ds) - bb - hd, "Còn thiếu": ", ".join(miss) or "✅ Đủ"})
     _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
-    d_po, d_add, d_find, d_bin, d_bak = st.tabs([f"📋 Theo PO ({_n_miss} thiếu)", "📤 Thêm chứng từ", f"🔎 Tra cứu & tải về ({len(_live)})",
+    d_po, d_bb, d_add, d_find, d_bin, d_bak = st.tabs([f"📋 Theo PO ({_n_miss} thiếu)", "🚚 Tạo biên bản giao hàng", "📤 Thêm chứng từ", f"🔎 Tra cứu & tải về ({len(_live)})",
                                                  f"🗑 Thùng rác ({len(_bin)})", "📦 Sao lưu"])
 
     with d_po:
@@ -10669,6 +10741,84 @@ if t_docs:
         else:
             _only = st.toggle("Chỉ PO còn thiếu", value=bool(_n_miss), key="doc_po_miss")
             st.dataframe(pd.DataFrame([r for r in _po_chk if not _only or r["Còn thiếu"] != "✅ Đủ"]), hide_index=True, width="stretch")
+
+    with d_bb:
+        st.caption("Tạo biên bản để IN cho khách ký (lưu kho loại 'Biên bản giao hàng (bản in)'). Giao xong: chụp / scan bản đã ký, nộp ở "
+                   "Tracking › Đếm ngược › 🚚 Giao hàng (PO) hoặc tab 📤 (chưa có PO) với loại 'Biên bản giao hàng'.")
+        _follow, _orders = fetch_all_rows("crm_po_follow"), fetch_all_rows("db_customer_orders")
+        _cust_rows = {safe_str(c.get("short_name")): c for c in (_custs.to_dict("records") if not _custs.empty else [])}
+        bb_mode = st.radio("Tạo theo", ["Theo PO", "Khách cũ – chưa có PO", "Khách mới"], horizontal=True, key="bb_mode")
+        bb_po, bb_cus, bb_new = "", "", {}
+        if bb_mode == "Theo PO":
+            _open_po = list(dict.fromkeys(safe_str(r.get("po_no")).strip() for r in _follow if safe_str(r.get("status")) != "delivered" and safe_str(r.get("po_no"))))
+            _all_po = list(dict.fromkeys(_open_po + _po_opts[1:]))
+            bb_po = st.selectbox("PO (chưa giao lên trước)", [""] + _all_po, key="bb_po", accept_new_options=True,
+                                 format_func=lambda p: p and (p + ("" if p in _open_po else " · đã giao / không có trong đếm ngược")))
+            if bb_po:
+                bb_cus = next((safe_str(r.get("customer")) for r in _follow if po_key(r.get("po_no")) == po_key(bb_po)), "") or \
+                         next((safe_str(o.get("customer")) for o in _orders if po_key(o.get("po_number")) == po_key(bb_po)), "") or \
+                         safe_str(_inv_by_po.get(po_key(bb_po), {}).get("partner"))
+                st.caption(f"Khách của PO: **{bb_cus or 'chưa rõ'}**")
+        elif bb_mode == "Khách cũ – chưa có PO":
+            bb_cus = st.selectbox("Khách hàng", _cust_opts, key="bb_cus")
+        else:
+            n1, n2 = st.columns([1, 2])
+            bb_new = {"short_name": n1.text_input("Tên viết tắt *", key="bb_new_short").strip(), "vn_name": n2.text_input("Tên công ty *", key="bb_new_name").strip(),
+                      "address_1": st.text_input("Địa chỉ", key="bb_new_addr").strip()}
+            bb_new["eng_name"] = bb_new["vn_name"]
+            bb_save_cus = st.checkbox("Thêm khách này vào Master data › Khách hàng", value=True, key="bb_new_save")
+            bb_cus = bb_new["short_name"]
+        _cr = _cust_rows.get(bb_cus, {}) if bb_mode != "Khách mới" else bb_new
+        _src = f"{bb_mode}|{bb_po}|{bb_cus if bb_mode != 'Khách mới' else ''}"     # khách mới: gõ tên không làm mất bảng hàng đã nhập
+        if st.session_state.get("_bb_src") != _src:            # đổi nguồn -> nạp lại bảng hàng + pháp nhân của PO
+            st.session_state["_bb_src"] = _src; st.session_state["bb_ver"] = st.session_state.get("bb_ver", 0) + 1
+            if po_entity(bb_po, _orders): st.session_state["bb_ent"] = po_entity(bb_po, _orders)
+            st.session_state["_bb_lines"] = bbgh_lines_from_po(bb_po, _follow, _orders) if bb_po else [dict.fromkeys(BBGH_COLS, "") | {"SL": 0.0}]
+        e1, e2, e3 = st.columns(3)
+        bb_ent = e1.selectbox("Pháp nhân giao *", [""] + ENTITIES, key="bb_ent")
+        bb_date = e2.date_input("Ngày giao", value=vn_now().date(), format="DD/MM/YYYY", key="bb_date")
+        bb_rcv = e3.text_input("Người nhận", value=safe_str(_cr.get("contact_person")), key=f"bb_rcv_{_src}")
+        f1, f2, f3 = st.columns([1.2, 1, 1.5])
+        bb_seller = f1.text_input("Tên công ty bên giao", value=st.session_state.get(f"_bb_seller_{bb_ent}", bb_ent), key=f"bb_seller_{bb_ent}",
+                                  help="App nhớ theo pháp nhân trong phiên làm việc")
+        bb_seller_addr = f2.text_input("Địa chỉ bên giao", value=st.session_state.get(f"_bb_saddr_{bb_ent}", ""), key=f"bb_saddr_{bb_ent}")
+        bb_place = f3.text_input("Địa điểm giao", value=safe_str(_cr.get("address_1")), key=f"bb_place_{_src}")
+        g1, g2 = st.columns([1, 2])
+        bb_phone = g1.text_input("Điện thoại người nhận", value=safe_str(_cr.get("phone")), key=f"bb_phone_{_src}")
+        bb_note = g2.text_input("Ghi chú (tình trạng hàng, giao 1 phần…)", key="bb_note")
+        ed_bb = st.data_editor(pd.DataFrame(st.session_state["_bb_lines"], columns=BBGH_COLS), num_rows="dynamic", hide_index=True, width="stretch",
+                               key=f"ed_bbgh_{st.session_state.get('bb_ver', 0)}",
+                               column_config={"SL": st.column_config.NumberColumn("SL", min_value=0.0, format="%.2f"),
+                                              "Tên hàng": st.column_config.TextColumn("Tên hàng", width="large")})
+        if st.button("🚚 Tạo biên bản giao hàng", key="btn_bbgh", type="primary", disabled=not _docs_ok):
+            lines = [r for r in ed_bb.to_dict("records") if (safe_str(r.get("Tên hàng")) or safe_str(r.get("Mã hàng"))) and to_float(r.get("SL")) > 0]
+            miss = [x for x, v in (("pháp nhân", bb_ent), ("khách hàng", bb_cus), ("dòng hàng có SL > 0", lines)) if not v]
+            if bb_mode == "Khách mới" and not bb_new.get("vn_name"): miss.append("tên công ty")
+            if bb_mode == "Khách mới" and bb_cus.upper() in {c.upper() for c in _cust_opts if c}: miss.append(f"tên viết tắt khác ('{bb_cus}' đã có – chọn Khách cũ)")
+            if miss: st.error("Thiếu: " + ", ".join(miss) + ". Chưa tạo.")
+            else:
+                if bb_mode == "Khách mới" and bb_save_cus:
+                    db_insert("crm_customers", [{k: v for k, v in bb_new.items() if v}])
+                st.session_state[f"_bb_seller_{bb_ent}"], st.session_state[f"_bb_saddr_{bb_ent}"] = bb_seller, bb_seller_addr
+                no = bbgh_number(bb_ent, bb_date, _docs)
+                info = {"no": no, "date": bb_date, "entity": bb_ent, "seller": bb_seller, "seller_addr": bb_seller_addr,
+                        "customer": safe_str(_cr.get("vn_name")) or safe_str(_cr.get("eng_name")) or bb_cus, "cust_addr": safe_str(_cr.get("address_1")),
+                        "receiver": bb_rcv, "phone": bb_phone, "place": bb_place, "po": bb_po, "note": bb_note}
+                xb = build_bbgh_wb(info, lines); pdf = xlsx_to_pdf(xb)
+                files = [type("F", (), {"name": f"{no}.xlsx", "getvalue": lambda self, b=xb: b})()]
+                if pdf: files.append(type("F", (), {"name": f"{no}.pdf", "getvalue": lambda self, b=pdf: b})())
+                ok, err = doc_link_po([bb_po] if bb_po else [], files, "Biên bản giao hàng (bản in)", bb_cus, no, bb_date, entity=bb_ent,
+                                      note=f"Bản in chưa ký · {len(lines)} dòng hàng" + (f" · {bb_note}" if bb_note else ""))
+                if not ok: st.error(f"☁️ {err} – chưa tạo, thử lại.")
+                else:
+                    audit("tạo biên bản giao hàng", DOC_TABLE, f"{no} · {bb_cus} · PO {bb_po or '-'}")
+                    st.session_state["_bb_out"] = (no, xb, pdf)
+                    st.session_state["_doc_msg"] = f"Đã tạo {no} và lưu vào kho chứng từ (bản in chưa ký)."; st.rerun()
+        if st.session_state.get("_bb_out"):
+            no, xb, pdf = st.session_state["_bb_out"]
+            with st.container(horizontal=True, gap="small"):
+                if pdf: st.download_button(f"📄 Tải {no}.pdf (in ký)", pdf, file_name=f"{no}.pdf", key="dl_bb_pdf", type="primary")
+                st.download_button(f"📊 Tải {no}.xlsx", xb, file_name=f"{no}.xlsx", key="dl_bb_xlsx")
 
     with d_add:
         with st.form("f_doc_add", clear_on_submit=True):
