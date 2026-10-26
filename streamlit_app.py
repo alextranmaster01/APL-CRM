@@ -762,7 +762,7 @@ def drive_q(s):
     return str(s).replace("\\", "\\\\").replace("'", "\\'")
 
 # Hàm tạo folder đệ quy
-def get_or_create_folder_hierarchy(srv, path_list, parent_id):
+def get_or_create_folder_hierarchy(srv, path_list, parent_id, public=True):
     current_parent_id = parent_id
     for folder_name in path_list:
         q = f"'{current_parent_id}' in parents and name='{drive_q(folder_name)}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
@@ -778,6 +778,7 @@ def get_or_create_folder_hierarchy(srv, path_list, parent_id):
             }
             folder = srv.files().create(body=file_metadata, fields='id').execute()
             current_parent_id = folder.get('id')
+            if not public: continue          # thư mục chứng từ: KHÔNG mở 'ai có link cũng xem'
             try: srv.permissions().create(fileId=current_parent_id, body={'role': 'reader', 'type': 'anyone'}).execute()
             except: pass
             
@@ -1955,6 +1956,126 @@ def prj_upload_files(code, files, sub=None):
         lk, _ = upload_to_drive_structured(io.BytesIO(f.getvalue()), prj_drive_folder(code, sub), f.name)
         link = lk or link
     return link
+
+# =============================================================================
+# HOÁ ĐƠN & CHỨNG TỪ (user 26/10): hoá đơn, biên bản nghiệm thu / giao hàng… là dữ liệu CỰC KỲ quan trọng.
+# File gốc: Google Drive CRM_CHUNG_TU/<Pháp nhân>/<Năm>/<Khách>/<PO> – RIÊNG TƯ (không mở 'ai có link'), KHÔNG ghi đè file cũ.
+# Bản sao: máy anh Alex chạy DONG_BO_MEGA.bat (rclone copy Drive -> Mega, 1 chiều, KHÔNG xoá bên nào).
+# Thông tin tra cứu: bảng crm_documents (DB chặn lệnh DELETE). Xoá trong app = cho vào 🗑 Thùng rác (cờ deleted) -> khôi phục được;
+# file Drive không bao giờ bị app xoá. Mỗi file có mã SHA-256: chặn tải trùng + kiểm file sao lưu còn nguyên vẹn.
+# =============================================================================
+DOC_TABLE, DOC_ROOT = "crm_documents", "CRM_CHUNG_TU"
+DOC_TYPES = {"Hóa đơn GTGT": "HD", "Biên bản nghiệm thu": "BBNT", "Biên bản giao hàng": "BBGH", "Phiếu xuất kho": "PXK",
+             "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Chứng từ khác": "CT"}
+DOC_MOVE_COLS = ("entity", "customer", "po_no", "doc_date")       # đổi các cột này -> chuyển file sang đúng thư mục mới
+
+def doc_folder(entity, customer, po_no, doc_date):
+    d = parse_date(doc_date)
+    return [DOC_ROOT, safe_fname(entity or "CHUA_RO_PHAP_NHAN"), str(d.year if d else vn_now().year),
+            safe_fname(customer or "CHUA_RO_KHACH"), safe_fname(po_key(po_no) or "KHONG_PO")]
+
+def doc_file_name(doc_type, doc_no, doc_date, orig):
+    """<yyyymmdd>_<loại>_<số CT>_<tên gốc> – nhìn tên là biết, sắp xếp theo ngày trong Drive."""
+    d = parse_date(doc_date)
+    parts = [d.strftime("%Y%m%d") if d else "", DOC_TYPES.get(doc_type, "CT"), safe_fname(doc_no) if safe_str(doc_no) else "", safe_fname(orig)]
+    return "_".join(p for p in parts if p)
+
+def drive_upload_private(data, path_list, file_name):
+    """Tải 1 file MỚI lên Drive (không ghi đè file trùng tên, không public). Trả (file_id, folder_id); lỗi -> ('', '')."""
+    srv = get_drive_service()
+    if not srv: return "", ""
+    try:
+        folder_id = get_or_create_folder_hierarchy(srv, path_list, ROOT_FOLDER_ID, public=False)
+        media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mimetypes.guess_type(file_name)[0] or "application/octet-stream", resumable=True)
+        return srv.files().create(body={"name": file_name, "parents": [folder_id]}, media_body=media, fields="id").execute()["id"], folder_id
+    except Exception as e:
+        st.error(f"Lỗi tải lên Drive ({file_name}): {str(e)[:200]}")
+        return "", ""
+
+def doc_sha(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+def doc_get(r):
+    """Nội dung file từ Drive + kiểm SHA-256. Trả (bytes|None, 'OK' / 'SAI MÃ' / '')."""
+    fh = download_from_drive(r.get("file_id")) if safe_str(r.get("file_id")) else None
+    if fh is None: return None, ""
+    return fh.getvalue(), "OK" if not safe_str(r.get("sha256")) or doc_sha(fh.getvalue()) == r.get("sha256") else "SAI MÃ"
+
+def doc_save(files, meta, existing):
+    """Lưu các file chứng từ: Drive trước, ghi DB sau (Drive lỗi -> không ghi DB). Trả (đã lưu, [(tên, số CT trùng)], [tên lỗi])."""
+    have = {safe_str(r.get("sha256")): r for r in existing if safe_str(r.get("sha256")) and not is_true(r.get("purged"))}
+    who = (st.session_state.get("auth_user") or {}).get("username", "?")
+    saved, dups, errs = [], [], []
+    for f in files or []:
+        data = f.getvalue(); h = doc_sha(data)
+        if h in have:
+            o = have[h]; dups.append((f.name, f"{o.get('doc_type')} {safe_str(o.get('doc_no'))} · {o.get('customer')}" + (" (đang ở 🗑 Thùng rác)" if is_true(o.get("deleted")) else "")))
+            continue
+        name = doc_file_name(meta.get("doc_type"), meta.get("doc_no"), meta.get("doc_date"), f.name)
+        fid, folder = drive_upload_private(data, doc_folder(meta.get("entity"), meta.get("customer"), meta.get("po_no"), meta.get("doc_date")), name)
+        rec = {**meta, "file_name": name, "orig_name": f.name, "file_id": fid, "folder_id": folder, "sha256": h, "size_kb": round(len(data) / 1024, 1),
+               "uploaded_by": who, "uploaded_at": vn_now().strftime("%Y-%m-%d %H:%M"), "deleted": False}
+        if not fid: errs.append(f.name); continue
+        db_insert(DOC_TABLE, [rec]); saved.append(rec); have[h] = rec
+    if saved: audit("thêm chứng từ", DOC_TABLE, ", ".join(r["file_name"] for r in saved))
+    return saved, dups, errs
+
+def doc_trash(rows, restore=False):
+    """Cho vào / lấy ra khỏi 🗑 Thùng rác (KHÔNG xoá thật – DB cũng chặn lệnh xoá)."""
+    who = (st.session_state.get("auth_user") or {}).get("username", "?")
+    pay = {"deleted": False, "deleted_by": "", "deleted_at": ""} if restore else \
+          {"deleted": True, "deleted_by": who, "deleted_at": vn_now().strftime("%Y-%m-%d %H:%M")}
+    for r in rows: db_update(DOC_TABLE, pay, "id", r["id"])
+    audit("khôi phục chứng từ" if restore else "cho chứng từ vào thùng rác", DOC_TABLE, ", ".join(safe_str(r.get("file_name")) for r in rows))
+
+def doc_purge(rows, zip_name):
+    """XOÁ HẲN (chỉ Giám đốc, SAU KHI đã tải ZIP sao lưu): file Drive vào thùng rác Drive (30 ngày), dòng DB giữ lại làm lịch sử (purged)
+    – DB chặn DELETE. Bản trên Mega vẫn còn (đồng bộ 1 chiều không xoá)."""
+    who = (st.session_state.get("auth_user") or {}).get("username", "?")
+    trash_drive_files([r["file_id"] for r in rows if safe_str(r.get("file_id"))])
+    for r in rows:
+        db_update(DOC_TABLE, {"purged": True, "purged_by": who, "purged_at": vn_now().strftime("%Y-%m-%d %H:%M"), "purge_backup": zip_name}, "id", r["id"])
+    audit("XOÁ HẲN chứng từ (đã sao lưu)", DOC_TABLE, f"{zip_name}: " + ", ".join(safe_str(r.get("file_name")) for r in rows))
+
+def doc_move(row):
+    """Sửa pháp nhân / khách / PO / ngày -> chuyển file Drive sang thư mục đúng (file giữ nguyên id). Trả folder_id mới ('' nếu lỗi)."""
+    srv = get_drive_service()
+    if not srv or not safe_str(row.get("file_id")): return ""
+    try:
+        new = get_or_create_folder_hierarchy(srv, doc_folder(row.get("entity"), row.get("customer"), row.get("po_no"), row.get("doc_date")),
+                                             ROOT_FOLDER_ID, public=False)
+        if new != safe_str(row.get("folder_id")):
+            srv.files().update(fileId=row["file_id"], addParents=new, removeParents=safe_str(row.get("folder_id")) or None, body={}).execute()
+        return new
+    except Exception: return ""
+
+def doc_filter(rows, q="", types=(), entity="", year=""):
+    """Lọc chứng từ: q tìm không dấu trong số CT / PO / khách / ghi chú / tên file; mới nhất lên đầu."""
+    k = norm_key(q)
+    out = [r for r in rows
+           if (not types or r.get("doc_type") in types) and (not entity or r.get("entity") == entity)
+           and (not year or str((parse_date(r.get("doc_date")) or datetime.min.date()).year) == str(year))
+           and (not k or k in norm_key(" ".join(safe_str(r.get(c)) for c in ("doc_no", "po_no", "customer", "note", "file_name", "orig_name", "doc_type"))))]
+    return sorted(out, key=lambda r: (parse_date(r.get("doc_date")) or datetime.min.date(), safe_str(r.get("uploaded_at"))), reverse=True)
+
+def doc_zip(rows):
+    """Bản sao lưu: ZIP giữ cấu trúc thư mục + DANH_MUC.xlsx (kèm kết quả kiểm SHA-256). Trả (bytes, số file lỗi / sai mã)."""
+    import zipfile
+    buf, bad, idx = io.BytesIO(), 0, []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for r in rows:
+            data, src = doc_get(r)
+            ok = src == "OK"
+            if data is not None:
+                z.writestr("/".join(doc_folder(r.get("entity"), r.get("customer"), r.get("po_no"), r.get("doc_date"))[1:] + [safe_str(r.get("file_name")) or f"{r.get('id')}"]), data)
+            bad += not ok
+            idx.append({"Loại": r.get("doc_type"), "Số CT": r.get("doc_no"), "Ngày": r.get("doc_date"), "Pháp nhân": r.get("entity"),
+                        "Khách": r.get("customer"), "PO": r.get("po_no"), "Số tiền": r.get("amount"), "Ghi chú": r.get("note"), "Tên file": r.get("file_name"),
+                        "Người tải": r.get("uploaded_by"), "Lúc tải": r.get("uploaded_at"), "SHA-256": r.get("sha256"),
+                        "Kiểm tra": "OK" if ok else ("THIẾU FILE" if data is None else "SAI MÃ – file đã bị đổi")})
+        x = io.BytesIO(); pd.DataFrame(idx).to_excel(x, index=False); z.writestr("DANH_MUC.xlsx", x.getvalue())
+    return buf.getvalue(), bad
 
 def render_auto_images(rows):
     """Panel Kho › ⋯ › Tự tìm ảnh: hàng tiêu chuẩn CHƯA có ảnh → tìm ảnh đúng mã → xem trước → lưu Drive. Hàng khác: người dùng tự upload."""
@@ -4911,11 +5032,11 @@ def parse_formula(formula, buying_price, ap_price):
 #          · Admin KHÔNG thấy giá bán (và doanh số/lãi/GAP – suy ra được giá bán), quản trị hệ thống & người dùng
 # =============================================================================
 ROLES = ["Giám đốc", "Sales", "Kế toán", "Admin"]
-ALL_PAGES = ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Issue", "Master data", "Người dùng"]
+ALL_PAGES = ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
-    "Sales": ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Issue", "Master data"],
-    "Kế toán": ["Dashboard", "Tracking", "Issue", "Master data"],             # kho / báo giá / PO đầy giá vốn -> không vào
+    "Sales": ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data"],
+    "Kế toán": ["Dashboard", "Tracking", "Hóa đơn & Chứng từ", "Issue", "Master data"],             # kho / báo giá / PO đầy giá vốn -> không vào
     "Admin": ["Kho hàng", "Issue", "Master data", "Người dùng"],              # báo giá / PO / tracking / dashboard đầy giá bán
 }
 PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đốc", "Sales", "Kế toán"},
@@ -5114,6 +5235,7 @@ with st.container(key="crm_header", horizontal=True, vertical_alignment="center"
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
+t_docs = _nav == "Hóa đơn & Chứng từ"
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -10074,6 +10196,178 @@ if t_issue:
                 if line: tg_event(f"issue:{r['id']}", line, "issue")
             st.session_state["_iss_msg"] = (" · ".join(x for x in (f"Đã lưu {n_ch} issue" if n_ch else "", f"đã xoá {len(_del)} issue" if _del else "") if x).capitalize() + "."
                                             if (n_ch or _del) else "Không có thay đổi."); st.rerun()
+
+# =============================================================================
+# TRANG HOÁ ĐƠN & CHỨNG TỪ: thêm (gắn PN / khách / PO) · tra cứu, sửa, tải về · 🗑 thùng rác · 📦 sao lưu ZIP
+# =============================================================================
+if t_docs:
+    sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
+        f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
+        help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.")
+    try:
+        _docs = [dict(r) for r in _read_table(DOC_TABLE)]; _docs_ok = True
+    except Exception as e:
+        _docs, _docs_ok = [], False
+        st.warning(f"Chưa có bảng `{DOC_TABLE}` – chạy **CRM_DOCUMENTS.sql** (hoặc SUPABASE_MIGRATION.sql) trong Supabase SQL Editor rồi tải lại trang. "
+                   f"Chi tiết: {str(e)[:150]}")
+    if _drive_err: st.error(f"Google Drive đang lỗi ({_drive_err}) – chưa tải lên / tải về chứng từ được.")
+    if st.session_state.get("_doc_msg"): st.success(st.session_state.pop("_doc_msg"))
+    _live = [r for r in _docs if not is_true(r.get("deleted"))]
+    _bin = [r for r in _docs if is_true(r.get("deleted")) and not is_true(r.get("purged"))]
+    _docs_kept = [r for r in _docs if not is_true(r.get("purged"))]
+    _pays = fetch_all_rows("crm_payments")
+    _inv_by_po = {po_key(p.get("po_no")): p for p in _pays if safe_str(p.get("po_no"))}
+    _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_all_rows("db_customer_orders")} - {""})
+    _custs = load_data("crm_customers")
+    _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
+    d_add, d_find, d_bin, d_bak = st.tabs(["📤 Thêm chứng từ", f"🔎 Tra cứu & tải về ({len(_live)})", f"🗑 Thùng rác ({len(_bin)})", "📦 Sao lưu"])
+
+    with d_add:
+        with st.form("f_doc_add", clear_on_submit=True):
+            a1, a2, a3 = st.columns(3)
+            n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
+            n_no = a2.text_input("Số chứng từ / số hoá đơn", help="Hoá đơn: bỏ trống -> lấy số HĐ đã nhập ở Tracking › Thanh toán của PO")
+            n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY")
+            b1, b2, b3 = st.columns(3)
+            n_ent = b1.selectbox("Pháp nhân *", [""] + ENTITIES)
+            n_cus = b2.selectbox("Khách hàng *", _cust_opts, accept_new_options=True, help="Bỏ trống -> lấy khách của PO")
+            n_po = b3.selectbox("PO", _po_opts, accept_new_options=True)
+            c1, c2 = st.columns([1, 2])
+            n_amt = c1.number_input("Số tiền (VND)", min_value=0.0, step=1000.0, format="%.0f")
+            n_note = c2.text_input("Ghi chú")
+            n_files = st.file_uploader("File (PDF, ảnh, Word, Excel, XML hoá đơn điện tử…) *", accept_multiple_files=True, key="doc_up")
+            if st.form_submit_button("💾 Lưu chứng từ", type="primary", disabled=not _docs_ok):
+                _p = _inv_by_po.get(po_key(n_po), {})
+                cus = safe_str(n_cus) or safe_str(_p.get("partner"))
+                no = n_no.strip() or (safe_str(_p.get("invoice_no")) if n_type == "Hóa đơn GTGT" else "")
+                miss = [x for x, v in (("file", n_files), ("pháp nhân", n_ent), ("khách hàng", cus)) if not v]
+                if n_type == "Hóa đơn GTGT" and not no: miss.append("số hoá đơn")
+                if miss: st.error("Thiếu: " + ", ".join(miss) + ". Chưa lưu gì.")
+                else:
+                    meta = {"doc_type": n_type, "doc_no": no, "doc_date": n_date.strftime("%d/%m/%Y"), "entity": n_ent, "customer": cus,
+                            "po_no": safe_str(n_po).strip(), "amount": float(n_amt or 0), "note": n_note.strip()}
+                    saved, dups, errs = doc_save(n_files, meta, _docs)
+                    if dups: st.warning("Đã có sẵn, không lưu lại: " + "; ".join(f"**{n}** = {w}" for n, w in dups))
+                    if errs: st.error(f"Không tải lên Drive được: {', '.join(errs)} – chưa lưu các file này, thử lại.")
+                    if saved:
+                        st.session_state["_doc_msg"] = f"Đã lưu {len(saved)} file vào {'/'.join(doc_folder(n_ent, cus, n_po, meta['doc_date']))}."
+                        if not dups and not errs: st.rerun()
+                        st.success(st.session_state.pop("_doc_msg"))
+
+    with d_find:
+        with toolbar():
+            f_q = search_box("doc_q", "Số HĐ, PO, khách, ghi chú…", width=260)
+            f_t = st.multiselect("Loại", list(DOC_TYPES), key="doc_f_type", placeholder="Mọi loại", label_visibility="collapsed", width=260)
+            f_e = st.selectbox("Pháp nhân", [""] + ENTITIES, key="doc_f_ent", format_func=lambda x: x or "Mọi pháp nhân", label_visibility="collapsed", width=160)
+            _years = sorted({str(d.year) for d in (parse_date(r.get("doc_date")) for r in _live) if d}, reverse=True)
+            f_y = st.selectbox("Năm", [""] + _years, key="doc_f_year", format_func=lambda x: x or "Mọi năm", label_visibility="collapsed", width=130)
+        _view = doc_filter(_live, f_q, f_t, f_e, f_y)
+        if not _view: st.caption("Chưa có chứng từ nào khớp." if _live else "Chưa có chứng từ. Thêm ở tab 📤 Thêm chứng từ.")
+        else:
+            _ec = ["doc_type", "doc_no", "doc_date", "entity", "customer", "po_no", "amount", "note"]
+            df_d = pd.DataFrame([{"id": r["id"], "pick": False, **{c: r.get(c) for c in _ec},
+                                  "file_name": r.get("file_name"), "size_kb": r.get("size_kb"), "uploaded_by": r.get("uploaded_by"), "uploaded_at": r.get("uploaded_at")}
+                                 for r in _view])
+            for c in _ec:
+                if c != "amount": df_d[c] = df_d[c].apply(safe_str)
+            df_d["amount"] = df_d["amount"].apply(to_float)
+            _ver = st.session_state.get("doc_ed_ver", 0)
+            ed_d = st.data_editor(df_d, hide_index=True, width="stretch", key=f"ed_docs_{_ver}",
+                                  disabled=["id", "file_name", "size_kb", "uploaded_by", "uploaded_at"], column_order=["pick"] + [c for c in df_d.columns if c not in ("id", "pick")],
+                                  column_config={"pick": st.column_config.CheckboxColumn("☑", width="small", help="Tick để tải về / cho vào thùng rác"),
+                                                 "doc_type": st.column_config.SelectboxColumn("Loại", options=list(DOC_TYPES), required=True),
+                                                 "doc_no": "Số CT", "doc_date": st.column_config.TextColumn("Ngày (dd/mm/yyyy)"),
+                                                 "entity": st.column_config.SelectboxColumn("Pháp nhân", options=ENTITIES, required=True), "customer": "Khách", "po_no": "PO",
+                                                 "amount": st.column_config.NumberColumn("Số tiền", format="localized"), "note": st.column_config.TextColumn("Ghi chú", width="medium"),
+                                                 "file_name": st.column_config.TextColumn("File", width="medium"), "size_kb": st.column_config.NumberColumn("KB"),
+                                                 "uploaded_by": "Người tải", "uploaded_at": "Lúc tải"})
+            _recs = ed_d.to_dict("records"); _old = {r["id"]: r for r in _view}
+            _pick = [_old[r["id"]] for r in _recs if is_true(r.get("pick"))]
+            with st.container(horizontal=True, gap="small"):
+                if st.button("💾 Lưu sửa thông tin", key="btn_doc_save"):
+                    n_ch, bad = 0, []
+                    for r in _recs:
+                        o = _old[r["id"]]
+                        pay = {c: (to_float(r[c]) if c == "amount" else safe_str(r[c]).strip()) for c in _ec
+                               if (to_float(r[c]) != to_float(o.get(c)) if c == "amount" else safe_str(r[c]).strip() != safe_str(o.get(c)))}
+                        if not pay: continue
+                        if "doc_date" in pay and not parse_date(pay["doc_date"]): bad.append(safe_str(o.get("file_name"))); continue
+                        if any(c in pay for c in DOC_MOVE_COLS):
+                            nf = doc_move({**o, **pay})
+                            if nf: pay["folder_id"] = nf
+                        db_update(DOC_TABLE, pay, "id", r["id"]); n_ch += 1
+                    if n_ch: audit("sửa chứng từ", DOC_TABLE, f"{n_ch} dòng")
+                    if bad: st.error(f"Ngày không đúng dạng dd/mm/yyyy, chưa lưu: {', '.join(bad)}")
+                    else:
+                        st.session_state["_doc_msg"] = f"Đã lưu {n_ch} chứng từ." if n_ch else "Không có thay đổi."
+                        st.session_state["doc_ed_ver"] = _ver + 1; st.rerun()
+                if _pick:
+                    if st.button(f"⬇️ Chuẩn bị tải {len(_pick)} file", key="btn_doc_dl"):
+                        if len(_pick) == 1:
+                            _b, _src = doc_get(_pick[0])
+                            st.session_state["_doc_dl"] = (_b, _pick[0].get("file_name")) if _b is not None else None
+                            if _src == "SAI MÃ": st.warning("File không khớp mã SHA-256 lúc tải lên (đã bị sửa?) – kiểm tra kỹ.")
+                        else:
+                            z, nbad = doc_zip(_pick)
+                            st.session_state["_doc_dl"] = (z, f"CHUNG_TU_{vn_now():%Y%m%d_%H%M}.zip")
+                            if nbad: st.warning(f"{nbad} file thiếu / sai mã – xem cột Kiểm tra trong DANH_MUC.xlsx")
+                        if not st.session_state["_doc_dl"]: st.error("Không tải được file từ Drive.")
+                    if pw_button(f"🗑 Cho {len(_pick)} chứng từ vào thùng rác", "btn_doc_trash"):
+                        doc_trash(_pick); st.session_state["_doc_msg"] = f"Đã cho {len(_pick)} chứng từ vào 🗑 Thùng rác (khôi phục được)."
+                        st.session_state["doc_ed_ver"] = _ver + 1; st.rerun()
+                if st.session_state.get("_doc_dl"):
+                    _b, _n = st.session_state["_doc_dl"]
+                    st.download_button(f"💾 Tải về: {_n}", _b, file_name=_n, key="btn_doc_dl_get", type="primary")
+
+    with d_bin:
+        st.caption("Chứng từ ở đây vẫn còn nguyên file trên Drive, khôi phục được. Xoá hẳn: chỉ Giám đốc, BẮT BUỘC tải ZIP sao lưu trước; "
+                   "bản trên Mega không bị xoá.")
+        if _bin:
+            df_b = pd.DataFrame([{"id": r["id"], "pick": False, "doc_type": r.get("doc_type"), "doc_no": r.get("doc_no"), "customer": r.get("customer"),
+                                  "po_no": r.get("po_no"), "file_name": r.get("file_name"), "deleted_by": r.get("deleted_by"), "deleted_at": r.get("deleted_at")} for r in _bin])
+            ed_b = st.data_editor(df_b, hide_index=True, width="stretch", key=f"ed_docbin_{st.session_state.get('doc_ed_ver', 0)}",
+                                  disabled=[c for c in df_b.columns if c != "pick"], column_order=[c for c in df_b.columns if c != "id"],
+                                  column_config={"pick": st.column_config.CheckboxColumn("☑", width="small"), "doc_type": "Loại", "doc_no": "Số CT", "customer": "Khách",
+                                                 "po_no": "PO", "file_name": "File", "deleted_by": "Người xoá", "deleted_at": "Lúc xoá"})
+            _rb = [r for r in _bin if r["id"] in {x["id"] for x in ed_b.to_dict("records") if is_true(x.get("pick"))}]
+            if st.button(f"♻️ Khôi phục {len(_rb)} chứng từ", key="btn_doc_restore", disabled=not _rb):
+                doc_trash(_rb, restore=True); st.session_state["_doc_msg"] = f"Đã khôi phục {len(_rb)} chứng từ."
+                st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; st.rerun()
+            if _rb and can("danger"):
+                with st.expander(f"🔥 Xoá hẳn {len(_rb)} chứng từ (phải sao lưu trước)"):
+                    _ids = sorted(r["id"] for r in _rb)
+                    if st.button(f"📦 Bước 1: Tạo ZIP sao lưu {len(_rb)} file", key="btn_doc_purge_zip"):
+                        z, nbad = doc_zip(_rb)
+                        st.session_state["_doc_purge"] = (z, f"TRUOC_KHI_XOA_{vn_now():%Y%m%d_%H%M}.zip", _ids, nbad)
+                    _pz = st.session_state.get("_doc_purge")
+                    if _pz and _pz[2] == _ids:
+                        if _pz[3]: st.warning(f"{_pz[3]} file thiếu / sai mã trên Drive – xem DANH_MUC.xlsx trong ZIP.")
+                        st.download_button(f"💾 Bước 2: Tải {_pz[1]} về máy", _pz[0], file_name=_pz[1], key="btn_doc_purge_get", type="primary")
+                        _got = st.checkbox("Tôi đã tải và cất file ZIP này", key="doc_purge_ok")
+                        if _got and pw_button(f"🔥 Bước 3: Xoá hẳn {len(_rb)} chứng từ", "btn_doc_purge"):
+                            doc_purge(_rb, _pz[1]); st.session_state.pop("_doc_purge", None)
+                            st.session_state["_doc_msg"] = f"Đã xoá hẳn {len(_rb)} chứng từ (sao lưu: {_pz[1]}; Drive giữ trong thùng rác 30 ngày, Mega vẫn còn)."
+                            st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; st.rerun()
+                    else: st.caption("Bấm Bước 1 để tạo bản sao lưu đúng các chứng từ đang tick.")
+
+    with d_bak:
+        _kb = sum(to_float(r.get("size_kb")) for r in _docs_kept)
+        st.markdown(f"**{len(_live)}** chứng từ đang dùng · **{len(_bin)}** trong thùng rác · tổng **{_kb / 1024:,.1f} MB**")
+        st.caption(f"Sao lưu: ① file gốc Google Drive › {DOC_ROOT} (thùng rác 30 ngày + lịch sử phiên bản) · ② Mega: máy văn phòng chạy DONG_BO_MEGA.bat "
+                   "mỗi ngày – chép 1 chiều Drive → Mega, KHÔNG xoá bên nào · ③ danh mục ở bảng crm_documents (DB chặn xoá; có trong SAO_LUU_HANG_NGAY.bat) "
+                   "· ④ ZIP dưới đây – có DANH_MUC.xlsx kiểm từng file bằng SHA-256.")
+        _by = st.selectbox("Năm chứng từ", ["Tất cả"] + sorted({str(d.year) for d in (parse_date(r.get("doc_date")) for r in _docs_kept) if d}, reverse=True), key="doc_bak_year")
+        _bak_bin = st.checkbox("Gồm cả chứng từ trong thùng rác", value=True, key="doc_bak_bin")
+        if st.button("📦 Tạo bản sao lưu ZIP", key="btn_doc_bak", disabled=not _docs_kept):
+            _src = doc_filter(_docs_kept if _bak_bin else _live, year="" if _by == "Tất cả" else _by)
+            with st.spinner(f"Đang tải {len(_src)} file từ Drive…"):
+                z, nbad = doc_zip(_src)
+            st.session_state["_doc_bak"] = (z, f"SAO_LUU_CHUNG_TU_{_by}_{vn_now():%Y%m%d_%H%M}.zip", len(_src), nbad)
+            audit("sao lưu chứng từ", DOC_TABLE, f"{len(_src)} file, lỗi {nbad}")
+        if st.session_state.get("_doc_bak"):
+            z, n, cnt, nbad = st.session_state["_doc_bak"]
+            (st.error if nbad else st.success)(f"{cnt} file · {len(z) / 1048576:,.1f} MB · " + (f"⚠️ {nbad} file thiếu / sai mã (xem DANH_MUC.xlsx)" if nbad else "tất cả khớp SHA-256 ✅"))
+            st.download_button(f"💾 Tải {n}", z, file_name=n, key="btn_doc_bak_get", type="primary")
 
 # =============================================================================
 # TRANG NGƯỜI DÙNG (Giám đốc / Admin): tài khoản, phân quyền, nhật ký, sao lưu
