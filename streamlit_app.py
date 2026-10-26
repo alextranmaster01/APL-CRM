@@ -6669,7 +6669,8 @@ if t3:
         st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
 
     # 4. NHẬP DỮ LIỆU: (a) Upload RFQ  (b) Thêm thủ công
-    in1, in2 = st.tabs(["📥 Import file RFQ (Excel/CSV)", "✍️ Thêm hạng mục thủ công"])
+    if st.session_state.get("_q_match_msg"): st.success(st.session_state.pop("_q_match_msg"))
+    in2, in1 = st.tabs(["✍️ Nhập tay (gõ trực tiếp)", "📥 Import file RFQ (Excel/CSV)"])
     with in1:
         cf1, cf2 = st.columns([1, 2])
         rfq = cf1.file_uploader("Upload RFQ (xlsx)", type=["xlsx", "xls", "csv"])
@@ -6729,38 +6730,52 @@ if t3:
                     (f" · tự điền giá đã báo cho {n_old} dòng" if n_old else "") + (f" · khách {cust_name} (theo form)" if _auto.get("customer") else "")
                 bump_editor()
                 st.rerun()
-        if st.session_state.get("_q_match_msg"): st.success(st.session_state.pop("_q_match_msg"))
 
     with in2:
-        with st.form("form_add_item", clear_on_submit=True):
-            m1, m2, m3, m4, m5 = st.columns([2, 2, 2, 1, 2])
-            a_code = m1.text_input("Part number / Code")
-            a_name = m2.text_input("Tên hàng / Hạng mục")
-            a_specs = m3.text_input("Specs")
-            a_qty = m4.number_input("Q'ty", min_value=0.0, value=1.0, step=1.0)
-            a_cost = m5.number_input("Giá vốn VND (nếu không có trong kho)", min_value=0.0, value=0.0, step=1000.0)
-            add_ok = st.form_submit_button("➕ Thêm vào bảng báo giá")
-        if add_ok:
-            if not (a_code.strip() or a_name.strip()):
+        # Nhập tay NHIỀU dòng như Excel (user 26/10): gõ / dán (Ctrl+V từ Excel) -> Matching kho như Import RFQ; giá vốn / AP / giá bán nhập luôn được
+        MAN_COLS = ["Part number / Code", "Tên hàng / Hạng mục", "Specs", "Q'ty", "Giá vốn VND", "AP VND", "Giá bán VND", "NCC"]
+        man_ver = st.session_state.get("q_man_ver", 0)
+        df_man = pd.DataFrame({c: [1.0 if c == "Q'ty" else np.nan] * 3 if c in MAN_COLS[3:7] else [""] * 3 for c in MAN_COLS})   # 3 dòng sẵn, thêm dòng ở cuối bảng
+        num = lambda c, h: st.column_config.NumberColumn(c, min_value=0.0, format=",.0f", help=h)
+        st.caption("Gõ 1-2 item hoặc dán nhiều dòng từ Excel (Ctrl+V). Giá vốn trống = lấy giá kho; gõ giá vốn = dùng giá mới (lưu vào kho bằng nút 💲 Lưu giá mua mới). "
+                   "AP / Giá bán trống = tính bằng công thức như bình thường.")
+        ed_man = st.data_editor(df_man, num_rows="dynamic", hide_index=True, width="stretch", key=f"q_man_ed_{man_ver}",
+                                column_config={"Q'ty": st.column_config.NumberColumn("Q'ty", min_value=0.0, format="%g", width="small"),
+                                               "Giá vốn VND": num("Giá vốn VND", "Giá mua mới. Trống = lấy giá mua trong kho"),
+                                               "AP VND": num("AP VND", "Trống = theo giá bán / công thức AP"), "Giá bán VND": num("Giá bán VND", "Trống = tính bằng công thức Unit")})
+        if st.button("➕ Matching & thêm vào bảng báo giá", key="btn_q_man_add"):
+            lines = [r for r in ed_man.to_dict("records") if safe_str(r.get(MAN_COLS[0])).strip() or safe_str(r.get(MAN_COLS[1])).strip()]
+            if not lines:
                 st.warning("⚠️ Nhập ít nhất Code hoặc Tên hàng.")
             else:
-                db_recs = load_data("crm_purchases").to_dict('records')
-                idx_m = build_master_index(db_recs)
-                match, warning, sku = (None, "", "") if (is_service and a_cost > 0) else find_in_master(idx_m, a_code, a_name, a_specs, None, cust_name)
-                if is_service and not match: warning = "" if a_cost > 0 else "⚠️ Chưa có giá vốn"
-                if match and not (a_name.strip() or a_specs.strip()): warning = warning.replace("ℹ️ Khớp theo Code", "").strip(" |")   # chỉ nhập Code -> khớp theo Code là đúng ý
-                if not match and a_cost > 0: warning = ""
-                if not match and not a_cost > 0: warning = note_similar(idx_m, a_code.strip(), a_name.strip(), a_specs.strip(), warning)
-                if match: warning = note_buy_options(idx_m, a_code.strip(), a_name.strip(), a_specs.strip(), None, cust_name, warning)
-                cur = st.session_state.quote_df
-                next_no = len(cur) + 1
-                item = idx_m["items"].get(sku, {})
-                new_row = make_quote_row(next_no, a_code.strip(), a_name.strip() or (safe_str(match.get('item_name')) if match else safe_str(item.get("item_name"))),
-                                         a_specs.strip() or (safe_str(match.get('specs')) if match else safe_str(item.get("specs"))), a_qty, match, warning, a_cost,
+                idx_m = build_master_index(load_data("crm_purchases").to_dict('records'))
+                cur, new_rows, n_hit = st.session_state.quote_df, [], 0
+                for r in lines:
+                    a_code, a_name, a_specs = (safe_str(r.get(c)).strip() for c in MAN_COLS[:3])
+                    a_qty, a_cost, a_ap, a_unit = (local_parse_money(r.get(c)) for c in MAN_COLS[3:7])
+                    match, warning, sku = (None, "", "") if (is_service and a_cost > 0) else find_in_master(idx_m, a_code, a_name, a_specs, None, cust_name)
+                    if is_service and not match: warning = "" if a_cost > 0 else "⚠️ Chưa có giá vốn"
+                    if match and not (a_name or a_specs): warning = warning.replace("ℹ️ Khớp theo Code", "").strip(" |")   # chỉ nhập Code -> khớp theo Code là đúng ý
+                    if not match and a_cost > 0: warning = ""
+                    if not match and not a_cost > 0: warning = note_similar(idx_m, a_code, a_name, a_specs, warning)
+                    if match: warning = note_buy_options(idx_m, a_code, a_name, a_specs, None, cust_name, warning); n_hit += 1
+                    item = idx_m["items"].get(sku, {})
+                    row = make_quote_row(len(cur) + len(new_rows) + 1, a_code, a_name or (safe_str(match.get('item_name')) if match else safe_str(item.get("item_name"))),
+                                         a_specs or (safe_str(match.get('specs')) if match else safe_str(item.get("specs"))), a_qty or 1.0, match, warning, a_cost,
                                          sku=sku, vat=line_vat_default(item))
-                st.session_state.quote_df = pd.concat([cur, pd.DataFrame([new_row])], ignore_index=True) if not cur.empty else pd.DataFrame([new_row])
+                    if match and a_cost > 0 and abs(a_cost - to_float(row["Buying price(VND)"])) > 0.5:     # gõ giá mua mới -> dùng giá mới thay giá kho
+                        row.update({"Buying price(RMB)": 0.0, "Exchange rate": 0.0, "Buying price(VND)": a_cost})
+                        row["Cảnh báo"] = (row["Cảnh báo"] + " | " if row["Cảnh báo"] else "") + "✍️ Giá mua nhập tay"
+                    if safe_str(r.get("NCC")).strip(): row["Supplier"] = safe_str(r.get("NCC")).strip()
+                    if a_unit > 0: row["Unit price(VND)"] = a_unit
+                    if a_ap > 0: row["AP price(VND)"] = a_ap
+                    new_rows.append(row)
+                new_df = pd.DataFrame(new_rows)
+                if (new_df[["Unit price(VND)", "AP price(VND)"]] > 0).any().any(): new_df = recalculate_quote_logic(new_df, params)
+                st.session_state.quote_df = pd.concat([cur, new_df], ignore_index=True) if not cur.empty else new_df
+                st.session_state["q_man_ver"] = man_ver + 1      # xoá bảng nhập sau khi thêm
+                st.session_state["_q_match_msg"] = f"✅ Đã thêm {len(new_rows)} dòng nhập tay – khớp kho {n_hit}/{len(new_rows)}"
                 bump_editor()
-                st.toast(f"✅ Đã thêm {a_code or a_name}" + (" (lấy giá từ kho)" if match else ""), icon="➕")
                 st.rerun()
     # Từ trang Dự án › Hạng mục nháp › 📤 Tạo báo giá: khớp kho như thêm thủ công; chưa có trong kho -> giá vốn ước tính của dự án
     _pq = st.session_state.pop("_prj_to_quote", None)
@@ -6777,8 +6792,7 @@ if t3:
         st.session_state.quote_df = pd.concat([cur, pd.DataFrame(new_rows)], ignore_index=True) if not cur.empty else pd.DataFrame(new_rows)
         st.session_state["_quote_project"] = {"project": _pq["project"], "items": [ln["id"] for ln in _pq["lines"] if ln.get("id") is not None]}
         bump_editor()
-        st.session_state["_q_match_msg"] = f"📤 Đã đưa {len(new_rows)} hạng mục từ dự án {_pq['project']} vào báo giá. Lưu báo giá xong, dự án tự gắn số báo giá."
-        st.rerun()
+        st.success(f"📤 Đã đưa {len(new_rows)} hạng mục từ dự án {_pq['project']} vào báo giá. Lưu báo giá xong, dự án tự gắn số báo giá.")   # không rerun: bảng bên dưới vẽ luôn dữ liệu mới
     if st.session_state.get("_quote_project"):
         st.caption(f"🔗 Báo giá này thuộc dự án **{st.session_state['_quote_project']['project']}** – lưu xong sẽ tự gắn số báo giá vào dự án.")
     # --- KHỐI FORMULA BUTTONS ---
