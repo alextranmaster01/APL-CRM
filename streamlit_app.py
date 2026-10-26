@@ -4961,6 +4961,36 @@ def order_pending(trk, now_utc=None):
         out.append((r, (now_utc - t0).total_seconds() / 3600 if t0 else 0.0))
     return out
 
+# SỐ PO NCC KÍN (user 26/10): duy nhất, không lộ khách / NCC / PO khách. NCC ghi số này trên kiện, packing list, hóa đơn
+# -> nhận hàng gõ số là ra PO khách. Dạng P26-K7M3X-Q: năm + 5 ký tự ngẫu nhiên + 1 ký tự kiểm tra (sai 1 ký tự / đảo 2 ký tự -> báo).
+PN_ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXY"   # 31 ký tự (số nguyên tố): bỏ 0/O/1/I/Z dễ nhầm
+
+def pn_check(body):
+    return PN_ALPHA[sum((i + 1) * PN_ALPHA.index(c) for i, c in enumerate(body)) % len(PN_ALPHA)]
+
+def pn_new(taken=(), yy=None):
+    import secrets as _sec
+    yy = yy or datetime.now().strftime("%y"); taken = {safe_str(t).upper() for t in taken}
+    while True:
+        body = "".join(_sec.choice(PN_ALPHA) for _ in range(5))
+        pn = f"P{yy}-{body}-{pn_check(yy + body)}"
+        if pn not in taken: return pn
+
+def pn_parse(s):
+    """Số PO NCC kín hợp lệ -> dạng chuẩn P26-XXXXX-C, sai -> ''. Chấp nhận thiếu gạch / có khoảng trắng / chữ thường."""
+    m = re.fullmatch(r"P(\d{2})([A-Z0-9]{5})([A-Z0-9])", re.sub(r"[\s\-_.]", "", safe_str(s).upper()))
+    if not m or any(c not in PN_ALPHA for c in m[2] + m[3]) or pn_check(m[1] + m[2]) != m[3]: return ""
+    return f"P{m[1]}-{m[2]}-{m[3]}"
+
+def ncc_links(supp_rows):
+    """{PO NCC: (PO khách, khách)} từ db_supplier_orders – nối PO NCC <-> PO khách bằng cột, không dựa vào tiền tố số PO."""
+    return {safe_str(r.get("po_number")).upper(): (safe_str(r.get("customer_po")).upper(), safe_str(r.get("customer")))
+            for r in supp_rows if safe_str(r.get("po_number"))}
+
+def is_ncc_of(po_kh, ncc_no, links):
+    po, n = safe_str(po_kh).upper(), safe_str(ncc_no).upper()
+    return (n in links and links[n][0] == po) or n.startswith(po + "-")   # PO NCC cũ dạng {PO khách}-{NCC}
+
 def order_left_txt(h):
     """Thời gian còn lại tới hạn xác nhận đặt hàng: '3 giờ 20 phút'."""
     m = max(0, int(round((ORDER_CONFIRM_HOURS - h) * 60)))
@@ -4978,7 +5008,7 @@ def is_paid_row(r):
 
 def compute_alerts():
     """Cảnh báo theo workflow: giao hàng quá hạn/sắp đến hạn, hàng đã về cần giao, công nợ quá hạn."""
-    trk = fetch_all_rows("crm_tracking"); pays = fetch_all_rows("crm_payments")
+    trk = fetch_all_rows("crm_tracking"); pays = fetch_all_rows("crm_payments"); links = ncc_links(fetch_all_rows("db_supplier_orders"))
     al = {"overdue": [], "due_soon": [], "ready": [], "pay_overdue": [], "pay_soon": [], "need_invoice": [], "not_ordered": [], "order_soon": [], "late_ncc": []}
     for r, h in order_pending(trk):               # PO NCC quá 24h chưa xác nhận đã đặt hàng -> quên đặt hàng?
         if h >= ORDER_CONFIRM_HOURS:
@@ -5000,7 +5030,7 @@ def compute_alerts():
     for r in trk:
         if safe_str(r.get("order_type")) != "KH" or safe_str(r.get("status")) == "Delivered": continue
         po = safe_str(r.get("po_no")).upper()
-        kids = [k for k in trk if safe_str(k.get("order_type")) == "NCC" and safe_str(k.get("po_no")).upper().startswith(po + "-")]
+        kids = [k for k in trk if safe_str(k.get("order_type")) == "NCC" and is_ncc_of(po, k.get("po_no"), links)]
         all_arrived = kids and all(safe_str(k.get("status")) in ("Arrived", "Delivered") for k in kids)
         if all_arrived or safe_str(r.get("status")) == "Arrived":
             al["ready"].append({"PO": r.get("po_no"), "Khách hàng": r.get("partner"), "ETA giao": r.get("eta"),
@@ -8143,6 +8173,7 @@ if t4:
         with st.popover("⋯ Công cụ", help="Lưu từng phần (nâng cao)"):
             st.button("🧩 Lưu từng phần: Đặt NCC / PO khách / Chi phí", key="tool_po_parts", width="stretch", on_click=panel_cb("_panel_po", "parts"))
     if kw:   # kết quả tra cứu chỉ hiện khi đang gõ
+        kw = pn_parse(kw) or kw   # gõ số PO NCC kín thiếu gạch / chữ thường vẫn ra
         with st.container(key="card_po_search"):
             st.markdown(f'<span class="crm-eyebrow">KẾT QUẢ TRA CỨU “{_esc(kw)}”</span>', unsafe_allow_html=True)
             for tb, title in [("db_customer_orders", "👤 PO Khách hàng"), ("db_supplier_orders", "🏭 PO Nhà cung cấp")]:
@@ -8524,8 +8555,10 @@ if t4:
         def po_already_saved():
             return any(_same_po(r) for r in fetch_all_rows("db_customer_orders"))
 
-        def _wb_from(df_part, cols, title, total_vals):
-            wb = Workbook(); ws = wb.active; ws.title = title; ws.append(cols)
+        def _wb_from(df_part, cols, title, total_vals, head=()):
+            wb = Workbook(); ws = wb.active; ws.title = title
+            for h in head: ws.append(h)
+            ws.append(cols)
             d = df_part.copy()
             for c in cols:
                 if c not in d.columns: d[c] = ""
@@ -8585,12 +8618,15 @@ if t4:
         def create_supplier_pos():
             curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
             df["Supplier"] = df["Supplier"].apply(lambda s: safe_str(s).strip().upper() or "UNKNOWN")
-            old_ids = [r["id"] for r in fetch_all_rows("db_supplier_orders")
-                       if safe_str(r.get("customer_po")).upper() == curr_po.upper() and safe_str(r.get("customer")).lower() == str(cust_name).lower() and r.get("id") is not None]
+            all_supp = fetch_all_rows("db_supplier_orders")
+            olds = [r for r in all_supp if safe_str(r.get("customer_po")).upper() == curr_po.upper() and safe_str(r.get("customer")).lower() == str(cust_name).lower()]
+            keep = {safe_str(r.get("supplier")).upper(): safe_str(r.get("po_number")) for r in olds if safe_str(r.get("po_number"))}   # lưu lại PO -> GIỮ số cũ
+            taken = {safe_str(r.get("po_number")) for r in all_supp} | {safe_str(r.get("po_no")) for r in fetch_all_rows("crm_tracking")}
+            old_ids = [r["id"] for r in olds if r.get("id") is not None]
             if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
             created = []
             for supp_name, group in df.groupby("Supplier"):
-                ncc_po = f"{curr_po}-{supp_name}"
+                ncc_po = keep.get(supp_name) or pn_new(taken); taken.add(ncc_po)   # số PO NCC kín, duy nhất
                 recs = [{"po_number": ncc_po, "customer_po": curr_po, "customer": cust_name, "supplier": supp_name, "order_date": today_s,
                          "item_code": r.get("Item code", ""), "item_name": r.get("Item name", ""), "specs": r.get("SPECS", ""),
                          "qty": to_float(r.get("Q'ty")), "buying_price_rmb": to_float(r.get("Buying price(RMB)")),
@@ -8599,11 +8635,13 @@ if t4:
                          "leadtime": safe_str(r.get("Leadtime")), "eta": calc_eta(now, r.get("Leadtime", 0))} for r in group.to_dict('records')]
                 db_insert("db_supplier_orders", recs)
                 out = _wb_from(group, cols_ncc, "PO NCC", ["TOTAL", "", "", "", group["Q'ty"].apply(to_float).sum(), "",
-                               group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""])
+                               group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""],
+                               head=[["PO No.", ncc_po, "", "Date", today_s],
+                                     ["BẮT BUỘC ghi số PO này trên kiện hàng, packing list và hóa đơn / MUST write this PO No. on cartons, packing list and invoice"], []])
                 try: upload_to_drive_structured(out, ["PO_NCC", curr_year, supp_name, curr_month, safe_fname(curr_po)], f"{safe_fname(ncc_po)}.xlsx")
                 except Exception: pass
                 upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist()))   # chờ xác nhận đã đặt (≤ 24h)
-                created.append(supp_name)
+                created.append(f"{supp_name}: {ncc_po}")
             return created
 
         def save_cost():
@@ -8643,7 +8681,7 @@ if t4:
                     try:
                         lnk, _ = save_customer_po(); supps = create_supplier_pos(); save_cost()
                         st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!")
-                        if "UNKNOWN" in supps: st.warning("⚠️ Có dòng chưa có Nhà cung cấp → đang để 'UNKNOWN'. Sửa cột Supplier rồi lưu lại (ghi đè).")
+                        if any(x.startswith("UNKNOWN:") for x in supps): st.warning("⚠️ Có dòng chưa có Nhà cung cấp → đang để 'UNKNOWN'. Sửa cột Supplier rồi lưu lại (ghi đè).")
                         if lnk: st.markdown(f"📂 [Link File Drive]({lnk}) – form PO chuẩn + file PO gốc của khách")
                         if st.session_state.get("_po_doc_err"): st.warning(f"⚠️ {st.session_state.pop('_po_doc_err')} – thêm tay ở Hóa đơn & Chứng từ.")
                         if st.session_state.get("_po_std_file"):
@@ -8978,6 +9016,23 @@ if t5:
 
     # ==========================================================================
     with t5_1:
+        # NHẬN HÀNG THEO SỐ PO NCC (user 26/10): gõ số in trên kiện -> ra PO khách, khách, NCC, dòng hàng -> 1 nút xác nhận hàng về
+        rcv = st.text_input("📦 Nhận hàng: gõ số PO NCC ghi trên kiện / packing list", key="rcv_pn", placeholder="VD: P26-K7M3X-Q")
+        if safe_str(rcv):
+            pn = pn_parse(rcv) or sv_clean_po(rcv)
+            items = [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")).upper() == pn]
+            trk_r = next((r for r in df_track.to_dict("records") if sv_clean_po(r.get("po_no")) == pn), None) if not df_track.empty else None
+            if not items and not trk_r:
+                st.error("❌ Sai số PO (kiểm tra lại từng ký tự)." if not pn_parse(rcv) else f"❌ Không có PO NCC {pn} trong hệ thống.")
+            else:
+                i0 = items[0] if items else {}
+                st.success(f"PO NCC **{pn}** · NCC **{i0.get('supplier') or (trk_r or {}).get('partner')}** · PO khách **{i0.get('customer_po', '')}** · "
+                           f"Khách **{i0.get('customer', '')}** · Trạng thái **{(trk_r or {}).get('status', '')}**")
+                if items: st.dataframe(pd.DataFrame(items).reindex(columns=["item_code", "item_name", "specs", "qty"]), width="stretch", hide_index=True)
+                if trk_r and safe_str(trk_r.get("status")) not in ("Arrived", "Delivered") and st.button("📦 Xác nhận hàng ĐÃ VỀ KHO", key="btn_rcv_pn", type="primary"):
+                    db_update("crm_tracking", {"status": "Arrived", "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
+                    tg_event(f"trk:{pn}", f"📦 Hàng về PO NCC <b>{tg_esc(pn)}</b> · {tg_esc(i0.get('supplier'))} → PO khách <b>{tg_esc(i0.get('customer_po'))}</b>", "po")
+                    st.success("Đã ghi hàng về kho. Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'."); time.sleep(0.3); st.rerun()
 
         if not df_track_active.empty:
             c1, c2 = st.columns([1, 2])
@@ -8991,7 +9046,8 @@ if t5:
 
                 # Gợi ý theo workflow
                 if otype == "KH":
-                    kids = df_track[(df_track["order_type"] == "NCC") & (df_track["po_no"].astype(str).str.upper().str.startswith(sv_clean_po(sel_po) + "-"))]
+                    _lk = ncc_links(fetch_all_rows("db_supplier_orders"))
+                    kids = df_track[(df_track["order_type"] == "NCC") & df_track["po_no"].apply(lambda n: is_ncc_of(sel_po, n, _lk))]
                     if not kids.empty:
                         n_arr = int(kids["status"].isin(["Arrived", "Delivered"]).sum())
                         st.caption(f"📦 Hàng NCC đã về: {n_arr}/{len(kids)} PO NCC")
