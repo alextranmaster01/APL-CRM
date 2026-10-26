@@ -4124,10 +4124,12 @@ def quote_item_key(code, name="", specs=""):
     return norm_key(code) or (norm_key(name) + "|" + norm_key(specs))
 
 def quote_content_sig(recs):
-    """Chữ ký nội dung 1 bản báo giá (để biết có thay đổi không trước khi tạo bản sửa đổi)."""
+    """Chữ ký nội dung 1 bản báo giá (để biết có thay đổi không trước khi tạo bản sửa đổi).
+    Chỉ so dữ liệu người dùng nhập (hàng, SL, giá bán, AP, giá vốn); KHÔNG so lãi – lãi tính ra theo công thức, bản lưu bằng công thức cũ
+    mở ra lưu lại không đổi gì vẫn lệch lãi -> tạo nhầm -R1 (lỗi sau PR #42)."""
     return sorted((norm_key(r.get("item_code")), norm_key(r.get("item_name")), norm_key(r.get("specs")), round(to_float(r.get("qty")), 3),
-                   round(to_float(r.get("unit_price"))), round(to_float(r.get("ap_price_vnd"))), round(to_float(r.get("buying_price_vnd"))),
-                   round(to_float(r.get("profit_vnd")))) for r in recs)
+                   round(to_float(r.get("unit_price"))), round(to_float(r.get("ap_price_vnd"))), round(to_float(r.get("buying_price_vnd"))))
+                  for r in recs)
 
 def plan_quote_save(quote_no, customer, new_recs, logs):
     """-> (số BG sẽ lưu, lý do). Chưa có -> số gõ; đã có và nội dung khác bản mới nhất -> base-R(n+1); giống hệt -> (None, 'same')."""
