@@ -2077,6 +2077,50 @@ def doc_zip(rows):
         x = io.BytesIO(); pd.DataFrame(idx).to_excel(x, index=False); z.writestr("DANH_MUC.xlsx", x.getvalue())
     return buf.getvalue(), bad
 
+# --- NỐI LUỒNG PO (user 26/10): hàng về -> GIAO (bằng chứng = Biên bản giao hàng) -> XUẤT HOÁ ĐƠN (file HĐ) -> thu tiền.
+# Mọi file của luồng tự vào kho Hóa đơn & Chứng từ, gắn PO / khách / pháp nhân – 1 hệ thống, không lưu rời rạc.
+def po_entity(po_no, orders=None):
+    """Pháp nhân của PO khách: tiền tố số báo giá gốc (quote_ref = '<PN>-…'). Không rõ -> ''."""
+    k = po_key(po_no)
+    for o in (orders if orders is not None else fetch_all_rows("db_customer_orders")):
+        if po_key(o.get("po_number")) == k:
+            pre = safe_str(o.get("quote_ref")).split("-")[0].strip().upper()
+            if pre in ENTITIES: return pre
+    return ""
+
+def doc_pos(r):
+    """Các PO của 1 chứng từ (1 hoá đơn / 1 biên bản có thể cho nhiều PO: 'PO1; PO2')."""
+    return [po_key(x) for x in re.split(r"[;,]", safe_str(r.get("po_no"))) if po_key(x)]
+
+def docs_by_po(rows=None):
+    """{PO: [chứng từ đang dùng]} – để Tracking / Thanh toán hiện chứng từ của PO."""
+    if rows is None:
+        try: rows = _read_table(DOC_TABLE)
+        except Exception: return {}
+    out = {}
+    for r in rows:
+        if is_true(r.get("deleted")) or is_true(r.get("purged")): continue
+        for k in doc_pos(r): out.setdefault(k, []).append(r)
+    return out
+
+def doc_po_summary(docs):
+    """'🚚 BBGH 1 · 🧾 HĐ 0 …' cho 1 PO."""
+    c = collections.Counter(d.get("doc_type") for d in docs)
+    return " · ".join([f"🚚 Biên bản giao hàng {c['Biên bản giao hàng']}", f"🧾 Hoá đơn {c['Hóa đơn GTGT']}"]
+                      + [f"{t} {n}" for t, n in c.items() if t not in ("Biên bản giao hàng", "Hóa đơn GTGT")])
+
+def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount=0.0, entity="", note=""):
+    """Ghi file của luồng PO vào kho chứng từ (1 bản cho mọi PO trong pos). Trả (ok, lỗi): ok=True khi mọi file đã có trong kho."""
+    pos = list(dict.fromkeys(safe_str(p).strip() for p in pos if safe_str(p).strip()))
+    if not files: return True, ""
+    try: existing = [dict(r) for r in _read_table(DOC_TABLE)]
+    except Exception: return False, f"chưa có bảng {DOC_TABLE} – chạy CRM_DOCUMENTS.sql trong Supabase"
+    ent = entity or next((e for e in (po_entity(p) for p in pos) if e), "")
+    meta = {"doc_type": doc_type, "doc_no": safe_str(doc_no).strip(), "doc_date": (doc_date or vn_now().date()).strftime("%d/%m/%Y"),
+            "entity": ent, "customer": safe_str(customer), "po_no": "; ".join(pos), "amount": float(amount or 0), "note": note}
+    _saved, _dups, errs = doc_save(files, meta, existing)
+    return (not errs), (f"chưa lưu được vào kho chứng từ: {', '.join(errs)}" if errs else "")
+
 def render_auto_images(rows):
     """Panel Kho › ⋯ › Tự tìm ảnh: hàng tiêu chuẩn CHƯA có ảnh → tìm ảnh đúng mã → xem trước → lưu Drive. Hàng khác: người dùng tự upload."""
     prov, key = image_search_cfg()
@@ -8396,6 +8440,12 @@ if t4:
             for up_file in (uploaded_files or []):   # Lưu PDF/ảnh/Excel gốc của PO
                 try: upload_to_drive_structured(io.BytesIO(up_file.getvalue()), path_list, up_file.name)
                 except Exception: pass
+            if uploaded_files:                        # file PO gốc của khách = chứng từ -> kho Hóa đơn & Chứng từ (gắn PO / khách / pháp nhân)
+                try:
+                    _ok, _err = doc_link_po([curr_po], uploaded_files, "PO khách hàng", cust_name, curr_po, now.date(),
+                                            sum(to_float(r.get("Total price(VND)")) for r in df.to_dict("records")))
+                    if _err: st.session_state["_po_doc_err"] = f"File PO gốc {_err}"
+                except Exception as _e: st.session_state["_po_doc_err"] = f"File PO gốc chưa vào kho chứng từ: {str(_e)[:200]}"
             if track:   # 'Chỉ lưu doanh số' (PO không qua báo giá / PO cũ): bỏ tracking + đếm ngược
                 upsert_tracking(curr_po, cust_name, "KH", "Waiting", max_eta(df["Leadtime"].tolist()))
                 try: follow_from_crm_po(curr_po, cust_name, df, now.date())   # PO theo quy trình cũng vào bảng đếm ngược giao hàng
@@ -8465,6 +8515,7 @@ if t4:
                         st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!")
                         if "UNKNOWN" in supps: st.warning("⚠️ Có dòng chưa có Nhà cung cấp → đang để 'UNKNOWN'. Sửa cột Supplier rồi lưu lại (ghi đè).")
                         if lnk: st.markdown(f"📂 [Link File Drive]({lnk}) – form PO chuẩn + file PO gốc của khách")
+                        if st.session_state.get("_po_doc_err"): st.warning(f"⚠️ {st.session_state.pop('_po_doc_err')} – thêm tay ở Hóa đơn & Chứng từ.")
                         if st.session_state.get("_po_std_file"):
                             _fn, _fb = st.session_state["_po_std_file"]
                             st.download_button("📥 Tải form PO chuẩn", data=_fb, file_name=_fn, key="dl_po_std",
@@ -8637,6 +8688,7 @@ def render_po_follow():
     big = 10 ** 6
     show = sorted(show, key=lambda r: (r["_n"] if r["_n"] is not None and r["_lv"] not in ("done", "late") else big,
                                        safe_str(r.get("po_no")), safe_str(r.get("item_name"))))
+    if st.session_state.get("_pf_doc_err"): st.warning(st.session_state.pop("_pf_doc_err"))
     if not show: st.caption("Không có dòng nào khớp bộ lọc."); return
 
     fmt_d = lambda s: (parse_po_date(s).strftime("%d/%m/%Y") if parse_po_date(s) else "")
@@ -8697,6 +8749,11 @@ def render_po_follow():
                     folder[po], _img, names = upload_proof(po, proofs)
                 if not all(folder.values()):
                     st.error("☁️ Chưa lưu được bằng chứng lên Google Drive – CHƯA chốt giao. Kiểm tra kết nối Drive rồi thử lại."); return
+                for cus in dict.fromkeys(safe_str(r.get("customer")) for r in targets):        # bằng chứng -> kho chứng từ (Biên bản giao hàng)
+                    _pos = [r.get("po_no") for r in targets if safe_str(r.get("customer")) == cus]
+                    _ok, _err = doc_link_po(_pos, proofs, "Biên bản giao hàng", cus, doc_date=dd,
+                                            amount=sum(to_float(r.get("amount")) for r in targets if safe_str(r.get("customer")) == cus))
+                    if _err: st.session_state["_pf_doc_err"] = f"⚠️ Đã chốt giao nhưng {_err}. Vào Hóa đơn & Chứng từ thêm tay."
                 n_late = 0
                 for r in targets:
                     dl = parse_po_date(r.get("deadline")); late = max(0, (dd - dl).days) if dl else 0
@@ -8756,6 +8813,7 @@ if t5:
 
     df_track = sv_fetch_data("crm_tracking")
     df_pay = sv_fetch_data("crm_payments")
+    _docs_po = docs_by_po()
     for c in ["po_no", "partner", "status", "order_type", "eta", "last_update", "proof_image"]:
         if not df_track.empty and c not in df_track.columns: df_track[c] = ""
     for c in ["po_no", "partner", "payment_status", "payment_date", "invoice_no", "eta_payment"]:
@@ -8833,6 +8891,7 @@ if t5:
                                            accept_multiple_files=True, key=f"up_img_act_{sel_po}")
                 if has_link(curr.get("proof_image")): st.image(drive_img_url(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
                 if has_link(curr.get("proof_folder")): st.link_button("📂 Bằng chứng đã lưu", curr.get("proof_folder"))
+                if otype == "KH": st.caption(f"📎 Chứng từ PO (trang Hóa đơn & Chứng từ): {doc_po_summary(_docs_po.get(po_key(sel_po), []))}")
 
                 if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act"):
                     has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
@@ -8851,6 +8910,9 @@ if t5:
                         if up_imgs and not folder_link:
                             # ảnh chỉ lưu trên Google Drive (DB chỉ giữ link) -> Drive lỗi thì KHÔNG đổi trạng thái, tránh "Delivered" mà mất ảnh
                             st.error("☁️ Chưa lưu được ảnh lên Google Drive – trạng thái CHƯA đổi. Kiểm tra kết nối Drive rồi thử lại."); st.stop()
+                        if up_imgs and otype == "KH":                       # bằng chứng giao khách -> kho chứng từ
+                            _ok, _err = doc_link_po([sel_po], up_imgs, "Biên bản giao hàng", curr.get("partner", ""))
+                            if _err: st.warning(f"⚠️ {_err}. Vào Hóa đơn & Chứng từ thêm tay.")
                         db_update("crm_tracking", load, "po_no", sel_po)
                         _old_eta = parse_date(curr.get("eta"))
                         if new_st != st_now or (_old_eta and _old_eta != new_eta):        # Telegram: chỉ khi trạng thái / hạn THẬT SỰ đổi
@@ -8905,9 +8967,16 @@ if t5:
             i1, i2, i3 = st.columns([2, 1.3, 1], vertical_alignment="bottom")
             _inv_no = i1.text_input("Số hoá đơn", key="inv_no_batch", disabled=not _wait)
             _inv_dt = i2.date_input("Ngày hoá đơn", value=datetime.now().date(), format="DD/MM/YYYY", key="inv_dt_batch", disabled=not _wait)
+            _inv_f = st.file_uploader("📎 File hoá đơn * (PDF / XML hoá đơn điện tử) – tự lưu vào Hóa đơn & Chứng từ", accept_multiple_files=True,
+                                      key="inv_file_batch", disabled=not _wait)
             _pick = [int(r["id"]) for r in ed_w.to_dict("records") if is_true(r.get("Chọn")) and r.get("id") is not None]
             if i3.button(f"🧾 Xuất HĐ cho {len(_pick)} PO", key="btn_inv_batch", type="primary", disabled=not _pick):
+                _pk = [r for r in _rows if r.get("id") in _pick]
                 if not _inv_no.strip(): st.error("Nhập số hoá đơn.")
+                elif not _inv_f: st.error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) – chưa ghi gì.")
+                elif not (_dl := doc_link_po([r.get("po_no") for r in _pk], _inv_f, "Hóa đơn GTGT", _ic, _inv_no, _inv_dt,
+                                             sum(to_float(r.get("amount")) for r in _pk)))[0]:
+                    st.error(f"☁️ {_dl[1]} – CHƯA ghi hoá đơn, thử lại.")
                 else:
                     pay = invoice_batch_payload(_ic, _inv_no, _inv_dt)
                     for rid in _pick: db_update("crm_payments", pay, "id", rid)
@@ -8928,10 +8997,21 @@ if t5:
                 st_p = safe_str(row_p.get('payment_status'))
                 new_st_p = st.selectbox("Trạng thái", ops_p, index=ops_p.index(st_p) if st_p in ops_p else 0, key=f"sel_st_pay_{sel_p}")
                 st.caption(f"Hạn TT hiện tại: {safe_str(row_p.get('eta_payment')) or '—'}")
+                _pdocs = _docs_po.get(po_key(sel_p), [])
+                st.caption(f"📎 Chứng từ PO: {doc_po_summary(_pdocs)}")
+                _has_inv = lambda no: any(d.get("doc_type") == "Hóa đơn GTGT" and safe_str(d.get("doc_no")).strip() == no for d in _pdocs)
+                inv_f = st.file_uploader("📎 File hoá đơn (PDF / XML) – bắt buộc khi ghi số HĐ mới; tự lưu vào Hóa đơn & Chứng từ",
+                                         accept_multiple_files=True, key=f"inv_file_pay_{sel_p}")
 
                 if st.button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay"):
+                    _need_f = new_st_p != "Đợi xuất hóa đơn" and inv.strip() and not _has_inv(inv.strip())
                     if new_st_p != "Đợi xuất hóa đơn" and not inv.strip():
                         st.error("Nhập Số Hóa Đơn trước khi chuyển sang 'Đợi thanh toán'!")
+                    elif _need_f and not inv_f:
+                        st.error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) cho số HĐ này – chưa lưu gì.")
+                    elif inv_f and not (_dl := doc_link_po([sel_p], inv_f, "Hóa đơn GTGT", row_p.get("partner", ""), inv.strip(), inv_date,
+                                                           to_float(row_p.get("amount"))))[0]:
+                        st.error(f"☁️ {_dl[1]} – CHƯA lưu, thử lại.")
                     else:
                         load_p = {"invoice_no": inv.strip(), "payment_status": new_st_p}
                         if new_st_p != "Đợi xuất hóa đơn":
@@ -10250,7 +10330,28 @@ if t_docs:
     _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_all_rows("db_customer_orders")} - {""})
     _custs = load_data("crm_customers")
     _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
-    d_add, d_find, d_bin, d_bak = st.tabs(["📤 Thêm chứng từ", f"🔎 Tra cứu & tải về ({len(_live)})", f"🗑 Thùng rác ({len(_bin)})", "📦 Sao lưu"])
+    _by_po = docs_by_po(_docs)
+    _po_chk = []                       # PO đã giao (có phiếu thanh toán): đủ biên bản giao hàng + file hoá đơn chưa?
+    for p in _pays:
+        k = po_key(p.get("po_no")); ds = _by_po.get(k, [])
+        bb = sum(d.get("doc_type") == "Biên bản giao hàng" for d in ds)
+        inv_no = safe_str(p.get("invoice_no")).strip()
+        hd = sum(d.get("doc_type") == "Hóa đơn GTGT" and (not inv_no or safe_str(d.get("doc_no")).strip() == inv_no) for d in ds)
+        miss = (["biên bản giao hàng"] if not bb else []) + (["file hoá đơn"] if inv_no and not hd else [])
+        _po_chk.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
+                        "Thanh toán": safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
+                        "Chứng từ khác": len(ds) - bb - hd, "Còn thiếu": ", ".join(miss) or "✅ Đủ"})
+    _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
+    d_po, d_add, d_find, d_bin, d_bak = st.tabs([f"📋 Theo PO ({_n_miss} thiếu)", "📤 Thêm chứng từ", f"🔎 Tra cứu & tải về ({len(_live)})",
+                                                 f"🗑 Thùng rác ({len(_bin)})", "📦 Sao lưu"])
+
+    with d_po:
+        st.caption("Luồng PO: hàng về → GIAO (file bằng chứng tự lưu thành 🚚 Biên bản giao hàng) → XUẤT HOÁ ĐƠN ở Tracking › Thanh toán "
+                   "(bắt buộc file HĐ, tự lưu 🧾) → thu tiền. Bảng dưới kiểm từng PO đã đủ chứng từ chưa; thiếu thì thêm ở tab 📤.")
+        if not _po_chk: st.caption("Chưa có PO nào giao xong.")
+        else:
+            _only = st.toggle("Chỉ PO còn thiếu", value=bool(_n_miss), key="doc_po_miss")
+            st.dataframe(pd.DataFrame([r for r in _po_chk if not _only or r["Còn thiếu"] != "✅ Đủ"]), hide_index=True, width="stretch")
 
     with d_add:
         with st.form("f_doc_add", clear_on_submit=True):
