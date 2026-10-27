@@ -7488,21 +7488,25 @@ if t3:
                 val = cols[i].selectbox(labels[k], VAT_OPTS, key="input_vat",
                                         help="Mặc định cho dòng mới. Từng dòng chọn lại 0/8/10% ở cột 'VAT %' trong bảng. Khách chế xuất thường 8% hoặc 10%; khách thường 0%.")
             else:
-                val = cols[i].text_input(labels[k], value=default_val, key=f"input_{k}")
+                st.session_state.setdefault(f"input_{k}", str(default_val))
+                val = cols[i].text_input(labels[k], key=f"input_{k}")
             st.session_state[f"pct_{k}"] = val
             params[k] = local_parse_money(val)
         r1, r2 = cols[7], cols[8]
-        rate_in = r1.text_input("TỶ GIÁ RMB (trống = theo kho)", value=st.session_state.get("pct_rate", ""), key="input_rate")
+        st.session_state.setdefault("input_rate", str(st.session_state.get("pct_rate", "")))
+        rate_in = r1.text_input("TỶ GIÁ RMB (trống = theo kho)", key="input_rate")
         st.session_state["pct_rate"] = rate_in
         params["rate"] = local_parse_money(rate_in)
         ROUND_OPTS = {"Không làm tròn": 0, "Làm tròn lên 100": 100, "Làm tròn lên 1.000": 1000, "Làm tròn lên 10.000": 10000}
         round_step = ROUND_OPTS[r2.selectbox("Làm tròn GIÁ BÁN", list(ROUND_OPTS), key="q_round")]
         r3, r4 = st.columns([1, 2])
-        cit_in = r3.text_input("THUẾ TNDN (%)", value=st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}", key="input_cit",
+        st.session_state.setdefault("input_cit", str(st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}"))
+        cit_in = r3.text_input("THUẾ TNDN (%)", key="input_cit",
                                help="Chỉ để ước tính LÃI SAU THUẾ – không ảnh hưởng giá bán")
         st.session_state["pct_cit"] = cit_in
         params["cit"] = local_parse_money(cit_in)
-        nondeduct = r4.multiselect("Chi KHÔNG hóa đơn (không trừ thuế)", list(NONDEDUCT_OPTS), default=NONDEDUCT_DEFAULT, key="q_nondeduct",
+        st.session_state.setdefault("q_nondeduct", list(NONDEDUCT_DEFAULT))
+        nondeduct = r4.multiselect("Chi KHÔNG hóa đơn (không trừ thuế)", list(NONDEDUCT_OPTS), key="q_nondeduct",
                                    help="Các khoản này không được trừ khi tính thuế TNDN -> thuế tính trên cả phần đó")
         qdf_ = st.session_state.quote_df
         # Loại hàng (Machine / Spare part / Service...): mặc định cho dòng chưa chọn + nút áp cho tất cả; sửa từng dòng ở cột 'Loại hàng'
