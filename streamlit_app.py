@@ -7112,6 +7112,13 @@ if t3:
     cust_db = load_data("crm_customers")
     cust_opts = [""] + (cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [])
     cust_name = c1.selectbox("Chọn Khách Hàng", cust_opts, key="q_cust")
+    customer_code = safe_str(customer_info(cust_name).get("cust_code")) if cust_name else ""
+    st.session_state["q_customer_code"] = customer_code
+    c1.text_input("Mã khách hàng", value=customer_code, disabled=True,
+                  help="Mã định danh trong Master data, tự cập nhật khi chọn khách hàng.")
+    if cust_name and not customer_code: c1.caption("Khách này chưa có mã định danh trong Master data.")
+    if not st.session_state.quote_df.empty:
+        st.session_state.quote_df["Mã khách hàng"] = customer_code
     quote_no = c2.text_input("Số Báo Giá", key="q_no", help="Có pháp nhân: gõ TÊN báo giá (vd VACUUM PAD) -> app tự thành <PN>-<tên>-<yyyymmdd>; "
                              "lưu lại báo giá đã có -> bản sửa đổi -R1, -R2…")
     if entity and quote_no.strip() and entity_quote_no(entity, quote_no) != quote_no.strip():
@@ -7144,6 +7151,9 @@ if t3:
         delete_draft()
         st.session_state.quote_df = pd.DataFrame(); st.session_state.pop("_quote_project", None)
         st.session_state.show_review = False
+        st.session_state.pop(f"_manual_input_{quote_mode}", None)
+        mv_key = f"q_man_ver_{quote_mode}"
+        st.session_state[mv_key] = st.session_state.get(mv_key, 0) + 1
         st.rerun()
 
     def link_quote_df(df, kho=None):
@@ -7182,6 +7192,7 @@ if t3:
             st.session_state["pct_vat"] = v; st.session_state["input_vat"] = v
     if st.session_state.get("_q_cfg_msg"): st.toast(st.session_state.pop("_q_cfg_msg"), icon="📊")
 
+    apply_all_costs = False
     # Cấu hình chi phí + Công thức giá: 2 nút XỔ XUỐNG gọn 1 hàng bên phải (user 26/10, kiểu menu ☰) – tóm tắt phí hiện bên trái
     _cfg_l, _cfg_r = st.columns([3, 2], vertical_alignment="center")
     _cfg_bar = _cfg_r.container(horizontal=True, gap="small", horizontal_alignment="right")
@@ -7238,6 +7249,12 @@ if t3:
             qdf_[CAT_COL] = cat_default
             st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
             st.toast(f"Đã đặt loại hàng '{cat_default}' cho {len(qdf_)} dòng", icon="✅")
+        apply_all_costs = st.button("Apply cấu hình chi phí", key="q_apply_costs",
+                                    help="Áp mọi tham số hiện tại vào bảng nhập tay và tất cả dòng báo giá.")
+        if apply_all_costs and not qdf_.empty:
+            for k, col in {**LINE_PARAM_COLS, "tax": TAX_PCT_COL, "vat": "VAT %"}.items():
+                qdf_[col] = float(params[k])
+            st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
     _cfg_l.caption("⚙️ Đang dùng: " + " · ".join(
         f"{lbl} **{params.get(k, 0):g}%**" for k, lbl in
         [("end", "End user"), ("buy", "Buyer"), ("tax", "Thuế NK"), ("vat", "VAT"), ("pay", "Payback"), ("mgmt", "Quản lý"), ("cit", "TNDN")])
@@ -7326,17 +7343,49 @@ if t3:
         MAN_NUM = ["Q'ty", "Giá mua RMB", "Tỷ giá", "Giá vốn VND", "AP VND", "Giá bán VND", "VAT %", TAX_PCT_COL, *LINE_PARAM_EDIT.values()]
         MAN_FULL = ["Part number / Code", "Mã khách (2)", "SKU", "Tên hàng / Hạng mục", "Specs", CAT_COL, "Q'ty", UNIT_COL, "Giá mua RMB", "Tỷ giá",
                     "Giá vốn VND", "AP VND", "Giá bán VND", "VAT %", TAX_PCT_COL, *LINE_PARAM_EDIT.values(), "NCC", "Leadtime"]
-        man_ver = st.session_state.get("q_man_ver", 0)
-        df_man = pd.DataFrame({c: [1.0 if c == "Q'ty" else np.nan] * 3 if c in MAN_NUM else [None if c in (CAT_COL, UNIT_COL) else ""] * 3
+        man_version_key = f"q_man_ver_{quote_mode}"
+        man_ver = st.session_state.get(man_version_key, 0)
+        manual_state = f"_manual_input_{quote_mode}"
+        manual_costs = {**LINE_PARAM_EDIT, "tax": TAX_PCT_COL, "vat": "VAT %"}
+        manual_defaults = {col: float(params[k]) for k, col in manual_costs.items()}
+        manual_defaults["Tỷ giá"] = float(params["rate"]) if params.get("rate", 0) > 0 else None
+        blank_man = pd.DataFrame({c: [1.0 if c == "Q'ty" else np.nan] * 3 if c in MAN_NUM else [None if c in (CAT_COL, UNIT_COL) else ""] * 3
                                for c in MAN_FULL})   # 3 dòng sẵn, thêm dòng ở cuối bảng
-        num = lambda c, h, f=",.0f": st.column_config.NumberColumn(c, min_value=0.0, format=f, help=h)
+        stored = st.session_state.get(manual_state)
+        if stored is None or stored["version"] != man_ver:
+            for col, value in manual_defaults.items(): blank_man[col] = value
+            blank_man["Mã khách hàng"] = customer_code
+            stored = {"version": man_ver, "base": blank_man, "edited": blank_man.copy(),
+                      "defaults": manual_defaults, "customer": cust_name, "code": customer_code}
+        else:
+            changed_defaults = {col: value for col, value in manual_defaults.items()
+                                if value != stored["defaults"].get(col)}
+            if apply_all_costs or changed_defaults or stored["customer"] != cust_name or stored["code"] != customer_code:
+                base = stored["edited"].copy()
+                for col, value in (manual_defaults if apply_all_costs else changed_defaults).items(): base[col] = value
+                if apply_all_costs: base[CAT_COL] = cat_default
+                base["Mã khách hàng"] = customer_code
+                man_ver += 1
+                st.session_state[man_version_key] = man_ver
+                stored = {"version": man_ver, "base": base, "edited": base.copy(),
+                          "defaults": manual_defaults, "customer": cust_name, "code": customer_code}
+        # Streamlit removes widgets when their tab/page is not rendered. Rebase from
+        # the last committed output when returning, while keeping a stable base
+        # during ordinary edits (dynamic-row deltas must not be applied twice).
+        if f"q_man_ed_{quote_mode}_{man_ver}" not in st.session_state:
+            stored["base"] = stored["edited"].copy()
+        df_man = stored["base"]
+        st.session_state[manual_state] = stored
+        MAN_FULL = ["Mã khách hàng"] + MAN_FULL
+        MAN_COLS_DISPLAY = ["Mã khách hàng"] + MAN_COLS
+        num = lambda c, h, f="localized": st.column_config.NumberColumn(c, min_value=0.0, format=f, help=h)
         mv1, mv2 = st.columns([5, 1])
         mv1.caption("Gõ 1-2 item hoặc dán nhiều dòng từ Excel (Ctrl+V). Giá vốn trống = lấy giá kho; gõ giá vốn = dùng giá mới (lưu vào kho bằng nút 💲 Lưu giá mua mới). "
                     "AP / Giá bán trống = tính bằng công thức như bình thường. Ô trống ở chế độ Đủ cột = theo mặc định / Cấu hình chi phí.")
         man_full = mv2.toggle("Đủ cột", key="q_man_full", help="Nhập cả Mã khách (2), SKU, Loại hàng, ĐVT, giá RMB + tỷ giá, VAT %, Thuế NK %, "
                               "End user / Buyer / Quản lý / Payback %, Leadtime")
-        ed_man = st.data_editor(df_man, num_rows="dynamic", hide_index=True, width="stretch", key=f"q_man_ed_{man_ver}",
-                                column_order=MAN_FULL if man_full and not IS_MOBILE else MAN_COLS,
+        ed_man = st.data_editor(df_man, num_rows="dynamic", hide_index=True, width="stretch", key=f"q_man_ed_{quote_mode}_{man_ver}", disabled=["Mã khách hàng"],
+                                column_order=MAN_FULL if man_full and not IS_MOBILE else MAN_COLS_DISPLAY,
                                 column_config={"Q'ty": num("Q'ty", None, "%g"), "Giá vốn VND": num("Giá vốn VND", "Giá mua mới. Trống = lấy giá mua trong kho"),
                                                "AP VND": num("AP VND", "Trống = theo giá bán / công thức AP"), "Giá bán VND": num("Giá bán VND", "Trống = tính bằng công thức Unit"),
                                                "Giá mua RMB": num("Giá mua RMB", "Có RMB + tỷ giá -> giá vốn VND = RMB × tỷ giá", "%g"),
@@ -7347,6 +7396,16 @@ if t3:
                                                UNIT_COL: st.column_config.SelectboxColumn(UNIT_COL, options=UNIT_OPTS, help="Trống = EA"),
                                                CAT_COL: st.column_config.SelectboxColumn(CAT_COL, options=PRODUCT_CATS),
                                                "Leadtime": st.column_config.TextColumn("Leadtime", help=f"Trống = {LEADTIME_DEFAULT}")})
+        # Rows added at the bottom also inherit defaults and the customer ID.
+        ed_man = ed_man.copy()
+        man_autofilled = False
+        for col, value in {**manual_defaults, "Mã khách hàng": customer_code}.items():
+            if value is None or (col == "Mã khách hàng" and not value): continue
+            missing = ed_man[col].map(lambda v: safe_str(v) == "")
+            if missing.any():
+                ed_man.loc[missing, col] = value
+                man_autofilled = True
+        stored["edited"] = ed_man.copy()
         if st.button("➕ Matching & thêm vào bảng báo giá", key="btn_q_man_add"):
             lines = [r for r in ed_man.to_dict("records") if safe_str(r.get(MAN_COLS[0])).strip() or safe_str(r.get(MAN_COLS[1])).strip()]
             if not lines:
@@ -7386,14 +7445,19 @@ if t3:
                     if a_unit > 0: row["Unit price(VND)"] = a_unit
                     if a_ap > 0: row["AP price(VND)"] = a_ap
                     new_rows.append(row)
+                for row in new_rows: row["Mã khách hàng"] = customer_code
                 new_df, n_link = link_quote_df(pd.DataFrame(new_rows))
                 new_df = recalculate_quote_logic(new_df, params)
                 st.session_state.quote_df = pd.concat([cur, new_df], ignore_index=True) if not cur.empty else new_df
-                st.session_state["q_man_ver"] = man_ver + 1      # xoá bảng nhập sau khi thêm
+                st.session_state[man_version_key] = man_ver + 1      # xoá bảng nhập sau khi thêm
                 st.session_state["_q_match_msg"] = f"✅ Đã thêm {len(new_rows)} dòng nhập tay – khớp kho {n_hit}/{len(new_rows)}" + \
                     (f" · 🔗 mã nội bộ KH / SKU / NCC: {n_link} dòng" if n_link else "")
                 bump_editor()
                 st.rerun()
+        if man_autofilled:
+            st.session_state[man_version_key] = man_ver + 1
+            stored.update(version=man_ver + 1, base=ed_man.copy())
+            st.rerun()
     # Từ trang Dự án › Hạng mục nháp › 📤 Tạo báo giá: khớp kho như thêm thủ công; chưa có trong kho -> giá vốn ước tính của dự án
     _pq = st.session_state.pop("_prj_to_quote", None)
     if _pq and _pq.get("lines"):
@@ -7498,6 +7562,7 @@ if t3:
         st.session_state.quote_df = recalculate_quote_logic(st.session_state.quote_df, params)
         # Loại hàng còn trống: lấy loại đã dùng lần trước cho mặt hàng này (cùng khách) > đoán (dịch vụ / mã DV) > loại mặc định
         _qd = st.session_state.quote_df
+        _qd["Mã khách hàng"] = customer_code
         if UNIT_COL not in _qd.columns: _qd[UNIT_COL] = "EA"                # báo giá cũ / bản nháp trước khi có cột ĐVT
         _qd[UNIT_COL] = _qd[UNIT_COL].apply(lambda u: safe_str(u).upper() or "EA")
         if CAT_COL not in _qd.columns: _qd[CAT_COL] = ""
@@ -7522,6 +7587,8 @@ if t3:
             ordered_cols.remove("Item code 2")      # user 25/10: bỏ cột Item code 2 – chỉ hiện khi khách có mã thứ 2 (vd IMV: HEV + IMV CODE)
         if "Leadtime" in st.session_state.quote_df.columns:      # ô trống (bản nháp / BG cũ) -> mặc định 2-4WKS
             st.session_state.quote_df["Leadtime"] = st.session_state.quote_df["Leadtime"].apply(lambda v: safe_str(v) if safe_str(v) not in ("", "None", "nan") else LEADTIME_DEFAULT)
+        ordered_cols = [c for c in ordered_cols if c not in LINE_PARAM_COLS.values()]
+        if "Mã khách hàng" in st.session_state.quote_df.columns: ordered_cols.insert(4, "Mã khách hàng")
         display_cols = [c for c in ordered_cols if c in st.session_state.quote_df.columns]
         df_display = st.session_state.quote_df[display_cols].copy()
         if TAX_PCT_COL in df_display.columns: df_display[TAX_PCT_COL] = pd.to_numeric(df_display[TAX_PCT_COL], errors="coerce")   # cột số sửa được
@@ -7832,6 +7899,12 @@ if t3:
         }
         for c in cols_vnd_fmt + cols_rmb_fmt:
             col_cfg[c] = st.column_config.TextColumn(c, width="small")
+        for col, label in {"End user(%)": "End user (VND)", "Buyer(%)": "Buyer (VND)",
+                           "Management fee(%)": "Quản lý (VND)", "Payback(%)": "Payback (VND)",
+                           "Transportation": "Vận chuyển (VND)"}.items():
+            col_cfg[col] = st.column_config.TextColumn(label, disabled=True, width="small",
+                                                      help="Tiền quy đổi từ tham số chi phí đầu vào.")
+        col_cfg["Mã khách hàng"] = st.column_config.TextColumn("Mã khách hàng", disabled=True)
         col_cfg["Giá đã báo"] = st.column_config.TextColumn("📜 Giá đã báo (lần trước)", disabled=True, width="small")
         code_lbls = st.session_state.get("quote_code_labels") or []
         col_cfg["Item code"] = st.column_config.TextColumn(code_lbls[0] if code_lbls else "Item code", width="medium")
