@@ -7,7 +7,8 @@ APP_VERSION = "APL CRM SYSTEM"
 st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠")
 # Lần đầu sau khi bật app, nạp thư viện + kết nối mất ~20s -> báo ngay để người dùng không tưởng app treo (xóa khi menu hiện ra)
 _boot = st.empty()
-_boot.info("⏳ Đang khởi động CRM & kết nối dữ liệu… Lần đầu sau khi bật app có thể mất 20–30 giây, vui lòng chờ.")
+if not st.session_state.get("_crm_initialized"):
+    _boot.info("⏳ Đang khởi động CRM & kết nối dữ liệu… Lần đầu sau khi bật app có thể mất 20–30 giây, vui lòng chờ.")
 
 import pandas as pd
 import datetime
@@ -60,20 +61,23 @@ def _typed_editor(fn):
     return wrapped
 # MỌI BẢNG TỰ XUỐNG DÒNG (user 25/10): bảng của Streamlit chỉ xuống dòng khi dòng đủ cao -> tự tăng row_height theo chữ dài nhất / độ rộng cột
 _COL_PX = {"small": 75, "medium": 200, "large": 400}
-def _auto_row_height(df, cfg):
+def _auto_row_height(df, cfg, max_lines=None):
     import textwrap
     lines = 1
     for c in df.columns:
+        config = cfg.get(c) if isinstance(cfg.get(c),dict) else {}
+        if (config.get("type_config") or {}).get("type") in ("image","link","checkbox"): continue
         if not (df[c].dtype == object or str(df[c].dtype) == "string"): continue
         w = (cfg.get(c) or {}).get("width") if isinstance(cfg.get(c), dict) else None
         px = _COL_PX.get(w, w if isinstance(w, int) else 260)       # cột tự co giãn: rộng tối đa ~260px rồi xuống dòng
         wrap = textwrap.TextWrapper(width=max(3, int((px - 20) / 7)), replace_whitespace=False)
         for value in df[c].dropna().astype(str):
             lines = max(lines, sum(max(1, len(wrap.wrap(part))) for part in value.split('\n')))
+            if max_lines and lines >= max_lines: return 16+20*max_lines
     return 16 + 20 * lines
 
 def grid_column_pages(df, cfg, order=None, budget=1040):
-    """Readable column groups within one viewport; hidden data stays in the model."""
+    """One continuous grid: compact widths, no pagination or hidden column groups."""
     columns = [c for c in (list(order) if order is not None else list(df.columns)) if c in df and (c not in cfg or cfg[c] is not None)]
     anchor = [c for c in columns if c in ("Select", "✅", "Chọn", DEL_COL, "No", "no")][:2]
     rest = [c for c in columns if c not in anchor]
@@ -86,13 +90,16 @@ def grid_column_pages(df, cfg, order=None, budget=1040):
         sample = max([len(str(v)) for v in df[c].dropna().head(100)] + [0])
         widths[c] = 44 if typ == "checkbox" or c in ("Select", "✅", "Chọn", DEL_COL) else max(header, min(220, 24 + sample * 7), 70)
         if c in ("No", "no"): widths[c] = max(header, 48)
-    pages, page = [], list(anchor)
-    for c in rest:
-        if len(page) > len(anchor) and (len(page) >= 8 or sum(widths[x] for x in page) + widths[c] > budget):
-            pages.append(page); page = list(anchor)
-        page.append(c)
-    if page: pages.append(page)
-    return pages or [[]], widths
+    for c in columns:
+        config = cfg.get(c) if isinstance(cfg.get(c), dict) else {}
+        typ = (config.get("type_config") or {}).get("type")
+        if typ == "image": widths[c] = 64
+        elif c in anchor: widths[c] = min(widths[c], 40)
+        else: widths[c] = min(widths[c], 160 if len(columns) <= 10 else 115)
+    total = sum(widths.values()) or 1
+    if total > budget:
+        widths = {c: max(36, int(w * budget / total)) for c,w in widths.items()}
+    return [columns], widths
 
 def _wrap_rows(fn):
     def wrapped(data, *a, **kw):
@@ -103,24 +110,34 @@ def _wrap_rows(fn):
         owner = getattr(fn, "__self__", None) or st._main
         path = owner._get_delta_path_str() if hasattr(owner, "_get_delta_path_str") else st._main._get_delta_path_str()
         identity = hashlib.sha1((re.sub(r"_\d+$", "", str(kw.get("key") or path)) + '|'+str(st.session_state.get('main_nav', ''))).encode()).hexdigest()[:12]
-        pages, widths = grid_column_pages(df, cfg, kw.get("column_order"), budget=320 if _is_mobile() else 1040)
+        pages, widths = grid_column_pages(df, cfg, kw.get("column_order"), budget=320 if _is_mobile() else 1480)
         with st.container(key="crm_grid_" + identity):
-            page_key = "_grid_page_" + identity
-            if len(pages) > 1:
-                if st.session_state.get(page_key, 0) >= len(pages): st.session_state[page_key] = 0
-                selected = st.selectbox("Nhóm cột", range(len(pages)), key=page_key,
-                    format_func=lambda i: f"{i + 1}/{len(pages)} · " + " · ".join(str(c) for c in pages[i] if c not in ("Select", "✅", DEL_COL)),
-                    help="Chuyển nhóm để xem/sửa đủ cột ngay trong màn hình. Dữ liệu và các ô đã nhập được giữ nguyên.", label_visibility="collapsed")
-            else: selected = 0
-            visible = pages[selected]
+            visible = pages[0]
             for c in visible:
                 config = dict(cfg.get(c) or {}) if isinstance(cfg.get(c), dict) or cfg.get(c) is None else {"label": str(cfg[c])}
                 config["width"] = widths[c]; cfg[c] = config
             kw["column_config"], kw["column_order"] = cfg, visible
             kw["width"] = "stretch"
-            rh = _auto_row_height(df[visible], cfg) if visible and len(df) else 36
-            kw["row_height"] = max(kw.get("row_height") or 36, rh)
-            return fn(data, *a, **kw)
+            rh = _auto_row_height(df[visible], cfg, max_lines=3) if visible and len(df) else 36
+            image_height=64 if any((cfg.get(c,{}).get("type_config") or {}).get("type")=="image" for c in visible) else 0
+            kw["row_height"] = max(34,image_height,min(76,rh))
+            result = fn(data, *a, **kw)
+            long_text = any((df[c].dtype == object or str(df[c].dtype)=="string") and
+                (cfg[c].get("type_config") or {}).get("type") not in ("image","link","checkbox") and
+                df[c].dropna().astype(str).str.len().max() > max(12,3*(widths[c]-20)//7) for c in visible) if len(df) else False
+            if long_text:
+                with st.popover("📖 Xem đủ nội dung dòng",help="Đọc nguyên văn nội dung dài mà không làm mọi dòng trong bảng cao lên."):
+                    detail_key="_grid_detail_"+identity
+                    if not 1 <= st.session_state.get(detail_key,1) <= len(df): st.session_state[detail_key]=1
+                    n = st.number_input("Dòng",min_value=1,max_value=len(df),step=1,key=detail_key)
+                    import html
+                    row=df.iloc[int(n)-1]
+                    for c in visible:
+                        value=row[c]
+                        if value is None or str(value) in ("","nan","None"): continue
+                        label=cfg[c].get("label") or c
+                        st.markdown('<div style="margin-bottom:8px;white-space:pre-wrap;overflow-wrap:anywhere"><b>'+html.escape(str(label))+':</b> '+html.escape(str(value))+'</div>',unsafe_allow_html=True)
+            return result
     wrapped._crm_orig = fn
     return wrapped
 def _st_base(f):
@@ -691,7 +708,7 @@ try:
         try:
             import httpx
             from supabase import ClientOptions
-            hc = httpx.Client(http2=False, timeout=httpx.Timeout(60.0, connect=15.0), follow_redirects=True,
+            hc = httpx.Client(http2=False, timeout=httpx.Timeout(20.0, connect=8.0), follow_redirects=True,
                               limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=30))
             return create_client(url, key, options=ClientOptions(httpx_client=hc))
         except Exception:
@@ -911,11 +928,11 @@ def get_or_create_folder_hierarchy(srv, path_list, parent_id, public=True):
             
     return current_parent_id
 
-def upload_to_drive_structured(file_obj, path_list, file_name):
+def upload_to_drive_structured(file_obj, path_list, file_name, public=True):
     srv = get_drive_service()
     if not srv: return "", ""
     try:
-        folder_id = get_or_create_folder_hierarchy(srv, path_list, ROOT_FOLDER_ID)
+        folder_id = get_or_create_folder_hierarchy(srv, path_list, ROOT_FOLDER_ID, public=public)
         media = MediaIoBaseUpload(file_obj, mimetype=mimetypes.guess_type(file_name)[0] or 'application/octet-stream', resumable=True)
         file_meta = {'name': file_name, 'parents': [folder_id]}
         q_ex = f"'{folder_id}' in parents and name='{drive_q(file_name)}' and trashed=false"
@@ -925,7 +942,8 @@ def upload_to_drive_structured(file_obj, path_list, file_name):
             srv.files().update(fileId=file_id, media_body=media).execute()
         else:
             file_id = srv.files().create(body=file_meta, media_body=media, fields='id').execute()['id']
-        try: srv.permissions().create(fileId=file_id, body={'role': 'reader', 'type': 'anyone'}).execute()
+        try:
+            if public: srv.permissions().create(fileId=file_id, body={'role': 'reader', 'type': 'anyone'}).execute()
         except: pass
         folder_link = f"https://drive.google.com/drive/folders/{folder_id}"
         return folder_link, file_id
@@ -3216,6 +3234,21 @@ def fetch_all_rows(table, page_size=1000):
     _RUN_CACHE[table] = rows
     return [dict(r) for r in rows]
 
+def table_versions(tables):
+    return tuple((t, _shared()["ver"][t]) for t in tables)
+
+@st.cache_data(ttl=30, max_entries=8, show_spinner=False)
+def _alerts_snapshot(versions, bucket):
+    return compute_alerts()
+
+@st.cache_data(ttl=30, max_entries=8, show_spinner=False)
+def _follow_snapshot(versions, bucket):
+    return po_follow_rows()
+
+def cached_po_follow():
+    if CACHE_TTL <= 0: return po_follow_rows()
+    return _follow_snapshot(table_versions(("crm_po_follow","db_customer_orders","crm_purchases","crm_tracking","crm_customers","crm_sales_assignments")), int(time.time()//30))
+
 # --- NGÀY THÁNG ---
 def parse_date(val):
     """Đọc ngày dạng dd/mm/YYYY hoặc YYYY-mm-dd (có/không giờ). Trả về date hoặc None."""
@@ -3761,27 +3794,28 @@ QF_LABELS = {        # nhãn ô thông tin (khớp TRỌN nhãn, bỏ dấu ':')
     "leadtime": (["leadtime", "leadtimedays", "thoihangiaohang"], True),
     "prepared_by": (["preparedby", "nguoilap"], True),
 }
-WARRANTY_OPTS = ["3 tháng", "6 tháng", "12 tháng", "24 tháng"]     # thời gian bảo hành chọn trên báo giá (user 26/10)
+WARRANTY_OPTS = ["N/A", "3 tháng", "6 tháng", "12 tháng", "24 tháng"]
 WARRANTY_DEFAULT = "12 tháng"
 
 def put_warranty(ws, warranty, skip=(0, -1)):
     """Ghi bảo hành vào file báo giá: có ô 'Warranty: …' / 'Bảo hành: …' (hoặc nhãn riêng 1 ô) -> thay giá trị; không có -> thêm 1 dòng cuối."""
     m = re.match(r"\d+", safe_str(warranty))
-    if not m: return
-    n = int(m.group())
+    na = safe_str(warranty).strip().upper() == "N/A"
+    if not m and not na: return
+    n = int(m.group()) if m else 0
     for row in ws.iter_rows():
         for cell in row:
             if not isinstance(cell.value, str) or skip[0] <= cell.row <= skip[1]: continue      # bỏ vùng dòng hàng (hạng mục 'Bảo hành máy…')
             mt = re.match(r"^\s*(warranty(?:\s*period)?|bảo\s*hành|bao\s*hanh|thời\s*gian\s*bảo\s*hành)\s*[:：]?\s*(.*)$", cell.value, re.I | re.S)
             if not mt: continue
             vi = not mt.group(1).lower().startswith("warranty")
-            val = f"{n} tháng" if vi else f"{n} months"
+            val = "N/A" if na else (f"{n} tháng" if vi else f"{n} months")
             if ":" in cell.value or "：" in cell.value or mt.group(2).strip(): cell.value = f"{mt.group(1).strip()}: {val}"
             else:
                 try: ws.cell(cell.row, cell.column + 1).value = val
                 except Exception: cell.value = f"{mt.group(1).strip()}: {val}"
             return
-    ws.cell(ws.max_row + 2, 1).value = f"Bảo hành / Warranty: {n} tháng ({n} months)"
+    ws.cell(ws.max_row + 2, 1).value = "Bảo hành / Warranty: N/A" if na else f"Bảo hành / Warranty: {n} tháng ({n} months)"
 
 QF_TEXT_FIX = [(re.compile(r"VAT\s+is\s+not\s+excluded", re.I), "VAT excluded")]
 SEAL_LABELS = ["authorizedsignaturecompanyseal", "authorizedsignature", "signedby", "giamdoc", "director", "daidiencongty"]
@@ -4881,6 +4915,11 @@ TERMS_RE = re.compile(r"^\W*(bảo hành|bao hanh|warranty|guarantee|giao hàng|
 
 def is_terms_line(code, name, specs=""):
     """'Bảo hành: 12 tháng', 'Giao hàng tại: Giao hàng tận nơi'… -> True (điều kiện đi kèm, không đưa vào bảng báo giá)."""
+    text = " ".join(safe_str(v) for v in (code,name,specs)).strip()
+    if not text: return False
+    plain = norm_key(text)
+    if plain in {"dap","ddp","exw","fob","cif","fca","cpt","cip","dpu"}: return True
+    if re.match(r"^(within\s+\d+\s+(?:working\s+)?days?\s+from\b|payment\s*(?:terms?|:)|terms\s*(?:&|and)\s*conditions|authorized\s+signature|thank\s+you\s+for\s+your\s+business)",text,re.I): return True
     return not safe_str(code) and bool(TERMS_RE.match(safe_str(name) or safe_str(specs)))
 
 def table_to_po_lines(raw_rows):
@@ -4919,8 +4958,8 @@ def table_to_po_lines(raw_rows):
         if not (code or name or specs or codes): continue          # dòng tổng / dòng trống / chữ ký
         if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong")
                or _norm_header(x).startswith(("grandtotal", "subtotal", "tongcong")) for x in (code, name, specs)): continue
-        if is_terms_line(code, name, specs): continue
         qty, price, amt = to_float(get("qty")), to_float(get("unit_price")), to_float(get("amount"))
+        if is_terms_line(code, name, specs) and price <= 0 and amt <= 0: continue
         if price == 0 and amt > 0 and qty > 0: price = round(amt / qty, 2)     # PO chỉ ghi Thành tiền
         out.append({"code": code, "name": name, "specs": specs, "qty": qty,
                     "unit_price": price, "po_no": re.sub(r"^(số|so|no)\s*[:.]\s*", "", get("po_no"), flags=re.I).strip(),
@@ -5966,12 +6005,12 @@ def parse_formula(formula, buying_price, ap_price):
 #          · Admin KHÔNG thấy giá bán (và doanh số/lãi/GAP – suy ra được giá bán), quản trị hệ thống & người dùng
 # =============================================================================
 ROLES = ["Giám đốc", "Sales", "Kế toán", "Admin"]
-ALL_PAGES = ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng"]
+ALL_PAGES = ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
-    "Sales": ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data"],
-    "Kế toán": ["Dashboard", "Tracking", "Hóa đơn & Chứng từ", "Issue", "Master data"],             # kho / báo giá / PO đầy giá vốn -> không vào
-    "Admin": ["Kho hàng", "Issue", "Master data", "Người dùng"],              # báo giá / PO / tracking / dashboard đầy giá bán
+    "Sales": ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data"],
+    "Kế toán": ["Dashboard", "Giao nhận & sửa chữa", "Tracking", "Hóa đơn & Chứng từ", "Issue", "Master data"],
+    "Admin": ["Kho hàng", "Giao nhận & sửa chữa", "Issue", "Master data", "Người dùng"],
 }
 PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đốc", "Sales", "Kế toán"},
          "manage_users": {"Giám đốc", "Admin"}, "danger": {"Giám đốc", "Admin"}}
@@ -6092,12 +6131,345 @@ def require_login():
         st.caption("Quên mật khẩu: nhờ Giám đốc / Admin đặt lại ở trang Người dùng.")
     st.stop()
 
+def clean_po_items(df):
+    if df is None or df.empty: return df
+    def keep(r):
+        code, name, specs = r.get("Item code",r.get("code")), r.get("Item name",r.get("name")), r.get("SPECS",r.get("Specs",r.get("specs")))
+        if norm_key(code) in {"total","subtotal","grandtotal","tongcong"}: return False
+        priced = any(to_float(r.get(c)) > 0 for c in ("Unit price(VND)","Buying price(VND)","unit_price"))
+        return priced or not is_terms_line(code,name,specs)
+    out = df[df.apply(keep,axis=1)].reset_index(drop=True).copy()
+    if "No" in out: out["No"] = range(1,len(out)+1)
+    return out
+
+def repair_warranty(row, today=None):
+    import calendar
+    today = today or vn_now().date()
+    start = parse_date(row.get("returned_on"))
+    if not is_true(row.get("warranty_required")) or not is_true(row.get("repair_success")) or not start:
+        return {"start":None,"end":None,"days":None}
+    months = int(to_float(row.get("warranty_months")))
+    if months <= 0: return {"start":None,"end":None,"days":None}
+    month_index = start.year*12 + start.month-1 + months
+    year, month = divmod(month_index,12); month += 1
+    end = start.replace(year=year,month=month,day=min(start.day,calendar.monthrange(year,month)[1]))
+    return {"start":start,"end":end,"days":(end-today).days}
+
+def repair_stage(row):
+    if parse_date(row.get("delivered_on")): return "Đã trả khách"
+    if parse_date(row.get("returned_on")): return "Đã nhận về"
+    if parse_date(row.get("sent_on")): return "Đang sửa tại NCC"
+    return "Đã nhận từ khách"
+
+def validate_repair(row, today=None):
+    today = today or vn_now().date(); errors=[]
+    if not safe_str(row.get("item_name")) or not safe_str(row.get("customer")): errors.append("Điền tên hàng và khách hàng.")
+    if to_float(row.get("qty")) <= 0: errors.append("Số lượng phải lớn hơn 0.")
+    if to_float(row.get("repair_cost")) < 0: errors.append("Giá sửa không được âm.")
+    dates = {k:parse_date(row.get(k)) for k in ("received_on","sent_on","expected_return_on","returned_on","delivered_on","warranty_claim_on")}
+    if not dates["received_on"]: errors.append("Chọn ngày nhận hàng từ khách.")
+    if dates["sent_on"] and not safe_str(row.get("supplier")): errors.append("Chọn NCC trước khi ghi ngày gửi sửa.")
+    for later,earlier in (("sent_on","received_on"),("expected_return_on","sent_on"),("returned_on","sent_on"),("returned_on","received_on"),("delivered_on","returned_on")):
+        if dates[later] and dates[earlier] and dates[later] < dates[earlier]: errors.append(f"Ngày {later} không được trước {earlier}.")
+    if dates["delivered_on"] and not dates["returned_on"]: errors.append("Ghi ngày nhận về trước khi trả khách.")
+    if dates["delivered_on"] and not safe_str(row.get("delivery_method")): errors.append("Chọn phương thức gửi trả khách.")
+    for key in ("received_on","sent_on","returned_on","delivered_on","warranty_claim_on"):
+        if dates[key] and dates[key] > today: errors.append("Ngày thực tế không được ở tương lai; dùng ngày dự kiến nhận về để lập kế hoạch.")
+    if is_true(row.get("warranty_required")) and int(to_float(row.get("warranty_months"))) <= 0: errors.append("Nhập số tháng bảo hành lớn hơn 0.")
+    return list(dict.fromkeys(errors))
+
+def save_repair_job(payload, original=None):
+    errors = validate_repair(payload)
+    if errors: raise ValueError(" ".join(errors))
+    payload = dict(payload,updated_at=datetime.utcnow().isoformat()+"Z")
+    if original:
+        query = supabase.table("crm_repair_jobs").update(payload).eq("job_key",payload["job_key"]).eq("updated_at",original["updated_at"])
+        result = query.execute()
+        if not result.data: raise ValueError("Phiếu đã được người khác sửa. Tải lại phiếu trước khi lưu để không ghi đè.")
+    else: db_insert("crm_repair_jobs",[payload])
+
+@st.cache_data(ttl=300,max_entries=12,show_spinner=False)
+def repair_image_bytes(file_id):
+    from PIL import Image
+    data = download_from_drive(file_id)
+    if data is None: return None
+    image = Image.open(data).convert("RGB"); image.thumbnail((1400,1400))
+    output=io.BytesIO(); image.save(output,format="JPEG",quality=85)
+    return output.getvalue()
+
+def render_repair_jobs():
+    import uuid
+    sec("GIAO NHẬN · SỬA CHỮA", "Quản lý giao nhận & bảo hành")
+    rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
+    search = st.text_input("Tìm phiếu / hàng / serial / khách / NCC",key="repair_search")
+    show = [r for r in rows if not search or norm_key(search) in norm_key(" ".join(safe_str(r.get(c)) for c in ("job_key","item_name","specs","serial_no","customer","supplier")))]
+    labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
+              "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
+    display=[]
+    for r in show:
+        record={label:r.get(c) for c,label in labels.items() if c != "repair_cost" or can("see_cost")}
+        warranty=repair_warranty(r)
+        record.update({"Trạng thái":repair_stage(r),"Kết quả":"Chưa có" if r.get("repair_success") is None else ("Thành công" if is_true(r.get("repair_success")) else "Không sửa được"),
+                       "BH đến":warranty["end"].isoformat() if warranty["end"] else "", "BH còn ngày":warranty["days"],"Yêu cầu BH":r.get("warranty_claim_on")})
+        display.append(record)
+    if display: st.dataframe(pd.DataFrame(display),hide_index=True,width="stretch")
+    else: st.info("Chưa có phiếu phù hợp. Chọn Nhận hàng mới để bắt đầu.")
+    choices=[""]+[r["job_key"] for r in show]
+    lookup={r["job_key"]:r for r in show}
+    pending=st.session_state.pop("_repair_pending_pick",None)
+    if pending in choices: st.session_state["repair_pick"]=pending
+    if st.session_state.get("repair_pick") not in choices: st.session_state["repair_pick"]=""
+    selected=st.selectbox("Mở phiếu",choices,key="repair_pick",format_func=lambda k:"＋ Nhận hàng mới" if not k else f"{k} · {safe_str(lookup[k].get('item_name'))} · {safe_str(lookup[k].get('customer'))}")
+    edit_slot="_repair_edit_base"
+    if st.session_state.get("_repair_edit_selected") != selected or edit_slot not in st.session_state:
+        st.session_state[edit_slot]=dict(lookup.get(selected,{})); st.session_state["_repair_edit_selected"]=selected
+        st.session_state["_repair_new_key"]="SC-"+vn_now().strftime("%Y%m%d")+"-"+uuid.uuid4().hex[:6].upper()
+    original=st.session_state[edit_slot]; key=selected or st.session_state["_repair_new_key"]
+    if selected and st.button("↻ Tải lại phiếu",key="repair_reload"):
+        st.session_state.pop(edit_slot,None); st.rerun()
+    warranty=repair_warranty(original)
+    if warranty["end"]:
+        (st.success if warranty["days"]>=0 else st.warning)(f"Bảo hành từ {warranty['start']:%d/%m/%Y} đến {warranty['end']:%d/%m/%Y} · " + (f"còn {warranty['days']} ngày" if warranty["days"]>=0 else f"đã hết {-warranty['days']} ngày"))
+    elif original.get("warranty_required"): st.caption("Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
+    if original.get("expected_return_on") and not original.get("returned_on") and days_left(original["expected_return_on"]) < 0:
+        st.warning("Phiếu đã quá ngày dự kiến nhận về; cần kiểm tra với NCC.")
+    editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
+    if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
+    with st.form("repair_form_"+key):
+        a,b,c=st.columns(3)
+        name=a.text_input("Name",value=safe_str(original.get("item_name")))
+        specs=b.text_input("Specs",value=safe_str(original.get("specs")))
+        serial=c.text_input("Serial No",value=safe_str(original.get("serial_no")))
+        a,b,c,d=st.columns(4)
+        qty=a.number_input("Số lượng",min_value=0.001,value=to_float(original.get("qty")) or 1.0,step=1.0)
+        unit=b.text_input("Đơn vị tính",value=safe_str(original.get("unit")) or "EA")
+        customers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers")} | {safe_str(original.get("customer"))}) - {""})
+        suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
+        customer=c.selectbox("Khách hàng",customers,index=customers.index(safe_str(original.get("customer"))))
+        supplier=d.selectbox("Nhà cung cấp sửa",suppliers,index=suppliers.index(safe_str(original.get("supplier"))))
+        a,b,c=st.columns(3)
+        received=a.date_input("Ngày nhận từ khách",value=parse_date(original.get("received_on")) or vn_now().date(),format="DD/MM/YYYY")
+        sent=b.date_input("Ngày gửi đi sửa",value=parse_date(original.get("sent_on")),format="DD/MM/YYYY")
+        expected=c.date_input("Ngày dự kiến nhận về",value=parse_date(original.get("expected_return_on")),format="DD/MM/YYYY")
+        a,b,c=st.columns(3)
+        returned=a.date_input("Ngày thực tế nhận về",value=parse_date(original.get("returned_on")),format="DD/MM/YYYY")
+        result_opts=["Chưa có kết quả","Sửa thành công","Không sửa được"]
+        result=b.selectbox("Kết quả sửa",result_opts,index=0 if original.get("repair_success") is None else (1 if is_true(original.get("repair_success")) else 2))
+        cost=to_float(original.get("repair_cost"))
+        if can("see_cost"): cost=c.number_input("Giá sửa (VND)",min_value=0.0,value=cost,step=1000.0)
+        else: c.caption("🔒 Giá sửa chỉ hiển thị cho người có quyền xem chi phí.")
+        a,b,c=st.columns(3)
+        required=a.checkbox("Có bảo hành",value=is_true(original.get("warranty_required")))
+        months=b.number_input("Bảo hành (tháng)",min_value=0,max_value=120,value=int(to_float(original.get("warranty_months"))),step=1)
+        claim=c.date_input("Ngày yêu cầu bảo hành",value=parse_date(original.get("warranty_claim_on")),format="DD/MM/YYYY")
+        a,b=st.columns(2)
+        delivered=a.date_input("Ngày gửi trả khách",value=parse_date(original.get("delivered_on")),format="DD/MM/YYYY")
+        methods=["","Taxi","Xe ghép","CPN","Giao tận nơi","Lái xe công ty","Khác"]
+        method=b.selectbox("Phương thức gửi khách",methods,index=methods.index(safe_str(original.get("delivery_method"))) if original.get("delivery_method") in methods else 0)
+        note=st.text_area("Ghi chú",value=safe_str(original.get("note")))
+        photos=st.file_uploader("Ảnh hàng (tối đa 4 ảnh mỗi lần, 5 MB/ảnh)",type=["png","jpg","jpeg","webp"],accept_multiple_files=True,key="repair_photos_"+key)
+        saved=st.form_submit_button("💾 Lưu phiếu giao nhận",disabled=not editable,type="primary")
+    images=original.get("images") or []
+    if isinstance(images,str):
+        try: images=json.loads(images)
+        except Exception: images=[]
+    if saved:
+        payload=dict(job_key=key,item_name=name.strip(),specs=specs.strip(),serial_no=serial.strip(),qty=qty,unit=unit.strip(),customer=customer,supplier=supplier,
+                     received_on=received,sent_on=sent,expected_return_on=expected,returned_on=returned,repair_success=None if result==result_opts[0] else result==result_opts[1],
+                     repair_cost=cost,warranty_required=required,warranty_months=int(months),warranty_claim_on=claim,delivered_on=delivered,delivery_method=method,note=note)
+        errors=validate_repair(payload)
+        if len(photos or [])>4 or any(getattr(p,"size",len(p.getvalue()))>5*1024*1024 for p in photos or []): errors.append("Mỗi lần tối đa 4 ảnh, mỗi ảnh không quá 5 MB.")
+        if errors: st.error(" ".join(errors))
+        else:
+            try:
+                import hashlib
+                from PIL import Image
+                images=list(images)
+                for photo in photos or []:
+                    data=photo.getvalue(); digest=hashlib.sha256(data).hexdigest()
+                    if any(i.get("sha256")==digest for i in images): continue
+                    image=Image.open(io.BytesIO(data)).convert("RGB"); image.thumbnail((1600,1600))
+                    out=io.BytesIO(); image.save(out,format="JPEG",quality=88); out.seek(0)
+                    filename=digest[:12]+".jpg"
+                    folder,fid=upload_to_drive_structured(out,["GIAO_NHAN",str(received.year),safe_fname(customer),key],filename,public=False)
+                    if not fid: raise ValueError("Ảnh chưa lưu được lên Drive; phiếu chưa được cập nhật.")
+                    images.append(dict(file_id=fid,file_name=photo.name,sha256=digest))
+                for c,v in list(payload.items()):
+                    if hasattr(v,"isoformat"): payload[c]=v.isoformat()
+                payload["images"]=images
+                if not original: payload["created_by"]=CURRENT_USER["username"]
+                save_repair_job(payload,original or None)
+                st.session_state.pop(edit_slot,None); st.session_state["_repair_pending_pick"]=key
+                st.toast("Đã lưu phiếu giao nhận."); st.rerun()
+            except Exception as e: st.error(f"Chưa lưu phiếu: {e}")
+    if images and st.toggle(f"Xem ảnh hàng ({len(images)})",key="repair_show_photos_"+key):
+        for photo in images:
+            try:
+                data=repair_image_bytes(photo["file_id"])
+                if data: st.image(data,caption=photo.get("file_name",""),width=240)
+            except Exception: st.caption("Chưa tải được ảnh. Kiểm tra kết nối Google Drive.")
+
+def supplier_po_path(supplier, customer_po, today=None):
+    today = today or vn_now().date()
+    return ["PO_NCC",str(today.year),safe_fname(supplier),f"{today.month:02d}",safe_fname(customer_po)]
+
+def clear_po_outputs():
+    for key in ("_ncc_out", "_ncc_form_err", "_ncc_drive_err", "_ncc_renum", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err"):
+        st.session_state.pop(key, None)
+
+def reset_po_workspace():
+    clear_po_outputs()
+    st.session_state.pop("_po_edit_identity",None)
+    for key in list(st.session_state):
+        if key.startswith(("_pending_po_", "_po_load_")) or key in ("po_no_input", "po_no_input_val", "po_cust_sel", "po_date_val", "po_overwrite", "_po_from_quote", "_po_action_panel"):
+            st.session_state.pop(key, None)
+    st.session_state["po_main_df"] = pd.DataFrame()
+    st.session_state["po_upload_ver"] = st.session_state.get("po_upload_ver", 0) + 1
+
+def supplier_po_text(rows, rmb=False):
+    price_col = "Buying price(RMB)" if rmb else "Buying price(VND)"
+    def num(v): return f"{to_float(v):,.2f}".rstrip("0").rstrip(".")
+    cells = [[str(i), " ".join(safe_str(r.get("Item name")).split()), num(r.get("Q'ty")), num(r.get(price_col)), num(to_float(r.get("Q'ty"))*to_float(r.get(price_col)))] for i,r in enumerate(rows,1)]
+    heads = ["No", "Item name", "Q'ty", "Unit price", "Amount"]
+    widths = [max(len(heads[i]), max((len(r[i]) for r in cells), default=0)) for i in range(5)]
+    lines = [" | ".join(h.ljust(widths[i]) for i,h in enumerate(heads))]
+    lines += [" | ".join(v.ljust(widths[i]) if i<2 else v.rjust(widths[i]) for i,v in enumerate(row)) for row in cells]
+    lines += ["-"*len(lines[0]), "Total amount: " + num(sum(to_float(r.get("Q'ty"))*to_float(r.get(price_col)) for r in rows))]
+    return "\n".join(lines)+"\n"
+
+def po_stock_match(rows, code, name, specs, aliases=None, customer=""):
+    """Resolve exact SKU/partner aliases, then canonical codes; never fuzzy-match an item."""
+    key = norm_key(code)
+    sku = lookup_sku(aliases or {}, [code], customer) if aliases else ""
+    candidates = [r for r in rows if (sku and safe_str(r.get("sku")).upper()==sku.upper()) or
+                  (key and key in {norm_key(r.get(f)) for f in ("item_code","hev_code","imv_code","specs")}) or
+                  (norm_key(name) and norm_key(name)==norm_key(r.get("item_name")) and norm_key(specs)==norm_key(r.get("specs")))]
+    return max(candidates,key=lambda r:(safe_str(r.get("po_date")),safe_str(r.get("created_at")),to_float(r.get("id")))) if candidates else None
+
+def store_supplier_po_file(supplier_po, supplier, customer_po, customer, filename, data):
+    path = supplier_po_path(supplier,customer_po)
+    folder, fid = upload_to_drive_structured(io.BytesIO(data),path,filename,public=False)
+    if not fid: raise RuntimeError("Chưa lưu được file lên Google Drive; có thể tải bản Excel về máy và thử lưu lại.")
+    payload = dict(supplier_po=supplier_po,supplier=supplier,customer_po=customer_po,customer=customer,
+                   file_name=filename,file_id=fid,folder_link=folder,file_link=f"https://drive.google.com/file/d/{fid}/view",stored_path=" / ".join(path+[filename]))
+    supabase.table("crm_po_files").upsert(payload,on_conflict="supplier_po").execute()
+    return payload["file_link"]
+
+def confirm_supplier_order(po_no):
+    orders = [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == po_no]
+    if not orders: raise ValueError("Không tìm thấy PO nhà cung cấp.")
+    tracking = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po_no and r.get("order_type")=="NCC"),None)
+    if tracking and safe_str(tracking.get("ordered_at")): return False
+    if not tracking:
+        upsert_tracking(po_no,orders[0].get("supplier"),"NCC",ORDER_WAIT,orders[0].get("eta",""))
+    payload = dict(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"),ordered_by=CURRENT_USER["username"],last_update=vn_now().strftime("%d/%m/%Y"))
+    if not tracking or safe_str(tracking.get("status")) in ("",ORDER_WAIT,"Waiting"): payload["status"]="Ordered"
+    supabase.table("crm_tracking").update(payload).eq("po_no",po_no).eq("order_type","NCC").execute()
+    return True
+
+def rename_customer_po(customer, old, new):
+    customer, old, new = (safe_str(v).strip() for v in (customer,old,new))
+    if not customer or not old or not new: raise ValueError("Điền đủ khách hàng, số PO cũ và số PO final.")
+    if new == old: return {"changed":0}
+    result = _raw_supabase.rpc("crm_rename_customer_po",dict(p_customer=customer,p_old=old,p_new=new)).execute().data
+    for table in ("db_customer_orders","db_supplier_orders","crm_tracking","crm_payments","crm_po_follow","crm_shared_history","crm_quote_outcomes","crm_purchases","crm_documents","crm_po_files","crm_projects"):
+        _bump(table)
+    _RUN_CACHE.clear(); audit("đổi số PO khách","db_customer_orders",f"{customer}: {old} -> {new}")
+    return result
+
+def render_po_workflow_actions():
+    left,right,manage = st.columns(3)
+    if left.button("🏭 PO NCC · xác nhận đã đặt hàng",key="po_supplier_actions",width="stretch"):
+        st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel")=="supplier" else "supplier"
+    if right.button("✏️ Cập nhật số PO khách",key="po_rename_actions",width="stretch"):
+        st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel")=="rename" else "rename"
+    if manage.button("🗂 Sửa / xóa PO đã lưu",key="po_manage_actions",width="stretch"):
+        st.session_state["_po_action_panel"] = "manage"
+    mode = st.session_state.get("_po_action_panel")
+    if mode == "supplier":
+        orders = fetch_all_rows("db_supplier_orders")
+        unique = {safe_str(r.get("po_number")):r for r in orders if safe_str(r.get("po_number"))}
+        if not unique: st.info("Chưa có PO NCC. Tải PO khách rồi bấm Đặt hàng NCC để tạo."); return
+        po = st.selectbox("PO NCC",sorted(unique),key="po_supplier_pick",format_func=lambda p:f"{p} · {safe_str(unique[p].get('supplier'))} · KH {safe_str(unique[p].get('customer_po'))}")
+        tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po and r.get("order_type")=="NCC"),{})
+        if tr.get("ordered_at"): st.success(f"Đã đặt hàng: {tr['ordered_at']} · {safe_str(tr.get('ordered_by'))}")
+        elif st.button("✅ Xác nhận đã đặt hàng với NCC",key="po_confirm_supplier",type="primary"):
+            try:
+                confirm_supplier_order(po); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
+            except Exception as e: st.error(f"Chưa xác nhận được: {e}")
+        stored = next((r for r in fetch_all_rows("crm_po_files") if r.get("supplier_po")==po),None)
+        if stored:
+            st.caption(stored.get("stored_path","")); st.link_button("📂 Mở file PO NCC",stored["file_link"])
+            if stored.get("folder_link"): st.link_button("📁 Mở thư mục PO NCC",stored["folder_link"])
+        else: st.caption("PO cũ chưa có liên kết lưu bền vững. Tạo/xuất lại PO NCC để lưu file và đường dẫn.")
+    elif mode == "rename":
+        pairs = sorted({(safe_str(r.get("customer")),safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders") if r.get("po_number")})
+        if not pairs: st.info("Chưa có PO khách đã lưu."); return
+        customer, old = st.selectbox("PO khách cần cập nhật",pairs,key="po_rename_pick",format_func=lambda p:f"{p[0]} · {p[1]}")
+        new = st.text_input("Số PO final",key="po_final_number")
+        pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
+        confirmed = st.checkbox("Xác nhận đổi số PO và đồng bộ toàn bộ liên kết",key="po_rename_confirm")
+        st.caption("Đổi số đồng thời ở PO khách, liên kết NCC, Tracking, chi phí và chứng từ. File đã lưu giữ nguyên liên kết.")
+        if st.button("Lưu số PO final",key="po_rename_save",type="primary"):
+            try:
+                if not confirmed or not verify_password(pw): raise ValueError("Cần xác nhận và mật khẩu đúng.")
+                rename_customer_po(customer,old,new)
+                if st.session_state.get("_po_edit_identity")== (customer,old): st.session_state["_po_edit_identity"]=(customer,new.strip())
+                if safe_str(st.session_state.get("po_no_input")) == old: st.session_state["_pending_po_no"]=new.strip()
+                st.session_state["_po_action_panel"]=""; st.toast("Đã cập nhật số PO và các liên kết."); st.rerun()
+            except Exception as e: st.error(f"Chưa đổi số PO: {e}")
+    elif mode == "manage":
+        render_po_manager()
+
+def po_invalidate_all():
+    for tb in ("db_customer_orders","db_supplier_orders","crm_tracking","crm_payments","crm_po_follow","crm_shared_history","crm_quote_outcomes","crm_po_files","crm_purchases","crm_documents","crm_po_archive"):
+        _bump(tb)
+    _RUN_CACHE.clear()
+
+def render_po_manager():
+    rows = fetch_all_rows("db_customer_orders")
+    customers = sorted({safe_str(r.get("customer")) for r in rows})
+    customer = st.selectbox("Khách hàng quản lý PO",[""]+customers,key="po_manage_customer")
+    numbers = sorted({safe_str(r.get("po_number")) for r in rows if safe_str(r.get("customer"))==customer})
+    all_po = st.checkbox("Chọn tất cả PO của khách này",key="po_manage_all")
+    selected = st.multiselect("PO cần sửa / xóa",numbers,default=numbers if all_po else [],key="po_manage_numbers")
+    selected = numbers if all_po else selected
+    if len(selected)==1 and st.button("📥 Mở PO để sửa toàn bộ",key="po_manage_edit"):
+        po=selected[0]; chosen=[r for r in rows if r.get("customer")==customer and r.get("po_number")==po]
+        reset_po_workspace()
+        st.session_state.update(_pending_po_no=po,_pending_po_cust=customer,_pending_po_date=parse_date(chosen[0].get("order_date")) or vn_now().date())
+        saved=[]
+        for r in fetch_all_rows("crm_shared_history"):
+            if r.get("customer")==customer and r.get("quote_no")==po:
+                try: saved=json.loads(r.get("config_data") or "{}").get("full_data",[]) or saved
+                except Exception: pass
+        st.session_state["_po_from_quote"] = dict(customer=customer,po_no=po,quote_no="",saved_full=saved,
+            lines=[dict(code=r.get("item_code"),name=r.get("item_name"),specs=r.get("specs"),qty=r.get("qty"),unit_price=r.get("unit_price"),leadtime="",po_no=po,po_date=r.get("order_date"),customer=customer) for r in chosen])
+        st.rerun()
+    pw=st.text_input("Mật khẩu để xóa / khôi phục",type="password",key="po_manage_pw")
+    confirm=st.checkbox("Xác nhận xóa các PO đã chọn cùng tracking, NCC và chi phí; lưu bản khôi phục",key="po_manage_confirm")
+    if st.button("🗑 Xóa PO đã chọn",key="po_manage_delete",disabled=not selected):
+        try:
+            if not confirm or not verify_password(pw): raise ValueError("Cần xác nhận và mật khẩu đúng.")
+            _raw_supabase.rpc("crm_archive_po",dict(p_customer=customer,p_numbers=selected,p_actor=CURRENT_USER["username"])).execute()
+            po_invalidate_all(); reset_po_workspace(); st.toast("Đã xóa PO, có thể import lại hoặc khôi phục."); st.rerun()
+        except Exception as e: st.error(f"Chưa xóa PO: {e}")
+    archived=[r for r in fetch_all_rows("crm_po_archive") if not r.get("restored_at")]
+    if archived:
+        aid=st.selectbox("Bản PO đã xóa",[r["id"] for r in archived],format_func=lambda i:next(f"{r['customer']} · {', '.join(r['po_numbers'])}" for r in archived if r['id']==i))
+        if st.button("↩ Khôi phục PO",key="po_manage_restore"):
+            try:
+                if not verify_password(pw): raise ValueError("Mật khẩu chưa đúng.")
+                _raw_supabase.rpc("crm_restore_po",dict(p_id=aid)).execute(); po_invalidate_all(); st.toast("Đã khôi phục PO."); st.rerun()
+            except Exception as e: st.error(f"Chưa khôi phục: {e}")
+
 # MENU CHÍNH: chỉ chạy trang đang mở (st.tabs chạy & render cả 7 tab mỗi lần bấm -> chậm, đọc DB thừa)
 CURRENT_USER = st.session_state.get("auth_user") or require_login()
 ensure_auto_image_worker()        # tự tìm ảnh đúng mã cho dòng kho chưa có ảnh (chạy nền, 1 luồng / server)
 ensure_telegram_worker()          # Telegram: gộp tin, chống trùng, tổng hợp mỗi sáng (chạy nền, 1 luồng / server)
 NAV_PAGES = [p for p in ALL_PAGES if p in ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])]
 _boot.empty()
+st.session_state["_crm_initialized"] = True
 _drive_err = drive_health()
 # Thanh đầu trang (theo mẫu): logo + menu dạng pill + trạng thái kết nối
 # --- Thông báo hệ thống -> CHUÔNG (không chiếm diện tích màn hình) ---
@@ -6108,7 +6480,7 @@ else: st.session_state.get("_notices", {}).pop("drive", None)
 if CURRENT_USER["username"] == "admin-tam":
     notify("Đang vào TẠM bằng mật khẩu admin: chưa có bảng tài khoản. Chạy SUPABASE_MIGRATION.sql rồi tạo tài khoản ở trang Người dùng.", "warn", key="tmp")
 if "Tracking" in NAV_PAGES:      # việc cần xử lý (quá hạn giao / công nợ) – ai được xem Tracking thì thấy
-    _al = compute_alerts()
+    _al = _alerts_snapshot(table_versions(("crm_tracking","crm_payments","db_supplier_orders")), int(time.time()//30)) if CACHE_TTL > 0 else compute_alerts()
     for _k, _lv, _t in [("not_ordered", "bad", f"PO nhà cung cấp quá {ORDER_CONFIRM_HOURS}h CHƯA xác nhận đã đặt hàng (quên đặt?)"),
                         ("order_soon", "warn", f"PO nhà cung cấp sắp hết {ORDER_CONFIRM_HOURS}h chưa xác nhận đặt hàng"),
                         ("late_ncc", "bad", "PO nhà cung cấp giao về TRỄ hạn"), ("overdue", "bad", "đơn giao khách QUÁ HẠN"), ("pay_overdue", "bad", "khoản công nợ QUÁ HẠN"),
@@ -6124,7 +6496,7 @@ try:
 except Exception: pass
 if MY_CUSTOMERS:
     _late, _soon = set(), set()
-    for _r in po_follow_rows()[0]:
+    for _r in cached_po_follow()[0]:
         if not any(customer_match(_c, _r.get("customer")) for _c in MY_CUSTOMERS): continue
         _lv = follow_status(_r)[0]
         if _lv == "overdue": _late.add((safe_str(_r.get("customer")), safe_str(_r.get("po_no"))))
@@ -6170,6 +6542,7 @@ t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Bá
 t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
 t_docs = _nav == "Hóa đơn & Chứng từ"
+if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -6531,6 +6904,19 @@ if t2:
         sec("KHO HÀNG · GIÁ MUA", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",
             help="Sửa trực tiếp trên bảng rồi bấm Lưu. Tick ô đầu dòng để sao chép / xóa (xóa cần mật khẩu). Import / xuất Excel ở menu ⋯ Công cụ.")
     with k_r, toolbar():
+        with st.popover("✏️ Đổi số PO đồng bộ",help="Đổi số PO ở kho và tất cả bảng liên quan; cần mật khẩu"):
+            pairs=sorted({(safe_str(r.get("customer")),safe_str(r.get("po_no"))) for r in _inv_rows if r.get("customer") and r.get("po_no")})
+            if pairs:
+                customer,old=st.selectbox("PO trong kho",pairs,format_func=lambda p:f"{p[0]} · {p[1]}")
+                new=st.text_input("Số PO mới",key="inv_po_new")
+                pw=st.text_input("Mật khẩu xác nhận",type="password",key="inv_po_pw")
+                confirm=st.checkbox("Xác nhận đồng bộ số PO",key="inv_po_confirm")
+                if st.button("Lưu số PO đồng bộ",key="inv_po_save"):
+                    try:
+                        if not confirm or not verify_password(pw): raise ValueError("Cần mật khẩu và xác nhận.")
+                        rename_customer_po(customer,old,new); st.toast("Đã đồng bộ số PO."); st.rerun()
+                    except Exception as e: st.error(f"Chưa đổi số PO: {e}")
+            else: st.caption("Chưa có PO khách liên kết với kho.")
         search = search_box("search_pur", "Tìm theo tên, mã, quy cách…", width=300)
         with st.popover("⋯ Công cụ", help="Nhập / xuất hàng loạt"):
             if st.button("📥 Import kho từ Excel", key="tool_inv_imp", width="stretch", on_click=panel_cb("_panel_inv", "import")): pass
@@ -7600,6 +7986,8 @@ if t3:
                 st.session_state["_pending_q_cust"] = short
                 st.rerun()
     if _qa.button("↺ Làm mới", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
+        st.session_state["_q_reset_source"] = st.session_state.get("q_input_source", "✍️ Nhập tay")
+        st.session_state["rfq_upload_ver"] = st.session_state.get("rfq_upload_ver",0)+1
         delete_draft()
         st.session_state.quote_df = pd.DataFrame(); st.session_state.pop("_quote_project", None)
         st.session_state.show_review = False
@@ -7732,6 +8120,8 @@ if t3:
 
     # 4. NHẬP DỮ LIỆU: (a) Upload RFQ  (b) Thêm thủ công
     if st.session_state.get("_q_match_msg"): st.success(st.session_state.pop("_q_match_msg"))
+    if "_q_reset_source" in st.session_state:
+        st.session_state["q_input_source"] = st.session_state.pop("_q_reset_source")
     q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
                               key="q_input_source", label_visibility="collapsed")
     manual_source = q_input_source == "✍️ Nhập tay"
@@ -7750,7 +8140,7 @@ if t3:
     st.session_state[f"_q_entry_source_{quote_mode}"] = q_input_source
     if not manual_source:
         cf1, cf2 = st.columns([1, 2])
-        rfq = cf1.file_uploader("Upload RFQ (xlsx)", type=["xlsx", "xls", "csv"])
+        rfq = cf1.file_uploader("Upload RFQ (Excel / CSV / PDF)", type=["xlsx", "xls", "csv", "pdf"], key=f"rfq_file_{st.session_state.get('rfq_upload_ver',0)}")
         cf2.caption("Tự tìm dòng tiêu đề (file có logo/tiêu đề phía trên vẫn đọc được). Cột: Item code / Part No / Mã hàng, "
                     "Item name / Description / Tên hàng, Specs / Quy cách, Q'ty / Quantity / Số lượng.")
         rfq_append = cf2.checkbox("➕ Thêm vào bảng đang làm (không xóa các dòng hiện có)", key="rfq_append")
@@ -8849,8 +9239,9 @@ if t4:
             f_year = st.selectbox("Năm", ["Tất cả"] + [str(y) for y in range(datetime.now().year, 2019, -1)], key="po_f_year")
             f_mon = st.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
         if st.button("↺ Làm mới", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
-            st.session_state.po_main_df = pd.DataFrame(); bump_po_editor(); st.session_state.pop("_po_load_msgs", None)
+            reset_po_workspace(); bump_po_editor()
             st.rerun()
+    render_po_workflow_actions()
     _filt = (f_cust, f_year, f_mon) != ("Tất cả",) * 3
     if kw or _filt:   # kết quả tra cứu chỉ hiện khi đang gõ / đang lọc
         kw = pn_parse(kw) or kw   # gõ số PO NCC thiếu gạch / chữ thường vẫn ra
@@ -8882,13 +9273,17 @@ if t4:
     c_in1, c_in2, c_inD = _pm.columns([1.2, 1.2, 1])
     c_in3 = _pm
     po_no_input = c_in1.text_input("Số PO", key="po_no_input_val")
+    if c_in1.button("Chưa có PO final · tạo số tạm",key="po_make_temporary"):
+        import uuid
+        st.session_state["_pending_po_no"] = f"TAM-{vn_now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+        st.rerun()
     st.session_state["po_no_input"] = po_no_input.strip()
     cust_db = load_data("crm_customers")
     cust_list = cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else []
     cust_name = c_in2.selectbox("Khách Hàng", [""] + cust_list, key="po_cust_sel")
     po_date = c_inD.date_input("Ngày PO", value=datetime.now().date(), format="DD/MM/YYYY", key="po_date_val",
                                help="Ngày trên PO của khách – doanh số tính theo ngày này (file có cột PO date thì tự điền)")
-    uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Img)", type=["xlsx", "xls", "csv", "pdf", "png", "jpg", "jpeg"], accept_multiple_files=True)
+    uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Img)", type=["xlsx", "xls", "csv", "pdf", "png", "jpg", "jpeg"], accept_multiple_files=True,key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
 
     # --- 3.2 LOGIC TỰ ĐỘNG LOAD CẤU HÌNH TỪ LỊCH SỬ ---
     # VAT ở đây = VAT tính CHI PHÍ trên giá mua (khách chế xuất: VAT đầu vào không lấy lại được). Khách thường mặc định 0%.
@@ -8972,6 +9367,7 @@ if t4:
                             hist_recs = [h for h in hist_recs if safe_str(h.get("quote_no")) == _fq["quote_no"]] + \
                                         [h for h in hist_recs if safe_str(h.get("quote_no")) != _fq["quote_no"]]
                     master_recs = load_data("crm_purchases").to_dict('records')
+                    ordered_recs = fetch_all_rows("db_customer_orders")
                     alias_idx = build_alias_index()
                     has_price = lambda h: to_float(h.get('buying_price_vnd', 0)) > 0 or to_float(h.get('buying_price_rmb', 0)) > 0
 
@@ -8980,11 +9376,13 @@ if t4:
                         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
                         p_qty = r["qty"] or 1.0
                         match_hist = match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", has_price)
-                        match_master = None if match_hist else match_triple_then_code(master_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs")
+                        match_master = None if match_hist else po_stock_match(master_recs,p_code,p_name,p_specs,alias_idx,eff_cust)
 
                         buy_rmb = ex_rate = buy_vnd = ap_vnd = unit_price = 0.0
                         m_tax = m_end = m_buy = m_vat = m_mgmt = m_trans = m_pay = 0.0
                         supplier, leadtime, warning, hidden_cfg = "", r.get("leadtime", ""), "⚠️ New Item", {}
+                        repeat = po_stock_match([h for h in ordered_recs if safe_str(h.get("customer"))==eff_cust],p_code,p_name,p_specs,alias_idx,eff_cust)
+                        if repeat: warning = "↻ Repeat order · " + safe_str(repeat.get("po_number"))
                         p_tax_, p_end_, p_buy_, p_vat_, p_mgmt_, p_pay_ = (g_tax / 100, g_end / 100, g_buy / 100, g_vat / 100, g_mgmt / 100, g_pay / 100)
 
                         if match_hist:
@@ -9006,7 +9404,7 @@ if t4:
                             buy_vnd = to_float(match_master.get('buying_price_vnd'))
                             if buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
                         if _fq:      # từ báo giá: giá mua = giá GẦN NHẤT trong Kho (khớp mã / HEV / IMV hoặc tên + quy cách)
-                            lb = kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values()))
+                            lb = kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) or match_master
                             if lb:
                                 buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
                                 buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
@@ -9016,6 +9414,8 @@ if t4:
                                 warning = (warning + " | " if warning else "") + f"💰 Giá mua gần nhất Kho{(' ' + fmt_dmy(_d)) if _d else ''}"
                             elif not match_hist: warning = "⚠️ Chưa có giá mua trong Kho"
                         if not hidden_cfg: hidden_cfg = {'tax': g_tax, 'end': g_end, 'buy': g_buy, 'vat': g_vat, 'mgmt': g_mgmt, 'pay': g_pay}
+                        if repeat and "Repeat order" not in warning:
+                            warning = "↻ Repeat order · " + safe_str(repeat.get("po_number")) + (" | " + warning if warning else "")
 
                         # Giá bán: ưu tiên giá trên PO của khách (doanh thu thật)
                         po_price = r.get("unit_price", 0.0)
@@ -9073,10 +9473,13 @@ if t4:
                                           if match_hist and not safe_str(match_hist.get("history_id")).startswith("IMP-") else "")
                         })
 
-                    st.session_state.po_main_df = pd.DataFrame(res_po)
+                    clear_po_outputs()
+                    st.session_state.pop("_po_edit_identity",None)
+                    if _fq and _fq.get("po_no"): st.session_state["_po_edit_identity"]=(eff_cust,_fq["po_no"])
+                    st.session_state.po_main_df = clean_po_items(pd.DataFrame((_fq or {}).get("saved_full") or res_po))
                     st.session_state["_po_load_msgs"] = msgs   # giữ thông báo (vd kết quả OCR) sau khi tải lại trang
                     file_po = next((p for p in df_po["po_no"] if p), "")
-                    if file_po and not po_no_input.strip(): st.session_state["_pending_po_no"] = file_po
+                    if file_po: st.session_state["_pending_po_no"] = file_po
                     file_date = po_file_date(df_po["po_date"]) if "po_date" in df_po.columns else None
                     if file_date: st.session_state["_pending_po_date"] = file_date
                     if eff_cust != cust_name: st.session_state["_pending_po_cust"] = eff_cust
@@ -9091,14 +9494,15 @@ if t4:
                     st.rerun()
             except Exception as e: st.error(f"Lỗi: {e}")
 
+    st.session_state.po_main_df = clean_po_items(st.session_state.po_main_df)
     # --- 4. HIỂN THỊ & EDIT ---
     if not st.session_state.po_main_df.empty:
         for m in st.session_state.get("_po_load_msgs", []): (st.info if m.startswith("🔎") else st.warning)(m)
         cols_show = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", CAT_COL,
-                     "Q'ty", "Buying price(RMB)", "Total buying price(rmb)",
+                     "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)",
                      "Buying price(VND)", "Total buying price(VND)",
                      "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Total price(VND)", "GAP",
-                     "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Payback(%)",
+                     "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Management fee(%)", "Transportation", "Payback(%)",
                      "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"]
         for c in cols_show:
             if c not in st.session_state.po_main_df.columns: st.session_state.po_main_df[c] = ""
@@ -9109,8 +9513,8 @@ if t4:
         cols_fmt_vnd = ["Buying price(VND)", "Total buying price(VND)",
                         "AP price(VND)", "AP total price(VND)", "Unit price(VND)",
                         "Total price(VND)", "GAP", "End user(%)", "Buyer(%)",
-                        "Import tax(%)", "VAT", "Transportation", "Payback(%)", "Profit(VND)"]
-        cols_fmt_rmb = ["Buying price(RMB)", "Total buying price(rmb)"]
+                        "Import tax(%)", "VAT", "Management fee(%)", "Transportation", "Payback(%)", "Profit(VND)"]
+        cols_fmt_rmb = ["Exchange rate", "Buying price(RMB)", "Total buying price(rmb)"]
         df_show["Q'ty"] = df_show["Q'ty"].apply(fmt_num)
         for c in cols_fmt_vnd: df_show[c] = df_show[c].apply(local_fmt_vnd)
         for c in cols_fmt_rmb: df_show[c] = df_show[c].apply(local_fmt_rmb)
@@ -9145,6 +9549,7 @@ if t4:
             "Profit(%)": st.column_config.TextColumn("Profit(%)", disabled=True),
             "End user(%)": st.column_config.TextColumn("End User (Tiền)", width="small"),
             "Buyer(%)": st.column_config.TextColumn("Buyer (Tiền)", width="small"),
+            "Management fee(%)": st.column_config.TextColumn("Quản lý (Tiền)", width="small"),
             "Transportation": st.column_config.TextColumn("Vận chuyển", width="small"),
             "Import tax(%)": st.column_config.TextColumn("Thuế NK", width="small"),
             "Q'ty": st.column_config.TextColumn("Q'ty", width="small"),
@@ -9186,6 +9591,11 @@ if t4:
                 row_o = st.session_state.po_main_df.iloc[i]
                 n_qty, n_buy, n_unit = local_parse_money(row_n["Q'ty"]), local_parse_money(row_n["Buying price(VND)"]), local_parse_money(row_n["Unit price(VND)"])
                 n_rmb, n_ap = local_parse_money(row_n["Buying price(RMB)"]), local_parse_money(row_n["AP price(VND)"])
+                n_rate=local_parse_money(row_n.get("Exchange rate",row_o.get("Exchange rate",0)))
+                if abs(n_rate-local_parse_money(row_o.get("Exchange rate",0)))>0.0001:
+                    st.session_state.po_main_df.at[i,"Exchange rate"]=n_rate
+                    if n_rmb>0:n_buy=round(n_rmb*n_rate,0)
+                    has_change=True
                 o_qty, o_buy, o_unit = local_parse_money(row_o["Q'ty"]), local_parse_money(row_o["Buying price(VND)"]), local_parse_money(row_o["Unit price(VND)"])
                 o_rmb, o_ap = local_parse_money(row_o["Buying price(RMB)"]), local_parse_money(row_o["AP price(VND)"])
                 if (abs(n_qty-o_qty)>0.001) or (abs(n_buy-o_buy)>10) or (abs(n_unit-o_unit)>10) or (abs(n_rmb-o_rmb)>0.1) or (abs(n_ap-o_ap)>10):
@@ -9204,11 +9614,11 @@ if t4:
                         st.session_state.po_main_df.at[i, "VAT"] = round((n_buy * n_qty) * to_float(row_o.get("VAT %", g_vat)) / 100.0, 0)
                     except: pass
                     has_change = True
-                for k in ["Transportation", "VAT", "Import tax(%)", "End user(%)", "Buyer(%)", "Payback(%)"]:
+                for k in ["Transportation", "VAT", "Import tax(%)", "End user(%)", "Buyer(%)", "Payback(%)", "Management fee(%)"]:
                     val_n, val_o = local_parse_money(row_n[k]), local_parse_money(row_o.get(k, 0))
                     if abs(val_n - val_o) > 10:
                         st.session_state.po_main_df.at[i, k] = val_n; has_change = True
-                for k in ["Supplier", "Leadtime"]:
+                for k in ["Item code", "Item name", "SPECS", "Supplier", "Leadtime"]:
                     if safe_str(row_n[k]) != safe_str(row_o.get(k, "")):
                         st.session_state.po_main_df.at[i, k] = safe_str(row_n[k]); has_change = True
             if has_change:
@@ -9358,12 +9768,18 @@ if t4:
                                     head=[["PO No.", ncc_po, "", "Date", today_s], [PO_NCC_NOTE], []]).getvalue()
                 fname = f"{safe_fname(ncc_po)}.xlsx"
                 try:
-                    _fl, _fid = upload_to_drive_structured(io.BytesIO(data), ["PO_NCC", curr_year, supp_name, curr_month, safe_fname(curr_po)], fname)
-                    link = f"https://drive.google.com/file/d/{_fid}/view" if _fid else _fl
-                except Exception: link = ""
+                    link = store_supplier_po_file(ncc_po,supp_name,curr_po,cust_name,fname,data)
+                except Exception as e:
+                    link = ""; st.session_state["_ncc_drive_err"] = str(e)[:200]
                 upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist()))   # chờ xác nhận đã đặt (≤ 24h)
                 created.append(f"{supp_name}: {ncc_po}")
-                outs.append({"supplier": supp_name, "po": ncc_po, "fname": fname, "data": data, "link": link})
+                text = supplier_po_text(group.to_dict('records'),rmb)
+                txt_folder = ""
+                try:
+                    txt_folder, txt_id = upload_to_drive_structured(io.BytesIO(text.encode('utf-8')),supplier_po_path(supp_name,curr_po),f"{safe_fname(ncc_po)}.txt",public=False)
+                    if not txt_id: raise RuntimeError("Không nhận được file ID")
+                except Exception as e: st.warning(f"TXT chưa lưu Drive, hãy tải về và thử lại: {str(e)[:150]}")
+                outs.append({"supplier": supp_name, "po": ncc_po, "fname": fname, "data": data, "link": link,"text":text,"folder":txt_folder,"customer_po":curr_po,"customer":cust_name})
             st.session_state["_ncc_out"] = outs          # link Drive + nút tải file cho từng NCC (hiện dưới các nút Lưu)
             return created
 
@@ -9374,7 +9790,7 @@ if t4:
             ts = int(time.time())
             recs_hist = [{"history_id": f"PO_{curr_po}_{ts}_{i}", "date": now.strftime("%Y-%m-%d"), "quote_no": curr_po, "customer": cust_name,
                           "item_code": r.get("Item code", ""), "qty": to_float(r.get("Q'ty", 0)), "unit_price": to_float(r.get("Unit price(VND)", 0)),
-                          "total_price_vnd": to_float(r.get("Total price(VND)", 0)), "profit_vnd": to_float(r.get("Profit(VND)", 0)), "config_data": "{}"}
+                          "total_price_vnd": to_float(r.get("Total price(VND)", 0)), "profit_vnd": to_float(r.get("Profit(VND)", 0)), "config_data": (json.dumps({"full_data":json.loads(df.to_json(orient="records"))},ensure_ascii=False) if i==0 else "{}")}
                          for i, r in enumerate(df.to_dict('records'))]
             db_insert("crm_shared_history", recs_hist)
             tc = {c: df[c].apply(to_float).sum() for c in ["Q'ty", "Buying price(VND)", "Total buying price(VND)", "GAP", "End user(%)", "Buyer(%)",
@@ -9386,6 +9802,9 @@ if t4:
             return lnk
 
         def check_ready(need_cust=True):
+            editing=st.session_state.get("_po_edit_identity")
+            if editing and editing != (cust_name,st.session_state.get("po_no_input")):
+                st.error("Đang sửa PO đã lưu. Dùng Cập nhật số PO khách (mật khẩu + xác nhận) để đổi số đồng bộ; không tạo bản PO trùng."); return False
             if not st.session_state.get("po_no_input"): st.error("Thiếu số PO Khách Hàng!"); return False
             if need_cust and not cust_name: st.error("Chưa chọn Khách hàng!"); return False
             return True
@@ -9438,12 +9857,25 @@ if t4:
         if st.session_state.pop("_ncc_renum", None): st.warning("🔢 Số nhà cung cấp của PO đã đổi → số PO NCC được đánh lại thứ tự. Gửi lại file PO mới cho NCC.")
         if st.session_state.get("_ncc_form_err"): st.warning(f"⚠️ Không điền được form QUOTE-APL ({st.session_state.pop('_ncc_form_err')}) – đã xuất bảng đơn giản.")
         for _o in st.session_state.get("_ncc_out", []):
+            if (_o.get("customer_po"),_o.get("customer")) != (st.session_state.get("po_no_input"),cust_name): continue
             f1, f2, f3 = st.columns([3, 1.4, 1.2], vertical_alignment="center")
             f1.markdown(f"🏭 **{_esc(_o['supplier'])}** · PO NCC **{_o['po']}**")
             if _o.get("link"): f2.link_button("📂 Mở Google Drive", _o["link"], width="stretch")
             else: f2.caption("☁️ Chưa lưu được lên Drive")
             f3.download_button("📥 Tải file PO", data=_o["data"], file_name=_o["fname"], key=f"dl_ncc_{_o['po']}", width="stretch",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            st.download_button("📋 Tải nội dung TXT",data=_o.get("text",""),file_name=f"{safe_fname(_o['po'])}.txt",mime="text/plain",key=f"txt_ncc_{_o['po']}")
+            if _o.get("folder"): st.link_button("📁 Thư mục Excel + TXT",_o["folder"])
+            st.caption(" / ".join(supplier_po_path(_o["supplier"],st.session_state.get("po_no_input",""))))
+            if not _o.get("link") and st.button("☁️ Lưu lại PO NCC lên Drive",key=f"retry_ncc_{_o['po']}"):
+                try:
+                    _o["link"] = store_supplier_po_file(_o["po"],_o["supplier"],st.session_state["po_no_input"],cust_name,_o["fname"],_o["data"])
+                    st.toast("Đã lưu PO NCC lên Drive."); st.rerun()
+                except Exception as e: st.error(str(e))
+            _tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==_o["po"] and r.get("order_type")=="NCC"),{})
+            if not _tr.get("ordered_at") and st.button("✅ Đã đặt hàng với NCC",key=f"confirm_ncc_out_{_o['po']}"):
+                try: confirm_supplier_order(_o["po"]); st.toast("Đã xác nhận đặt hàng."); st.rerun()
+                except Exception as e: st.error(str(e))
 
 # =============================================================================
 # --- TAB 5: TRACKING & PAYMENT (PHIÊN BẢN FINAL - TỰ ĐỘNG CHUYỂN LỊCH SỬ) ---
@@ -11659,7 +12091,7 @@ if t_users:
                      "db_supplier_orders", "crm_shared_history", "crm_tracking", "crm_payments", "crm_code_registry", "crm_sales_targets",
                      "crm_projects", "crm_project_tasks", "crm_project_costs", "crm_issues", "crm_sales_assignments", "crm_misa_stock",
                      "crm_templates", "crm_users", "crm_audit", "crm_project_items", "crm_project_logs", "crm_po_follow", "crm_quote_outcomes",
-                     "crm_notify_recipients", "crm_import_data"]       # 25/10: thêm các bảng mới (dự án, đếm ngược PO, email…) – trước đó sao lưu thiếu
+                     "crm_notify_recipients", "crm_import_data", "crm_repair_jobs", "crm_po_files", "crm_po_archive"]
         if st.button("📦 Tạo file sao lưu (Excel, mỗi bảng 1 sheet)", key="btn_backup", type="primary"):
             out, n_rows = io.BytesIO(), 0
             with pd.ExcelWriter(out) as xw:
