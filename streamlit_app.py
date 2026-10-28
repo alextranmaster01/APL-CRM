@@ -61,24 +61,66 @@ def _typed_editor(fn):
 # MỌI BẢNG TỰ XUỐNG DÒNG (user 25/10): bảng của Streamlit chỉ xuống dòng khi dòng đủ cao -> tự tăng row_height theo chữ dài nhất / độ rộng cột
 _COL_PX = {"small": 75, "medium": 200, "large": 400}
 def _auto_row_height(df, cfg):
+    import textwrap
     lines = 1
     for c in df.columns:
         if not (df[c].dtype == object or str(df[c].dtype) == "string"): continue
-        try: n = int(df[c].astype(str).str.len().max() or 0)
-        except Exception: continue
         w = (cfg.get(c) or {}).get("width") if isinstance(cfg.get(c), dict) else None
         px = _COL_PX.get(w, w if isinstance(w, int) else 260)       # cột tự co giãn: rộng tối đa ~260px rồi xuống dòng
-        lines = max(lines, -(-n * 7 // max(px - 16, 40)))             # ~7px / ký tự
-    return None if lines <= 1 else 16 + 19 * min(lines, 5)            # tối đa 5 hàng chữ / dòng
+        wrap = textwrap.TextWrapper(width=max(3, int((px - 20) / 7)), replace_whitespace=False)
+        for value in df[c].dropna().astype(str):
+            lines = max(lines, sum(max(1, len(wrap.wrap(part))) for part in value.split('\n')))
+    return 16 + 20 * lines
+
+def grid_column_pages(df, cfg, order=None, budget=1040):
+    """Readable column groups within one viewport; hidden data stays in the model."""
+    columns = [c for c in (list(order) if order is not None else list(df.columns)) if c in df and (c not in cfg or cfg[c] is not None)]
+    anchor = [c for c in columns if c in ("Select", "✅", "Chọn", DEL_COL, "No", "no")][:2]
+    rest = [c for c in columns if c not in anchor]
+    widths = {}
+    for c in columns:
+        config = cfg.get(c) if isinstance(cfg.get(c), dict) else {}
+        label = str(config.get("label") or c)
+        typ = (config.get("type_config") or {}).get("type")
+        header = 28 + len(label) * 7
+        sample = max([len(str(v)) for v in df[c].dropna().head(100)] + [0])
+        widths[c] = 44 if typ == "checkbox" or c in ("Select", "✅", "Chọn", DEL_COL) else max(header, min(220, 24 + sample * 7), 70)
+        if c in ("No", "no"): widths[c] = max(header, 48)
+    pages, page = [], list(anchor)
+    for c in rest:
+        if len(page) > len(anchor) and (len(page) >= 8 or sum(widths[x] for x in page) + widths[c] > budget):
+            pages.append(page); page = list(anchor)
+        page.append(c)
+    if page: pages.append(page)
+    return pages or [[]], widths
 
 def _wrap_rows(fn):
     def wrapped(data, *a, **kw):
         df = data if isinstance(data, pd.DataFrame) else getattr(data, "data", None)      # DataFrame hoặc Styler (.data)
-        if kw.get("row_height") is None and isinstance(df, pd.DataFrame) and len(df):
-            try: rh = _auto_row_height(df, kw.get("column_config") or {})
-            except Exception: rh = None
-            if rh: kw["row_height"] = rh
-        return fn(data, *a, **kw)
+        if not isinstance(df, pd.DataFrame): return fn(data, *a, **kw)
+        import hashlib
+        cfg = dict(kw.get("column_config") or {})
+        owner = getattr(fn, "__self__", None) or st._main
+        path = owner._get_delta_path_str() if hasattr(owner, "_get_delta_path_str") else st._main._get_delta_path_str()
+        identity = hashlib.sha1((re.sub(r"_\d+$", "", str(kw.get("key") or path)) + '|'+str(st.session_state.get('main_nav', ''))).encode()).hexdigest()[:12]
+        pages, widths = grid_column_pages(df, cfg, kw.get("column_order"), budget=320 if _is_mobile() else 1040)
+        with st.container(key="crm_grid_" + identity):
+            page_key = "_grid_page_" + identity
+            if len(pages) > 1:
+                if st.session_state.get(page_key, 0) >= len(pages): st.session_state[page_key] = 0
+                selected = st.selectbox("Nhóm cột", range(len(pages)), key=page_key,
+                    format_func=lambda i: f"{i + 1}/{len(pages)} · " + " · ".join(str(c) for c in pages[i] if c not in ("Select", "✅", DEL_COL)),
+                    help="Chuyển nhóm để xem/sửa đủ cột ngay trong màn hình. Dữ liệu và các ô đã nhập được giữ nguyên.", label_visibility="collapsed")
+            else: selected = 0
+            visible = pages[selected]
+            for c in visible:
+                config = dict(cfg.get(c) or {}) if isinstance(cfg.get(c), dict) or cfg.get(c) is None else {"label": str(cfg[c])}
+                config["width"] = widths[c]; cfg[c] = config
+            kw["column_config"], kw["column_order"] = cfg, visible
+            kw["width"] = "stretch"
+            rh = _auto_row_height(df[visible], cfg) if visible and len(df) else 36
+            kw["row_height"] = max(kw.get("row_height") or 36, rh)
+            return fn(data, *a, **kw)
     wrapped._crm_orig = fn
     return wrapped
 def _st_base(f):
@@ -86,6 +128,91 @@ def _st_base(f):
     return f
 st.dataframe = _wrap_rows(_st_base(st.dataframe))
 st.data_editor = _typed_editor(_wrap_rows(_st_base(st.data_editor)))   # bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)
+
+def grid_focus_keeper():
+    """Preserve grid viewport and cell focus when Streamlit replaces edited data."""
+    import streamlit.components.v1 as components
+    components.html(r'''<script>
+(() => {
+  const w = window.parent, d = w.document;
+  if (w.__crmGridKeeper) return;
+  const states = new Map(); let restoring = false, lastRoot = null;
+  const rootOf = e => e && e.closest && e.closest('[class*="st-key-crm_grid_"]');
+  const keyOf = r => [...r.classList].find(c => c.startsWith('st-key-crm_grid_'));
+  const scrolls = r => [...r.querySelectorAll('div')].filter(e => e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2);
+  const remember = (event) => {
+    if (restoring || !event.isTrusted) return;
+    const r = rootOf(event.target) || (event.target.closest && event.target.closest('.gdg-input,[id^="gdg-overlay-"]') ? lastRoot : null);
+    if (!r) {
+      if(event.type==='pointerdown') states.forEach(s=>{s.pending=false;});
+      return;
+    }
+    lastRoot = r;
+    const key = keyOf(r), old = states.get(key) || {};
+    if (event.type === 'pointerdown') {
+      const canvas = r.querySelector('canvas');
+      if (canvas) {const box=canvas.getBoundingClientRect();
+        if(event.clientX>=box.left && event.clientX<=box.right && event.clientY>=box.top && event.clientY<=box.bottom)
+          old.point=[event.clientX-box.left,event.clientY-box.top];
+      }
+    }
+    const offsets = scrolls(r).map(e => [e.scrollLeft,e.scrollTop]);
+    // Keep non-zero offsets while an edit is submitting and the old grid unmounts.
+    if (!old.pending || offsets.some(p=>p[0] || p[1])) old.offsets=offsets;
+    if(!old.pending) old.canvas=r.querySelector('canvas');
+    if (event.type==='keyup' && ['Enter','Tab'].includes(event.key)) {
+      w.requestAnimationFrame(()=>{
+        const selected=d.activeElement && d.activeElement.id.startsWith('glide-cell-') ? d.activeElement : r.querySelector('[aria-selected="true"][id^="glide-cell-"]');
+        if(selected) {
+          const cell=selected.id.match(/^glide-cell-(\d+)-(\d+)$/);
+          old.cell=cell && event.key==='Enter' ? 'glide-cell-'+cell[1]+'-'+Math.max(0,Number(cell[2])+(event.shiftKey?1:-1)) : selected.id;
+          r.dataset.crmRequestedCell=old.cell;
+        }
+      });
+    }
+    if (['keydown','keyup'].includes(event.type) && ['Enter','Tab'].includes(event.key) || event.type==='input') {
+      old.pending=true; old.until=Date.now()+120000;
+    }
+    states.set(key,old);
+  };
+  ['pointerdown','keydown','keyup','input','scroll'].forEach(t=>d.addEventListener(t,remember,true));
+  let scheduled=false;
+  const restore=()=> {
+    scheduled=false;
+    for (const [key,s] of states) {
+      if (!s.pending || Date.now()>s.until) continue;
+      const r=d.querySelector('.'+key), canvas=r && r.querySelector('canvas'); if (!canvas) continue;
+      const parts=scrolls(r);
+      const changed=canvas!==s.canvas || parts.some((e,i)=>s.offsets && s.offsets[i] && Math.abs(e.scrollLeft-s.offsets[i][0])>2);
+      if (!changed) continue;
+      restoring=true;
+      parts.forEach((e,i)=>{if(s.offsets && s.offsets[i]) {e.scrollLeft=s.offsets[i][0];e.scrollTop=s.offsets[i][1];}});
+      // A single click selects the cell without reopening the input editor.
+      if ((s.cell || s.point) && !r.querySelector('input:focus,textarea:focus')) {
+        const cell=s.cell && r.querySelector('[id="'+s.cell+'"]');
+        if(cell) {
+          cell.focus({preventScroll:true});
+          w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{if(cell.isConnected) cell.focus({preventScroll:true});}));
+          r.dataset.crmRestoredCell=s.cell;
+        }
+        else {
+          // Glide creates its accessible cells only after canvas focus.
+          // Wait for that table before selecting the remembered cell.
+          canvas.focus({preventScroll:true});
+          w.requestAnimationFrame(()=>{restoring=false;restore();});
+          continue;
+        }
+      }
+      s.canvas=canvas; s.pending=false;
+      w.requestAnimationFrame(()=>{restoring=false;});
+    }
+  };
+  new MutationObserver(()=>{if(!scheduled){scheduled=true;w.requestAnimationFrame(()=>w.requestAnimationFrame(restore));}}).observe(d.body,{childList:true,subtree:true});
+  w.__crmGridKeeper={states};
+})();
+</script>''', height=0, scrolling=False)
+
+grid_focus_keeper()
 
 # =============================================================================
 # GIAO DIỆN – theo mẫu "Semicon AI CRM" v3: nền tối #070A0E, thẻ #0D141B / ô #111B24, viền #1F2B38,
@@ -5483,6 +5610,48 @@ def quote_purchase_context(row, customer, orders, aliases=()):
     date = parse_date(latest.get("order_date") or latest.get("po_date"))
     return {"customer": customer, "po_no": safe_str(latest.get("po_number") or latest.get("po_no")), "po_date": date.isoformat() if date else None}
 
+def quote_stock_identity(row):
+    return tuple(norm_key(row.get(c)) for c in ("Item code", "Item name", "Specs"))
+
+def quote_stock_reference(row, stock):
+    """Remember an explicit match even when quotation text differs from stock text."""
+    fields = ("id", "item_code", "item_name", "specs", "sku", "hev_code", "imv_code", "supplier_name",
+              "buying_price_rmb", "exchange_rate", "buying_price_vnd", "po_date", "created_at", "leadtime")
+    clean = {}
+    for key in fields:
+        value = stock.get(key)
+        if isinstance(value, np.generic): value = value.item()
+        if isinstance(value, float) and not np.isfinite(value): value = None
+        if hasattr(value, "isoformat"): value = value.isoformat()
+        clean[key] = value
+    return {"query": list(quote_stock_identity(row)), "stock": clean}
+
+def quote_set_stock(df, index, stock):
+    if "__stock_ref" not in df: df["__stock_ref"] = pd.Series([None] * len(df), index=df.index, dtype=object)
+    df.at[index, "__stock_ref"] = quote_stock_reference(df.loc[index].to_dict(), stock)
+
+def quote_buy_comparison(row, purchases):
+    """Read-only comparison. Never starts matching or changes confirmation state."""
+    ref = row.get("__stock_ref")
+    chosen = (ref.get("stock") if isinstance(ref, dict) and tuple(ref.get("query", ())) == quote_stock_identity(row) else None)
+    codes = {norm_key(row.get(c)) for c in ("Item code", "Item code 2", "SKU")} - {""}
+    matches = []
+    for stock in purchases:
+        code_match = bool(codes & {norm_key(stock.get(c)) for c in ("item_code", "hev_code", "imv_code", "sku")})
+        text_match = bool(safe_str(row.get("Item name"))) and norm_key(row.get("Item name")) == norm_key(stock.get("item_name")) and norm_key(row.get("Specs")) == norm_key(stock.get("specs"))
+        if code_match or text_match: matches.append(stock)
+    if chosen:
+        current = [s for s in purchases if (safe_str(s.get("id")) and safe_str(s.get("id")) == safe_str(chosen.get("id"))) or
+                   (all(norm_key(s.get(k)) == norm_key(chosen.get(k)) for k in ("item_code", "item_name", "specs", "supplier_name")) and safe_str(chosen.get("item_name")))]
+        chosen = pick_latest_buy(current) if current else None
+        matches.extend(current)
+    priced = [s for s in matches if kho_buy_vnd(s) > 0]
+    reference = chosen or (pick_latest_buy(priced) if priced else None)
+    buy = kho_buy_vnd({"buying_price_rmb": row.get("Buying price(RMB)"), "exchange_rate": row.get("Exchange rate"), "buying_price_vnd": row.get("Buying price(VND)")})
+    supplier = norm_key(row.get("Supplier"))
+    exists = any(round(kho_buy_vnd(s)) == round(buy) and (not supplier or not safe_str(s.get("supplier_name")) or norm_key(s.get("supplier_name")) == supplier) for s in priced)
+    return reference, kho_buy_vnd(reference) if reference else 0.0, exists
+
 def quote_calculate(df, params):
     """Profit workbook equations, with live price formulas and full precision.
 
@@ -5502,6 +5671,10 @@ def quote_calculate(df, params):
             values["RATE"] = float(params["rate"])
         raw = row.get("__formulas")
         formulas = dict(raw) if isinstance(raw, dict) else {}
+        # Retire the old implicit manual-entry '=AP' link; explicit user/import
+        # formulas carry provenance and remain supported by the pricing tool.
+        if re.sub(r"\s+", "", str(formulas.get("Unit price(VND)", ""))).upper() == "=AP" and not is_true(row.get("__explicit_unit_formula")):
+            formulas.pop("Unit price(VND)", None)
         visiting, done, errors = set(), set(), []
         by_var = {v: k for k, v in QUOTE_PRICE_VARS.items()}
         def evaluate(key):
@@ -5521,8 +5694,6 @@ def quote_calculate(df, params):
                     values[key] = values["RMB"] * values["RATE"]
                 elif values["RMB"] > 0:
                     values[key] = 0.0; errors.append("Thiếu tỷ giá RMB")
-            elif key == "AP" and values[key] == 0 and not row.get("__ap_zero") and "Unit price(VND)" not in formulas:
-                if values["UNIT"] > 0: values[key] = values["UNIT"]
             visiting.remove(key); done.add(key)
             return values[key]
         before = dict(values)
@@ -5576,7 +5747,7 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
         previous = old.get(rid, {})
         row = dict(previous)
         row.update({"__row_id": rid or uuid.uuid4().hex, "No": len(rows) + 1,
-                    "Mã khách hàng": customer_code, "Select": is_true(incoming.get("Select"))})
+                    "Mã khách hàng": customer_code, "SKU": safe_str(previous.get("SKU") or incoming.get("SKU")), "Select": is_true(incoming.get("Select"))})
         formulas = dict(previous.get("__formulas")) if isinstance(previous.get("__formulas"), dict) else {}
         for col in QUOTE_EDIT_FIELDS:
             value = incoming.get(col)
@@ -5585,6 +5756,7 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
                 continue
             if is_cell_formula(value):
                 formulas[col] = value.strip()
+                if col == "Unit price(VND)": row["__explicit_unit_formula"] = True
                 row.setdefault(col, parse_number(previous.get(col), 0))
                 continue
             numeric = parse_number(value, 0)
@@ -5602,8 +5774,6 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
                     row["Buying price(RMB)"] = 0.0; formulas.pop("Buying price(RMB)", None)
                     row["__manual_buy"] = True
                 if col == "AP price(VND)" and safe_str(value): row["__ap_zero"] = numeric == 0
-        if not previous and not safe_str(incoming.get("Unit price(VND)")):
-            formulas["Unit price(VND)"] = "=AP"
         row["__formulas"] = formulas
         row["Loại hàng"] = row.get("Loại hàng") or default_category
         row["ĐVT"] = row.get("ĐVT") or "EA"
@@ -5683,6 +5853,7 @@ def quote_read_file(fobj):
                 if not quote_row_active(raw): continue
                 if norm_key(raw.get("Item code")) in ("total", "subtotal", "tongcong") or norm_key(raw.get("Item name")) in ("total", "subtotal", "tongcong"): continue
                 raw["__formulas"] = forms
+                if "Unit price(VND)" in forms: raw["__explicit_unit_formula"] = True
                 records.append({"code": safe_str(raw.get("Item code")), "name": safe_str(raw.get("Item name")),
                                 "specs": safe_str(raw.get("Specs")), "qty": parse_number(raw.get("Q'ty"), 1),
                                 "unit_price": parse_number(raw.get("Unit price(VND)"), 0), "codes": {}, "__quote_inputs": raw})
@@ -6999,7 +7170,7 @@ if t3:
         exchange_rate = to_float(match.get('exchange_rate')) if match else 0.0
         buying_vnd = to_float(match.get('buying_price_vnd')) if match else float(buying_vnd_manual or 0.0)
         if buying_rmb > 0 and exchange_rate > 0: buying_vnd = buying_rmb * exchange_rate
-        return {
+        row = {
             "Select": False, "No": no, "Cảnh báo": warning, "SKU": safe_str(sku).upper(),
             "Item code": code, "Item code 2": code2, "Item name": name, "Specs": specs, "Q'ty": float(qty or 1.0), UNIT_COL: "EA",
             "Buying price(RMB)": float(buying_rmb), "Exchange rate": float(exchange_rate), "Buying price(VND)": float(buying_vnd),
@@ -7007,6 +7178,8 @@ if t3:
             "VAT %": float(vat if vat is not None else params_vat_default()),
             "Leadtime": LEADTIME_DEFAULT, "Supplier": safe_str(match.get('supplier_name')) if match else ""
         }
+        if match: row["__stock_ref"] = quote_stock_reference(row, match)
+        return row
 
     def params_vat_default():
         return local_parse_money(st.session_state.get("_q_costs_active", {}).get("vat", st.session_state.get("pct_vat", "0")))
@@ -7664,6 +7837,7 @@ if t3:
                     for src, dst in [("buying_price_rmb", "Buying price(RMB)"), ("exchange_rate", "Exchange rate"), ("buying_price_vnd", "Buying price(VND)")]:
                         r[dst] = to_float(match.get(src))
                 warning = note_buy_options(index, code, name, specs, None, cust_name, warning)
+                r["__stock_ref"] = quote_stock_reference(r, match)
             elif parse_number(r.get("Buying price(VND)"), 0) > 0 or parse_number(r.get("Buying price(RMB)"), 0) > 0:
                 warning = "✍️ Giá mua nhập tay"
             else: warning = note_similar(index, code, name, specs, warning)
@@ -7744,6 +7918,8 @@ if t3:
                         st.toast("Công thức giá bán không hợp lệ — giữ giá cũ.", icon="⚠️")
                         continue
                     st.session_state.quote_df.at[idx, "Unit price(VND)"] = round_price(new_unit)
+                    if "__explicit_unit_formula" not in st.session_state.quote_df: st.session_state.quote_df["__explicit_unit_formula"] = False
+                    st.session_state.quote_df.at[idx, "__explicit_unit_formula"] = True
                     forms = dict(row.get("__formulas")) if isinstance(row.get("__formulas"), dict) else {}
                     formula = unit_f if unit_f.startswith("=") else "=" + unit_f
                     if "UNIT" not in quote_formula_deps(formula): forms["Unit price(VND)"] = formula
@@ -7918,6 +8094,7 @@ if t3:
         for i, r in enumerate(st.session_state.quote_df.to_dict("records")):
             lk = sim_line_key(r.get("Item code"), r.get("Item name"), r.get("Specs"))
             if lk in pn_map and lk not in pn_done: pn_rows.append((i, lk, r, pn_map[lk]))
+        pn_slot = st.empty()
         if pn_rows:
             _logs = fetch_all_rows("crm_quotations_log")
             _px = price_history_index(_logs, cust_name) if cust_name else {}
@@ -7938,7 +8115,7 @@ if t3:
                 if v[0] == "same": return "✅ cùng loại " + ", ".join(sorted(v[1]))
                 if v[0] == "diff": return f"⚠️ KHÁC loại: báo giá {', '.join(sorted(v[1]))} ≠ kho {', '.join(sorted(v[2]))}"
                 return "❔ chưa rõ loại"
-            with st.container(key="card_pnconf"):
+            with pn_slot.container(key="card_pnconf"):
                 st.markdown(f"❓ **{len(pn_rows)} mặt hàng khớp kho theo MÃ CHÍNH** (không khớp tuyệt đối). Kiểm tra mã chính, mã phụ (loại hàng), "
                             "ảnh kho / ảnh trên mạng rồi **tick 1 dòng đúng** cho mỗi mặt hàng và bấm OK (lấy giá mua + giá đã bán). "
                             "Không tick dòng nào = **hàng mới** chưa bán bao giờ.")
@@ -7981,6 +8158,7 @@ if t3:
                                 q.at[i, "Buying price(VND)"] = float(kho_buy_vnd(k))
                                 q.at[i, "Supplier"] = safe_str(k.get("supplier_name"))
                                 if not safe_str(q.at[i, "SKU"]) and safe_str(k.get("sku")): q.at[i, "SKU"] = safe_str(k.get("sku")).upper()
+                                quote_set_stock(q, i, k)
                                 ws.append(f"✔️ Data kho (mã {o['pn']}, người dùng xác nhận)" + ("" if kho_buy_vnd(k) > 0 else " – chưa có giá mua"))
                                 if sd and local_parse_money(q.at[i, "Unit price(VND)"]) <= 0:
                                     q.at[i, "Unit price(VND)"] = sd[0]; q.at[i, "AP price(VND)"] = sd[3] if 0 < sd[3] <= sd[0] else sd[0]
@@ -7989,6 +8167,8 @@ if t3:
                             else: ws.append("🆕 Hàng mới (không phải hàng trong kho)")
                             q.at[i, "Cảnh báo"] = " | ".join(ws)
                         pn_done.update(lk for _, lk, *_ in lines)
+                        for _, lk, *_ in lines: pn_map.pop(lk, None)
+                        pn_slot.empty()
                         st.session_state.quote_df = recalculate_quote_logic(q, params)
                         bump_editor(); st.toast(f"Đã lấy data kho cho {n_ok}/{len({i for i, *_ in lines})} mặt hàng", icon="✔️"); st.rerun()
 
@@ -8033,6 +8213,7 @@ if t3:
                             k = c["row"]; q = st.session_state.quote_df
                             rmb, rate = to_float(k.get("buying_price_rmb")), to_float(k.get("exchange_rate"))
                             q.at[i, "Buying price(RMB)"] = rmb; q.at[i, "Exchange rate"] = rate; q.at[i, "Buying price(VND)"] = _buy(k)
+                            quote_set_stock(q, i, k)
                             q.at[i, "Supplier"] = safe_str(k.get("supplier_name")); q.at[i, "Leadtime"] = safe_str(q.at[i, "Leadtime"]) or LEADTIME_DEFAULT
                             if not safe_str(q.at[i, "SKU"]) and safe_str(k.get("sku")): q.at[i, "SKU"] = safe_str(k.get("sku")).upper()
                             old_w = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚠️ Không tìm thấy", "🔎 Giống kho"))]
@@ -8091,6 +8272,7 @@ if t3:
                             q.at[i, "Buying price(RMB)"] = rmb if rmb > 0 and rate > 0 else 0.0
                             q.at[i, "Exchange rate"] = rate if rmb > 0 and rate > 0 else 0.0
                             q.at[i, "Buying price(VND)"] = float(kho_buy_vnd(o))
+                            quote_set_stock(q, i, o)
                             q.at[i, "Supplier"] = safe_str(o.get("supplier_name")); q.at[i, "Leadtime"] = safe_str(q.at[i, "Leadtime"]) or LEADTIME_DEFAULT
                             d = kho_row_date(o)
                             ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚖️", "ℹ️"))]
@@ -8345,7 +8527,6 @@ if t3:
         if st.session_state.get("_q_newbuy_open"):
             with st.container(key="card_q_newbuy"):
                 _nb_purchases = load_data("crm_purchases").to_dict("records")
-                _idx_nb = build_master_index(_nb_purchases)
                 _nb_orders = fetch_all_rows("db_customer_orders") + [p for p in _nb_purchases
                     if safe_str(p.get("po_no")) and not safe_str(p.get("note")).startswith("Giá NCC mới")]
                 _nb_aliases = fetch_all_rows("crm_item_aliases")
@@ -8356,9 +8537,8 @@ if t3:
                     buy = _bv(rmb, rate, local_parse_money(r.get("Buying price(VND)")))
                     if buy <= 0: continue
                     code, name, specs = safe_str(r.get("Item code")), safe_str(r.get("Item name")), safe_str(r.get("Specs"))
-                    m, _, _ = find_in_master(_idx_nb, code, name, specs, {"c2": safe_str(r.get("Item code 2"))}, cust_name)
-                    old = _bv(to_float(m.get("buying_price_rmb")), to_float(m.get("exchange_rate")), to_float(m.get("buying_price_vnd"))) if m else 0
-                    if old > 0 and abs(buy - old) <= max(1, old * 0.001): continue           # giá đang dùng = giá kho -> không có gì mới
+                    m, old, already_stored = quote_buy_comparison(r, _nb_purchases)
+                    if already_stored: continue
                     od = fmt_dmy(safe_str(m.get("po_date")) or safe_str(m.get("created_at"))) if m else ""
                     if old <= 0: why, dflt = "🆕 Chưa có giá mua trong kho", True
                     elif buy < old: why, dflt = f"⬇️ Rẻ hơn kho {(old - buy) / old * 100:.1f}% (kho {local_fmt_vnd(old)}{' · ' + od if od else ''})", True
@@ -8370,9 +8550,11 @@ if t3:
                                    "buying_price_vnd": float(buy), "leadtime": safe_str(r.get("Leadtime")),
                                    **quote_purchase_context(r, cust_name, _nb_orders, _nb_aliases)}})
                 if not nb:
-                    st.info("Giá mua trong bảng đều giống giá kho – không có giá mới để lưu.")
+                    st.session_state["_q_newbuy_open"] = False
+                    st.toast("Giá mua đã có trong kho – không có giá mới để lưu.", icon="✅")
+                    st.rerun()
                 else:
-                    st.markdown(f"💲 **{len(nb)} dòng có giá mua khác kho** – tick dòng muốn lưu (thêm giá mới ngày {datetime.now():%d/%m/%Y}, giá cũ giữ làm lịch sử). "
+                    st.markdown(f"💲 **{len(nb)} dòng có giá mua mới cần lưu** – tick dòng muốn lưu (thêm giá mới ngày {datetime.now():%d/%m/%Y}, giá cũ giữ làm lịch sử). "
                                 "Điền NCC nếu còn trống.")
                     df_nb = pd.DataFrame([{k: v for k, v in x.items() if k != "_rec"} for x in nb])
                     ed_nb = st.data_editor(df_nb, hide_index=True, width="stretch", disabled=[c for c in df_nb.columns if c not in ("Lưu", "NCC")],
