@@ -3898,6 +3898,30 @@ def template_bytes(name):
     except Exception: fh = None
     return fh.getvalue() if fh else None
 
+def put_document_number(ws, number, kind="quote", header_row=None):
+    """Overwrite every recognized document-number field, including inline/merged labels."""
+    from openpyxl.cell.cell import MergedCell
+    number = safe_str(number).strip()
+    if not number: raise ValueError("Nhập số báo giá / PO trước khi xuất file.")
+    keys = {"quoteno", "quotationno", "quotenumber", "quotationnumber", "sobaogia", "baogiaso"}
+    if kind == "po": keys |= {"pono", "ponumber", "purchaseorderno", "purchaseordernumber", "sopo"}
+    found = 0
+    for row in list(ws.iter_rows(max_row=(header_row - 1) if header_row else ws.max_row)):
+        for cell in row:
+            if isinstance(cell, MergedCell) or not isinstance(cell.value, str): continue
+            txt = cell.value.strip(); mt = re.match(r"^(.*?)\s*[:：]\s*(.*)$", txt, re.S)
+            if norm_key(mt.group(1) if mt else txt) not in keys: continue
+            if mt and mt.group(2).strip(): cell.value = f"{mt.group(1).strip()}: {number}"
+            else:
+                end = next((mr.max_col for mr in ws.merged_cells.ranges if cell.coordinate in mr), cell.column)
+                ws.cell(cell.row, end + 1).value = number
+            found += 1
+    if not found:
+        row = ws.max_row + 2
+        ws.cell(row, 1).value = "PO No." if kind == "po" else "Quote No."
+        ws.cell(row, 2).value = number
+    return found
+
 def fill_supplier_po(data, entity, po_no, supplier, lines, currency="CNY", ship_to="", leadtime=""):
     """PO đặt NCC theo FORM BÁO GIÁ của pháp nhân (user 26/10: lấy form QUOTE APL): điền như báo giá (NCC ở chỗ khách),
     rồi đổi nhãn QUOTATION -> PURCHASE ORDER, Quote No -> PO No, QUOTE TO -> VENDOR, Valid for -> Ship to (kho mình), tiền tệ của NCC,
@@ -3913,8 +3937,11 @@ def fill_supplier_po(data, entity, po_no, supplier, lines, currency="CNY", ship_
             if k in PO_NCC_RELABEL:
                 c.value = PO_NCC_RELABEL[k]
                 if k == "validfor": ws.cell(c.row, c.column + 1).value = ship_to or "Our warehouse (address above)"
+            elif re.match(r"^\s*(?:Quote|Quotation)\s*(?:No\.?|Number)\s*[:：]", c.value, re.I):
+                c.value = f"PO No.: {po_no}"
             elif k == "currency": ws.cell(c.row, c.column + 1).value = currency
             elif re.fullmatch(r"total\s*\((vnd|usd|cny|rmb)\)", c.value.strip(), re.I): c.value = f"TOTAL ({currency})"
+    put_document_number(ws, po_no, "po")
     out = io.BytesIO(); wb.save(out); return out.getvalue()
 
 def quote_autofit_sheet(ws, first_row, last_row, last_col):
@@ -4229,6 +4256,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                     need = max(need, len(v.strip()) + 1)
             ws.column_dimensions[L(c)].width = round(max(6, min(widths[c], need + 3)), 1)
     quote_autofit_sheet(ws, hdr, total_r - 1, pcol)
+    put_document_number(ws, info.get("quote_no"), header_row=hdr)
     excel_print_setup(ws, header_row=hdr, last_col=pcol)
     out = io.BytesIO(); wb.save(out); return out.getvalue()
 
@@ -8964,6 +8992,7 @@ if t3:
                 ws[f'G{r}'] = local_parse_money(row.get("Unit price(VND)")); ws[f'H{r}'] = local_parse_money(row.get("Total price(VND)"))
             put_warranty(ws, warranty, skip=(start, start + n - 1))
             quote_autofit_sheet(ws, start - 1, start + n - 1, 8)
+            put_document_number(ws, quote_no, header_row=start - 1)
             excel_print_setup(ws, header_row=start - 1)
             return wb, "template AAA-QUOTATION"
         wb = Workbook(); ws = wb.active; ws.title = "QUOTATION"
@@ -9033,6 +9062,7 @@ if t3:
                        "vào cột Hình ảnh của form, form không có cột ảnh thì thêm cột 'Image'")
         if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))):
             if not cust_name: st.error("Chưa chọn khách hàng!")
+            elif not quote_no.strip(): st.error("Nhập Số Báo Giá trước khi xuất file!")
             else:
                 try:
                     wb, how = build_quote_workbook(st.session_state.quote_df)
@@ -10026,6 +10056,33 @@ if t4:
 # =============================================================================
 # --- TAB 5: TRACKING & PAYMENT (PHIÊN BẢN FINAL - TỰ ĐỘNG CHUYỂN LỊCH SỬ) ---
 # =============================================================================
+def po_follow_groups(rows, today=None):
+    """One order per customer + PO; partial deliveries remain open."""
+    grouped = {}
+    for row in rows:
+        key = (safe_str(row.get("customer")).strip(), safe_str(row.get("po_no")).strip())
+        if not key[1]: key += (row.get("id"),)
+        grouped.setdefault(key, []).append(row)
+    result = []
+    for key, items in grouped.items():
+        pending = [r for r in items if follow_status(r, today)[0] not in ("done", "late")]
+        deadlines = [parse_po_date(r.get("deadline")) for r in pending or items]
+        deadlines = [d for d in deadlines if d]
+        base = dict(items[0], deadline=min(deadlines).isoformat() if deadlines else "",
+                    status="open" if pending else "delivered")
+        lv, label, days = follow_status(base, today)
+        if not pending:
+            delivered = [parse_po_date(r.get("delivered_date")) for r in items]
+            delivered = [d for d in delivered if d]
+            late = max((follow_status(r,today)[2] or 0 for r in items),default=0)
+            lv = "late" if late > 0 else "done"
+            label = (f"Đã giao {max(delivered):%d/%m/%Y}" if delivered else "Đã giao") + (f" · trễ tối đa {late} ngày" if late > 0 else "")
+        result.append(dict(key=key, items=items, pending=len(pending), level=lv, label=label,
+                           days=days, deadline=min(deadlines) if deadlines else None,
+                           status=(f"Đã giao một phần ({len(items)-len(pending)}/{len(items)})" if pending and len(pending)<len(items)
+                                   else "Cần giao" if pending else "Đã giao")))
+    return result
+
 def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
@@ -10035,7 +10092,7 @@ def render_po_follow():
         sec("TRACKING · ĐẾM NGƯỢC GIAO HÀNG", "PO cần giao",
             help=f"Mọi PO đang mở ở 1 chỗ: PO có sẵn (đồng bộ từ file theo dõi PO, KHÔNG cần báo giá) + PO xác nhận trong app. "
                  f"Hạn giao = ngày PO + {FOLLOW_LEAD_DAYS} ngày (sửa được ở cột Hạn giao). Màu càng gắt càng gần hạn. "
-                 f"Tick dòng › 🚚 Giao hàng để chốt; giao sau hạn app ghi rõ trễ bao nhiêu ngày.")
+                 f"Chọn số PO để xem item và cập nhật giao hàng; giao sau hạn app ghi rõ trễ bao nhiêu ngày.")
     with f_r, toolbar():
         q = search_box("pf_q", "Tìm PO, khách, mã, tên hàng…", width=260)
         with st.popover("⟳ Đồng bộ PO", help="Lấy PO mới từ file theo dõi PO (Google Sheet / Excel)"):
@@ -10069,13 +10126,14 @@ def render_po_follow():
 
     for r in rows: r["_lv"], r["_lbl"], r["_n"] = follow_status(r, today)
     open_rows = [r for r in rows if r["_lv"] not in ("done", "late")]
-    cnt = collections.Counter(r["_lv"] for r in open_rows)
+    order_groups = po_follow_groups(rows, today)
+    cnt = collections.Counter(g["level"] for g in order_groups if g["pending"])
     chips = [("overdue", "⛔ Quá hạn"), ("today", "🔴 Hạn hôm nay"), ("crit", "🔴 1–3 ngày"), ("high", "🟠 4–7 ngày"),
              ("mid", "🟡 8–14 ngày"), ("ok", "🟢 > 14 ngày"), ("none", "⚪ Chưa có hạn")]
-    late_n = sum(1 for r in rows if r["_lv"] == "late")
+    late_n = sum(1 for g in order_groups if not g["pending"] and any(r["_lv"] == "late" for r in g["items"]))
     html = "".join(f'<span class="crm-chip" style="background:{FOLLOW_LEVELS[k][0]};color:{FOLLOW_LEVELS[k][1]};border-color:{FOLLOW_LEVELS[k][0]}">'
                    f'{t}: <b>{cnt[k]}</b></span>' for k, t in chips if cnt[k])
-    html += f'<span class="crm-chip">Đã giao: <b>{len(rows) - len(open_rows)}</b>' + (f' (trễ {late_n})' if late_n else "") + "</span>"
+    html += f'<span class="crm-chip">Đã giao: <b>{sum(not g["pending"] for g in order_groups)}</b>' + (f' (trễ {late_n})' if late_n else "") + " PO</span>"
     st.markdown(f'<div class="crm-chips">{html}</div>', unsafe_allow_html=True)
 
     v1, v2 = st.columns([2, 3], vertical_alignment="bottom")
@@ -10085,7 +10143,8 @@ def render_po_follow():
     _mine = globals().get("MY_CUSTOMERS") or []
     only_mine = st.toggle(f"👤 Khách của tôi ({len(_mine)} khách)", value=bool(_mine), key="pf_mine", disabled=not _mine,
                           help="Chỉ hiện PO của khách bạn đang phụ trách (gán ở Master data › Khách hàng › ⋯ › 👤 Gán Sales)") if _mine else False
-    show = open_rows if view == "Chưa giao" else [r for r in rows if r["_lv"] in ("done", "late")] if view == "Đã giao" else rows
+    chosen_groups = [g for g in order_groups if (g["pending"] if view == "Chưa giao" else not g["pending"] if view == "Đã giao" else True)]
+    show = [r for g in chosen_groups for r in g["items"]]
     if cust_f: show = [r for r in show if safe_str(r.get("customer")) in cust_f]
     if only_mine: show = [r for r in show if any(customer_match(c, r.get("customer")) for c in _mine)]
     if q:
@@ -10095,6 +10154,23 @@ def render_po_follow():
                                        safe_str(r.get("po_no")), safe_str(r.get("item_name"))))
     if st.session_state.get("_pf_doc_err"): st.warning(st.session_state.pop("_pf_doc_err"))
     if not show: st.caption("Không có dòng nào khớp bộ lọc."); return
+
+    visible_keys = {(safe_str(r.get("customer")).strip(), safe_str(r.get("po_no")).strip()) for r in show}
+    groups = [g for g in chosen_groups if g["key"][:2] in visible_keys]
+    groups.sort(key=lambda g: (g["days"] if g["pending"] and g["days"] is not None else big, g["key"][:2]))
+    st.dataframe(pd.DataFrame([{"Số PO":g["key"][1] or "(chưa có số)", "Khách":g["key"][0],
+                               "Tình trạng giao hàng":g["status"], "Hạn giao":g["deadline"],
+                               "Tiến độ":g["label"]} for g in groups]),hide_index=True,width="stretch")
+    options = [json.dumps(g["key"],ensure_ascii=False) for g in groups]
+    selected = st.selectbox("PO cần xem chi tiết", options, index=None,
+                            format_func=lambda key:f"{json.loads(key)[1] or '(chưa có số)'} · {json.loads(key)[0]}",key="pf_detail_po",
+                            placeholder="Chọn số PO để xem các item và cập nhật giao hàng")
+    if selected is None: return
+    selected = tuple(json.loads(selected))
+    selected_group = next((g for g in groups if g["key"] == selected), None)
+    if not selected_group: return
+    show = selected_group["items"]
+    st.caption(f"Chi tiết PO {selected[1]} · {selected[0]} · {len(show)} item")
 
     fmt_d = lambda s: (parse_po_date(s).strftime("%d/%m/%Y") if parse_po_date(s) else "")
     df = pd.DataFrame([{"Chọn": ticks_all("pf_ver"), "Tình trạng": r["_lbl"], "Hạn giao": parse_po_date(r.get("deadline")),
