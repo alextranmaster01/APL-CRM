@@ -120,34 +120,36 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False):
     rows,costs,totals=cost_overview_data(df,cfg)
     if not costs:return []
     finance=finance or {}
-    main,more=st.columns([9,2])
-    with main:
-        for start in range(0,len(costs),4):
-            cards=st.columns(4)
-            for slot,c in zip(cards,costs[start:start+4]):
-                slot.caption(COST_OVERVIEW[c]);slot.markdown(f"**{totals[c]:,.0f} VND**")
     changes=[]
-    with more:
-        if all(c in rows and (c not in cfg or cfg[c] is not None) for c in ("Total price(VND)","Profit(VND)")):
-            with st.popover("📊 Kết quả kinh doanh",use_container_width=True):
-                records=rows.to_dict("records")
-                tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT))
-                for label,value in [("Doanh số",sum(parse_number(r.get("Total price(VND)"),0) for r in records)),
-                                    ("Lãi trước thuế",tax["pre"]),("Thuế TNDN ước tính",tax["cit"]),("Lãi sau thuế",tax["after"])]:
-                    st.caption(label);st.markdown(f"**{value:,.0f} VND**")
-        with st.popover("⚙️ Chi phí từng dòng",use_container_width=True):
-            st.caption("Đơn vị: VND. GAP được tính từ giá bán và AP; các tỷ lệ vẫn xem ở Cấu hình chi phí.")
-            identifiers=[c for c in ("No","Item code","Item name") if c in rows]
-            detail=rows[identifiers+costs].copy()
-            for c in costs:detail[c]=detail[c].map(lambda v:parse_number(v,0))
-            config={c:st.column_config.NumberColumn(COST_OVERVIEW[c]+" (VND)",format="%.0f",disabled=not editable or c=="GAP") for c in costs}
-            if editable:
-                updated=_st_base(st.data_editor)(detail,hide_index=True,column_config=config,disabled=identifiers,
-                    key="cost_detail_"+identity,width="stretch")
-                for idx in detail.index:
-                    for c in costs:
-                        if c!="GAP" and parse_number(updated.at[idx,c],0)!=detail.at[idx,c]:changes.append((idx,c,parse_number(updated.at[idx,c],0)))
-            else:_st_base(st.dataframe)(detail,hide_index=True,column_config=config,width="stretch")
+    with st.container(border=True,key="cost_card_"+identity):
+        heading,more=st.columns([4,1],vertical_alignment="center")
+        heading.caption("CHI PHÍ BÁO GIÁ" if st.session_state.get("main_nav")=="Báo giá" else "CHI PHÍ")
+        with more:
+            if all(c in rows and (c not in cfg or cfg[c] is not None) for c in ("Total price(VND)","Profit(VND)")):
+                with st.popover("Tài chính",use_container_width=True):
+                    records=rows.to_dict("records")
+                    tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT))
+                    for label,value in [("Doanh số",sum(parse_number(r.get("Total price(VND)"),0) for r in records)),
+                                        ("Lãi trước thuế",tax["pre"]),("Thuế TNDN ước tính",tax["cit"]),("Lãi sau thuế",tax["after"])]:
+                        st.caption(label);st.markdown(f"**{value:,.0f} VND**")
+        with st.expander(f"{len(costs)} khoản chi phí · VND",expanded=False):
+            for start in range(0,len(costs),4):
+                cards=st.columns(4)
+                for slot,c in zip(cards,costs[start:start+4]):
+                    slot.caption(COST_OVERVIEW[c]);slot.markdown(f"**{totals[c]:,.0f}**")
+            with st.popover("⚙️ Chi phí từng dòng",use_container_width=True):
+                st.caption("Đơn vị: VND. GAP được tính từ giá bán và AP; các tỷ lệ vẫn xem ở Cấu hình chi phí.")
+                identifiers=[c for c in ("No","Item code","Item name") if c in rows]
+                detail=rows[identifiers+costs].copy()
+                for c in costs:detail[c]=detail[c].map(lambda v:parse_number(v,0))
+                config={c:st.column_config.NumberColumn(COST_OVERVIEW[c]+" (VND)",format="%.0f",disabled=not editable or c=="GAP") for c in costs}
+                if editable:
+                    updated=_st_base(st.data_editor)(detail,hide_index=True,column_config=config,disabled=identifiers,
+                        key="cost_detail_"+identity,width="stretch")
+                    for idx in detail.index:
+                        for c in costs:
+                            if c!="GAP" and parse_number(updated.at[idx,c],0)!=detail.at[idx,c]:changes.append((idx,c,parse_number(updated.at[idx,c],0)))
+                else:_st_base(st.dataframe)(detail,hide_index=True,column_config=config,width="stretch")
     return changes
 
 def _wrap_rows(fn):
