@@ -4514,9 +4514,64 @@ def record_quote_wins(customer, po_no, df, user=""):
         n += 1
     return n
 
+def winrate_config(row):
+    cfg = row.get("config_data") or {}
+    for _ in range(2):
+        if not isinstance(cfg, str): break
+        try: cfg = json.loads(cfg)
+        except (ValueError, TypeError): return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+def winrate_unique_logs(logs, outcomes):
+    oi = quote_outcomes_index(outcomes)
+    unique, duplicates, excluded, seen = [], [], [], {}
+    for row in logs:
+        if is_true(row.get("winrate_excluded")) or winrate_config(row).get("_winrate_excluded"):
+            excluded.append(row); continue
+        customer, quote = safe_str(row.get("customer")).lower(), safe_str(row.get("quote_no"))
+        item = quote_item_key(row.get("item_code"), row.get("item_name"), row.get("specs"))
+        outcome = oi.get((customer, quote_base(quote), item), {})
+        signature = (customer, quote, item, norm_key(row.get("specs")),
+                     round(to_float(row.get("qty")), 8), round(to_float(row.get("unit_price")), 8),
+                     round(to_float(row.get("total_price_vnd")), 8), safe_str(outcome.get("po_no")))
+        if quote and signature in seen:
+            duplicates.append(dict(row, _kept_id=seen[signature].get("winrate_row_id") or seen[signature].get("id"), _po_no=outcome.get("po_no")))
+        else:
+            seen[signature] = row; unique.append(row)
+    return unique, duplicates, excluded
+
+def render_winrate_cleanup(logs, outcomes):
+    _, duplicates, excluded = winrate_unique_logs(logs, outcomes)
+    with st.expander(f"🧹 Dọn lượt trùng tỷ lệ trúng ({len(duplicates)})", expanded=False):
+        st.caption("Cùng khách, báo giá, PO, mặt hàng, số lượng và giá trị chỉ tính một lượt. Loại khỏi thống kê giữ nguyên lịch sử báo giá, PO và doanh số. Các item khác nhau vẫn được tính riêng.")
+        candidates = [dict(r, id=r.get("winrate_row_id") or r.get("id")) for r in duplicates if r.get("winrate_row_id") is not None or r.get("id") is not None]
+        if candidates:
+            st.dataframe(pd.DataFrame([{"ID":r["id"], "Khách":r.get("customer"), "Báo giá":r.get("quote_no"), "PO":r.get("_po_no"), "Mã hàng":r.get("item_code"), "Giá trị":r.get("total_price_vnd"), "Giữ ID":r.get("_kept_id")} for r in candidates]), hide_index=True, width="stretch")
+            all_rows = st.checkbox("Chọn tất cả lượt trùng", key="wr_cleanup_all")
+            ids = [r["id"] for r in candidates]
+            picked = st.multiselect("Lượt trùng cần loại", ids, key="wr_cleanup_ids")
+            selected = ids if all_rows else picked
+            confirmed = st.checkbox("Xác nhận loại các lượt trùng đã chọn khỏi thống kê", key="wr_cleanup_confirm")
+            if st.button("🗑 Loại lượt trùng", disabled=not selected, key="wr_cleanup_save"):
+                if not confirmed: st.error("Cần xác nhận trước khi loại lượt trùng.")
+                else:
+                    try:
+                        _raw_supabase.rpc("crm_set_winrate_excluded", dict(p_ids=selected,p_excluded=True,p_actor=CURRENT_USER["username"])).execute()
+                        _bump("crm_quotations_log"); _RUN_CACHE.clear(); st.toast("Đã loại lượt trùng, giữ nguyên lịch sử."); st.rerun()
+                    except Exception as error: st.error(f"Chưa dọn lượt trùng: {error}")
+        else: st.info("Không có lượt trùng cần dọn.")
+        old_ids = [r.get("winrate_row_id") or r.get("id") for r in excluded if r.get("winrate_row_id") is not None or r.get("id") is not None]
+        restore = st.multiselect("Khôi phục lượt đã loại", old_ids, key="wr_cleanup_restore_ids") if old_ids else []
+        if restore and st.button("↩ Khôi phục lượt thống kê", key="wr_cleanup_restore"):
+            try:
+                _raw_supabase.rpc("crm_set_winrate_excluded",dict(p_ids=restore,p_excluded=False,p_actor=CURRENT_USER["username"])).execute()
+                _bump("crm_quotations_log"); _RUN_CACHE.clear(); st.rerun()
+            except Exception as error: st.error(f"Chưa khôi phục: {error}")
+
 def win_rate_table(logs, outcomes, by="customer"):
     """Tỷ lệ trúng báo giá: mỗi item của bản MỚI NHẤT mỗi báo giá = 1 lượt. by = customer | category | created_by."""
     oi = quote_outcomes_index(outcomes)
+    logs, _, _ = winrate_unique_logs(logs, outcomes)
     q = [h for h in logs if not safe_str(h.get("history_id")).startswith("IMP-") and safe_str(h.get("quote_no"))]
     latest = {}
     for h in q:
@@ -4770,6 +4825,74 @@ def sales_user_names():
     return {safe_str(u.get("username")): safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])
             if safe_str(u.get("role")) in SALES_ROLES and safe_str(u.get("active") or "Y").upper() != "N"}
 
+def parse_sales_assignment_file(upload, customers, names, default_date):
+    name = upload.name.lower()
+    if name.endswith((".xlsx", ".xls")):
+        frame = pd.read_excel(io.BytesIO(upload.getvalue()), dtype=str).fillna("")
+    else:
+        frame = pd.read_csv(io.BytesIO(upload.getvalue()), dtype=str, sep=None, engine="python", encoding="utf-8-sig").fillna("")
+    columns = {norm_key(c): c for c in frame.columns}
+    def column(aliases): return next((columns[norm_key(a)] for a in aliases if norm_key(a) in columns), None)
+    customer_col = column(["Customer","Khách hàng","Khách","Mã khách hàng","cust_code","short_name"])
+    sales_col = column(["Sales","Sales phụ trách","sales_user","username","Người phụ trách"])
+    date_col = column(["Effective date","Áp dụng từ ngày","from_date","Ngày áp dụng"])
+    if not customer_col or not sales_col: return [], ["File cần cột Customer (Khách hàng) và Sales (username hoặc tên Sales)."]
+    customer_map, sales_map = {}, {}
+    for customer in customers:
+        for value in (customer.get("short_name"), customer.get("cust_code")):
+            if norm_key(value): customer_map.setdefault(norm_key(value), set()).add(safe_str(customer.get("short_name")))
+    for user, full_name in names.items():
+        for value in (user, full_name):
+            if norm_key(value): sales_map.setdefault(norm_key(value), set()).add(user)
+    rows, errors, seen = [], [], {}
+    for index, row in frame.iterrows():
+        raw_customer, raw_sales = safe_str(row.get(customer_col)), safe_str(row.get(sales_col))
+        if not raw_sales: continue  # Blank Sales means leave this customer unchanged.
+        line = index + 2
+        choices = customer_map.get(norm_key(raw_customer), set())
+        users = {raw_sales} if raw_sales in names else sales_map.get(norm_key(raw_sales), set())
+        raw_date = safe_str(row.get(date_col)) if date_col else ""
+        effective = parse_date(raw_date) if raw_date else default_date
+        if len(choices) != 1: errors.append(f"Dòng {line}: khách không có hoặc không duy nhất: {raw_customer}"); continue
+        if len(users) != 1: errors.append(f"Dòng {line}: Sales không có hoặc không duy nhất: {raw_sales}"); continue
+        if not effective: errors.append(f"Dòng {line}: ngày không hợp lệ: {raw_date}"); continue
+        customer, user = next(iter(choices)), next(iter(users))
+        record = dict(customer=customer, sales_user=user, effective_date=effective.isoformat())
+        if customer in seen:
+            if seen[customer] != record: errors.append(f"Dòng {line}: khách {customer} bị gán nhiều Sales/ngày khác nhau trong cùng file.")
+            continue
+        seen[customer] = record; rows.append(record)
+    if not rows and not errors: errors.append("File không có dòng gán Sales.")
+    return rows, errors
+
+def save_sales_assignments(rows):
+    result = _raw_supabase.rpc("crm_assign_sales_batch",dict(p_rows=rows,p_actor=CURRENT_USER["username"])).execute()
+    for table in ("crm_sales_assignments","crm_customers"): _bump(table)
+    _RUN_CACHE.clear()
+    return result.data
+
+def render_sales_assignment_import(cust_rows, names, periods, today):
+    with st.expander("📥 Import gán Sales hàng loạt (Excel / CSV)", expanded=False):
+        template = pd.DataFrame([{"Customer":safe_str(c.get("short_name")), "Sales":sales_of(periods,c.get("short_name"),today), "Effective date":today.strftime("%d/%m/%Y")} for c in cust_rows if safe_str(c.get("short_name"))])
+        st.download_button("📄 Tải file mẫu danh sách khách", template.to_csv(index=False).encode("utf-8-sig"), "gan_sales_khach_hang.csv", "text/csv", key="sa_import_template")
+        st.caption("Điền username Sales hoặc tên đầy đủ; Customer dùng tên viết tắt hoặc mã khách. Mỗi khách một dòng; để trống Sales để bỏ qua khách đó. Khách đã gán sẽ giữ lịch sử; khách gán lần đầu áp dụng cả doanh số cũ như nhập tay.")
+        st.caption("Sales hợp lệ: " + " · ".join(f"{user}: {name}" for user,name in names.items()))
+        default_date = st.date_input("Ngày áp dụng nếu file để trống", value=today, format="DD/MM/YYYY", key="sa_import_date")
+        upload = st.file_uploader("File gán Sales",type=["xlsx","xls","csv"],key="sa_import_file")
+        if upload is None: return
+        try: rows, errors = parse_sales_assignment_file(upload,cust_rows,names,default_date)
+        except Exception as error: st.error(f"Không đọc được file: {error}"); return
+        if rows: st.dataframe(pd.DataFrame(rows).rename(columns={"customer":"Khách","sales_user":"Sales","effective_date":"Áp dụng từ"}), hide_index=True, width="stretch")
+        for error in errors[:30]: st.error(error)
+        if len(errors)>30: st.error(f"Còn {len(errors)-30} lỗi khác trong file.")
+        confirmed = st.checkbox(f"Xác nhận gán Sales cho {len(rows)} khách theo danh sách trên",key="sa_import_confirm")
+        if st.button("💾 Lưu toàn bộ danh sách gán Sales", key="sa_import_save", disabled=bool(errors) or not rows or not confirmed):
+            try:
+                count = save_sales_assignments(rows)
+                audit("import gán sales","crm_sales_assignments",f"{len(rows)} khách; {count} thay đổi")
+                st.toast(f"Đã xử lý {len(rows)} khách, {count} thay đổi; giữ nguyên lịch sử."); st.rerun()
+            except Exception as error: st.error(f"Chưa lưu danh sách; không ghi dở một phần: {error}")
+
 def render_sales_assign(cust_rows):
     """Master data › Khách hàng › ⋯ › 👤 Gán Sales: chọn nhiều khách + Sales + ngày áp dụng -> đóng giai đoạn cũ, mở giai đoạn mới."""
     import datetime as _dt
@@ -4781,6 +4904,7 @@ def render_sales_assign(cust_rows):
     per = sales_periods(assigns)
     shorts = sorted({safe_str(r.get("short_name")) for r in cust_rows if safe_str(r.get("short_name"))})
     today = _dt.date.today()
+    render_sales_assignment_import(cust_rows, names, per, today)
     a1, a2, a3 = st.columns([3, 2, 1.4], vertical_alignment="bottom")
     pick = a1.multiselect("Khách hàng (chọn nhiều)", shorts, key="sa_cust",
                           help="Gõ tên để lọc. Khách đang của Sales khác sẽ chuyển sang Sales mới từ ngày áp dụng")
@@ -4791,15 +4915,11 @@ def render_sales_assign(cust_rows):
         st.caption(" · ".join(f"{c}: {names.get(o, o) or 'chưa gán'}" + ("" if per.get(norm_key(c)) else " (lần đầu: áp cho cả doanh số cũ)")
                               for c, o in now_own))
     if st.button(f"✅ Gán {len(pick)} khách cho {names.get(who, who)}", key="btn_sa_save", type="primary", disabled=not pick):
-        closes, ins = plan_reassign(assigns, pick, who, eff, CURRENT_USER["username"])
-        for rid, to_d in closes: db_update("crm_sales_assignments", {"to_date": to_d}, "id", rid)
-        if ins: db_insert("crm_sales_assignments", ins)
-        for c in pick:
-            try: db_update("crm_customers", {"sales_owner": who}, "short_name", c)
-            except Exception: pass                                  # DB cũ chưa có cột sales_owner -> vẫn dùng bảng giai đoạn
-        audit("gán sales", "crm_sales_assignments", f"{who}: {', '.join(pick)} từ {eff:%d/%m/%Y}")
-        st.toast(f"Đã gán {len(ins)} khách cho {names.get(who, who)}" + (f" ({len(pick) - len(ins)} khách đã là của Sales này)" if len(ins) < len(pick) else ""), icon="👤")
-        st.rerun()
+        try:
+            count = save_sales_assignments([dict(customer=c,sales_user=who,effective_date=eff.isoformat()) for c in pick])
+            audit("gán sales", "crm_sales_assignments", f"{who}: {', '.join(pick)} từ {eff:%d/%m/%Y}")
+            st.toast(f"Đã xử lý {len(pick)} khách, {count} thay đổi.", icon="👤"); st.rerun()
+        except Exception as error: st.error(f"Chưa gán Sales: {error}")
     hist = [{"Khách": p["customer"], "Sales": names.get(p["user"], p["user"]), "Từ ngày": p["from"].strftime("%d/%m/%Y") if p["from"] > _dt.date(2001, 1, 1) else "(từ đầu)",
              "Đến ngày": p["to"].strftime("%d/%m/%Y") if p["to"] else "nay", "Ghi chú": safe_str(next((a.get("note") for a in assigns if a.get("id") == p["id"]), "")),
              "Người đổi": safe_str(next((a.get("changed_by") for a in assigns if a.get("id") == p["id"]), ""))}
@@ -7252,6 +7372,7 @@ if t1:
             try: _oc_all = fetch_all_rows("crm_quote_outcomes")
             except Exception: _oc_all = []
             _logs_all = fetch_all_rows("crm_quotations_log")
+            render_winrate_cleanup(_logs_all, _oc_all)
             _wr_by = st.radio("Theo", ["Khách hàng", "Loại hàng", "Người báo giá"], horizontal=True, key="wr_by", label_visibility="collapsed")
             _wr = win_rate_table(_logs_all, _oc_all, {"Khách hàng": "customer", "Loại hàng": "category", "Người báo giá": "created_by"}[_wr_by])
             if not _wr: st.caption("Chưa có báo giá nào.")
