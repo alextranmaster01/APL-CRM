@@ -4669,10 +4669,20 @@ def link_cust_info(lines, customer, kho_rows, aliases=(), customers=()):
         n += done
     return n
 
-def kho_sales_orders(kho_rows, cust_orders=(), customers=()):
+def kho_sales_orders(kho_rows, cust_orders=(), customers=(), archives=()):
     """Doanh số từ Kho hàng (user 25/10): dòng Kho có Khách + PO date + giá bán PO -> dạng db_customer_orders (source KHO).
     CHỐNG TRÙNG (user 25/10): PO đã lưu đúng quy trình trong app thì dòng Kho của PO đó KHÔNG cộng nữa:
     cùng khách + số PO trùng (bỏ dấu/ký tự, '2026030108' ~ '2026030108/MRO/HEV'); dòng Kho thiếu số PO -> trùng ngày + thành tiền."""
+    # Archived PO stock rows retain purchase history, but must never become fallback revenue.
+    # Use stable stock IDs: archive clears po_no, so matching by the live PO number is insufficient.
+    removed_stock_ids = set()
+    for archive in archives:
+        if archive.get("restored_at"): continue
+        snapshot = archive.get("snapshot") or {}
+        if isinstance(snapshot, str):
+            snapshot = json.loads(snapshot)
+        removed_stock_ids.update(str(r["id"]) for r in snapshot.get("crm_purchases", []) if r.get("id") is not None)
+    kho_rows = [r for r in kho_rows if r.get("id") is None or str(r["id"]) not in removed_stock_ids]
     pos, day_amt = {}, set()
     for o in cust_orders:
         c = norm_key(o.get("customer")); pos.setdefault(c, set()).add(norm_key(o.get("po_number")))
@@ -4720,7 +4730,7 @@ def kho_sales_orders(kho_rows, cust_orders=(), customers=()):
             part = left if i == len(split) - 1 else round(total * share, 0); left -= part   # dòng cuối nhận phần lẻ -> tổng không lệch
             out.append({"po_number": po, "customer": name, "order_date": d.strftime("%d/%m/%Y"), "item_code": safe_str(r.get("item_code")) or safe_str(r.get("hev_code")),
                         "item_name": safe_str(r.get("item_name")), "qty": qty * share, "unit_price": price or (total / qty if qty else total),
-                        "total_price": part, "category": "", "source": "KHO", "entity": ent, "kho_customer": cust, "_ix": ix})
+                        "total_price": part, "category": "", "source": "KHO", "entity": ent, "kho_customer": cust, "_stock_id": r.get("id"), "_ix": ix})
     out.sort(key=lambda o: o["_ix"])                    # giữ thứ tự Kho
     for o in out: o.pop("_ix")
     return out
@@ -6788,6 +6798,50 @@ def render_po_workflow_actions():
     elif mode == "manage":
         render_po_manager()
 
+def dashboard_po_groups(rows):
+    groups = {}
+    for row in rows:
+        customer, number = safe_str(row.get("customer")), safe_str(row.get("po_number"))
+        if not customer or not number: continue
+        group = groups.setdefault((customer, number), dict(customer=customer, po_number=number, rows=[], seen=set(), duplicates=0))
+        signature = (norm_key(row.get("item_code")), norm_key(row.get("item_name")), to_float(row.get("qty")), to_float(row.get("unit_price")), to_float(row.get("total_price")))
+        if signature in group["seen"]: group["duplicates"] += 1
+        group["seen"].add(signature); group["rows"].append(row)
+    return groups
+
+def render_dashboard_po_manager(rows, stock_rows):
+    with st.expander("🔎 Kiểm tra / xóa PO trên Dashboard", expanded=False):
+        groups = dashboard_po_groups(rows)
+        customers = sorted({customer for customer, _ in groups})
+        customer = st.selectbox("Lọc khách hàng", [""] + customers, key="dash_po_customer")
+        search = st.text_input("Lọc số PO", key="dash_po_search").strip().casefold()
+        duplicates_only = st.checkbox("Chỉ hiện PO có dòng nghi trùng", key="dash_po_duplicates")
+        visible = {key: value for key, value in groups.items() if (not customer or key[0] == customer) and (not search or search in key[1].casefold()) and (not duplicates_only or value["duplicates"])}
+        st.caption("Nghi trùng = cùng PO, mã/tên hàng, số lượng và giá. Kiểm tra trước khi xóa toàn bộ PO; lịch sử giá mua trong Kho được giữ lại.")
+        if not visible:
+            st.info("Không có PO phù hợp bộ lọc."); return
+        st.dataframe(pd.DataFrame([{"Khách hàng": c, "Số PO": n, "Số dòng": len(g["rows"]), "Dòng nghi trùng": g["duplicates"], "Doanh số": sum(to_float(r.get("total_price")) for r in g["rows"])} for (c,n),g in visible.items()]), hide_index=True, width="stretch")
+        selected = st.selectbox("PO cần kiểm tra / xóa", list(visible), index=None, format_func=lambda key: f"{key[0]} · {key[1]}", key="dash_po_selected")
+        if selected is None: return
+        st.dataframe(pd.DataFrame(visible[selected]["rows"]), hide_index=True, width="stretch")
+        password = st.text_input("Mật khẩu xác nhận xóa PO", type="password", key="dash_po_password")
+        confirmed = st.checkbox("Xóa toàn bộ PO đã chọn khỏi dữ liệu giao dịch và Dashboard (có thể khôi phục)", key="dash_po_confirm")
+        if st.button("🗑 Xóa PO này khỏi Dashboard & dữ liệu", key="dash_po_delete"):
+            try:
+                if not confirmed or not verify_password(password): raise ValueError("Cần xác nhận và mật khẩu đúng.")
+                customer, number = selected
+                active = [r for r in fetch_all_rows("db_customer_orders") if safe_str(r.get("customer")) == customer and safe_str(r.get("po_number")) == number]
+                if active:
+                    _raw_supabase.rpc("crm_archive_po", dict(p_customer=customer, p_numbers=[number], p_actor=CURRENT_USER["username"])).execute()
+                else:
+                    # Legacy warehouse-only PO: archive sale identities, retain stock and purchase prices.
+                    ids = {str(r.get("_stock_id")) for r in visible[selected]["rows"] if r.get("_stock_id") is not None}
+                    stock = [r for r in stock_rows if (str(r.get("id")) in ids) or (safe_str(r.get("po_no")) == number and safe_str(r.get("customer")) == customer)]
+                    if not stock: raise ValueError("Không xác định được dòng Kho nguồn; hãy kiểm tra PO trước khi xóa.")
+                    _raw_supabase.table("crm_po_archive").insert(dict(created_by=CURRENT_USER["username"], customer=customer, po_numbers=[number], snapshot={"crm_purchases":stock,"_dashboard_only":True})).execute()
+                po_invalidate_all(); st.toast("Đã loại PO khỏi Dashboard; bản khôi phục nằm trong Quản lý PO."); st.rerun()
+            except Exception as error: st.error(f"Chưa xóa PO: {error}")
+
 def po_invalidate_all():
     for tb in ("db_customer_orders","db_supplier_orders","crm_tracking","crm_payments","crm_po_follow","crm_shared_history","crm_quote_outcomes","crm_po_files","crm_purchases","crm_documents","crm_po_archive"):
         _bump(tb)
@@ -6827,7 +6881,14 @@ def render_po_manager():
         if st.button("↩ Khôi phục PO",key="po_manage_restore"):
             try:
                 if not verify_password(pw): raise ValueError("Mật khẩu chưa đúng.")
-                _raw_supabase.rpc("crm_restore_po",dict(p_id=aid)).execute(); po_invalidate_all(); st.toast("Đã khôi phục PO."); st.rerun()
+                saved_archive = next(r for r in archived if r["id"] == aid)
+                snapshot = saved_archive.get("snapshot") or {}
+                if isinstance(snapshot, str): snapshot = json.loads(snapshot)
+                if snapshot.get("_dashboard_only"):
+                    _raw_supabase.table("crm_po_archive").update({"restored_at": datetime.now().isoformat()}).eq("id", aid).execute()
+                else:
+                    _raw_supabase.rpc("crm_restore_po",dict(p_id=aid)).execute()
+                po_invalidate_all(); st.toast("Đã khôi phục PO."); st.rerun()
             except Exception as e: st.error(f"Chưa khôi phục: {e}")
 
 # MENU CHÍNH: chỉ chạy trang đang mở (st.tabs chạy & render cả 7 tab mỗi lần bấm -> chậm, đọc DB thừa)
@@ -6934,6 +6995,7 @@ if t1:
                     try:
                         for tb in ["crm_shared_history", "db_customer_orders", "db_supplier_orders", "crm_tracking", "crm_payments"]:
                             supabase.table(tb).delete().neq("id", 0).execute()
+                        po_invalidate_all()
                         st.toast("✅ Đã reset toàn bộ hệ thống về trạng thái ban đầu!", icon="🗑️")
                         time.sleep(1.5)
                         st.rerun()
@@ -6951,8 +7013,9 @@ if t1:
     db_items = load_data("crm_purchases")
     USE_KHO = st.session_state.get("dash_kho", True)   # + doanh số từ Kho hàng (PO KH chưa lưu trong app)
     _cust_rows = db_cust_po.to_dict("records") if not db_cust_po.empty else []
-    kho_rev = kho_sales_orders(db_items.to_dict("records"), _cust_rows, fetch_all_rows("crm_customers")) if USE_KHO and not db_items.empty else []
+    kho_rev = kho_sales_orders(db_items.to_dict("records"), _cust_rows, fetch_all_rows("crm_customers"), fetch_all_rows("crm_po_archive")) if USE_KHO and not db_items.empty else []
     sales_rows = _cust_rows + kho_rev
+    render_dashboard_po_manager(sales_rows, db_items.to_dict("records") if not db_items.empty else [])
     if kho_rev: db_cust_po = pd.DataFrame(sales_rows)
 
     def _prep(df, date_col, amount_col, who_col):
