@@ -5917,7 +5917,7 @@ def quote_calculate(df, params):
             if not safe_str(row.get(col)): row[col] = float(params.get(key, 0))
         values = quote_formula_values(row, params)
         if not safe_str(row.get("Q'ty")): values["QTY"] = 1.0
-        if params.get("rate", 0) > 0 and values["RMB"] > 0 and values["RATE"] <= 0:
+        if params.get("rate", 0) > 0 and values["RATE"] <= 0:
             values["RATE"] = float(params["rate"])
         raw = row.get("__formulas")
         formulas = dict(raw) if isinstance(raw, dict) else {}
@@ -8312,7 +8312,6 @@ if t3:
                 qdf_[col] = float(candidate_params[k])
             if "Buying price(RMB)" in qdf_:
                 for idx, record in qdf_.iterrows():
-                    if to_float(record.get("Buying price(RMB)")) <= 0: continue
                     if candidate_params.get("rate", 0) > 0:
                         if not safe_str(record.get("__rate_before_global")):
                             qdf_.at[idx, "__rate_before_global"] = to_float(record.get("Exchange rate"))
