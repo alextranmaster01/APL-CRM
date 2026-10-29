@@ -132,6 +132,8 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False):
                     for label,value in [("Doanh số",sum(parse_number(r.get("Total price(VND)"),0) for r in records)),
                                         ("Lãi trước thuế",tax["pre"]),("Thuế TNDN ước tính",tax["cit"]),("Lãi sau thuế",tax["after"])]:
                         st.caption(label);st.markdown(f"**{value:,.0f} VND**")
+                    revenue=sum(parse_number(r.get("Total price(VND)"),0) for r in records)
+                    st.caption("Lãi trước thuế (%)");st.markdown(f"**{tax['pre']/revenue*100 if revenue else 0:.2f}%**")
         with st.expander(f"{len(costs)} khoản chi phí · VND",expanded=False):
             for start in range(0,len(costs),4):
                 cards=st.columns(4)
@@ -5826,6 +5828,18 @@ def quote_purchase_context(row, customer, orders, aliases=()):
     date = parse_date(latest.get("order_date") or latest.get("po_date"))
     return {"customer": customer, "po_no": safe_str(latest.get("po_number") or latest.get("po_no")), "po_date": date.isoformat() if date else None}
 
+def quote_buy_for_stock(row, configured_rate=0):
+    rate=parse_number(configured_rate,0) or parse_number(row.get("Exchange rate"),0) or 4000.0
+    if rate<=0:rate=4000.0
+    rmb=parse_number(row.get("Buying price(RMB)"),0)
+    vnd=parse_number(row.get("Buying price(VND)"),0)
+    if rmb<=0 and vnd>0:return vnd/rate,rate,vnd
+    return rmb,rate,(rmb*rate if rmb>0 else vnd)
+
+def quote_low_margin_rows(df,target):
+    return [safe_str(r.get("No")) for r in df.to_dict("records") if parse_number(r.get("Total price(VND)"),0)>0
+            and parse_number(r.get("Profit(VND)"),0)/parse_number(r.get("Total price(VND)"),0)*100 < target-0.005]
+
 def quote_sales_history_text(row, orders, aliases=()):
     """Actual customer PO history across customers, never quotation-only price records."""
     codes = {norm_key(row.get(k)) for k in ("Item code","Item code 2","SKU")} - {""}
@@ -8636,6 +8650,8 @@ if t3:
         tax_est = estimate_after_tax(st.session_state.quote_df.to_dict("records"), params.get("cit", CIT_DEFAULT), nondeduct)
         bad_ap = ap_over_rows(st.session_state.quote_df)
         if bad_ap: st.error(f"🔴 Dòng {', '.join(bad_ap)}: AP price > Unit price (GAP âm) → lãi đang bị tính cao hơn thực tế. Kiểm tra lại AP.")
+        low_margin=quote_low_margin_rows(st.session_state.quote_df,target_pct)
+        if low_margin:st.warning(f"⚠️ Dòng {', '.join(low_margin)}: lãi % thấp hơn mục tiêu {target_pct:g}% trong Công thức giá.")
 
         # Mặt hàng ĐÃ TỪNG BÁO cho khách này (kể cả giá cũ nhập từ Google Sheet) -> hỏi có dùng lại giá cũ không
         decided = st.session_state.setdefault("_oldpx_decided", set())
@@ -8757,6 +8773,14 @@ if t3:
                         pn_slot.empty()
                         st.session_state.quote_df = recalculate_quote_logic(q, params)
                         bump_editor(); st.toast(f"Đã lấy data kho cho {n_ok}/{len({i for i, *_ in lines})} mặt hàng", icon="✔️"); st.rerun()
+                if bp.button("✖ Không đồng ý – coi là hàng mới",key="btn_pnconf_no"):
+                    for i,lk,*_ in pn_rows:
+                        pn_done.add(lk);pn_map.pop(lk,None)
+                        st.session_state.get("_q_buyopt",{}).pop(lk,None)
+                        q=st.session_state.quote_df
+                        if "__stock_ref" in q:q.at[i,"__stock_ref"]=None
+                        q.at[i,"Cảnh báo"]="🆕 Hàng mới – bỏ qua data kho theo xác nhận"
+                    pn_slot.empty();bump_editor();st.rerun()
 
         # Hàng mới GIỐNG hàng trong kho >= 95% (không khớp tuyệt đối) -> người bán xác nhận đúng item thì lấy giá mua / NCC / leadtime của kho
         sim_map = st.session_state.get("_q_sim") or {}
@@ -8896,12 +8920,12 @@ if t3:
         title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
         compact = ["Select", "No", "Item code", "Item name", "Q'ty", "Buying price(VND)",
-                   "AP price(VND)", "Unit price(VND)", "Total price(VND)", "Profit(VND)"]
+                   "AP price(VND)", "Unit price(VND)", "Total price(VND)", "Profit(VND)","Profit(%)"]
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
             table_labels.update({"Buying price(VND)": "Giá vốn", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán",
-                                 "Total price(VND)": "Thành tiền", "Profit(VND)": "Lãi"})
+                                 "Total price(VND)": "Thành tiền", "Profit(VND)": "Lãi", "Profit(%)":"Lãi (%)"})
         widths, row_height = quote_table_geometry(df_display[visible], table_labels, compact=not full_cols)
         for col in df_display:
             if col not in (CAT_COL, UNIT_COL, "Select"):
@@ -9133,8 +9157,8 @@ if t3:
                 def _bv(rmb, rate, vnd): return round(rmb * rate) if rmb > 0 and rate > 0 else round(vnd)
                 nb = []
                 for r in st.session_state.quote_df.to_dict("records"):
-                    rmb = local_parse_money(r.get("Buying price(RMB)")); rate = local_parse_money(r.get("Exchange rate")) or params.get("rate", 0)
-                    buy = _bv(rmb, rate, local_parse_money(r.get("Buying price(VND)")))
+                    rmb,rate,buy=quote_buy_for_stock(r,params.get("rate",0))
+                    buy=round(buy)
                     if buy <= 0: continue
                     code, name, specs = safe_str(r.get("Item code")), safe_str(r.get("Item name")), safe_str(r.get("Specs"))
                     m, old, already_stored = quote_buy_comparison(r, _nb_purchases)
@@ -9144,7 +9168,7 @@ if t3:
                     elif buy < old: why, dflt = f"⬇️ Rẻ hơn kho {(old - buy) / old * 100:.1f}% (kho {local_fmt_vnd(old)}{' · ' + od if od else ''})", True
                     else: why, dflt = f"⬆️ Đắt hơn kho {(buy - old) / old * 100:.1f}% (kho {local_fmt_vnd(old)}{' · ' + od if od else ''})", True   # NCC tăng giá
                     nb.append({"Lưu": dflt, "No": safe_str(r.get("No")), "Hàng": " · ".join(v for v in (code, name, specs) if v), "Giá mua mới (VND)": local_fmt_vnd(buy),
-                               "So với kho": why, "NCC": safe_str(r.get("Supplier")), "_rec": {
+                               "Giá mua mới (RMB)":rmb,"Tỷ giá":rate,"So với kho": why, "NCC": safe_str(r.get("Supplier")), "_rec": {
                                    "item_code": code or name, "item_name": name, "specs": specs, "sku": safe_str(r.get("SKU")).upper(),
                                    "buying_price_rmb": rmb if rmb > 0 and rate > 0 else 0.0, "exchange_rate": rate if rmb > 0 and rate > 0 else 0.0,
                                    "buying_price_vnd": float(buy), "leadtime": safe_str(r.get("Leadtime")),
