@@ -7,3 +7,5 @@ fonts-crosextra-caladea
 fonts-liberation2
 fonts-dejavu-core
 fonts-noto-core
+
+libreoffice-writer-nogui
