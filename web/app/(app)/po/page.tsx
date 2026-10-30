@@ -1,13 +1,18 @@
 import { poList, poProfile } from "@/lib/today";
+import { getUser } from "@/lib/auth";
+import { canPage, myCustomers, normRole } from "@/lib/roles";
+import NoAccess from "@/components/NoAccess";
 
 export const dynamic = "force-dynamic";
 const C = { done: "border-ok text-ok", doing: "border-warn text-warn", todo: "border-bad text-bad", na: "border-sub/50 text-sub" };
 const I = { done: "✓", doing: "◐", todo: "○", na: "–" };
 
-export default async function Po({ searchParams }: { searchParams: { q?: string } }) {
-  const q = (searchParams.q ?? "").trim();
-  const list = await poList();
-  const p = q ? await poProfile(q) : null;
+export default async function Po({ searchParams }: { searchParams: { q?: string; all?: string } }) {
+  const u = getUser()!;
+  if (!canPage(u.role, "Hồ sơ PO")) return <NoAccess page="Hồ sơ PO" />;
+  const q = (searchParams.q ?? "").trim(), mine = normRole(u.role) === "Sales" && !searchParams.all ? await myCustomers(u.username) : [];
+  const list = await poList(mine);
+  const p = q ? await poProfile(q, u, mine) : null;
   const hits = q && !p ? list.filter((x) => (x.po + " " + x.customer).toLowerCase().includes(q.toLowerCase())).slice(0, 30) : [];
   return (
     <div className="space-y-[1vw]">
@@ -15,6 +20,7 @@ export default async function Po({ searchParams }: { searchParams: { q?: string 
       <form className="glass flex gap-2 p-3">
         <input name="q" defaultValue={q} list="pos" placeholder="Gõ số PO hoặc tên khách…" className="flex-1 rounded-xl border border-white/10 bg-midnight/60 px-4 py-2 outline-none focus:border-cyan" />
         <datalist id="pos">{list.slice(0, 500).map((x) => <option key={x.po} value={x.po}>{x.customer}</option>)}</datalist>
+        {normRole(u.role) === "Sales" && <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="all" value="1" defaultChecked={!!searchParams.all} />Mọi khách</label>}
         <button className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 font-semibold">Xem</button>
       </form>
       {q && !p && (hits.length
@@ -22,7 +28,7 @@ export default async function Po({ searchParams }: { searchParams: { q?: string 
         : <div className="glass p-4 text-sub">Không tìm thấy PO khách “{q}”.</div>)}
       {p && <>
         <div className="glass p-4"><div className="font-display text-xl font-bold">{p.po}</div><div className="text-sub">{p.customer}</div></div>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-[repeat(auto-fit,minmax(0,1fr))]">
           {p.steps.map((s, i) => (
             <div key={s.name} className={`glass border-t-4 p-3 ${C[s.lv].split(" ")[0]}`}>
               <div className="text-xs text-sub">{i + 1}. {s.name}</div>
@@ -31,7 +37,6 @@ export default async function Po({ searchParams }: { searchParams: { q?: string 
         </div>
         {p.ncc.length > 0 && <div className="glass p-4"><div className="mb-2 font-semibold">PO NCC</div>
           <table className="w-full text-sm"><tbody>{p.ncc.map((n) => <tr key={n.po} className="border-t border-white/5"><td className="py-1.5 font-mono">{n.po}</td><td>{n.who}</td><td className="text-sub">{n.status || "Chờ đặt hàng"}</td><td>ETA {n.eta}</td></tr>)}</tbody></table></div>}
-        <p className="text-xs text-sub">Bản rút gọn (chưa có bước Báo giá / Biên bản / Trả NCC như app hiện tại).</p>
       </>}
     </div>
   );

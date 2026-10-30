@@ -1,7 +1,10 @@
 import "server-only";
 import { fetchAll, Row } from "./db";
+import { can, customerMatch, myCustomers, normRole } from "./roles";
+import type { User } from "./auth";
 
 // Port compute_alerts / po_timeline (rút gọn) của Streamlit – chỉ đọc, không ghi.
+export const SUP_PAY = "crm_supplier_payments", SUP_PAY_DONE = "Đã trả";
 export const WARN_DAYS = 7, ORDER_CONFIRM_HOURS = 24, ORDER_SOON_HOURS = 4, ORDER_WAIT = "Chờ đặt hàng";
 const s = (v: any) => (v == null ? "" : String(v).trim());
 const U = (v: any) => s(v).toUpperCase();
@@ -34,10 +37,12 @@ function ncc_children(trk: Row[], links: Record<string, string>) {
 }
 const isPaid = (p: Row) => s(p.payment_status) === "Đã nhận thanh toán" && parseDate(p.payment_date) != null;
 
-export async function today() {
-  const [trk, pays, sup, logs, outs] = await Promise.all(["crm_tracking", "crm_payments", "db_supplier_orders", "crm_quotations_log", "crm_quote_outcomes"]
-    .map((t) => fetchAll(t).catch(() => [] as Row[])));
-  const G: Record<string, Item[]> = { not_ordered: [], order_soon: [], late_ncc: [], overdue: [], due_soon: [], ready: [], need_invoice: [], pay_overdue: [], pay_soon: [], quote: [] };
+export async function today(u: User) {
+  const paySup = can("pay_supplier", u.role);
+  const [trk, pays, sup, logs, outs, sp] = await Promise.all(["crm_tracking", "crm_payments", "db_supplier_orders", "crm_quotations_log", "crm_quote_outcomes", paySup ? SUP_PAY : ""]
+    .map((t) => (t ? fetchAll(t).catch(() => [] as Row[]) : Promise.resolve([] as Row[]))));
+  const mine = normRole(u.role) === "Sales" ? await myCustomers(u.username) : [];
+  const G: Record<string, Item[]> = { not_ordered: [], order_soon: [], late_ncc: [], overdue: [], due_soon: [], ready: [], need_invoice: [], pay_overdue: [], pay_soon: [], quote: [], sup_pay: [] };
   const now = Date.now();
   for (const r of trk) {
     if (s(r.order_type) !== "NCC" || s(r.status) !== ORDER_WAIT) continue;
@@ -74,6 +79,7 @@ export async function today() {
   const done = new Set(outs.map((o) => key(o.customer, o.quote_no))), last = new Map<string, { d: Date; who: string; no: string }>();
   for (const h of logs) {
     const k = key(h.customer, h.quote_no), d = parseDate(h.date);
+    if (mine.length && !mine.some((c) => customerMatch(c, h.customer))) continue;
     if (s(h.history_id).startsWith("IMP-") || !qb(h.quote_no) || !d || done.has(k)) continue;
     const c = last.get(k); if (!c || d > c.d) last.set(k, { d, who: s(h.customer), no: s(h.quote_no) });
   }
@@ -81,12 +87,18 @@ export async function today() {
     const age = -(daysLeft(v.d.toISOString().slice(0, 10)) ?? 0);
     if (age >= 7 && age <= 60) G.quote.push({ po: v.no, who: v.who, status: "Chờ phản hồi", date: v.d.toLocaleDateString("vi-VN"), note: `${age} ngày chưa phản hồi`, level: "info" });
   }
+  for (const r of sp) {   // Trả NCC: quá hạn / đến hạn ≤ WARN_DAYS (supplier_pay_due)
+    const n = daysLeft(r.due_date); if (s(r.status) === SUP_PAY_DONE || n == null || n > WARN_DAYS) continue;
+    G.sup_pay.push({ po: s(r.supplier_po), who: s(r.supplier), status: s(r.stage), date: fmtDate(r.due_date),
+      note: `${badge(r.due_date)} · ${(Number(r.amount_vnd_est) || 0).toLocaleString("vi-VN")} VND`, level: n < 0 ? "bad" : "warn" });
+  }
+  G.sup_pay.sort((a, b) => (a.level === "bad" ? 0 : 1) - (b.level === "bad" ? 0 : 1));
   G.quote.sort((a, b) => parseInt(b.note) - parseInt(a.note));
   const groups: Group[] = ([
     ["not_ordered", `PO NCC chưa đặt hàng (> ${ORDER_CONFIRM_HOURS}h)`, "bad"], ["order_soon", `Sắp hết hạn đặt NCC (≤ ${ORDER_SOON_HOURS}h)`, "warn"],
     ["late_ncc", "NCC giao về trễ", "bad"], ["overdue", "Giao khách quá hạn", "bad"], ["due_soon", `Sắp đến hạn giao (≤ ${WARN_DAYS} ngày)`, "warn"],
     ["ready", "Hàng đã về – cần giao", "warn"], ["need_invoice", "Đã giao – chờ xuất hóa đơn", "info"],
-    ["pay_overdue", "Công nợ quá hạn", "bad"], ["pay_soon", `Công nợ sắp đến hạn (≤ ${WARN_DAYS} ngày)`, "warn"], ["quote", "Báo giá chờ phản hồi", "info"],
+    ["pay_overdue", "Công nợ quá hạn", "bad"], ["pay_soon", `Công nợ sắp đến hạn (≤ ${WARN_DAYS} ngày)`, "warn"], ["quote", "Báo giá chờ phản hồi", "info"], ["sup_pay", `Trả NCC quá hạn / đến hạn ≤ ${WARN_DAYS} ngày`, "warn"],
   ] as [string, string, Item["level"]][]).map(([key, title, level]) => ({ key, title, level, items: G[key] }));
   const n = (...k: string[]) => k.reduce((a, x) => a + G[x].length, 0);
   const tiles = [
@@ -97,12 +109,13 @@ export async function today() {
     { t: "Công nợ", v: n("pay_overdue", "pay_soon"), sub: "quá hạn / sắp hạn", ico: "banknote", g: "pay_overdue" },
     { t: "Báo giá", v: n("quote"), sub: "chờ phản hồi ≥ 7 ngày", ico: "envelope", g: "quote" },
   ];
-  return { tiles, groups };
+  if (paySup) tiles.splice(1, 0, { t: "Trả NCC", v: n("sup_pay"), sub: `quá hạn / đến hạn ≤ ${WARN_DAYS} ngày`, ico: "bank", g: "sup_pay" });
+  return { tiles, groups: groups.filter((g) => g.key !== "sup_pay" || paySup), mine };
 }
 
 // ---- Hồ sơ 1 PO khách (rút gọn từ po_timeline: dữ liệu PO, NCC, Tracking, Thanh toán) ----
 export type Step = { name: string; text: string; lv: "done" | "doing" | "todo" | "na" };
-export async function poList() {
+export async function poList(mine: string[] = []) {
   const cos = await fetchAll("db_customer_orders");
   const m = new Map<string, { po: string; customer: string; date: Date | null; value: number }>();
   for (const r of cos) {
@@ -110,11 +123,12 @@ export async function poList() {
     const e = m.get(k) ?? { po: s(r.po_number), customer: s(r.customer), date: parseDate(r.order_date), value: 0 };
     e.value += Number(r.total_price) || 0; m.set(k, e);
   }
-  return [...m.values()].sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
+  return [...m.values()].filter((x) => !mine.length || mine.some((c) => customerMatch(c, x.customer))).sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
 }
-export async function poProfile(po: string) {
-  const P = U(po);
-  const [list, trk, pays, sup] = await Promise.all([poList(), fetchAll("crm_tracking"), fetchAll("crm_payments"), fetchAll("db_supplier_orders")]);
+export async function poProfile(po: string, u: User, mine: string[] = []) {
+  const P = U(po), paySup = can("pay_supplier", u.role), safe = (t: string) => fetchAll(t).catch(() => [] as Row[]);
+  const [list, trk, pays, sup, outs, docs, sp] = await Promise.all([poList(mine), fetchAll("crm_tracking"), fetchAll("crm_payments"), fetchAll("db_supplier_orders"),
+    safe("crm_quote_outcomes"), safe("crm_documents"), paySup ? safe(SUP_PAY) : Promise.resolve(null)]);
   const g = list.find((x) => U(x.po) === P); if (!g) return null;
   const kids = ncc_children(trk, ncc_links(sup))[P] ?? [];
   const kh = trk.find((r) => s(r.order_type) !== "NCC" && U(r.po_no) === P);
@@ -123,13 +137,25 @@ export async function poProfile(po: string) {
   const placed = cnt((k) => !["", ORDER_WAIT, "Waiting"].includes(s(k.status))), arrived = cnt((k) => ["Arrived", "Delivered"].includes(s(k.status)));
   const inv = [...new Set(pp.map((p) => s(p.invoice_no)).filter(Boolean))], paid = pp.filter(isPaid).length;
   const khSt = s(kh?.status);
+  const qs = [...new Set(outs.filter((o) => s(o.status) === "won" && s(o.po_no).split(",").some((x) => U(x) === P) && customerMatch(g.customer, o.customer)).map((o) => s(o.quote_no)))].sort();
+  const ds = docs.filter((d) => !["true", "1", "y"].includes(s(d.deleted).toLowerCase()) && s(d.po_no).split(/[;,]/).some((x) => U(x) === P));
+  const nBB = ds.filter((d) => s(d.doc_type) === "Biên bản giao hàng").length, nHD = ds.filter((d) => s(d.doc_type) === "Hóa đơn GTGT").length;
   const steps: Step[] = [
+    { name: "Báo giá", text: qs.length ? "Từ BG " + qs.join(", ") : "Không gắn báo giá", lv: qs.length ? "done" : "na" },
     { name: "PO khách", text: `${g.date ? g.date.toLocaleDateString("vi-VN") + " · " : ""}${g.value.toLocaleString("vi-VN")} VND`, lv: "done" },
     { name: "Đặt NCC", text: kids.length ? `${placed}/${kids.length} PO NCC đã đặt` : "Chưa có PO NCC", lv: !kids.length ? "todo" : placed === kids.length ? "done" : placed ? "doing" : "todo" },
     { name: "Nhận hàng", text: kids.length ? `${arrived}/${kids.length} đã về kho` : "Chưa có dữ liệu", lv: !kids.length ? "na" : arrived === kids.length ? "done" : arrived ? "doing" : "todo" },
     { name: "Giao khách", text: khSt === "Delivered" ? "Đã giao" : kh ? `${khSt || "Đang theo dõi"} · ETA ${fmtDate(kh.eta)}` : "Chưa có tracking", lv: khSt === "Delivered" ? "done" : kh ? "doing" : "todo" },
-    { name: "Hóa đơn", text: inv.length ? "HĐ " + inv.join(", ") : "Chưa xuất hóa đơn", lv: inv.length ? "done" : "todo" },
+    { name: "Biên bản", text: nBB ? `${nBB} biên bản giao hàng` : "Chưa có biên bản", lv: nBB ? "done" : "todo" },
+    { name: "Hóa đơn", text: inv.length ? "HĐ " + inv.join(", ") + (nHD ? "" : " · thiếu file") : "Chưa xuất hóa đơn", lv: inv.length ? (nHD ? "done" : "doing") : "todo" },
     { name: "Thanh toán", text: !pp.length ? "Chưa có công nợ" : paid === pp.length ? "Đã thu đủ" : `Đã thu ${paid}/${pp.length} đợt`, lv: !pp.length ? "todo" : paid === pp.length ? "done" : paid ? "doing" : "todo" },
   ];
+  if (sp) {   // supplier_pay_status
+    const keys = new Set(sup.filter((r) => U(r.customer_po) === P).map((r) => U(r.po_number)).concat(kids.map((k) => U(k.po_no))));
+    const rs = sp.filter((r) => keys.has(U(r.supplier_po))), paid = rs.filter((r) => s(r.status) === SUP_PAY_DONE).length;
+    const late = rs.filter((r) => s(r.status) !== SUP_PAY_DONE && (daysLeft(r.due_date) ?? 0) < 0).length;
+    steps.splice(3, 0, !keys.size ? { name: "Trả NCC", text: "Không có PO NCC", lv: "na" } : !rs.length ? { name: "Trả NCC", text: "Chưa có lịch trả", lv: "todo" }
+      : { name: "Trả NCC", text: `Đã trả ${paid}/${rs.length} đợt${late ? ` · ${late} quá hạn` : ""}`, lv: paid === rs.length ? "done" : paid ? "doing" : "todo" });
+  }
   return { ...g, steps, ncc: kids.map((k) => ({ po: s(k.po_no), who: s(k.partner), status: s(k.status), eta: fmtDate(k.eta) })) };
 }

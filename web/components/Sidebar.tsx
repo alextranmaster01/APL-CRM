@@ -2,17 +2,9 @@
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 
-// Thứ tự + nhóm giống NAV_ORDER / NAV_GROUPS của Streamlit. href = trang đã chuyển sang React; còn lại mở app cũ.
-const NAV: { g: string; items: [string, string, string?][] }[] = [
-  { g: "Tổng quan", items: [["Việc hôm nay", "sun", "/today"], ["Dashboard", "chart", "/"], ["Báo cáo quản trị", "chart_up"]] },
-  { g: "Bán hàng", items: [["Báo giá", "memo"], ["Quản lý PO", "cart"], ["Hồ sơ PO", "memo", "/po"], ["Dự án", "target"]] },
-  { g: "Hàng về & giao", items: [["Tracking", "truck"], ["Invoice(HQ)", "passport"], ["Giao nhận & sửa chữa", "wrench"]] },
-  { g: "Tài chính", items: [["Hóa đơn & Chứng từ", "card"]] },
-  { g: "Dữ liệu", items: [["Kho hàng", "package"], ["Master data", "dividers"]] },
-  { g: "Quản trị", items: [["Issue", "bug"], ["Người dùng", "people"]] },
-];
+import { NAV } from "@/lib/nav";
 
-export default function Sidebar({ legacy }: { legacy: string }) {
+export default function Sidebar({ legacy, pages }: { legacy: string; pages: string[] }) {
   const path = usePathname();
   return (
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-[15.3vw] min-w-[220px] max-w-[320px] flex-col border-r border-white/10 bg-gradient-to-b from-navy to-midnight/95 px-4 py-6 shadow-[10px_0_34px_-14px_rgba(0,0,0,.7)] lg:flex">
@@ -23,7 +15,7 @@ export default function Sidebar({ legacy }: { legacy: string }) {
         <span className="font-display text-2xl font-extrabold">APL <span className="bg-gradient-to-r from-electric to-cyan bg-clip-text text-transparent">CRM</span></span>
       </div>
       <nav className="flex-1 space-y-4 overflow-y-auto">
-        {NAV.map(({ g, items }) => (
+        {NAV.map(({ g, items: all }) => ({ g, items: all.filter(([n]) => pages.includes(n)) })).filter((x) => x.items.length).map(({ g, items }) => (
           <div key={g}>
             <div className="px-3 pb-1 font-mono text-[10.5px] uppercase tracking-[1.2px] text-sub/60">{g}</div>
             {items.map(([name, ico, href]) => {

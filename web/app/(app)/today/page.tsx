@@ -1,5 +1,8 @@
 import Link from "next/link";
 import { today, Group } from "@/lib/today";
+import { getUser } from "@/lib/auth";
+import { canPage } from "@/lib/roles";
+import NoAccess from "@/components/NoAccess";
 
 export const dynamic = "force-dynamic";
 const TONE = { bad: "border-bad/60 text-bad", warn: "border-warn/60 text-warn", info: "border-cyan/50 text-cyan" };
@@ -26,12 +29,15 @@ function List({ g }: { g: Group }) {
 }
 
 export default async function Today() {
-  const { tiles, groups } = await today();
+  const u = getUser()!;
+  if (!canPage(u.role, "Việc hôm nay")) return <NoAccess page="Việc hôm nay" />;
+  const { tiles, groups, mine } = await today(u);
   const hit = groups.filter((g) => g.items.length);
   return (
     <div className="space-y-[1vw]">
       <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Việc cần làm hôm nay</h1>
-      <section className="grid grid-cols-2 gap-[1vw] md:grid-cols-3 xl:grid-cols-6">
+      {mine.length > 0 && <p className="text-sm text-sub">Báo giá lọc theo khách của bạn: {mine.join(", ")}</p>}
+      <section className="grid grid-cols-2 gap-[1vw] md:grid-cols-3 xl:grid-cols-[repeat(auto-fit,minmax(0,1fr))]">
         {tiles.map((t) => (
           <a key={t.t} href={`#${t.g}`} className="glass lift flex min-h-[10vw] flex-col p-[1.1vw] max-lg:min-h-[150px]">
             <div className="text-[clamp(13px,.95vw,20px)] font-semibold">{t.t}</div>
