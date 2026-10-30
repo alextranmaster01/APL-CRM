@@ -23,7 +23,10 @@ export async function fetchAll(table: string, cols = "*"): Promise<Row[]> {
 
 export async function findUser(username: string): Promise<Row | null> {
   if (MOCK) return mockRows("crm_users").find((u) => u.username === username) ?? null;
-  const { data } = await sb().from("crm_users").select("*").eq("username", username).limit(1);
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_KEY) throw new Error("Thiếu biến SUPABASE_URL / SUPABASE_KEY trên Vercel.");
+  // Không phân biệt hoa/thường như Streamlit (escape % _ của ilike)
+  const { data, error } = await sb().from("crm_users").select("*").ilike("username", username.replace(/[\\%_]/g, "\\$&")).limit(1);
+  if (error) throw new Error(`Lỗi đọc crm_users: ${error.message}`);
   return data?.[0] ?? null;
 }
 
