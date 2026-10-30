@@ -3470,6 +3470,32 @@ def stock_anomalies(df):
         "Cùng tên nhưng khác mã": df[nm.duplicated(keep=False) & ~df.sku.duplicated(keep=False)],
     }
 
+def stock_reconcile(misa, cust_orders, sup_orders, tracking, alias_idx):
+    """Đối chiếu tồn MISA với CRM theo mã: cần giao (PO khách chưa giao) vs tồn + đang về (PO NCC chưa nhận).
+    -> (bảng theo mã, dòng CRM đã nhận hàng nhưng MISA không có mã, số dòng PO chưa gắn được mã)."""
+    tr = {(safe_str(t.get("order_type")), po_key(t.get("po_no"))): safe_str(t.get("status")) for t in tracking}
+    have = misa.groupby("sku").agg(name=("item_name", "first"), qty=("qty", "sum")) if not misa.empty else pd.DataFrame(columns=["name", "qty"])
+    need, come, nosku, missing = {}, {}, 0, []
+    sku_of = lambda o: lookup_sku(alias_idx, [safe_str(o.get("item_code"))], safe_str(o.get("customer"))) if safe_str(o.get("item_code")) else ""
+    for o in cust_orders:
+        if tr.get(("KH", po_key(o.get("po_number")))) == "Delivered": continue
+        k = sku_of(o)
+        if not k: nosku += 1; continue
+        need[k] = need.get(k, 0) + max(0, to_float(o.get("qty")))
+    for o in sup_orders:
+        q, arrived = max(0, to_float(o.get("qty"))), tr.get(("NCC", po_key(o.get("po_number")))) in ("Arrived", "Delivered")
+        rec = q if arrived and safe_str(o.get("qty_received")) == "" else to_float(o.get("qty_received"))
+        k = sku_of(o)
+        if not k: continue
+        if rec > 0 and k not in have.index: missing.append({"Mã": k, "Tên": safe_str(o.get("item_name")), "PO NCC": safe_str(o.get("po_number")), "Đã nhận": rec})
+        if tr.get(("KH", po_key(o.get("customer_po")))) != "Delivered": come[k] = come.get(k, 0) + max(0, q - rec)
+    rows = []
+    for k in sorted(set(need) | set(come)):
+        ton = float(have.qty.get(k, 0)) if k in have.index else 0.0
+        rows.append({"Mã": k, "Tên": have.name.get(k, "") if k in have.index else "", "Tồn MISA": ton,
+                     "Cần giao": need.get(k, 0), "Đang về": come.get(k, 0), "Thiếu": max(0, need.get(k, 0) - ton - come.get(k, 0))})
+    return pd.DataFrame(rows, columns=["Mã", "Tên", "Tồn MISA", "Cần giao", "Đang về", "Thiếu"]), pd.DataFrame(missing), nosku
+
 def build_alias_index():
     """norm(mã bí danh) -> [(sku, partner, code_type)] từ crm_item_aliases + chính mã SKU."""
     idx = {}
@@ -13169,6 +13195,15 @@ if t6:
                         for k, v in an.items():
                             if len(v): v.to_excel(xw, sheet_name=re.sub(r"[^\w ]", "", norm_key(k))[:30] or "loi", index=False)
                     st.download_button("📥 Tải báo cáo lỗi sổ kho (gửi kế toán)", out.getvalue(), f"LOI_SO_KHO_MISA_{safe_fname(as_of)}.xlsx")
+                rec, miss, nosku = stock_reconcile(dft, fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders"),
+                                                   fetch_all_rows("crm_tracking"), build_alias_index())
+                short = rec[rec["Thiếu"] > 0]
+                st.write(f"**Đối chiếu CRM ↔ MISA**: {len(rec)} mã đang có PO mở · thiếu hàng **{len(short)}** mã · CRM đã nhận nhưng MISA chưa có mã **{len(miss)}** dòng"
+                         + (f" · {nosku} dòng PO khách chưa gắn mã (không đối chiếu được)" if nosku else ""))
+                if len(short): st.error("⚠️ Thiếu hàng (cần giao > tồn MISA + đang về) – cần đặt thêm NCC:"); st.dataframe(short, hide_index=True, width="stretch")
+                if len(miss): st.warning("⚠️ Hàng đã nhận trong CRM nhưng MISA chưa có mã – kế toán cần lập phiếu nhập kho:"); st.dataframe(miss, hide_index=True, width="stretch")
+                if len(rec):
+                    with st.expander(f"Toàn bộ {len(rec)} mã có PO mở"): st.dataframe(rec, hide_index=True, width="stretch")
                 if st.button("🔄 Nhập danh mục hàng + số tồn MISA vào CRM", key="btn_misa_tk"):
                     have = {safe_str(i.get("sku")).upper(): i for i in fetch_all_rows("crm_items")}
                     typ = lambda w: next((t for t in SKU_PREFIX if norm_key(t) in norm_key(w)), "Hàng hóa")
