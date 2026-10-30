@@ -6823,6 +6823,12 @@ def render_today():
     cols = st.columns(len(tiles))
     for c, (t, v, sub) in zip(cols, tiles): c.metric(t, v, help=sub, border=True)
     if al: render_alerts(al, "today")
+    if "Hóa đơn & Chứng từ" in NAV_PAGES:      # nhắc thu tiền 1 lần/ngày (cùng key -> không gửi lặp)
+        try:
+            _sh, _day = _shared(), f"{vn_now():%Y%m%d}"
+            if _sh.get("aging_day") != _day and (_dg := aging_digest(receivable_aging(fetch_all_rows("crm_payments")))):
+                _sh["aging_day"] = _day; tg_event(f"aging:{_day}", _dg, "po")
+        except Exception: pass
     if sp_late or sp_near:
         with st.expander(f"🏦 {len(sp_late)} đợt trả NCC quá hạn · {len(sp_near)} đợt đến hạn ≤ {WARN_DAYS} ngày", expanded=True):
             st.dataframe(pd.DataFrame([{"Hạn": deadline_badge(r.get("due_date")), "PO NCC": safe_str(r.get("supplier_po")), "NCC": safe_str(r.get("supplier")),
@@ -11641,6 +11647,39 @@ if t4:
                 except Exception as e: st.error(str(e))
 
 # =============================================================================
+AGING_BUCKETS = [("Chưa đến hạn", None, -1), ("Quá 1–30 ngày", 1, 30), ("Quá 31–60 ngày", 31, 60), ("Quá 61–90 ngày", 61, 90), ("Quá > 90 ngày", 91, None)]
+
+def receivable_aging(pays, today=None):
+    """Công nợ phải thu (đã xuất HĐ, chưa thu) theo khách × nhóm tuổi nợ (số ngày quá hạn so với hạn thanh toán)."""
+    today = today or vn_now().date(); out = {}
+    for p in pays:
+        if is_paid_row(p) or not safe_str(p.get("invoice_no")): continue
+        due = parse_date(p.get("eta_payment"))
+        if due is None: continue
+        late = (today - due).days
+        b = next(n for n, lo, hi in AGING_BUCKETS if (lo is None and late <= 0) or (lo is not None and late >= lo and (hi is None or late <= hi)))
+        row = out.setdefault(safe_str(p.get("partner")), {"Khách": safe_str(p.get("partner")), **{n: 0.0 for n, *_ in AGING_BUCKETS}, "Tổng nợ": 0.0, "Số HĐ": 0, "Quá hạn lâu nhất": 0})
+        amt = to_float(p.get("amount")); row[b] += amt; row["Tổng nợ"] += amt; row["Số HĐ"] += 1
+        row["Quá hạn lâu nhất"] = max(row["Quá hạn lâu nhất"], late)
+    return sorted(out.values(), key=lambda r: (-r["Quá hạn lâu nhất"], -r["Tổng nợ"]))
+
+def aging_digest(rows):
+    """Tin nhắc thu tiền hằng ngày (Telegram): khách quá hạn, nặng nhất trước."""
+    late = [r for r in rows if r["Quá hạn lâu nhất"] > 0]
+    if not late: return ""
+    tot = sum(r["Tổng nợ"] - r["Chưa đến hạn"] for r in late)
+    return (f"💰 Nhắc thu tiền: {len(late)} khách quá hạn, {tot:,.0f} VND\n" +
+            "\n".join(f"• {tg_esc(r['Khách'])}: {r['Tổng nợ'] - r['Chưa đến hạn']:,.0f} (quá {r['Quá hạn lâu nhất']} ngày)" for r in late[:10]))
+
+def render_aging(pays):
+    rows = receivable_aging(pays)
+    tot = sum(r["Tổng nợ"] for r in rows); late = sum(r["Tổng nợ"] - r["Chưa đến hạn"] for r in rows)
+    with st.expander(f"📊 Tuổi nợ phải thu – {tot:,.0f} VND · quá hạn {late:,.0f}", expanded=late > 0):
+        if not rows: st.caption("Không còn công nợ đã xuất hóa đơn chưa thu."); return
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+                     column_config={c: st.column_config.NumberColumn(format="localized") for c in [n for n, *_ in AGING_BUCKETS] + ["Tổng nợ"]})
+        st.caption("Hạn thu = ngày hóa đơn + điều khoản thanh toán của khách (tự tính khi xuất HĐ). Mỗi sáng app tự nhắn Telegram danh sách khách quá hạn.")
+
 def render_payments():
     """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking)."""
     df_pay = pd.DataFrame(fetch_all_rows("crm_payments"))
@@ -11652,6 +11691,7 @@ def render_payments():
         df_pay_active.insert(0, "Hạn TT", df_pay_active["eta_payment"].apply(
             lambda e: deadline_badge(e) if safe_str(e) else "🧾 Chờ xuất hóa đơn"))
     _docs_po = docs_by_po()
+    render_aging(df_pay.to_dict("records") if not df_pay.empty else [])
     # --- XUẤT HOÁ ĐƠN CUỐI THÁNG: gom đơn đã giao chờ HĐ theo khách -> 1 số HĐ cho nhiều PO ---
     _wait = invoice_waiting(fetch_all_rows("crm_payments"))
     # khung LUÔN hiện (ô nhập không tự biến mất khi hết đơn chờ – tránh mất trạng thái ô đang nhập)
