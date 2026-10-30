@@ -1,8 +1,8 @@
 // Thứ tự + nhóm giống NAV_ORDER / NAV_GROUPS của Streamlit. href = trang đã chuyển sang React; còn lại mở app cũ.
 export const NAV: { g: string; items: [string, string, string?][] }[] = [
   { g: "Tổng quan", items: [["Việc hôm nay", "sun", "/today"], ["Dashboard", "chart", "/"], ["Báo cáo quản trị", "chart_up"]] },
-  { g: "Bán hàng", items: [["Báo giá", "memo"], ["Quản lý PO", "cart"], ["Hồ sơ PO", "memo", "/po"], ["Dự án", "target"]] },
-  { g: "Hàng về & giao", items: [["Tracking", "truck"], ["Invoice(HQ)", "passport"], ["Giao nhận & sửa chữa", "wrench"]] },
+  { g: "Bán hàng", items: [["Báo giá", "memo", "/quotes"], ["Quản lý PO", "cart"], ["Hồ sơ PO", "memo", "/po"], ["Dự án", "target"]] },
+  { g: "Hàng về & giao", items: [["Tracking", "truck", "/tracking"], ["Invoice(HQ)", "passport"], ["Giao nhận & sửa chữa", "wrench"]] },
   { g: "Tài chính", items: [["Hóa đơn & Chứng từ", "card"]] },
   { g: "Dữ liệu", items: [["Kho hàng", "package"], ["Master data", "dividers"]] },
   { g: "Quản trị", items: [["Issue", "bug"], ["Người dùng", "people"]] },
