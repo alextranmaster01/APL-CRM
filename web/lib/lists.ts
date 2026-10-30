@@ -42,3 +42,15 @@ export async function quotes(f: { q?: string }, role: string, mine: string[]) {
     .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
   return { rows, price, profit };
 }
+
+/** Kho hàng: tra mã / tên / specs / HEV / NCC; ẩn giá mua (see_cost) và giá bán (see_price) theo quyền. */
+export async function kho(f: { q?: string }, role: string) {
+  const words = s(f.q).toLowerCase().split(/\s+/).filter(Boolean);
+  const all = await fetchAll("crm_purchases");
+  const rows = all.filter((r) => { const t = ["item_code", "item_name", "specs", "hev_code", "imv_code", "supplier_name", "customer", "sku", "po_no"].map((c) => s(r[c])).join(" ").toLowerCase(); return words.every((w) => t.includes(w)); })
+    .map((r) => ({ code: s(r.item_code) || s(r.sku), name: s(r.item_name), specs: s(r.specs), hev: s(r.hev_code), sup: s(r.supplier_name), cust: s(r.customer), po: s(r.po_no),
+      date: parseDate(r.po_date), d: fmtDate(r.po_date), qty: Number(r.qty) || 0, rmb: Number(r.buying_price_rmb) || 0, vnd: Number(r.buying_price_vnd) || 0, sell: Number(r.po_unit_price_vnd) || 0,
+      img: /^https?:\/\//.test(s(r.image_path)) ? s(r.image_path) : "" }))
+    .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
+  return { rows, total: all.length, cost: can("see_cost", role), price: can("see_price", role) };
+}
