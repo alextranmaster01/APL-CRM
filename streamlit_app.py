@@ -805,8 +805,9 @@ def search_box(key, placeholder="Tìm…", width=240):
     return st.text_input("Tìm", key=key, placeholder=f"🔍  {placeholder}", label_visibility="collapsed", width=width)
 
 def toolbar():
-    """1 hàng công cụ ngang, căn phải: ô tìm · nút · menu ⋯ (đặt ngay dưới tiêu đề trang/bảng)."""
-    return st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+    """Thanh thao tác đầu trang kiểu CRM (Salesforce/HubSpot): luôn hiện, căn phải, cùng hàng tiêu đề.
+    Nút hay dùng để ngoài; việc ít dùng / nguy hiểm gom vào popover ⋯."""
+    return st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
 
 def verify_password(pw):
     """Xác nhận lại mật khẩu người đang đăng nhập trước thao tác nguy hiểm (xóa). Tài khoản tạm/test: mật khẩu admin."""
@@ -879,7 +880,7 @@ def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None
     if n <= 0 and not (slot and on_clear and total):
         if slot: slot.markdown('<span class="crm-selhint">☐ Tick dòng để 📋 sao chép / 🗑 xóa · Esc = bỏ chọn</span>', unsafe_allow_html=True)
         return
-    with (slot or st.container()), st.expander(f"⋯ Chức năng bảng · {n} {what} đã chọn",expanded=False), st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"selbar_{key}" if n > 0 else f"selidle_{key}"):
+    with (slot or st.container()), st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"selbar_{key}" if n > 0 else f"selidle_{key}"):
         if on_clear and total:
             all_on = n >= total
             st.button("☐ Bỏ tất cả" if all_on else "☑ Tất cả", key=f"{key}_all", on_click=on_clear, args=(not all_on,),
@@ -7984,7 +7985,7 @@ def render_po_workflow_actions(context=None, supplier_po=""):
             if numbers: st.session_state["po_supplier_pick"] = supplier_po or numbers[0]
     elif supplier_po:
         st.session_state["po_supplier_pick"] = supplier_po
-    with st.expander("⋯ Chức năng PO",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
         if context:
             edit, track, left, right, manage = st.columns(5)
             if edit.button("📥 Mở sửa PO", key="po_register_edit", disabled=context["source"] != "PO đã lưu"):
@@ -9312,7 +9313,7 @@ if t2:
             if n_long: st.caption(f"⚠️ {n_long} mã nội bộ dài quá {MISA_CODE_MAX} ký tự (giới hạn mã hàng MISA) – không lưu, sửa ngắn lại.")
             if n_bad_f: st.caption(f"⚠️ {n_bad_f} ô có công thức không hiểu – giữ số cũ. Dùng: RMB, RATE, BUY, QTY (vd =RMB*RATE)")
             if changes:
-                _eb = st.expander("⋯ Chức năng chỉnh sửa kho",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+                _eb = st.container(horizontal=True, vertical_alignment="center", gap="small")
                 _eb.markdown(f'<span class="crm-selcount">✏️ Có <b>{len(changes)}</b> dòng đã sửa – chưa lưu</span>', unsafe_allow_html=True)
                 _ok_inv = del_ok("inv", cleared(f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}", df_pur), "ô đang có dữ liệu (xoá trắng)")
                 if _eb.button("💾 Lưu chỉnh sửa kho", key="btn_save_inv_edits", type="primary") and del_pass(_ok_inv):
@@ -9453,14 +9454,17 @@ if t3:
 
     # --- 2 MẢNG BÁO GIÁ (theo workflow): Hàng mới / Sửa chữa & Dịch vụ. Mỗi mảng giữ bảng tính riêng ---
     QUOTE_MODES = ["🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ"]
-    qh_l = st.container()
-    qh_r, _quote_input_slot = st.columns([1, 1], vertical_alignment="top")
-    with qh_r, st.container(horizontal=True, vertical_alignment="center", gap="small"):
+    # 1 hàng đầu trang: trái = tiêu đề + chọn loại báo giá; phải = thanh thao tác (số tự động, KH mới, làm mới, nháp, lịch sử)
+    qh_l, qh_r = st.columns([2, 3], vertical_alignment="bottom")
+    with qh_l:
+        _q_title = st.container()
         quote_mode = st.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
+    with qh_r, toolbar():
+        _qa = st.container(horizontal=True, width="content", vertical_alignment="center", gap="small")
         _slot_drafts = st.container(horizontal=True, width="content")
         st.button("🗂 Lịch sử & tra cứu báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"))
     is_service = quote_mode == QUOTE_MODES[1]
-    with qh_l:
+    with _q_title:
         sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Làm báo giá",
             help=("Sửa chữa & Dịch vụ: thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn (VND)." if is_service else
                   "Chọn khách → import RFQ hoặc thêm hạng mục → đặt giá bằng công thức / % lãi mục tiêu → Lưu lịch sử / Xuất báo giá. "
@@ -9985,8 +9989,6 @@ if t3:
         nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
 
-    _qa_box = _quote_input_slot.expander("⋯ Chức năng nhập báo giá", expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
-    _qa = _qa_box.container(horizontal=True, vertical_alignment="center", gap="small")
     if _qa.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
         st.session_state["_pending_q_no"] = suggest_quote_no(); st.rerun()
     with _qa.popover("＋ KH mới", help="Thêm khách chưa có trong danh sách"):
@@ -10470,7 +10472,7 @@ if t3:
                                         "Giá đang tính": local_fmt_vnd(local_parse_money(r.get("Unit price(VND)")))} for i, _, h, r in offers])
                 ed_off = st.data_editor(df_off, hide_index=True, width="stretch", disabled=[c for c in df_off.columns if c != "Dùng giá cũ"],
                                         key=f"oldpx_ed_{st.session_state.get('editor_ver', 0)}")
-                b_yes = b_no = st.expander("⋯ Áp dụng giá lịch sử",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+                b_yes = b_no = st.container(horizontal=True, vertical_alignment="center", gap="small")
                 if b_yes.button("✅ Dùng giá cũ cho dòng đã chọn", key="btn_oldpx_yes", type="primary"):
                     n_used = 0
                     for (i, dkey, h, r), use in zip(offers, ed_off["Dùng giá cũ"].tolist()):
@@ -10540,7 +10542,7 @@ if t3:
                                                       "Ảnh trên mạng": st.column_config.LinkColumn("Ảnh trên mạng", display_text="🔎 Xem ảnh", width="small"),
                                                       "Mã phụ": st.column_config.TextColumn("Mã phụ (loại hàng)", width="medium")},
                                        key=f"pnconf_ed_{st.session_state.get('editor_ver', 0)}")
-                bp = st.expander("⋯ Xác nhận matching",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+                bp = st.container(horizontal=True, vertical_alignment="center", gap="small")
                 if bp.button("✅ OK – dùng data kho cho dòng đã tick", key="btn_pnconf_ok", type="primary"):
                     picks = {}
                     for (i, lk, o, k, sd, _), ok in zip(lines, ed_pn["Chọn"].tolist()):
@@ -10612,7 +10614,7 @@ if t3:
                                         "Giá mua (VND)": local_fmt_vnd(_buy(c["row"])) if _buy(c["row"]) > 0 else "chưa có giá"} for i, _, c, r in sim_offers])
                 ed_sim = st.data_editor(df_sim, hide_index=True, width="stretch", disabled=[c for c in df_sim.columns if c != "Đúng item này"],
                                         key=f"simkho_ed_{st.session_state.get('editor_ver', 0)}")
-                bs = st.expander("⋯ Chọn hàng tương tự",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+                bs = st.container(horizontal=True, vertical_alignment="center", gap="small")
                 if bs.button("✅ Dùng data kho cho dòng đã tick", key="btn_simkho_yes", type="primary"):
                     picked = {}
                     for (i, dk, c, r), use in zip(sim_offers, ed_sim["Đúng item này"].tolist()):
@@ -10671,7 +10673,7 @@ if t3:
                 df_opt = pd.DataFrame([x[3] for x in lines])
                 ed_opt = st.data_editor(df_opt, hide_index=True, width="stretch", disabled=[c for c in df_opt.columns if c != "Chọn"],
                                         key=f"buyopt_ed_{st.session_state.get('editor_ver', 0)}")
-                bo = st.expander("⋯ Chọn giá mua",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+                bo = st.container(horizontal=True, vertical_alignment="center", gap="small")
                 if bo.button("✅ Áp giá đã chọn", key="btn_buyopt_yes", type="primary"):
                     picks = {}
                     for (i, lk, o, _), use in zip(lines, ed_opt["Chọn"].tolist()):
@@ -10896,7 +10898,7 @@ if t3:
 
     if not st.session_state.quote_df.empty:
         st.divider()
-        c_rev = c_exp = c_sv = st.expander("⋯ Chức năng báo giá",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+        c_rev = c_exp = c_sv = st.container(horizontal=True, vertical_alignment="center", gap="small")
         if c_rev.button("🔍 REVIEW BÁO GIÁ"): st.session_state.show_review = True
 
         if st.session_state.get('show_review', False):
@@ -11884,7 +11886,7 @@ if t4:
         saved_before = bool(st.session_state.get("po_no_input")) and bool(cust_name) and po_already_saved()
         if saved_before: st.warning(f"⚠️ PO {st.session_state['po_no_input']} của {cust_name} ĐÃ được lưu trước đó.")
         # 4 chức năng (user 26/10 – bỏ "Lưu từng phần"): a) Ghi đè · b) XÁC NHẬN PO · c) Chỉ lưu doanh số · d) Đặt hàng NCC (+ chi phí)
-        po_save_menu=st.expander("⋯ Lưu / xuất PO",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+        po_save_menu=st.container(horizontal=True, vertical_alignment="center", gap="small")
         overwrite = po_save_menu.checkbox("Ghi đè nếu PO đã tồn tại", value=False, key="po_overwrite")
         def _blocked():
             if saved_before and not overwrite: st.error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại."); return True
@@ -12583,7 +12585,7 @@ if t5:
 if t6:
     # Reset TOÀN BỘ Master data (khách, NCC, mã hàng + bí danh, giá cũ import, tồn kho MISA, template, import data) – không đụng
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
-    with st.expander("⋯ Chức năng dữ liệu",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
         reset_box("md_all", "Master data (mọi tab)", [("crm_customers", None), ("crm_suppliers", None), ("crm_items", None),
                   ("crm_item_aliases", None), ("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-")), ("crm_misa_stock", None), ("crm_templates", None),
                   ("crm_import_data", None)], button="⚠️ Reset toàn bộ Master data")
@@ -13248,24 +13250,24 @@ if t6:
     with tc: render_partner_master("crm_customers", "1. QUẢN LÝ KHÁCH HÀNG", "cust", "KH")
     with ts: render_partner_master("crm_suppliers", "2. QUẢN LÝ NHÀ CUNG CẤP", "supp", "NCC")
     with tsku:
-        with st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_sku", "danh mục mã hàng (SKU) + mã bí danh", [("crm_items", None), ("crm_item_aliases", None)])
         render_item_master()
     with tgia:
         if can("see_price"):
-            with st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+            with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
                 reset_box("md_gia", "giá cũ đã import (giữ nguyên báo giá làm trong app)", [("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-"))])
             render_price_history_import()
             st.divider(); render_entity_quote_import()
         else: st.info("🔒 Tab này chứa giá bán đã báo – vai trò của bạn không được xem.")
     with tmisa:
-        with st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_misa", "số tồn kho MISA đã import", [("crm_misa_stock", None)])
         render_misa_import()
 
     # --- TEMPLATE ---
     with tt:
-        with st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_tmpl", "danh sách template (file trên Drive giữ nguyên)", [("crm_templates", None)])
         sec("MASTER DATA · TEMPLATE", "Template báo giá", help="Form báo giá của từng PHÁP NHÂN: đặt tên QUOTE-APL, QUOTE-CSG, QUOTE-OLP, QUOTE-NEXGA "
             "(upload lại cùng tên = thay form). App điền theo NHÃN ô (Quote No., Date, Company Name…) và TÊN CỘT bảng hàng – thêm/bớt/đổi chỗ cột "
@@ -13319,7 +13321,7 @@ if t6:
     with ti:
       if not can("see_cost"): st.info("🔒 Tab này chứa giá mua (giá vốn) – vai trò của bạn không được xem.")
       else:
-            with st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+            with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
                 reset_box("md_imp", "dữ liệu IMPORT DATA", [("crm_import_data", None)])
             sec("MASTER DATA · IMPORT DATA", "Dữ liệu import (forwarder / HS code)")
         
@@ -13950,7 +13952,7 @@ if t_docs:
                     st.session_state["_doc_msg"] = f"Đã tạo {no} và lưu vào kho chứng từ (bản in chưa ký)."; st.rerun()
         if st.session_state.get("_bb_out"):
             no, xb, pdf = st.session_state["_bb_out"]
-            with st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                 if pdf: st.download_button(f"📄 Tải {no}.pdf (in ký)", pdf, file_name=f"{no}.pdf", key="dl_bb_pdf", type="primary")
                 st.download_button(f"📊 Tải {no}.xlsx", xb, file_name=f"{no}.xlsx", key="dl_bb_xlsx")
 
@@ -14015,7 +14017,7 @@ if t_docs:
                                                  "uploaded_by": "Người tải", "uploaded_at": "Lúc tải"})
             _recs = ed_d.to_dict("records"); _old = {r["id"]: r for r in _view}
             _pick = [_old[r["id"]] for r in _recs if is_true(r.get("pick"))]
-            with st.expander("⋯ Chức năng",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
+            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                 if st.button("💾 Lưu sửa thông tin", key="btn_doc_save"):
                     n_ch, bad = 0, []
                     for r in _recs:
