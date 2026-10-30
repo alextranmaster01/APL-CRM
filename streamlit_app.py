@@ -389,7 +389,7 @@ _css_raw = "\n".join(_l for _l in """
 html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button { font-family: 'Inter', system-ui, sans-serif; font-feature-settings: 'tnum' 1, 'cv11' 1; }
 [data-testid="stHeader"] { background: transparent; pointer-events: none; }   /* Cloud hiện thanh công cụ -> header chặn click menu ☰ trên máy tính */
 [data-testid="stHeader"] [data-testid="stToolbar"] { pointer-events: auto; }
-.block-container { padding: 3.4rem 1.75rem 2.5rem !important; max-width: 1680px; }   /* chừa chỗ thanh công cụ Streamlit phía trên */
+.block-container { padding: 3.4rem 2rem 2.5rem !important; max-width: none !important; }   /* tràn hết màn hình rộng (anh Alex 30/10: 2 bên trống lãng phí) */   /* chừa chỗ thanh công cụ Streamlit phía trên */
 [data-testid="stVerticalBlock"] { gap: 0.7rem; }
 hr { margin: 0.6rem 0 !important; border-color: #18212B !important; }
 a { color: #7FE3D6; } a:hover { color: #B3F0E8; }
@@ -608,7 +608,7 @@ div[data-testid="stPopoverBody"], [data-baseweb="popover"] > div { background: v
   box-shadow: inset 0 1px 0 var(--crm-hi), inset 0 -2px 0 rgba(59,139,255,.6), 0 26px 44px -14px rgba(0,0,0,.6), 0 8px 26px -6px rgba(59,139,255,.45); }
 [data-testid="stMetric"]:hover::before, .crm-kpi:hover::before { animation: crmShine .9s ease-out; }
 [data-testid="stMetricValue"], .crm-kpi .val { font-family: 'Plus Jakarta Sans', 'Inter', sans-serif !important; font-variant-numeric: tabular-nums; font-weight: 700 !important; letter-spacing: -0.5px; text-shadow: var(--crm-tshadow); }
-[data-testid="stMetricValue"] { font-size: 1.9rem !important; }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] * { font-size: 1.9rem !important; line-height: 1.2; }
 [data-testid="stMetricLabel"] p, .crm-kpi .lbl { font-weight: 500; color: #A9B5C3 !important; }
 /* Nút: chính = khối xanh bóng (sáng trên, tối dưới, phát sáng); phụ = kính */
 div.stButton > button, div.stDownloadButton > button, div.stFormSubmitButton > button, div.stPopover > div > button, .stLinkButton > a {
@@ -647,6 +647,15 @@ button[data-baseweb="tab"]:hover p, button[data-baseweb="tab"][aria-selected="tr
 /* Menu trái (máy tính): nền Navy, mục đang mở = khối Electric Blue phát sáng */
 [data-testid="stSidebar"] { background: linear-gradient(180deg, #0D141B 0%, #070A0E 100%) !important; border-right: 1px solid var(--crm-edge); box-shadow: 10px 0 34px -14px rgba(0,0,0,.7); }
 [data-testid="stSidebar"][aria-expanded="true"] { min-width: 248px !important; max-width: 248px !important; }
+/* Màn hình rộng: thẻ, số, icon to theo ảnh mẫu */
+@media (min-width: 1800px) {
+  [data-testid="stMetricValue"], [data-testid="stMetricValue"] * { font-size: 2.4rem !important; } .crm-kpi .val { font-size: 34px; } .crm-kpi { min-height: 150px; justify-content: center; }
+  .crm-kpi .ico { width: 92px; height: 92px; } [class*="st-key-tk_"]::after { width: 64px; height: 64px; }
+  [data-testid="stMetric"] { min-height: 130px; } [class*="st-key-qa_"] button { min-height: 120px !important; } [class*="st-key-qa_"] button::before { width: 58px; height: 58px; }
+  .crm-greet h1 { font-size: 40px !important; } .crm-sec h2 { font-size: 23px !important; }
+  [data-testid="stSidebar"][aria-expanded="true"] { min-width: 280px !important; max-width: 280px !important; }
+  [class*="st-key-sb_nav_"] button p { font-size: 15px !important; } [class*="st-key-sb_nav_"] button::before { width: 28px; height: 28px; }
+}
 [data-testid="stSidebarContent"] { background: transparent !important; }
 [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 3px; }
 .crm-sbbrand { display: flex; align-items: center; gap: 11px; padding: 2px 4px 14px; font-size: 21px; color: #E6EDF3; }
