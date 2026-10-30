@@ -9261,7 +9261,7 @@ if t3:
         compact = ["Select", "No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)",
                    "AP price(VND)", "Unit price(VND)", "Total price(VND)", "Profit(VND)","Profit(%)"]
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
-        quote_first = [c for c in ("Select", "Item code", "Item name", "Specs") if c in visible]
+        quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
         visible = quote_first + [c for c in visible if c not in quote_first]
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
