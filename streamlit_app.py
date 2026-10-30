@@ -4488,6 +4488,28 @@ def outcome_label(o):
         return f"✅ Trúng · PO {safe_str(o.get('po_no'))}" + (f" (SL {to_float(o.get('qty')):g})" if to_float(o.get("qty")) else "")
     return "❌ Trượt" + (f" · {safe_str(o.get('reason'))}" if safe_str(o.get("reason")) else "")
 
+def filter_quote_hist(df, cust="", year="", month="", qno="", kw="", kho_rows=()):
+    """Lọc lịch sử báo giá (dòng log): khách, năm, tháng, số BG; kw = tên / specs / mã / HEV-IMV code (Kho) / mã nội bộ KH
+    -> giữ TOÀN BỘ dòng của báo giá có ít nhất 1 item khớp."""
+    if df is None or df.empty: return df
+    d = df[~df["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df.columns else df
+    dt = d["date"].astype(str)
+    if cust: d = d[d["customer"].astype(str) == cust]
+    if year: d = d[dt.loc[d.index].str[:4] == str(year)]
+    if month: d = d[dt.loc[d.index].str[5:7] == f"{int(month):02d}"]
+    if safe_str(qno): d = d[d["quote_no"].astype(str).str.contains(safe_str(qno), case=False, regex=False)]
+    kw = safe_str(kw).lower()
+    if kw and not d.empty:
+        kho = {}
+        for r in kho_rows or ():
+            k = norm_key(r.get("item_code"))
+            if k: kho[k] = kho.get(k, "") + " " + " ".join(safe_str(r.get(c)) for c in ("hev_code", "imv_code", "item_name", "specs"))
+        hay = lambda r: " ".join([safe_str(r.get(c)) for c in ("quote_no", "item_code", "item_name", "specs", "config_data")]
+                                 + [kho.get(norm_key(r.get("item_code")), "")]).lower()
+        hit = {(safe_str(r["customer"]), safe_str(r["quote_no"])) for r in d.to_dict("records") if kw in hay(r)}
+        d = d[[(safe_str(c), safe_str(q)) in hit for c, q in zip(d["customer"], d["quote_no"])]]
+    return d
+
 def record_quote_wins(customer, po_no, df, user=""):
     """Lưu PO khách: dòng nào đến từ báo giá (cột _quote_no) -> item đó TRÚNG (cộng dồn số PO + SL khi khách ra PO nhiều đợt)."""
     if df is None or df.empty or "_quote_no" not in df.columns: return 0
@@ -8250,118 +8272,46 @@ if t3:
         _p1, _p2 = st.columns([6, 1], vertical_alignment="center")
         _p1.markdown('<span class="crm-eyebrow">LỊCH SỬ & TRA CỨU BÁO GIÁ</span>', unsafe_allow_html=True)
         _p2.button("✕ Đóng", key="close_panel_q", on_click=panel_cb("_panel_q"))
-        h_view, h_search, h_admin = st.tabs(["📂 Xem / nạp báo giá cũ", "🔎 Tra cứu & trạng thái", "🛠️ Quản trị"])
-      with h_admin:
-          c_adm1, c_adm2 = st.columns([3, 1])
-          c_adm1.warning("⚠️ Chức năng này sẽ xóa vĩnh viễn dữ liệu.")
-          adm_pass_q = c_adm2.text_input("Mật khẩu Admin", type="password", key="pass_reset_quote_tab3")
-        
-          if c_adm2.button("🔴 XÓA HẾT LỊCH SỬ", key="btn_clear_hist_tab3"):
-              if adm_pass_q == ADMIN_PASS: 
-                  try:
-                      st.cache_data.clear()
-                      # Chỉ xóa lịch sử BÁO GIÁ. (Bản cũ xóa luôn crm_shared_history = chi phí/lợi nhuận PO -> mất số liệu Dashboard)
-                      supabase.table("crm_quotations_log").delete().neq("history_id", "0").execute()
-                      st.toast("✅ Đã xóa sạch 100% dữ liệu và Cache!", icon="🗑️")
-                      time.sleep(1)
-                      st.rerun()
-                  except Exception as e: st.error(f"Lỗi xóa DB: {e}")
-              else: st.error("Sai mật khẩu!")
-
-      with h_search:
-          c_src1, c_src2 = st.columns(2)
-          search_kw = c_src1.text_input("Nhập từ khóa", help="Tìm kiếm trong lịch sử")
-          up_src = c_src2.file_uploader("Hoặc Import Excel kiểm tra", type=["xlsx"], key="src_up")
-        
-          if st.button("Kiểm tra trạng thái"):
-              df_hist = load_data("crm_quotations_log")
-              df_po = load_data("db_customer_orders")
-              df_items = load_data("crm_purchases") 
-              item_map = {}
-              if not df_items.empty:
-                  for r in df_items.to_dict('records'):
-                      k = clean_key(r['item_code'])
-                      item_map[k] = f"{safe_str(r['item_name'])} {safe_str(r['specs'])}"
-              po_map = {}
-              if not df_po.empty:
-                  for r in df_po.to_dict('records'):
-                      k = f"{clean_key(r['customer'])}_{clean_key(r['item_code'])}"
-                      po_map[k] = r['po_number']
-              results = []
-              if search_kw and not df_hist.empty:
-                  def check_row(row):
-                      kw = search_kw.lower()
-                      if kw in str(row.get('customer','')).lower(): return True
-                      if kw in str(row.get('quote_no','')).lower(): return True
-                      if kw in str(row.get('item_code','')).lower(): return True
-                      code = clean_key(row['item_code'])
-                      info = item_map.get(code, "").lower()
-                      if kw in info: return True
-                      return False
-        
-                  mask = df_hist.apply(check_row, axis=1)
-                  found = df_hist[mask]
-                  for _, r in found.iterrows():
-                      key = f"{clean_key(r['customer'])}_{clean_key(r['item_code'])}"
-                      results.append({
-                          "Trạng thái": "✅ Đã báo giá", "Customer": r['customer'], "Date": r['date'],
-                          "Item Code": r['item_code'], "Info": item_map.get(clean_key(r['item_code']), ""), 
-                          "Unit Price": local_fmt_vnd(r['unit_price']), "Quote No": r['quote_no'], "PO No": po_map.get(key, "---")
-                      })
-              if up_src:
-                  try:
-                      df_check = pd.read_excel(up_src, dtype=str).fillna("")
-                      cols_check = {clean_key(c): c for c in df_check.columns}
-                      for i, r in df_check.iterrows():
-                          code = ""
-                          for k, col in cols_check.items():
-                              if "code" in k: code = safe_str(r[col])
-                          match = pd.DataFrame()
-                          if not df_hist.empty and code: match = df_hist[df_hist['item_code'].str.contains(code, case=False, na=False)]
-                          if not match.empty:
-                              for _, m in match.iterrows():
-                                  key = f"{clean_key(m['customer'])}_{clean_key(m['item_code'])}"
-                                  results.append({
-                                      "Trạng thái": "✅ Đã báo giá", "Customer": m['customer'], "Date": m['date'],
-                                      "Item Code": m['item_code'], "Info": item_map.get(clean_key(m['item_code']), ""),
-                                      "Unit Price": local_fmt_vnd(m['unit_price']), "Quote No": m['quote_no'], "PO No": po_map.get(key, "---")
-                                  })
-                          else: results.append({"Trạng thái": "❌ Chưa báo giá", "Item Code": code, "Customer": "---", "Date": "---", "Unit Price": "---", "Quote No": "---", "PO No": "---"})
-                  except Exception as e: st.error(f"Lỗi file: {e}")
-              if results: st.dataframe(pd.DataFrame(results), width="stretch")
-              else: st.caption("Không tìm thấy kết quả.")
-
-      with h_view:
+        _hv = st.container()
+      # Gọn 1 màn (user 26/10 lần 3): lọc -> tick số BG -> chi tiết (Trúng / Trượt) -> chỉ khi cần sửa mới 📝 nạp vào bảng tính
+      with _hv:
           df_hist_idx = load_data("crm_quotations_log", order_by="date")
           if not df_hist_idx.empty:
               for c in ["date", "customer", "quote_no", "config_data"]:
                   if c not in df_hist_idx.columns: df_hist_idx[c] = ""
               df_hist_idx['display'] = df_hist_idx.apply(lambda x: f"{x['date']} | {x['customer']} | Quote: {x['quote_no']}", axis=1)
-              # Lọc: khách hàng + số báo giá (mới nhất trước) -> tìm nhanh báo giá khi nhận PO
-              _hc1, _hc2 = st.columns([1, 1], vertical_alignment="bottom")
+              _years = sorted({d[:4] for d in df_hist_idx["date"].astype(str) if d[:4].isdigit()}, reverse=True)
               _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
-              _fcust = _hc1.selectbox("Khách hàng", ["(Tất cả)"] + _custs_h, key="qh_cust")
-              _fq_no = _hc2.text_input("Số báo giá", key="qh_qno", placeholder="Gõ số BG…")
-              _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
-              if _fcust != "(Tất cả)": _dfh = _dfh[_dfh["customer"].astype(str) == _fcust]
-              if _fq_no.strip(): _dfh = _dfh[_dfh["quote_no"].astype(str).str.contains(_fq_no.strip(), case=False, regex=False)]
-              if not _dfh.empty:
+              _hc1, _hc2, _hc3, _hc4, _hc5 = st.columns([1.6, 0.8, 0.8, 1.4, 2.2], vertical_alignment="bottom")
+              _all = "(Tất cả)"
+              _fcust = _hc1.selectbox("Khách hàng", [_all] + _custs_h, key="qh_cust")
+              _fyear = _hc2.selectbox("Năm", [_all] + _years, key="qh_year")
+              _fmonth = _hc3.selectbox("Tháng", [_all] + [f"{m:02d}" for m in range(1, 13)], key="qh_month")
+              _fq_no = _hc4.text_input("Số báo giá", key="qh_qno", placeholder="Gõ số BG…")
+              _fkw = _hc5.text_input("Tìm item", key="qh_kw", placeholder="Tên hàng / specs / item code / HEV code / mã KH…")
+              _dfh = filter_quote_hist(df_hist_idx, *("" if v == _all else v for v in (_fcust, _fyear, _fmonth)), _fq_no, _fkw,
+                                       fetch_all_rows("crm_purchases") if _fkw.strip() else ())
+              _rows_sel = []
+              if _dfh.empty: st.caption("Không có báo giá khớp bộ lọc.")
+              else:
                   _sum = (_dfh.assign(_tot=_dfh.get("total_price_vnd", 0)).groupby(["date", "customer", "quote_no"], as_index=False)
                           .agg(**{"Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
                           .sort_values("date", ascending=False))
                   _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
                   _sum = _sum.reset_index(drop=True)
-                  st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
-                             "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
+                  st.caption("👆 Tick 1 dòng (số báo giá) để mở chi tiết -> tick item ✅ Trúng PO / ❌ Trượt (ghi lý do). "
+                             "Cần sửa giá thì bấm 📝 Sửa báo giá này -> LƯU tự thành bản -R1, -R2…; không đổi gì thì không lưu.")
                   _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
                                      height=min(260, 38 + 35 * (len(_sum) + 1)), on_select="rerun", selection_mode="single-row", key="qh_sum")
-                  _rows_sel = list(getattr(getattr(_ev, "selection", None), "rows", None) or [])
-                  if _rows_sel and _rows_sel[0] < len(_sum):
-                      _r = _sum.iloc[_rows_sel[0]]
-                      _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
-                      if st.session_state.get("_qh_sel_seen") != _disp:      # bấm dòng mới -> mở + nạp vào bảng tính để sửa
-                          st.session_state["_qh_sel_seen"] = _disp
-                          st.session_state["qh_sel"] = _disp; st.session_state["_qh_autoload"] = _disp
+                  _selst = getattr(_ev, "selection", None) or (st.session_state.get("qh_sum") or {}).get("selection") or {}
+                  _rows_sel = list(_selst.get("rows") or [])
+              if _rows_sel and _rows_sel[0] < len(_sum):
+                  _r = _sum.iloc[_rows_sel[0]]
+                  _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
+                  # tick dòng mới (hoặc ô chọn đang trống) -> mở chi tiết; KHÔNG tự nạp vào bảng tính
+                  if st.session_state.get("_qh_sel_seen") != _disp or not st.session_state.get("qh_sel"):
+                      st.session_state["_qh_sel_seen"] = _disp; st.session_state["qh_sel"] = _disp
+              else: st.session_state.pop("_qh_sel_seen", None)    # bỏ tick / đổi bộ lọc -> tick lại cùng dòng vẫn mở được (lỗi cũ)
               _opts_h = list(_dfh.sort_values("date", ascending=False)['display'].unique()) if not _dfh.empty else []
               if st.session_state.get("qh_sel") not in [""] + _opts_h: st.session_state["qh_sel"] = ""
               sel_quote_hist = st.selectbox("Chọn báo giá cũ:", [""] + _opts_h, key="qh_sel")
@@ -8415,15 +8365,25 @@ if t3:
                                                                "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
                       _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
-                      _pc1, _pc2 = st.columns([1, 2], vertical_alignment="bottom")
-                      _po_no_q = _pc1.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
-                      _pb = _pc2.expander("⋯ Chức năng báo giá đã lưu",expanded=False)
-                      _go_po = _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary",
-                                          disabled=not _sel_lines, help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
-                                                                        "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
-                      _go_ncc = _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", disabled=not _sel_lines,
-                                           help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
-                      with _pb.popover(f"❌ Đánh dấu trượt ({len(_sel_lines)})", disabled=not _sel_lines,
+                      _pb = st.container(horizontal=True, gap="small", vertical_alignment="center")
+                      # Trúng: tick item -> ghi số PO = TRÚNG ngay; hoặc chuyển sang Quản lý PO (lưu PO -> tự TRÚNG, cộng dồn nếu PO nhiều đợt)
+                      with _pb.popover(f"✅ Trúng PO ({len(_sel_lines)})", disabled=not _sel_lines,
+                                       help="Item đã có PO khách: ghi số PO -> trạng thái TRÚNG"):
+                          _po_no_q = st.text_input("Số PO khách", key=f"qh_pono_{sel_quote_hist}")
+                          _won = st.button("Xác nhận TRÚNG", key="btn_qh_won", type="primary", disabled=not _po_no_q.strip())
+                          st.caption("Hoặc tạo luôn đơn ở tab Quản lý PO (lưu PO -> tự thành TRÚNG):")
+                          _go_po = st.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", width="stretch",
+                                             help="Đơn bán (PO khách): giá bán theo báo giá này, giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
+                          _go_ncc = st.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", width="stretch",
+                                              help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
+                      if _won:
+                          _wd = pd.DataFrame([{"_quote_no": safe_str(hist_row["quote_no"]), "Item code": safe_str(full_data[i].get("Item code")),
+                                               "Item name": safe_str(full_data[i].get("Item name")), "SPECS": safe_str(full_data[i].get("Specs")),
+                                               "Q'ty": local_parse_money(_pick_ed.iloc[i]["Q'ty"]) or local_parse_money(full_data[i].get("Q'ty"))}
+                                              for i in _sel_lines if i < len(full_data)])
+                          _n = record_quote_wins(safe_str(hist_row["customer"]), _po_no_q.strip(), _wd, CURRENT_USER["username"])
+                          st.toast(f"Đã ghi {_n} item TRÚNG · PO {_po_no_q.strip()}", icon="✅"); st.rerun()
+                      with _pb.popover(f"❌ Trượt ({len(_sel_lines)})", disabled=not _sel_lines,
                                        help="Item không trúng PO: ghi lý do để sau này biết vì sao trượt"):
                           _lr = st.selectbox("Lý do", LOST_REASONS, key="qh_lost_reason")
                           _ln = st.text_input("Ghi chú (tùy chọn)", key="qh_lost_note")
@@ -8445,7 +8405,7 @@ if t3:
                           ids = [_ocs[i].get("id") for i in _sel_lines if _ocs[i] and _ocs[i].get("id") is not None]
                           if ids: supabase.table("crm_quote_outcomes").delete().in_("id", ids).execute()
                           st.rerun()
-                      if _go_po or _go_ncc:
+                      if (_go_po or _go_ncc) and _sel_lines:
                           _lines = []
                           for i in _sel_lines:
                               it = full_data[i] if i < len(full_data) else {}
@@ -8459,10 +8419,9 @@ if t3:
                                                                 "po_no": _po_no_q.strip(), "lines": _lines, "open_parts": bool(_go_ncc)}
                           st.session_state["_pending_nav"] = "Quản lý PO"
                           st.rerun()
-                      _auto = st.session_state.get("_qh_autoload") == sel_quote_hist
-                      if st.button("📝 Sửa báo giá này (nạp lại vào bảng tính)", key="btn_load_old_quote",
-                                   help="Mở để sửa: đổi giá rồi LƯU -> bản sửa đổi -R1, -R2…; không đổi thì không lưu") or _auto:
-                          st.session_state.pop("_qh_autoload", None)
+                      # chỉ nạp vào bảng tính khi bấm Sửa (user 26/10 lần 3: tick số BG chỉ mở chi tiết)
+                      if _pb.button("📝 Sửa báo giá này (nạp lại vào bảng tính)", key="btn_load_old_quote",
+                                    help="Mở để sửa: đổi giá rồi LƯU -> bản sửa đổi -R1, -R2…; không đổi thì không lưu"):
                           df_load = df_full.drop(columns=[c for c in ["Profit_Pct_Raw"] if c in df_full.columns])
                           if "Select" not in df_load.columns: df_load.insert(0, "Select", False)
                           df_load["Select"] = False
