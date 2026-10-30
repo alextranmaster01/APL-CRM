@@ -6709,6 +6709,60 @@ def render_shipments(customs=False):
         events=[r for r in fetch_all_rows('crm_progress_events') if r.get('target_kind')=='shipment' and r.get('target_id')==selected_id]
         if events:st.dataframe(pd.DataFrame([{k:r.get(k) for k in ('created_at','action','new_status','actor','note')} for r in events]),hide_index=True,width='stretch')
 
+# ============================== KIỂM TRA CHẤT LƯỢNG QC (Đợt C) ==============================
+QC_OK = "Đạt"
+QC_FAIL = "Lỗi"
+
+def qc_pending(orders):
+    """Dòng PO NCC đã nhận hàng (qty_received > 0) mà chưa QC."""
+    return [o for o in orders if to_float(o.get("qty_received")) > 0 and safe_str(o.get("qc_status")) not in (QC_OK, QC_FAIL)]
+
+def qc_block(customer_po, orders):
+    """Trước khi giao PO khách: dòng hàng đã nhận chưa QC / QC lỗi -> [chữ cảnh báo]."""
+    k = po_key(customer_po); out = []
+    for o in orders:
+        if po_key(o.get("customer_po")) != k or to_float(o.get("qty_received")) <= 0: continue
+        name = safe_str(o.get("item_code")) or safe_str(o.get("item_name"))
+        if safe_str(o.get("qc_status")) == QC_FAIL: out.append(f"{name}: QC LỖI ({to_float(o.get('qc_fail_qty')):g}) – {safe_str(o.get('qc_note'))}")
+        elif safe_str(o.get("qc_status")) != QC_OK: out.append(f"{name}: chưa QC")
+    return out
+
+def render_qc():
+    """Tracking › Kiện hàng: hàng về kho -> QC Đạt / Lỗi (SL lỗi, ghi chú). Chỉ hàng Đạt mới giao khách không cần xác nhận thêm."""
+    orders = fetch_all_rows("db_supplier_orders"); pend = qc_pending(orders)
+    fail = [o for o in orders if safe_str(o.get("qc_status")) == QC_FAIL]
+    with st.expander(f"🔍 Kiểm tra chất lượng (QC) – {len(pend)} dòng chờ QC · {len(fail)} dòng lỗi", expanded=bool(pend)):
+        if st.session_state.get("_msg_qc"): st.success(st.session_state.pop("_msg_qc"))
+        if not pend: st.caption("Không có hàng đã nhận chờ QC.")
+        else:
+            df = pd.DataFrame([{"id": o.get("id"), "PO khách": safe_str(o.get("customer_po")), "PO NCC": safe_str(o.get("po_number")),
+                                "Hàng": " · ".join(v for v in (safe_str(o.get("item_code")), safe_str(o.get("item_name"))) if v),
+                                "Đã nhận": to_float(o.get("qty_received")), "QC": "", "SL lỗi": 0.0, "Ghi chú": ""} for o in pend])
+            ed = st.data_editor(df, hide_index=True, width="stretch", key=f"ed_qc_{st.session_state.get('editor_ver', 0)}",
+                                disabled=["PO khách", "PO NCC", "Hàng", "Đã nhận"],
+                                column_config={"id": None, "QC": st.column_config.SelectboxColumn("QC", options=["", QC_OK, QC_FAIL]),
+                                               "SL lỗi": st.column_config.NumberColumn(min_value=0.0)})
+            if st.button("💾 Lưu kết quả QC", key="btn_qc_save", type="primary"):
+                picks = [e for e in ed.to_dict("records") if e.get("QC") in (QC_OK, QC_FAIL)]
+                bad = [e["Hàng"] for e in picks if e["QC"] == QC_FAIL and (to_float(e.get("SL lỗi")) <= 0 or not safe_str(e.get("Ghi chú")))]
+                if not picks: st.warning("Chọn Đạt / Lỗi cho ít nhất 1 dòng.")
+                elif bad: st.error("Dòng Lỗi cần SL lỗi + ghi chú: " + ", ".join(bad))
+                else:
+                    for e in picks:
+                        db_update("db_supplier_orders", {"qc_status": e["QC"], "qc_fail_qty": to_float(e.get("SL lỗi")) if e["QC"] == QC_FAIL else 0.0,
+                                                         "qc_note": safe_str(e.get("Ghi chú")), "qc_by": CURRENT_USER.get("username", ""),
+                                                         "qc_at": vn_now().strftime("%d/%m/%Y %H:%M")}, "id", e["id"])
+                    nf = sum(e["QC"] == QC_FAIL for e in picks)
+                    if nf: tg_event(f"qc:{vn_now():%Y%m%d%H%M}", f"⚠️ QC lỗi {nf} dòng: " + "; ".join(tg_esc(e["Hàng"]) for e in picks if e["QC"] == QC_FAIL)[:300], "po")
+                    _bump("db_supplier_orders"); audit("QC hàng về", "db_supplier_orders", f"{len(picks)} dòng, {nf} lỗi")
+                    st.session_state["_msg_qc"] = f"Đã ghi QC {len(picks)} dòng ({nf} lỗi)."
+                    st.session_state["editor_ver"] = st.session_state.get("editor_ver", 0) + 1; st.rerun()
+        if fail:
+            st.markdown("**Hàng QC lỗi – xử lý với NCC (đổi / trả / giảm giá):**")
+            st.dataframe(pd.DataFrame([{"PO NCC": safe_str(o.get("po_number")), "NCC": safe_str(o.get("supplier")), "Hàng": safe_str(o.get("item_code")) or safe_str(o.get("item_name")),
+                                        "SL lỗi": to_float(o.get("qc_fail_qty")), "Ghi chú": safe_str(o.get("qc_note")), "Ngày QC": safe_str(o.get("qc_at"))} for o in fail]),
+                         hide_index=True, width="stretch")
+
 # ============================== VIỆC HÔM NAY + HỒ SƠ 1 PO (Đợt 2, 30/10) ==============================
 QUOTE_FOLLOW_DAYS = 7      # báo giá gửi quá N ngày chưa có kết quả trúng/trượt -> nhắc sale hỏi lại khách
 QUOTE_FOLLOW_MAX_DAYS = 60
@@ -11854,7 +11908,7 @@ if t5:
         if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): _RUN_CACHE.clear(); st.cache_data.clear(); st.rerun()
     render_alerts(cached_alerts(), "trk")
     t5_0, t5_1, t5_ship, t5_3 = st.tabs(["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG", "📜 LỊCH SỬ"])
-    with t5_ship: render_shipments()
+    with t5_ship: render_shipments(); render_qc()
     with t5_0: render_po_follow()
 
     def sv_fetch_data(table_name):
@@ -13448,7 +13502,12 @@ if t_docs:
                                key=f"ed_bbgh_{st.session_state.get('bb_ver', 0)}",
                                column_config={"SL": st.column_config.NumberColumn("SL", min_value=0.0, format="%.2f"),
                                               "Tên hàng": st.column_config.TextColumn("Tên hàng", width="large")})
-        if st.button("🚚 Tạo biên bản giao hàng", key="btn_bbgh", type="primary", disabled=not _docs_ok):
+        _qcw = qc_block(bb_po, fetch_all_rows("db_supplier_orders")) if bb_po else []
+        if _qcw:
+            st.warning("🔍 Hàng của PO này chưa QC đạt: " + "; ".join(_qcw[:6]) + (" …" if len(_qcw) > 6 else "") + " (Tracking › Kiện hàng › QC).")
+            _qc_ok = st.checkbox("Tôi đã kiểm tra, vẫn giao", key=f"bb_qc_override_{bb_po}")
+        else: _qc_ok = True
+        if st.button("🚚 Tạo biên bản giao hàng", key="btn_bbgh", type="primary", disabled=not _docs_ok or not _qc_ok):
             lines = [r for r in ed_bb.to_dict("records") if (safe_str(r.get("Tên hàng")) or safe_str(r.get("Mã hàng"))) and to_float(r.get("SL")) > 0]
             miss = [x for x, v in (("pháp nhân", bb_ent), ("khách hàng", bb_cus), ("dòng hàng có SL > 0", lines)) if not v]
             if bb_mode == "Khách mới" and not bb_new.get("vn_name"): miss.append("tên công ty")
