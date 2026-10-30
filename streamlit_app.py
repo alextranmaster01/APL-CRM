@@ -8373,9 +8373,21 @@ if t3:
                       _sum = _sum.reset_index(drop=True)
                       st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
                                  "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
+                      _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
+                      def _open_history_selection(displays=_history_displays):
+                          # Capture the event before any app rerun; rows belong to the rendered list.
+                          rows = st.session_state.get("qh_sum", {}).get("selection", {}).get("rows", [])
+                          if rows and 0 <= rows[0] < len(displays):
+                              selected = displays[rows[0]]
+                              st.session_state["_qh_sel_seen"] = selected
+                              st.session_state["qh_sel"] = selected
+                              st.session_state["_qh_autoload"] = selected
+                          else:
+                              st.session_state.pop("_qh_sel_seen", None)
                       _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
-                                         height=min(260, 38 + 35 * (len(_sum) + 1)), on_select="rerun", selection_mode="single-row", key="qh_sum")
-                      _rows_sel = list(getattr(getattr(_ev, "selection", None), "rows", None) or [])
+                                         height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
+                                         selection_mode="single-row", key="qh_sum")
+                      _rows_sel = list(_ev.get("selection", {}).get("rows", []) or [])
                       if _rows_sel and _rows_sel[0] < len(_sum):
                           _r = _sum.iloc[_rows_sel[0]]
                           _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
