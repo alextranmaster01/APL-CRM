@@ -647,15 +647,26 @@ button[data-baseweb="tab"]:hover p, button[data-baseweb="tab"][aria-selected="tr
 /* Menu trái (máy tính): nền Navy, mục đang mở = khối Electric Blue phát sáng */
 [data-testid="stSidebar"] { background: linear-gradient(180deg, #0D141B 0%, #070A0E 100%) !important; border-right: 1px solid var(--crm-edge); box-shadow: 10px 0 34px -14px rgba(0,0,0,.7); }
 [data-testid="stSidebar"][aria-expanded="true"] { min-width: 248px !important; max-width: 248px !important; }
-/* Màn hình rộng: thẻ, số, icon to theo ảnh mẫu */
-@media (min-width: 1800px) {
-  [data-testid="stMetricValue"], [data-testid="stMetricValue"] * { font-size: 2.4rem !important; } .crm-kpi .val { font-size: 34px; } .crm-kpi { min-height: 150px; justify-content: center; }
-  .crm-kpi .ico { width: 92px; height: 92px; } [class*="st-key-tk_"]::after { width: 64px; height: 64px; }
-  [data-testid="stMetric"] { min-height: 130px; } [class*="st-key-qa_"] button { min-height: 120px !important; } [class*="st-key-qa_"] button::before { width: 58px; height: 58px; }
-  .crm-greet h1 { font-size: 40px !important; } .crm-sec h2 { font-size: 23px !important; }
-  [data-testid="stSidebar"][aria-expanded="true"] { min-width: 280px !important; max-width: 280px !important; }
-  [class*="st-key-sb_nav_"] button p { font-size: 15px !important; } [class*="st-key-sb_nav_"] button::before { width: 28px; height: 28px; }
+/* Tỉ lệ đo từ ảnh mẫu anh Alex (rộng 1536px): menu 15,3% · chữ chào 2,5% · thẻ KPI cao 13,7% · số 1,95% · ô thao tác cao 5,9%.
+   Dùng vw (co giãn theo bề ngang) có chặn min/max -> màn 1440 giữ như cũ, màn 2K/4K to đều, không còn trống. */
+@media (min-width: 1200px) {
+  .block-container { padding: 3rem 1.4vw 2rem !important; }
+  [data-testid="stSidebar"][aria-expanded="true"] { min-width: clamp(220px, 15.3vw, 420px) !important; max-width: clamp(220px, 15.3vw, 420px) !important; }
+  .crm-sbbrand { font-size: clamp(20px, 1.6vw, 40px); } .crm-sbbrand .crm-logo { width: clamp(40px, 2.8vw, 72px); height: clamp(40px, 2.8vw, 72px); }
+  [class*="st-key-sb_nav_"] button { min-height: clamp(2.5rem, 2.9vw, 5rem) !important; } [data-testid="stSidebar"] div[class*="st-key-sb_nav_"] div.stButton > button p { font-size: clamp(14px, 0.85vw, 22px) !important; }
+  [class*="st-key-sb_nav_"] button::before { width: clamp(24px, 1.9vw, 48px); height: clamp(24px, 1.9vw, 48px); }
+  .crm-greet h1 { font-size: clamp(30px, 2.5vw, 64px) !important; } .crm-greet .sub { font-size: clamp(14px, 1.05vw, 26px); }
+  [data-testid="stMetric"], .crm-kpi { min-height: clamp(120px, 8.5vw, 230px); }
+  .stApp [data-testid="stMetricLabel"] p, .stApp .crm-kpi .lbl { font-size: clamp(13px, 0.85vw, 22px) !important; }
+  [data-testid="stMetricValue"], [data-testid="stMetricValue"] *, .crm-kpi .val { font-size: clamp(22px, 1.6vw, 46px) !important; white-space: nowrap; }
+  .crm-kpi .ico { width: clamp(56px, 5.5vw, 150px); height: clamp(56px, 5.5vw, 150px); top: auto; bottom: 10%; transform: none; }
+  .crm-kpi:hover .ico { transform: translateY(-4px) scale(1.06) rotate(-4deg); }
+  [class*="st-key-tk_"]::after { width: clamp(48px, 4.6vw, 130px); height: clamp(48px, 4.6vw, 130px); bottom: 8%; }
+  [class*="st-key-qa_"] button { min-height: clamp(84px, 5.9vw, 160px) !important; } [class*="st-key-qa_"] button::before { width: clamp(40px, 2.9vw, 80px); height: clamp(40px, 2.9vw, 80px); }
+  .stApp div[class*="st-key-qa_"] div.stButton > button p { font-size: clamp(13px, 0.85vw, 22px) !important; }
+  .st-key-crm_header { min-height: clamp(52px, 3.9vw, 100px); }
 }
+
 [data-testid="stSidebarContent"] { background: transparent !important; }
 [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 3px; }
 .crm-sbbrand { display: flex; align-items: center; gap: 11px; padding: 2px 4px 14px; font-size: 21px; color: #E6EDF3; }
