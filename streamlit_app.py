@@ -10185,8 +10185,7 @@ if t3:
                                    **quote_purchase_context(r, cust_name, _nb_orders, _nb_aliases)}})
                 if not nb:
                     st.session_state["_q_newbuy_open"] = False
-                    st.toast("Giá mua đã có trong kho – không có giá mới để lưu.", icon="✅")
-                    st.rerun()
+                    st.toast("Giá mua đã có trong kho – không có giá mới để lưu.", icon="✅")   # không rerun: giữ thông báo _q_match_msg vừa hiện
                 else:
                     st.markdown(f"💲 **{len(nb)} dòng có giá mua mới cần lưu** – tick dòng muốn lưu (thêm giá mới ngày {datetime.now():%d/%m/%Y}, giá cũ giữ làm lịch sử). "
                                 "Điền NCC nếu còn trống.")
