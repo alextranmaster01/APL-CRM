@@ -9580,7 +9580,9 @@ if t3:
                     for i, r in enumerate(new_df.to_dict("records")):
                         h = find_old_price(_px, r)[1]
                         if not h or local_parse_money(r.get("Unit price(VND)")) > 0: continue
-                        if local_parse_money(r.get("Buying price(VND)")) > 0 or local_parse_money(r.get("Buying price(RMB)")) > 0: continue   # có giá vốn kho -> hỏi ở thẻ 'đã từng báo' (tránh giá cũ < vốn)
+                        if (local_parse_money(r.get("Buying price(VND)")) > 0 or local_parse_money(r.get("Buying price(RMB)")) > 0
+                                or isinstance(r.get("__stock_ref"), dict)
+                                or sim_line_key(safe_str(r.get("Item code")), safe_str(r.get("Item name")), safe_str(r.get("Specs"))) in (st.session_state.get("_q_buyopt") or {})): continue   # có giá vốn kho -> hỏi ở thẻ 'đã từng báo' (tránh giá cũ < vốn)
                         p, ap = h[0]["price"], h[0]["ap"]
                         new_df.at[i, "Unit price(VND)"] = p
                         new_df.at[i, "AP price(VND)"] = ap if 0 < ap <= p else p
