@@ -8363,8 +8363,11 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
         linked = chosen["suppliers"]
         if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
         if linked:
-            st.markdown("**PO NCC liên kết**")
-            st.dataframe(pd.DataFrame(linked).reindex(columns=["po_number", "supplier", "item_code", "item_name", "qty", "qty_received", "eta"]), hide_index=True, width="stretch")
+            # Matching PO khách ↔ PO NCC (user 26/10): đặt / đã nhận / còn thiếu từng PO NCC + dòng Σ đủ x/n
+            st.markdown("**PO NCC liên kết · matching đặt / nhận / thiếu**")
+            st.dataframe(po_ncc_matching({chosen["number"]}, linked, tracking), hide_index=True, width="stretch")
+            with st.expander("Chi tiết từng dòng PO NCC", expanded=False):
+                st.dataframe(pd.DataFrame(linked).reindex(columns=["po_number", "supplier", "item_code", "item_name", "qty", "qty_received", "eta"]), hide_index=True, width="stretch")
         with st.expander("📎 File PO và chứng từ", expanded=False):
             found = False
             for f in fetch_all_rows("crm_po_files"):
