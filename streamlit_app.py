@@ -2627,6 +2627,36 @@ def norm_key(val):
     s = "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
     return re.sub(r"[^a-z0-9]", "", s)
 
+def quote_history_search(df, query):
+    """Search saved values, returning every line of each matching quotation."""
+    import unicodedata
+    def normalize(value):
+        text = safe_str(value).casefold().replace("đ", "d")
+        return "".join(c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn")
+    terms = normalize(query).split()
+    if not terms or df.empty:
+        return df
+    def values(value):
+        if isinstance(value, dict):
+            for child in value.values(): yield from values(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value: yield from values(child)
+        else:
+            yield normalize(value)
+    documents = {}
+    for row in df.to_dict("records"):
+        config = row.get("config_data")
+        if isinstance(config, str):
+            try: row["config_data"] = json.loads(config)
+            except (ValueError, TypeError): pass
+        documents.setdefault(row["display"], set()).update(values(row))
+    matches = set()
+    for display, parts in documents.items():
+        text = "\n".join(parts)
+        if all(term in text for term in terms): matches.add(display)
+    return df[df["display"].isin(matches)]
+
+
 def safe_fname(s):
     """Tên file an toàn (số PO/BG có '/' như 2026030108/MRO/HEV)."""
     return re.sub(r'[\\/:*?"<>|]+', "-", safe_str(s)).strip(" .") or "NO"
@@ -8357,14 +8387,15 @@ if t3:
               df_hist_idx['display'] = df_hist_idx.apply(lambda x: f"{x['date']} | {x['customer']} | Quote: {x['quote_no']}", axis=1)
               _history_selected = bool(st.session_state.get("qh_sel"))
               with st.expander("📋 Danh sách lịch sử báo giá" + (" · mở để chọn báo giá khác" if _history_selected else " · chọn báo giá"), expanded=not _history_selected):
-                  # Lọc: khách hàng + số báo giá (mới nhất trước) -> tìm nhanh báo giá khi nhận PO
+                  # Tìm mọi thông tin đã lưu, giữ toàn bộ dòng/tổng của báo giá khớp.
                   _hc1, _hc2 = st.columns([1, 1], vertical_alignment="bottom")
                   _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
                   _fcust = _hc1.selectbox("Khách hàng", ["(Tất cả)"] + _custs_h, key="qh_cust")
-                  _fq_no = _hc2.text_input("Số báo giá", key="qh_qno", placeholder="Gõ số BG…")
+                  _fq_no = _hc2.text_input("Tìm trong báo giá", key="qh_qno", placeholder="Số báo giá, item name, item code, specs…",
+                                            help="Tìm mọi thông tin đã lưu trong báo giá, kể cả nội dung chi tiết. Không phân biệt hoa/thường, có dấu/không dấu; nhiều từ khóa được tìm đồng thời.")
                   _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
                   if _fcust != "(Tất cả)": _dfh = _dfh[_dfh["customer"].astype(str) == _fcust]
-                  if _fq_no.strip(): _dfh = _dfh[_dfh["quote_no"].astype(str).str.contains(_fq_no.strip(), case=False, regex=False)]
+                  _dfh = quote_history_search(_dfh, _fq_no)
                   if not _dfh.empty:
                       _sum = (_dfh.assign(_tot=_dfh.get("total_price_vnd", 0)).groupby(["date", "customer", "quote_no"], as_index=False)
                               .agg(**{"Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
@@ -8395,6 +8426,8 @@ if t3:
                               st.session_state["_qh_sel_seen"] = _disp
                               st.session_state["qh_sel"] = _disp; st.session_state["_qh_autoload"] = _disp
                               st.rerun()
+                  else:
+                      st.caption("Không tìm thấy báo giá phù hợp.")
               _opts_h = list(df_hist_idx['display'].unique())
               if st.session_state.get("qh_sel") not in [""] + _opts_h: st.session_state["qh_sel"] = ""
               sel_quote_hist = st.session_state.get("qh_sel", "")
