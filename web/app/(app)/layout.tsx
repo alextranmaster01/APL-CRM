@@ -9,7 +9,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const legacy = process.env.STREAMLIT_URL || "#";
   return (
     <>
-      <Sidebar active="Dashboard" legacy={legacy} />
+      <Sidebar legacy={legacy} />
       <div className="lg:pl-[max(220px,min(15.3vw,320px))]">
         <header className="sticky top-0 z-10 flex items-center gap-3 px-[1.6vw] py-3 backdrop-blur-md">
           <a href={legacy} target="_blank" rel="noreferrer" className="glass lift flex items-center gap-2 !rounded-full px-4 py-2 text-sm text-sub">↗ Mở app hiện tại (đầy đủ chức năng)</a>
