@@ -10299,9 +10299,9 @@ if t3:
                     xlsx_buffer = io.BytesIO(); df_save[required_cols_order].to_excel(xlsx_buffer, index=False); xlsx_buffer.seek(0)
                     path_list_hist = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper()]
                     lnk, _ = upload_to_drive_structured(xlsx_buffer, path_list_hist, f"HIST_{safe_fname(save_no)}_{safe_fname(cust_name)}_{int(time.time())}.xlsx")
-                    st.success(f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + (f" – BẢN SỬA ĐỔI, giữ nguyên bản {prev}" if old else "") + "!"
-                               + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else ""))
-                    if lnk: st.markdown(f"📂 [Folder Lịch Sử]({lnk})")
+                    st.session_state["_q_match_msg"] = (f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + (f" – BẢN SỬA ĐỔI, giữ nguyên bản {prev}" if old else "") + "!"
+                               + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "")
+                               + (f"  \n📂 [Folder Lịch Sử]({lnk})" if lnk else ""))
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = True
                     st.session_state["_quote_saved_msg"] = f"Đã lưu báo giá {save_no}."
