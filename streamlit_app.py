@@ -5282,9 +5282,12 @@ def is_terms_line(code, name, specs=""):
     primary=norm_key(safe_str(code) or safe_str(name) or safe_str(specs))
     if primary in {"vat","leadtime","deliverytime","warranty","baohanh","giaohang","payment","paymentterms","dap","ddp","exw","fob","cif","fca","cpt","cip","dpu"}:return True
     if plain in {"dap","ddp","exw","fob","cif","fca","cpt","cip","dpu"}: return True
+    if re.match(r"^vat\s+(?:not|incl|excl|exclud|includ)",text,re.I):return True
     if re.match(r"^(?:vat|lead\s*time|delivery\s*time|warranty|bảo hành|thời gian giao hàng)\s*(?:[:：]|\d|$)",text,re.I):return True
     if re.match(r"^(within\s+\d+\s+(?:working\s+)?days?\s+from\b|payment\s*(?:terms?|:)|terms\s*(?:&|and)\s*conditions|authorized\s+signature|thank\s+you\s+for\s+your\s+business)",text,re.I): return True
     return not safe_str(code) and bool(TERMS_RE.match(safe_str(name) or safe_str(specs)))
+
+HDR_WORDS = {k for ks in PO_FIELD_KEYS.values() for k in ks} | {"no", "stt", "item", "partname"}
 
 def table_to_po_lines(raw_rows):
     """raw_rows: list các dòng (list ô). Trả về (DataFrame chuẩn, thông tin header)."""
@@ -5319,7 +5322,9 @@ def table_to_po_lines(raw_rows):
         code, name, specs = get("code"), get("name"), get("specs")
         if pn_col is not None and pn_col < len(row) and not specs: specs = safe_str(row[pn_col])
         codes = {lbl: safe_str(row[j]) for j, lbl in extra if j < len(row) and safe_str(row[j])}
+        if any(norm_key(x).startswith(("total", "grandtotal", "tongcong")) for x in row) and not to_float(get("qty")) and not specs: break   # dòng TOTAL -> hết bảng hàng
         if not (code or name or specs or codes): continue          # dòng tổng / dòng trống / chữ ký
+        if all(norm_key(x) in HDR_WORDS for x in (code, name, specs) if x): continue      # tiêu đề bảng lặp lại (sang trang)
         if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong")
                or _norm_header(x).startswith(("grandtotal", "subtotal", "tongcong")) for x in (code, name, specs)): continue
         qty, price, amt = to_float(get("qty")), to_float(get("unit_price")), to_float(get("amount"))
@@ -5402,31 +5407,64 @@ def po_file_date(vals):
         if d: return d
     return None
 
+def wrap_join(a, b):
+    """Nối 2 mảnh chữ bị xuống dòng trong 1 ô: mã/specs bị cắt giữa chừng ('N5100548' + '43AA=VQ') nối liền, chữ thường cách 1 dấu cách."""
+    a, b = safe_str(a).strip(), safe_str(b).strip()
+    if not a or not b: return a or b
+    ta, tb = a.split()[-1], b.split()[0]
+    glue = ta[-1] in "-=/_.+:#" or tb[0] in "-=/_.+:#" or (re.search(r"\d", ta) and re.search(r"\d", tb) and len(ta) >= 4)
+    return a + ("" if glue else " ") + b
+
+def wrap_cell(v):
+    """Ô bảng PDF/Word có xuống dòng ('\n') -> 1 dòng (mã bị cắt giữa chừng nối liền)."""
+    out = ""
+    for part in safe_str(v).splitlines(): out = wrap_join(out, part)
+    return out
+
+PO_TOTAL_RE = re.compile(r"^(?:(?:sub\s*|grand\s*)?total\b|vat\s*(?:[(:%\d]|$|not\b|incl|excl)|tổng|cộng\b|amount\s+in\s+words|bằng chữ)", re.I)
+
 def _pdf_words_rows(page, gap=5.0):
-    """Bảng PDF không kẻ khung: gom chữ thành dòng, gom chữ sát nhau thành ô, rồi xếp ô vào cột theo tọa độ dòng tiêu đề."""
-    words = page.extract_words() or []
-    lines = {}
-    for w in words: lines.setdefault(round(w["top"] / 3), []).append(w)
-    cells_by_line = []
-    for k in sorted(lines):
-        ws_ = sorted(lines[k], key=lambda w: w["x0"]); cells = []
-        for w in ws_:
+    """Bảng PDF không kẻ khung: gom chữ thành dòng, gom chữ sát nhau thành ô, rồi xếp ô vào cột theo tọa độ dòng tiêu đề.
+    1 dòng hàng có ô xuống nhiều dòng (mã/specs dài) -> gộp lại 1 dòng (user 30/10): dòng mới bắt đầu ở dòng có STT
+    (không có cột STT thì dòng có Q'ty) hoặc sau đường kẻ ngang; gặp dòng Tổng/VAT/điều khoản -> hết bảng."""
+    words = sorted(page.extract_words() or [], key=lambda w: (w["top"], w["x0"]))
+    lines = []
+    for w in words:                                            # gom theo khoảng cách dọc (không cắt cứng theo top/3)
+        if lines and abs(w["top"] - lines[-1]["top"]) <= 3:
+            lines[-1]["ws"].append(w); lines[-1]["bottom"] = max(lines[-1]["bottom"], w["bottom"])
+        else: lines.append({"top": w["top"], "bottom": w["bottom"], "ws": [w]})
+    try: rules = sorted(e["top"] for e in page.edges if e.get("orientation") == "h" and e["x1"] - e["x0"] > 60)
+    except Exception: rules = []
+    rows, col_x, hmap, stt, cur, nums = [], None, {}, None, None, set()
+    for ln in lines:
+        cells = []
+        for w in sorted(ln["ws"], key=lambda w: w["x0"]):
             if cells and w["x0"] - cells[-1]["x1"] < gap:
                 cells[-1]["text"] += " " + w["text"]; cells[-1]["x1"] = w["x1"]
             else: cells.append({"x0": w["x0"], "x1": w["x1"], "text": w["text"]})
-        cells_by_line.append(cells)
-    rows, col_x = [], None
-    for cells in cells_by_line:
         if col_x is None:
             m = _map_header_row([c["text"] for c in cells])
             if ("code" in m or "name" in m) and "qty" in m:
-                col_x = [c["x0"] for c in cells]; rows.append([c["text"] for c in cells])
+                col_x = [c["x0"] for c in cells]; rows.append([c["text"] for c in cells]); hmap = m
+                stt = next((i for i, c in enumerate(cells) if norm_key(c["text"]) in ("", "no", "stt", "sn", "nr") and i not in m.values()), None)
+                if stt is not None and norm_key(cells[stt]["text"]) == "" and cells[stt]["text"].strip() != "#": stt = None
+                nums = {m[f] for f in ("qty", "unit_price", "amount") if f in m}
             continue
         row = [""] * len(col_x)
-        for c in cells:
-            idx = max([i for i, x in enumerate(col_x) if x <= c["x0"] + 3] or [0])
+        for c in cells:   # cột = cột tiêu đề chồng lấn nhiều nhất (số canh phải dài hơn tiêu đề không bị lệch sang cột trái)
+            ov = [min(c["x1"], col_x[i + 1] if i + 1 < len(col_x) else 1e9) - max(c["x0"], x) for i, x in enumerate(col_x)]
+            idx = max(range(len(col_x)), key=lambda i: ov[i]) if max(ov) > 0 else max([i for i, x in enumerate(col_x) if x <= c["x0"] + 3] or [0])
             row[idx] = (row[idx] + " " + c["text"]).strip()
-        rows.append(row)
+        txt = " ".join(x for x in row if x)
+        if PO_TOTAL_RE.match(txt) or is_terms_line("", txt): break     # hết bảng hàng (Tổng / VAT / điều khoản)
+        anchor = bool(row[stt]) if stt is not None else bool(row[hmap["qty"]])
+        ruled = cur is not None and any(cur["bottom"] - 1 <= y <= ln["top"] + 1 for y in rules)
+        if cur is None or ruled or (anchor and cur["anchor"]):
+            cur = {"row": row, "anchor": anchor, "bottom": ln["bottom"]}; rows.append(row)
+        else:                                                  # dòng chữ xuống dòng của dòng hàng phía trên -> nối vào
+            for i, v in enumerate(row):     # ô số (STT, SL, giá, tiền) đã có thì giữ, không nối chữ số
+                cur["row"][i] = cur["row"][i] if cur["row"][i] and (i == stt or i in nums) else wrap_join(cur["row"][i], v)
+            cur["anchor"] = cur["anchor"] or anchor; cur["bottom"] = ln["bottom"]
     return rows
 
 # --- OCR CHO PO DẠNG SCAN / ẢNH CHỤP (Tesseract) ---
@@ -5625,7 +5663,7 @@ def read_po_file(fobj, known_codes=None):
                     tree=ET.fromstring(doc.read('word/document.xml'))
                     tables=[]
                     for table in tree.findall('.//w:tbl',ns):
-                        raw=[[" ".join(t.text or '' for t in cell.findall('.//w:t',ns)) for cell in row.findall('w:tc',ns)] for row in table.findall('w:tr',ns)]
+                        raw=[[" ".join(x for x in ("".join(t.text or '' for t in para.findall('.//w:t',ns)).strip() for para in cell.findall('.//w:p',ns)) if x) for cell in row.findall('w:tc',ns)] for row in table.findall('w:tr',ns)]
                         found,_=table_to_po_lines(raw)
                         if not found.empty:tables.append(found)
                     if tables:return pd.concat(tables,ignore_index=True),""
@@ -5644,7 +5682,7 @@ def read_po_file(fobj, known_codes=None):
             with pdfplumber.open(io.BytesIO(data)) as pdf:
                 for pg in pdf.pages:
                     has_text = has_text or bool((pg.extract_text() or "").strip())
-                    for t in pg.extract_tables(): raw.extend([[c or "" for c in r] for r in t])
+                    for t in pg.extract_tables(): raw.extend([[wrap_cell(c) for c in r] for r in t])
                     raw_words.extend(_pdf_words_rows(pg))     # bảng không kẻ khung
             if not has_text:   # PDF scan -> OCR
                 try: return ocr_po_images(pdf_to_images(data), known_codes)
