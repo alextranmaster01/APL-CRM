@@ -8043,10 +8043,11 @@ if t3:
 
     # --- 2 MẢNG BÁO GIÁ (theo workflow): Hàng mới / Sửa chữa & Dịch vụ. Mỗi mảng giữ bảng tính riêng ---
     QUOTE_MODES = ["🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ"]
-    qh_l, qh_r = st.columns([2, 3], vertical_alignment="bottom")
-    with qh_r, toolbar():
+    qh_l = st.container()
+    qh_r, _quote_input_slot = st.columns([1, 1], vertical_alignment="top")
+    with qh_r, st.expander("⋯ Chức năng", expanded=False), st.container(horizontal=True, vertical_alignment="center", gap="small"):
         quote_mode = st.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
-        _slot_drafts = st.container()
+        _slot_drafts = st.container(horizontal=True, width="content")
         with st.popover("⋯ Công cụ", help="Lịch sử, tra cứu trạng thái, quản trị báo giá"):
             st.button("🗂 Lịch sử & tra cứu báo giá", key="tool_q_hist", width="stretch", on_click=panel_cb("_panel_q", "history"))
     is_service = quote_mode == QUOTE_MODES[1]
@@ -8545,8 +8546,8 @@ if t3:
         nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
 
-    _action_l, _action_r = st.columns([3, 2], vertical_alignment="center")
-    _qa = _action_l.expander("⋯ Chức năng nhập báo giá",expanded=False)
+    _qa_box = _quote_input_slot.expander("⋯ Chức năng nhập báo giá", expanded=False)
+    _qa = _qa_box.container(horizontal=True, vertical_alignment="center", gap="small")
     if _qa.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
         st.session_state["_pending_q_no"] = suggest_quote_no(); st.rerun()
     with _qa.popover("＋ KH mới", help="Thêm khách chưa có trong danh sách"):
