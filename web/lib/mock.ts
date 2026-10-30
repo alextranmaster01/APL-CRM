@@ -7,8 +7,15 @@ export function mockRows(t: string): Record<string, any>[] {
   if (t === "db_customer_orders") for (let i = 0; i < 40; i++) r.push({ po_number: `PO-2026-${100 + i}`, customer: C[i % C.length], order_date: d(i), total_price: 80e6 + ((i * 7919) % 50) * 9e6 });
   if (t === "db_supplier_orders") for (let i = 0; i < 40; i++) r.push({ order_date: d(i), total_vnd: 55e6 + ((i * 31) % 40) * 6e6 });
   if (t === "crm_shared_history") for (let i = 0; i < 40; i++) r.push({ date: d(i), profit_vnd: 18e6 + ((i * 13) % 20) * 2e6 });
-  if (t === "crm_payments") for (let i = 0; i < 20; i++) r.push({ amount: 120e6 + i * 7e6, payment_status: i % 3 ? "Đợi thanh toán" : "Đã nhận thanh toán" });
-  if (t === "crm_tracking") for (let i = 0; i < 40; i++) r.push({ po_no: `PO-2026-${100 + i}`, status: S[i % 5], order_type: "KH" });
+  const f = (n: number) => { const x = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n); return x.toISOString().slice(0, 10); };
+  if (t === "crm_payments") for (let i = 0; i < 20; i++) r.push({ po_no: `PO-2026-${100 + i}`, partner: C[i % C.length], amount: 120e6 + i * 7e6, eta_payment: f(i * 3 - 12),
+    invoice_no: i % 4 ? `HD${2300 + i}` : "", payment_status: i % 3 ? (i % 4 ? "Đợi thanh toán" : "Đợi xuất hóa đơn") : "Đã nhận thanh toán", payment_date: i % 3 ? "" : d(i) });
+  if (t === "crm_tracking") for (let i = 0; i < 40; i++) {
+    r.push({ po_no: `PO-2026-${100 + i}`, partner: C[i % C.length], status: S[i % 5], order_type: "KH", eta: f(i * 2 - 10) });
+    if (i < 12) r.push({ po_no: `PO-2026-${100 + i}-SKM`, partner: ["SMC", "Keyence", "Omron"][i % 3], order_type: "NCC", eta: f(i - 4),
+      status: i % 4 === 0 ? "Chờ đặt hàng" : ["Ordered", "Shipping", "Arrived"][i % 3], created_ts: new Date(now.getTime() - (i * 7 + 2) * 36e5).toISOString().slice(0, 19) });
+  }
+  if (t === "crm_quotations_log") for (let i = 0; i < 8; i++) r.push({ quote_no: `Q-26-${900 + i}`, customer: C[i % C.length], date: d(i + 1) });
   if (t === "crm_audit") ["lưu báo giá Q-26-1030", "xác nhận đặt hàng NCC", "cập nhật tracking PO-2026-118", "ghi nhận thanh toán", "thêm mã hàng KHD200-306"]
     .forEach((a, i) => r.push({ ts: `2026-10-30 ${String(10 - i).padStart(2, "0")}:2${i}:00`, username: ["alex", "linh", "hung"][i % 3], action: a }));
   if (t === "crm_users") r.push({ username: "demo", full_name: "Alex Tran", role: "Giám đốc", active: "Y",

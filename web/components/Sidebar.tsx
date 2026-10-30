@@ -1,16 +1,19 @@
+"use client";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 
 // Thứ tự + nhóm giống NAV_ORDER / NAV_GROUPS của Streamlit. href = trang đã chuyển sang React; còn lại mở app cũ.
 const NAV: { g: string; items: [string, string, string?][] }[] = [
-  { g: "Tổng quan", items: [["Việc hôm nay", "sun"], ["Dashboard", "chart", "/"], ["Báo cáo quản trị", "chart_up"]] },
-  { g: "Bán hàng", items: [["Báo giá", "memo"], ["Quản lý PO", "cart"], ["Dự án", "target"]] },
+  { g: "Tổng quan", items: [["Việc hôm nay", "sun", "/today"], ["Dashboard", "chart", "/"], ["Báo cáo quản trị", "chart_up"]] },
+  { g: "Bán hàng", items: [["Báo giá", "memo"], ["Quản lý PO", "cart"], ["Hồ sơ PO", "memo", "/po"], ["Dự án", "target"]] },
   { g: "Hàng về & giao", items: [["Tracking", "truck"], ["Invoice(HQ)", "passport"], ["Giao nhận & sửa chữa", "wrench"]] },
   { g: "Tài chính", items: [["Hóa đơn & Chứng từ", "card"]] },
   { g: "Dữ liệu", items: [["Kho hàng", "package"], ["Master data", "dividers"]] },
   { g: "Quản trị", items: [["Issue", "bug"], ["Người dùng", "people"]] },
 ];
 
-export default function Sidebar({ active, legacy }: { active: string; legacy: string }) {
+export default function Sidebar({ legacy }: { legacy: string }) {
+  const path = usePathname();
   return (
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-[15.3vw] min-w-[220px] max-w-[320px] flex-col border-r border-white/10 bg-gradient-to-b from-navy to-midnight/95 px-4 py-6 shadow-[10px_0_34px_-14px_rgba(0,0,0,.7)] lg:flex">
       <div className="mb-6 flex items-center gap-3 px-2">
@@ -24,7 +27,7 @@ export default function Sidebar({ active, legacy }: { active: string; legacy: st
           <div key={g}>
             <div className="px-3 pb-1 font-mono text-[10.5px] uppercase tracking-[1.2px] text-sub/60">{g}</div>
             {items.map(([name, ico, href]) => {
-              const on = name === active;
+              const on = !!href && (href === "/" ? path === "/" : path.startsWith(href));
               const cls = `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition ${on
                 ? "border border-cyan/50 bg-gradient-to-b from-electric to-royal font-semibold shadow-[0_8px_22px_-6px_rgba(20,121,255,.85),0_0_18px_rgba(88,213,255,.25),inset_0_1px_0_rgba(255,255,255,.35)]"
                 : "text-sub hover:translate-x-0.5 hover:bg-electric/10"}`;
