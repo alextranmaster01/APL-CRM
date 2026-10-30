@@ -2197,7 +2197,7 @@ def prj_upload_files(code, files, sub=None):
 # =============================================================================
 DOC_TABLE, DOC_ROOT = "crm_documents", "CRM_CHUNG_TU"
 DOC_TYPES = {"Hóa đơn GTGT": "HD", "Biên bản nghiệm thu": "BBNT", "Biên bản giao hàng": "BBGH", "Biên bản giao hàng (bản in)": "BBGH-IN", "Phiếu xuất kho": "PXK",
-             "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Chứng từ khác": "CT"}
+             "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Tờ khai hải quan": "TKHQ", "Chứng từ khác": "CT"}
 DOC_MOVE_COLS = ("entity", "customer", "po_no", "doc_date")       # đổi các cột này -> chuyển file sang đúng thư mục mới
 
 def doc_folder(entity, customer, po_no, doc_date):
@@ -7356,6 +7356,196 @@ def render_supplier_payments():
                                        sorted(paid, key=lambda r: parse_date(r.get("paid_date")) or today, reverse=True)]),
                          hide_index=True, width="stretch", column_config={"VND": st.column_config.NumberColumn(format="localized")})
 
+# ============================== TỜ KHAI HẢI QUAN ECUS (Đợt B) ==============================
+DECL_TABLE, DECL_LINE_TABLE = "crm_customs_decl", "crm_customs_lines"
+_DECL_CUR = re.compile(r"\b(USD|VND|CNY|RMB|EUR|JPY|KRW|HKD|SGD|TWD)\b")
+
+def _vn_num(s):
+    """'5.136.000' / '6.937,8' / '0,02' / '8%' -> float; không phải số -> None."""
+    s = safe_str(s).strip().rstrip("%").strip()
+    if not re.fullmatch(r"-?\d[\d.]*(,\d+)?", s): return None
+    try: return float(s.replace(".", "").replace(",", "."))
+    except ValueError: return None
+
+def parse_ecus_declaration(data):
+    """File tờ khai ECUS (Excel 'ToKhaiHQ7N/7X') -> (header, lines). Đọc theo NHÃN, không theo ô cố định."""
+    raw = pd.read_excel(io.BytesIO(data), header=None, dtype=str, sheet_name=0)
+    rows = [[safe_str(c).strip() for c in r if safe_str(c).strip() and safe_str(c).strip().lower() != "nan"] for r in raw.itertuples(index=False)]
+    def after(cells, label, num=False, last=False):
+        for i, c in enumerate(cells):
+            if c.startswith(label):
+                rest = [x for x in cells[i + 1:] if x not in ("-", "/")]
+                if num: rest = [v for v in (_vn_num(x) for x in rest) if v is not None]
+                return (rest[-1] if last else rest[0]) if rest else None
+        return None
+    h = {"kind": "IMP" if rows and rows[0] and rows[0][0].startswith("<IMP") else "EXP"}
+    lines, cur, party, sub, tax = [], None, None, None, ""
+    for i, cells in enumerate(rows):
+        if not cells: continue
+        if re.fullmatch(r"<\d+>", cells[0]):
+            cur = {"line_no": int(cells[0][1:-1]), "import_tax_rate": 0.0, "import_tax": 0.0, "vat_rate": 0.0, "vat": 0.0}
+            lines.append(cur); sub = None; continue
+        first = cells[0]
+        if cur is None:                                    # ---- phần đầu tờ khai
+            if first.startswith("Người nhập khẩu"): party = "importer"
+            elif first.startswith("Người xuất khẩu"): party = "exporter"
+            elif first.startswith(("Người ủy thác", "Đại lý")): party = None
+            elif party and first == "Tên" and len(cells) > 1: h.setdefault(party, cells[1])
+            elif party and first == "Mã" and len(cells) > 1: h.setdefault(party + "_tax", cells[1])
+            for key, label, kw in (("decl_no", "Số tờ khai", {}), ("reg_date", "Ngày đăng ký", {}), ("invoice_date", "Ngày phát hành", {}),
+                                   ("gross_kg", "Tổng trọng lượng hàng", {"num": True}), ("customs_value_vnd", "Tổng trị giá tính thuế", {"num": True, "last": True}),
+                                   ("release_date", "Ngày cấp phép", {}), ("type_code", "Mã loại hình", {})):
+                if key not in h and (v := after(cells, label, **kw)) is not None: h[key] = v
+            if "invoice_value" not in h and (v := after(cells, "Tổng trị giá hóa đơn", num=True, last=True)) is not None:
+                h["invoice_value"] = v; m = _DECL_CUR.search(" ".join(cells)); h["currency"] = m[1] if m else ""
+            if "invoice_no" not in h and (v := after(cells, "Số hóa đơn")) is not None and h["kind"] == "IMP": h["invoice_no"] = v
+            if "Thuế NK" in " ".join(cells): h["import_tax"] = after(cells[cells.index(next(c for c in cells if "Thuế NK" in c)):], "", num=True) or 0.0
+            if "Thuế GTGT" in " ".join(cells): h["vat"] = after(cells[cells.index(next(c for c in cells if "Thuế GTGT" in c)):], "", num=True) or 0.0
+            if "Tỷ giá tính thuế" in cells: h["fx_rate"] = after(cells, "Tỷ giá tính thuế", num=True, last=True) or 0.0
+            if first == "Số vận đơn" and "bill_no" not in h:
+                v = after(cells, "Số vận đơn") or (rows[i + 1][1] if i + 1 < len(rows) and len(rows[i + 1]) > 1 else "")
+                if re.fullmatch(r"[A-Z0-9\-]{6,}", safe_str(v)): h["bill_no"] = v
+            continue
+        # ---- từng dòng hàng
+        if first.startswith("Mã số hàng hóa"): cur.setdefault("hs_code", after(cells, "Mã số hàng hóa") or "")
+        elif first.startswith("Mô tả hàng hóa"): cur.setdefault("description", after(cells, "Mô tả hàng hóa") or "")
+        elif first.startswith("Số lượng (1)"): cur["qty"] = _vn_num(after(cells, "Số lượng (1)")) or 0.0; cur["uom"] = after(cells, "Số lượng (1)", last=True) or ""
+        elif first.startswith("Trị giá hóa đơn"):
+            cur["invoice_value"] = _vn_num(cells[1]) or 0.0 if len(cells) > 1 else 0.0
+            cur["unit_price"] = after(cells, "Đơn giá hóa đơn", num=True) or 0.0
+        elif first.startswith("Trị giá tính thuế") and sub in (None, "duty") and "customs_value_vnd" not in cur:
+            cur["customs_value_vnd"] = _vn_num(cells[1]) or 0.0 if len(cells) > 1 else 0.0
+        elif first.startswith(("Thuế nhập khẩu", "Thuế xuất khẩu")): sub = "duty"
+        elif first.startswith("Thuế và thu khác"): sub = "other"
+        elif sub == "other" and len(cells) > 1 and cells[1] == "Tên": tax = cells[2] if len(cells) > 2 and not cells[2].startswith("Mã áp dụng") else ""
+        elif first.startswith("Thuế suất"):
+            pct = next((_vn_num(c) for c in cells if c.endswith("%")), None)
+            if pct is not None:
+                if sub == "duty": cur["import_tax_rate"] = pct
+                elif sub == "other" and "GTGT" in tax: cur["vat_rate"] = pct
+        elif first.startswith("Số tiền thuế") and not first.startswith("Số tiền thuế chậm"):
+            v = _vn_num(cells[1]) if len(cells) > 1 else None
+            if v is not None:
+                if sub == "duty": cur["import_tax"] = v
+                elif sub == "other" and "GTGT" in tax: cur["vat"] = v
+    for k in ("reg_date", "release_date", "invoice_date"): h[k] = safe_str(h.get(k))[:10] if parse_date(safe_str(h.get(k))[:10]) else ""
+    if not re.fullmatch(r"\d{9,}", safe_str(h.get("decl_no"))): h["decl_no"] = ""      # bản nháp / xác nhận chưa có số tờ khai
+    h["type_code"] = safe_str(h.get("type_code")).split()[0] if h.get("type_code") else ""
+    for k in ("import_tax", "vat", "fx_rate", "gross_kg", "invoice_value", "customs_value_vnd"): h[k] = float(h.get(k) or 0.0)
+    h["n_lines"] = len(lines)
+    return h, lines
+
+def allocate_freight(lines, total_cost, gross_kg=0.0):
+    """Chia cước + phí lô xuống từng dòng theo KG ước tính (est_kg); dòng chưa có kg -> ước theo tỷ trọng trị giá × tổng kg (anh Alex 30/10)."""
+    val = sum(to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value")) for l in lines) or 1.0
+    for l in lines:
+        if not to_float(l.get("est_kg")):
+            l["est_kg"] = round((gross_kg or 1.0) * (to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value"))) / val, 4)
+    kg = sum(to_float(l["est_kg"]) for l in lines) or 1.0
+    for l in lines: l["freight_vnd"] = round(to_float(total_cost) * to_float(l["est_kg"]) / kg)
+    return lines
+
+def decl_rows():
+    """Tờ khai đã lưu; None khi chưa có bảng (chưa chạy sql/CUSTOMS_DECL.sql)."""
+    if not st.session_state.get("_decl_ok"):
+        try: supabase.table(DECL_TABLE).select("id").limit(1).execute(); st.session_state["_decl_ok"] = True
+        except Exception: return None
+    return fetch_all_rows(DECL_TABLE)
+
+def save_declaration(h, lines, pos, freight, file=None):
+    """Ghi tờ khai (ghi đè nếu số tờ khai đã có) + file vào Hóa đơn & Chứng từ."""
+    no = safe_str(h.get("decl_no")).strip()
+    if not no: raise ValueError("Không đọc được số tờ khai.")
+    imp = h["kind"] == "IMP"
+    head = {k: h.get(k) for k in ("decl_no", "kind", "type_code", "reg_date", "release_date", "importer", "exporter", "invoice_no", "invoice_date",
+                                  "currency", "invoice_value", "customs_value_vnd", "fx_rate", "import_tax", "vat", "gross_kg", "bill_no")}
+    head.update(supplier_pos=", ".join(pos) if imp else "", customer_pos="" if imp else ", ".join(pos), freight_vnd=float(freight or 0),
+                file_name=getattr(file, "name", "") or "", created_by=CURRENT_USER.get("username", ""))
+    supabase.table(DECL_LINE_TABLE).delete().eq("decl_no", no).execute()
+    supabase.table(DECL_TABLE).delete().eq("decl_no", no).execute()
+    db_insert(DECL_TABLE, [head])
+    db_insert(DECL_LINE_TABLE, [{"decl_no": no, **{k: l.get(k) for k in ("line_no", "hs_code", "description", "qty", "uom", "invoice_value", "unit_price",
+                                "customs_value_vnd", "import_tax_rate", "import_tax", "vat_rate", "vat", "est_kg", "freight_vnd")}} for l in lines])
+    _bump(DECL_TABLE); _bump(DECL_LINE_TABLE); audit("lưu tờ khai HQ", DECL_TABLE, f"{no} · {', '.join(pos)}")
+    if imp:   # tự học vào IMPORT DATA (Master data): mô tả HQ + HS + thuế suất cho lần báo giá / khai sau
+        try:
+            lib = fetch_all_rows("crm_import_data"); seen = {(safe_str(r.get("hscode")), norm_key(r.get("clearance_custom_info"))) for r in lib}
+            n0 = max([int(to_float(r.get("no"))) for r in lib] + [0]); new = []
+            for l in lines:
+                k = (safe_str(l.get("hs_code")), norm_key(l.get("description")))
+                if not k[0] or k in seen: continue
+                seen.add(k); n0 += 1
+                usd = to_float(l.get("unit_price")) if safe_str(h.get("currency")) == "USD" else 0.0
+                new.append({"no": str(n0), "name_in_forwarder": safe_str(l.get("description")).split(",")[0][:120], "qty": f"{to_float(l.get('qty')):g}",
+                            "uom": safe_str(l.get("uom")), "import_price_usd": f"{usd:g}" if usd else "", "import_tax_percent": f"{to_float(l.get('import_tax_rate')):g}",
+                            "hscode": k[0], "clearance_custom_info": safe_str(l.get("description"))})
+            if new: db_insert("crm_import_data", new); _bump("crm_import_data")
+        except Exception as e: notify(f"Chưa ghi được IMPORT DATA: {str(e)[:120]}", key="decl_lib")
+    if file is not None and pos:
+        po_cust = {safe_str(o.get("po_number")): safe_str(o.get("customer")) for o in fetch_all_rows("db_supplier_orders" if imp else "db_customer_orders")}
+        return doc_link_po(pos, [file], "Tờ khai hải quan", po_cust.get(pos[0], ""), no, parse_date(h.get("reg_date")),
+                           h["customs_value_vnd"] or h["invoice_value"])
+    return True, ""
+
+def render_customs_decl():
+    """Invoice(HQ) › Tờ khai ECUS: upload file tờ khai -> tự đọc thuế NK, VAT, trị giá; gắn PO; chia cước theo kg."""
+    st.subheader("📑 Tờ khai hải quan (ECUS)")
+    rows = decl_rows()
+    if rows is None: st.error(f"Chưa có bảng {DECL_TABLE} – chạy sql/CUSTOMS_DECL.sql trên Supabase (SQL Editor) rồi tải lại trang."); return
+    if st.session_state.get("_msg_decl"): st.success(st.session_state.pop("_msg_decl"))
+    today = vn_now().date()
+    mo = [r for r in rows if r.get("kind") == "IMP" and (d := parse_date(r.get("reg_date"))) and (d.year, d.month) == (today.year, today.month)]
+    m1, m2, m3 = st.columns(3)
+    m1.metric(f"Thuế NK T{today.month}", f"{sum(to_float(r.get('import_tax')) for r in mo):,.0f}", border=True)
+    m2.metric(f"VAT nhập T{today.month}", f"{sum(to_float(r.get('vat')) for r in mo):,.0f}", border=True)
+    m3.metric(f"Cước + phí T{today.month}", f"{sum(to_float(r.get('freight_vnd')) for r in mo):,.0f}", border=True)
+    f = st.file_uploader("Tờ khai ECUS (Excel xuất từ ECUS: ToKhaiHQ7N nhập / ToKhaiHQ7X xuất)", type=["xls", "xlsx"], key="decl_file")
+    if f is not None:
+        try: h, lines = parse_ecus_declaration(f.getvalue())
+        except Exception as e: st.error(f"Không đọc được file tờ khai: {str(e)[:160]}"); return
+        imp = h["kind"] == "IMP"
+        if not h.get("decl_no"): st.warning("File chưa có số tờ khai (bản nháp / bản xác nhận) – chỉ xem, chưa lưu được. Lấy file tờ khai đã đăng ký trong ECUS.")
+        st.markdown(f"**{'Nhập' if imp else 'Xuất'} {h.get('type_code', '')} · TK {h.get('decl_no', '?')}** · ngày {h.get('reg_date')} · "
+                    f"{h.get('exporter' if imp else 'importer', '')} · HĐ {h.get('invoice_no', '')} · "
+                    f"{h['invoice_value']:,.2f} {h.get('currency', '')} · {len(lines)} dòng · {h['gross_kg']:g} kg")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Trị giá tính thuế", f"{h['customs_value_vnd']:,.0f}"); c2.metric("Thuế NK", f"{h['import_tax']:,.0f}"); c3.metric("VAT nhập" if imp else "VAT", f"{h['vat']:,.0f}")
+        chk = sum(to_float(l.get("import_tax")) for l in lines), sum(to_float(l.get("vat")) for l in lines)
+        if imp and (abs(chk[0] - h["import_tax"]) > 2 or abs(chk[1] - h["vat"]) > 2):
+            st.warning(f"Tổng thuế từng dòng ({chk[0]:,.0f} / {chk[1]:,.0f}) lệch tổng tờ khai – kiểm tra lại file.")
+        if any(safe_str(r.get("decl_no")) == safe_str(h.get("decl_no")) for r in rows): st.warning("Tờ khai này đã lưu – lưu lại sẽ GHI ĐÈ bản cũ.")
+        src = fetch_all_rows("db_supplier_orders" if imp else "db_customer_orders")
+        opts = sorted({safe_str(o.get("po_number")) for o in src} - {""})
+        pos = st.multiselect("Gắn PO NCC" if imp else "Gắn PO khách", opts, key="decl_pos",
+                             help="Thuế + cước thực của tờ khai sẽ tính vào giá vốn của các PO này (lãi thực tế).")
+        freight = st.number_input("Tổng cước + phí lô hàng (VND): cước quốc tế, phí khai HQ, nội địa…", min_value=0.0, step=100000.0, key="decl_freight")
+        allocate_freight(lines, freight, h["gross_kg"])
+        df = pd.DataFrame([{"#": l["line_no"], "Mã HS": l.get("hs_code", ""), "Mô tả": safe_str(l.get("description"))[:60], "SL": l.get("qty"), "ĐVT": l.get("uom"),
+                            "Trị giá tính thuế": l.get("customs_value_vnd", 0.0), "NK %": l["import_tax_rate"], "Thuế NK": l["import_tax"],
+                            "VAT %": l["vat_rate"], "VAT": l["vat"], "Kg ước tính": l["est_kg"], "Cước phân bổ": l["freight_vnd"]} for l in lines])
+        ed = st.data_editor(df, hide_index=True, width="stretch", key=f"decl_ed_{safe_str(h.get('decl_no'))}",
+                            disabled=[c for c in df.columns if c != "Kg ước tính"],
+                            column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Trị giá tính thuế", "Thuế NK", "VAT", "Cước phân bổ")})
+        for l, e in zip(lines, ed.to_dict("records")): l["est_kg"] = to_float(e.get("Kg ước tính"))
+        allocate_freight(lines, freight, h["gross_kg"])
+        st.caption("Sửa **Kg ước tính** từng dòng nếu cần – cước chia theo kg (dòng nặng chịu cước nhiều). Bỏ trống = ước theo trị giá.")
+        if st.button("💾 Lưu tờ khai", key="decl_save", type="primary", disabled=not h.get("decl_no")):
+            try:
+                ok, err = save_declaration(h, lines, pos, freight, f)
+                st.session_state["_msg_decl"] = f"Đã lưu tờ khai {h['decl_no']} ({len(lines)} dòng" + (f", gắn {', '.join(pos)}" if pos else "") + ")." + \
+                    ("" if ok else f" ⚠️ File chưa vào kho chứng từ: {err}")
+                st.session_state.pop("decl_file", None); st.rerun()
+            except Exception as e: st.error(f"Lỗi lưu tờ khai: {str(e)[:200]}")
+    if rows:
+        with st.expander(f"📜 Tờ khai đã lưu ({len(rows)})", expanded=False):
+            st.dataframe(pd.DataFrame([{"Ngày": safe_str(r.get("reg_date")), "Số TK": safe_str(r.get("decl_no")), "Loại": safe_str(r.get("type_code")),
+                                        "PO": safe_str(r.get("supplier_pos")) or safe_str(r.get("customer_pos")), "Đối tác": safe_str(r.get("exporter" if r.get("kind") == "IMP" else "importer")),
+                                        "Trị giá tính thuế": to_float(r.get("customs_value_vnd")), "Thuế NK": to_float(r.get("import_tax")),
+                                        "VAT": to_float(r.get("vat")), "Cước + phí": to_float(r.get("freight_vnd"))}
+                                       for r in sorted(rows, key=lambda r: parse_date(r.get("reg_date")) or today, reverse=True)]),
+                         hide_index=True, width="stretch",
+                         column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Trị giá tính thuế", "Thuế NK", "VAT", "Cước + phí")})
+
 def rename_customer_po(customer, old, new):
     customer, old, new = (safe_str(v).strip() for v in (customer,old,new))
     if not customer or not old or not new: raise ValueError("Điền đủ khách hàng, số PO cũ và số PO final.")
@@ -7881,7 +8071,8 @@ t_users = _nav == "Người dùng"
 t_docs = _nav == "Hóa đơn & Chứng từ"
 render_progress_update()
 if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
-if _nav == "Invoice(HQ)": render_shipments(customs=True)
+if _nav == "Invoice(HQ)":
+    render_shipments(customs=True); st.divider(); render_customs_decl()
 if _nav == "Việc hôm nay": render_today()
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
