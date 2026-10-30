@@ -6981,14 +6981,38 @@ def rename_customer_po(customer, old, new):
     _RUN_CACHE.clear(); audit("đổi số PO khách","db_customer_orders",f"{customer}: {old} -> {new}")
     return result
 
-def render_po_workflow_actions():
+def render_po_workflow_actions(context=None, supplier_po=""):
+    if context:
+        identity = (context["customer"], context["number"], supplier_po)
+        if st.session_state.get("_po_tools_identity") != identity:
+            st.session_state["_po_tools_identity"] = identity
+            if context["source"] == "PO đã lưu":
+                st.session_state["po_manage_customer"] = context["customer"]
+                st.session_state["po_manage_numbers"] = [context["number"]]
+                st.session_state["po_manage_all"] = False
+            pairs = {(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders")}
+            if identity[:2] in pairs: st.session_state["po_rename_pick"] = identity[:2]
+            numbers = sorted({safe_str(r.get("po_number")) for r in context["suppliers"]})
+            if numbers: st.session_state["po_supplier_pick"] = supplier_po or numbers[0]
+    elif supplier_po:
+        st.session_state["po_supplier_pick"] = supplier_po
     with st.expander("⋯ Chức năng PO",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"):
-        left,right,manage = st.columns(3)
-    if left.button("🏭 PO NCC · xác nhận đã đặt hàng",key="po_supplier_actions",width="stretch"):
+        if context:
+            edit, track, left, right, manage = st.columns(5)
+            if edit.button("📥 Mở sửa PO", key="po_register_edit", disabled=context["source"] != "PO đã lưu"):
+                po_open_saved(context["customer"], context["number"])
+            if track.button("📦 Tracking", key="po_register_tracking"):
+                st.session_state["_pending_nav"] = "Tracking"
+                st.session_state["_po_tracking_customer"] = context["customer"]
+                st.session_state["_po_tracking_number"] = context["number"]
+                st.rerun()
+        else:
+            left, right, manage = st.columns(3)
+    if left.button("🏭 PO NCC · xác nhận đã đặt hàng",key="po_supplier_actions",width="stretch",disabled=bool(context and not context["suppliers"])):
         st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel")=="supplier" else "supplier"
-    if right.button("✏️ Cập nhật số PO khách",key="po_rename_actions",width="stretch"):
+    if right.button("✏️ Cập nhật số PO khách",key="po_rename_actions",width="stretch",disabled=bool(context and context["source"] != "PO đã lưu")):
         st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel")=="rename" else "rename"
-    if manage.button("🗂 Sửa / xóa PO đã lưu",key="po_manage_actions",width="stretch"):
+    if manage.button("🗂 Sửa / xóa PO đã lưu",key="po_manage_actions",width="stretch",disabled=bool(context and context["source"] != "PO đã lưu")):
         st.session_state["_po_action_panel"] = "manage"
     mode = st.session_state.get("_po_action_panel")
     if mode == "supplier":
@@ -7075,6 +7099,264 @@ def po_invalidate_all():
         _bump(tb)
     _RUN_CACHE.clear()
 
+def po_register_key(customer, number):
+    # Preserve punctuation: P-1 and P1 are different orders.
+    return (safe_str(customer).strip().casefold(), safe_str(number).strip().casefold())
+
+
+def po_register_groups(orders, suppliers=(), tracking=(), follows=(), payments=(), costs=(), stock=(), periods=None, today=None):
+    """Read-only order register. Money is aggregated before joining one-to-many data."""
+    today = today or vn_now().date()
+    groups = {}
+    for source, rows in (("PO đã lưu", orders), ("Kho cũ", stock)):
+        for row in rows:
+            key = po_register_key(row.get("customer"), row.get("po_number"))
+            if not all(key): continue
+            if source == "Kho cũ" and key in groups and groups[key]["source"] == "PO đã lưu": continue
+            g = groups.setdefault(key, dict(key=key, customer=safe_str(row.get("customer")), number=safe_str(row.get("po_number")),
+                                           source=source, rows=[], suppliers=[], follows=[], payments=[], costs=[], tracking=[]))
+            g["rows"].append(row)
+    for row in suppliers:
+        key = po_register_key(row.get("customer"), row.get("customer_po"))
+        if not all(key):
+            # Supplier-only rows with no customer identity remain visible in the supplier list.
+            continue
+        g = groups.setdefault(key, dict(key=key, customer=safe_str(row.get("customer")), number=safe_str(row.get("customer_po")),
+                                       source="Chỉ PO NCC", rows=[], suppliers=[], follows=[], payments=[], costs=[], tracking=[]))
+        g["suppliers"].append(row)
+    for rows, field, customer_col, number_col in ((tracking, "tracking", "partner", "po_no"),
+            (follows, "follows", "customer", "po_no"), (payments, "payments", "partner", "po_no"),
+            (costs, "costs", "customer", "quote_no")):
+        for row in rows:
+            if field == "tracking" and safe_str(row.get("order_type")) != "KH": continue
+            g = groups.get(po_register_key(row.get(customer_col), row.get(number_col)))
+            if g is not None: g[field].append(row)
+    supp_tracking = {}
+    for row in tracking:
+        if safe_str(row.get("order_type")) == "NCC":
+            supp_tracking[po_register_key(row.get("partner"), row.get("po_no"))] = row
+    result = []
+    item_key = lambda r: tuple(safe_str(r.get(c)).strip().casefold() for c in ("item_code", "item_name", "specs"))
+    for g in groups.values():
+        rows, sr, fr, pr = g["rows"], g["suppliers"], g["follows"], g["payments"]
+        operational = bool(sr or fr or g["tracking"])
+        by_ncc = {}
+        for r in sr: by_ncc.setdefault((safe_str(r.get("supplier")), safe_str(r.get("po_number"))), []).append(r)
+        confirmed, received, placed = 0, 0.0, sum(max(0, to_float(r.get("qty"))) for r in sr)
+        for (supplier, no), lines in by_ncc.items():
+            tr = supp_tracking.get(po_register_key(supplier, no), {})
+            confirmed += bool(tr.get("ordered_at"))
+            for r in lines:
+                q = max(0, to_float(r.get("qty")))
+                rec = q if safe_str(r.get("qty_received")) == "" and tr.get("status") in ("Arrived", "Delivered") else to_float(r.get("qty_received"))
+                received += min(q, max(0, rec))
+        demand, supply = {}, {}
+        for r in rows: demand[item_key(r)] = demand.get(item_key(r), 0) + max(0, to_float(r.get("qty")))
+        for r in sr: supply[item_key(r)] = supply.get(item_key(r), 0) + max(0, to_float(r.get("qty")))
+        covered = bool(demand) and all(supply.get(k, 0) >= q for k, q in demand.items())
+        g["placing"] = (f"Đã xác nhận {confirmed}/{len(by_ncc)} PO NCC" if by_ncc else
+                         "Chưa tạo PO NCC" if operational else "Không theo dõi NCC")
+        if by_ncc and rows and not covered: g["placing"] += " · chưa phủ đủ hàng"
+        g["receiving"] = "Đã nhận đủ" if placed > 0 and received >= placed else "Nhận một phần" if received > 0 else "Chưa nhận" if sr else "Chưa có dữ liệu"
+        delivered = sum(safe_str(r.get("status")) == "delivered" for r in fr)
+        # Follow rows can be incomplete after a failed sync. Do not claim full delivery without coverage.
+        follow_demand = {}
+        for r in fr: follow_demand[item_key(r)] = follow_demand.get(item_key(r), 0) + max(0, to_float(r.get("qty")))
+        follow_covers = bool(demand) and all(follow_demand.get(k, 0) >= q for k, q in demand.items())
+        tr_delivered = any(r.get("status") == "Delivered" for r in g["tracking"])
+        full_delivery = bool(fr) and delivered == len(fr) and follow_covers
+        if fr:
+            g["delivery"] = "Đã giao đủ" if full_delivery else "Giao một phần" if delivered else "Chưa giao"
+            if delivered == len(fr) and not follow_covers: g["delivery"] = "Cần đối chiếu giao hàng"
+        else:
+            full_delivery = tr_delivered
+            g["delivery"] = "Đã giao đủ" if tr_delivered else "Chưa giao" if g["tracking"] else "Chưa có dữ liệu"
+        paid = sum(is_paid_row(r) for r in pr)
+        g["payment"] = "Đã thu theo phiếu" if pr and paid == len(pr) else "Thu một phần" if paid else "Chưa thu" if pr else "Chưa có phiếu"
+        # Payment rows may represent only one partial invoice; their completion cannot close the whole PO.
+        g["stage"] = "Ongoing" if (sr or delivered or tr_delivered or paid) else "Open" if operational else "Chỉ doanh số / chưa theo dõi"
+        dates = [parse_date(r.get("order_date")) for r in rows or sr]
+        g["date"] = min((d for d in dates if d), default=None)
+        g["sales"] = sales_of(periods or {}, g["customer"], today)
+        g["value"] = sum(to_float(r.get("total_price")) for r in rows)
+        payment_covers = g["value"] > 0 and sum(to_float(r.get("amount")) for r in pr if is_paid_row(r)) >= g["value"] - 0.01
+        if pr and paid == len(pr) and payment_covers:
+            g["payment"] = "Đã thu đủ"
+            if full_delivery and (not sr or placed > 0 and received >= placed): g["stage"] = "Closed"
+        pending = [r for r in fr if safe_str(r.get("status")) != "delivered"]
+        deadlines = [parse_po_date(r.get("deadline")) for r in pending]
+        if not fr and not tr_delivered:
+            deadlines += [parse_date(r.get("eta")) for r in g["tracking"]]
+        g["deadline"] = min((d for d in deadlines if d), default=None)
+        alerts = []
+        if g["number"].upper().startswith("TAM-"): alerts.append("PO số tạm")
+        if g["source"] == "Chỉ PO NCC": alerts.append("Chưa lưu PO khách")
+        if operational and not sr and rows: alerts.append("Chưa tạo PO NCC")
+        if by_ncc and rows and not covered: alerts.append("Đặt NCC chưa đủ hàng")
+        if by_ncc and confirmed < len(by_ncc): alerts.append("Chưa xác nhận đặt NCC")
+        if sr and any(not safe_str(r.get("supplier")).strip() for r in sr): alerts.append("Thiếu NCC")
+        if sr and any(to_float(r.get("buying_price_vnd")) <= 0 and to_float(r.get("buying_price_rmb")) <= 0 for r in sr): alerts.append("Thiếu giá mua")
+        saved_lines = []
+        for cost in g["costs"]:
+            try:
+                cfg = cost.get("config_data") or {}
+                if isinstance(cfg, str): cfg = json.loads(cfg)
+                if isinstance(cfg, dict) and isinstance(cfg.get("full_data"), list): saved_lines = cfg["full_data"] or saved_lines
+            except (ValueError, TypeError): pass
+        if operational and saved_lines:
+            if any(isinstance(r, dict) and not safe_str(r.get("Supplier")).strip() for r in saved_lines) and "Thiếu NCC" not in alerts: alerts.append("Thiếu NCC")
+            if any(isinstance(r, dict) and any(c in r for c in ("Buying price(VND)", "Buying price(RMB)")) and to_float(r.get("Buying price(VND)")) <= 0 and to_float(r.get("Buying price(RMB)")) <= 0 for r in saved_lines) and "Thiếu giá mua" not in alerts: alerts.append("Thiếu giá mua")
+        if sr and not g["costs"]: alerts.append("Chưa có bản chi phí")
+        if operational and not full_delivery and (any(not parse_po_date(r.get("deadline")) for r in pending) or not fr and not g["deadline"]): alerts.append("Thiếu hạn giao")
+        if g["deadline"]:
+            days = (g["deadline"] - today).days
+            if days < 0: alerts.append("Quá hạn giao")
+            elif days <= 7: alerts.append("Sắp đến hạn giao")
+        if full_delivery and pr and paid < len(pr): alerts.append("Đã giao, còn phiếu chưa thu")
+        if full_delivery and not pr: alerts.append("Đã giao, chưa có phiếu thu")
+        g["alerts"] = alerts
+        g["search"] = norm_key(" ".join(safe_str(v) for r in rows + sr + g["costs"] for v in r.values()) + " " + g["customer"] + " " + g["number"])
+        result.append(g)
+    return sorted(result, key=lambda g: (g["date"] or datetime.min.date(), g["number"]), reverse=True)
+
+
+def po_register_filter(groups, keyword="", customer="Tất cả", year="Tất cả", month="Tất cả", sources=(), sales=(), stages=(), alerts=()):
+    words = [norm_key(w) for w in keyword.split() if norm_key(w)]
+    return [g for g in groups if (not words or all(w in g["search"] for w in words))
+            and (customer == "Tất cả" or po_register_key(customer, "")[0] == g["key"][0])
+            and (year == "Tất cả" or g["date"] and str(g["date"].year) == year)
+            and (month == "Tất cả" or g["date"] and f'{g["date"].month:02d}' == month)
+            and (not sources or g["source"] in sources) and (not sales or (g["sales"] or "Chưa gán sale") in sales)
+            and (not stages or g["stage"] in stages) and (not alerts or any(a in g["alerts"] for a in alerts))]
+
+
+def po_open_saved(customer, number):
+    chosen = [r for r in fetch_all_rows("db_customer_orders") if po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(customer, number)]
+    if not chosen:
+        st.info("PO này chưa có trong PO khách đã lưu. Xem dữ liệu nguồn trước khi nhập PO mới."); return
+    saved = []
+    for r in fetch_all_rows("crm_shared_history"):
+        if po_register_key(r.get("customer"), r.get("quote_no")) != po_register_key(customer, number): continue
+        try:
+            cfg = r.get("config_data") or {}
+            if isinstance(cfg, str): cfg = json.loads(cfg)
+            saved = cfg.get("full_data", []) or saved
+        except (ValueError, TypeError, AttributeError): pass
+    reset_po_workspace()
+    st.session_state.update(_pending_po_no=number, _pending_po_cust=customer,
+                            _pending_po_date=parse_date(chosen[0].get("order_date")) or vn_now().date())
+    st.session_state["_po_from_quote"] = dict(customer=customer, po_no=number, quote_no="", saved_full=saved,
+        lines=[dict(code=r.get("item_code"), name=r.get("item_name"), specs=r.get("specs"), qty=r.get("qty"),
+                    unit_price=r.get("unit_price"), leadtime="", po_no=number, po_date=r.get("order_date"), customer=customer) for r in chosen])
+    st.rerun()
+
+
+def render_po_register(keyword="", customer="Tất cả", year="Tất cả", month="Tất cả"):
+    orders = fetch_all_rows("db_customer_orders")
+    suppliers = fetch_all_rows("db_supplier_orders")
+    tracking = fetch_all_rows("crm_tracking")
+    archives = fetch_all_rows("crm_po_archive")
+    customers = fetch_all_rows("crm_customers")
+    stock = kho_sales_orders(fetch_all_rows("crm_purchases"), orders, customers, archives)
+    groups = po_register_groups(orders, suppliers, tracking, fetch_all_rows("crm_po_follow"),
+        fetch_all_rows("crm_payments"), fetch_all_rows("crm_shared_history"), stock,
+        sales_periods(load_sales_assignments()[0]))
+    st.markdown("**Tất cả PO**")
+    mode = st.radio("Danh sách PO", ["PO khách", "PO NCC", "Lưu trữ"], horizontal=True, key="po_register_mode", label_visibility="collapsed")
+    if mode == "Lưu trữ":
+        st.caption("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
+        render_po_manager(); return
+    with st.popover("⏷ Lọc danh sách PO"):
+        sources = st.multiselect("Nguồn PO", ["PO đã lưu", "Kho cũ", "Chỉ PO NCC"], default=["PO đã lưu"], key="po_reg_sources")
+        sales = st.multiselect("Sale hiện phụ trách", sorted({g["sales"] or "Chưa gán sale" for g in groups}), key="po_reg_sales")
+        stages = st.multiselect("Tình trạng xử lý", ["Open", "Ongoing", "Closed", "Chỉ doanh số / chưa theo dõi"], key="po_reg_stages")
+        alerts = st.multiselect("Việc cần xử lý", sorted({a for g in groups for a in g["alerts"]}), key="po_reg_alerts")
+        st.caption("Bỏ chọn nguồn để xem tất cả nguồn. Các phiếu đã thu chưa đủ căn cứ tự đóng toàn bộ PO.")
+        def clear_filters():
+            for key in ("po_reg_sales", "po_reg_stages", "po_reg_alerts"): st.session_state[key] = []
+            st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
+        st.button("Xóa bộ lọc PO", key="po_register_clear", on_click=clear_filters)
+    visible = po_register_filter(groups, keyword, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
+    table, identities = [], []
+    if mode == "PO khách":
+        for g in visible:
+            table.append({"Số PO": g["number"], "Khách hàng": g["customer"], "Ngày PO": g["date"],
+                "Sale": g["sales"] or "Chưa gán sale", "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
+                "Đặt NCC": g["placing"], "Nhận từ NCC": g["receiving"], "Giao khách": g["delivery"],
+                "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"]})
+            identities.append((g["key"], ""))
+        st.caption(f"{len(table)} PO · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · Chọn dòng để xem chi tiết.")
+    else:
+        allowed = {g["key"] for g in visible}
+        sg = {}
+        for r in suppliers:
+            parent = po_register_key(r.get("customer"), r.get("customer_po"))
+            # Legacy supplier orders may lack a parent. Search/date filters still use their own data.
+            if parent not in allowed:
+                if all(parent) or sales or stages or alerts: continue
+                if customer != "Tất cả" and po_register_key(r.get("customer"), "")[0] != po_register_key(customer, "")[0]: continue
+                d = parse_date(r.get("order_date"))
+                if year != "Tất cả" and (not d or str(d.year) != year): continue
+                if month != "Tất cả" and (not d or f"{d.month:02d}" != month): continue
+                haystack = norm_key(" ".join(safe_str(v) for v in r.values()))
+                if any(norm_key(w) not in haystack for w in keyword.split() if norm_key(w)): continue
+            key = (parent, safe_str(r.get("supplier")), safe_str(r.get("po_number")))
+            sg.setdefault(key, []).append(r)
+        for (parent, supplier, number), rows in sorted(sg.items()):
+            tr = next((r for r in tracking if r.get("order_type") == "NCC" and po_register_key(r.get("partner"), r.get("po_no")) == po_register_key(supplier, number)), {})
+            table.append({"PO NCC": number, "Nhà cung cấp": supplier, "PO khách": rows[0].get("customer_po", ""),
+                "Khách hàng": rows[0].get("customer", ""), "Số dòng": len(rows), "Giá mua (VND)": sum(to_float(r.get("total_vnd")) for r in rows),
+                "Giá mua (RMB)": sum(to_float(r.get("total_rmb")) for r in rows), "Đặt hàng": "Đã xác nhận" if tr.get("ordered_at") else "Chưa xác nhận", "Trạng thái nhận": tr.get("status", "")})
+            identities.append((parent, number))
+        st.caption(f"{len(table)} PO NCC · Tiền mua VND/RMB tách riêng; không cộng vào doanh số PO khách.")
+    signature = repr((mode, keyword, customer, year, month, sources, sales, stages, alerts, identities))
+    if st.session_state.get("_po_reg_signature") != signature:
+        st.session_state["_po_reg_signature"] = signature
+        st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
+        st.session_state.pop("_po_reg_selected", None)
+        st.session_state.pop("_po_tools_identity", None)
+        st.session_state["_po_action_panel"] = ""
+    if not table:
+        st.info("Không có PO phù hợp bộ lọc.")
+        render_po_workflow_actions(); return
+    widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}"
+    def choose_po():
+        event = st.session_state.get(widget_key, {})
+        selected = event.get("selection", {}).get("rows", [])
+        st.session_state["_po_reg_selected"] = identities[selected[0]] if selected and 0 <= selected[0] < len(identities) else None
+        st.session_state.pop("_po_tools_identity", None)
+        st.session_state["_po_action_panel"] = ""
+    st.dataframe(pd.DataFrame(table), key=widget_key, on_select=choose_po, selection_mode="single-row", hide_index=True,
+                 width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
+    selected = st.session_state.get("_po_reg_selected")
+    chosen = next((g for g in visible if selected and g["key"] == selected[0]), None)
+    if chosen:
+        st.markdown(f"**PO {_esc(chosen['number'])} · {_esc(chosen['customer'])}**")
+        if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
+        if chosen["rows"]:
+            st.dataframe(pd.DataFrame(chosen["rows"]).reindex(columns=["item_code", "item_name", "specs", "qty", "unit_price", "total_price", "eta"]), hide_index=True, width="stretch")
+        linked = chosen["suppliers"]
+        if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
+        if linked:
+            st.markdown("**PO NCC liên kết**")
+            st.dataframe(pd.DataFrame(linked).reindex(columns=["po_number", "supplier", "item_code", "item_name", "qty", "qty_received", "eta"]), hide_index=True, width="stretch")
+        with st.expander("📎 File PO và chứng từ", expanded=False):
+            found = False
+            for f in fetch_all_rows("crm_po_files"):
+                if po_register_key(f.get("customer"), f.get("customer_po")) == chosen["key"] and f.get("file_link"):
+                    st.link_button(safe_str(f.get("file_name")) or safe_str(f.get("supplier_po")), f["file_link"]); found = True
+            for d in fetch_all_rows("crm_documents"):
+                if po_register_key(d.get("customer"), "")[0] != chosen["key"][0] or is_true(d.get("deleted")) or is_true(d.get("purged")): continue
+                if any(po_register_key("", n)[1] == chosen["key"][1] for n in re.split(r"[;,]", safe_str(d.get("po_no")))):
+                    st.caption(f"{safe_str(d.get('doc_type'))} · {safe_str(d.get('doc_no'))}")
+                    if d.get("file_id"):
+                        st.link_button(safe_str(d.get("file_name")) or "Mở file", f"https://drive.google.com/file/d/{d['file_id']}/view"); found = True
+            if not found: st.caption("Chưa có liên kết file khả dụng. Xem thêm tại Hóa đơn & Chứng từ.")
+    elif selected and mode == "PO NCC":
+        st.dataframe(pd.DataFrame([r for r in suppliers if safe_str(r.get("po_number")) == selected[1] and po_register_key(r.get("customer"), r.get("customer_po")) == selected[0]]), hide_index=True, width="stretch")
+    render_po_workflow_actions(chosen, selected[1] if selected else "")
+
+
 def render_po_manager():
     rows = fetch_all_rows("db_customer_orders")
     customers = sorted({safe_str(r.get("customer")) for r in rows})
@@ -7084,17 +7366,7 @@ def render_po_manager():
     selected = st.multiselect("PO cần sửa / xóa",numbers,default=numbers if all_po else [],key="po_manage_numbers")
     selected = numbers if all_po else selected
     if len(selected)==1 and st.button("📥 Mở PO để sửa toàn bộ",key="po_manage_edit"):
-        po=selected[0]; chosen=[r for r in rows if r.get("customer")==customer and r.get("po_number")==po]
-        reset_po_workspace()
-        st.session_state.update(_pending_po_no=po,_pending_po_cust=customer,_pending_po_date=parse_date(chosen[0].get("order_date")) or vn_now().date())
-        saved=[]
-        for r in fetch_all_rows("crm_shared_history"):
-            if r.get("customer")==customer and r.get("quote_no")==po:
-                try: saved=json.loads(r.get("config_data") or "{}").get("full_data",[]) or saved
-                except Exception: pass
-        st.session_state["_po_from_quote"] = dict(customer=customer,po_no=po,quote_no="",saved_full=saved,
-            lines=[dict(code=r.get("item_code"),name=r.get("item_name"),specs=r.get("specs"),qty=r.get("qty"),unit_price=r.get("unit_price"),leadtime="",po_no=po,po_date=r.get("order_date"),customer=customer) for r in chosen])
-        st.rerun()
+        po_open_saved(customer, selected[0])
     pw=st.text_input("Mật khẩu để xóa / khôi phục",type="password",key="po_manage_pw")
     confirm=st.checkbox("Xác nhận xóa các PO đã chọn cùng tracking, NCC và chi phí; lưu bản khôi phục",key="po_manage_confirm")
     if st.button("🗑 Xóa PO đã chọn",key="po_manage_delete",disabled=not selected):
@@ -10001,37 +10273,14 @@ if t4:
         po_menu = st.popover(f"☰ {_lab or 'Nhập PO mới'}", help="Số PO, khách hàng, ngày PO, file PO, cấu hình chi phí, Tải PO")
         kw = search_box("po_search_kw", "Tra cứu số PO, khách, NCC, mã hàng, specs, HEV code…", width=300)
         with st.popover("⏷ Lọc", help="Lọc kết quả tra cứu theo khách / năm / tháng"):
-            _cl = sorted({safe_str(r.get("customer")) for r in fetch_all_rows("db_customer_orders") if safe_str(r.get("customer"))})
+            _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
             f_cust = st.selectbox("Khách hàng", ["Tất cả"] + _cl, key="po_f_cust")
             f_year = st.selectbox("Năm", ["Tất cả"] + [str(y) for y in range(datetime.now().year, 2019, -1)], key="po_f_year")
             f_mon = st.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
         if st.button("↺ Làm mới", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
             reset_po_workspace(); bump_po_editor()
             st.rerun()
-    render_po_workflow_actions()
-    _filt = (f_cust, f_year, f_mon) != ("Tất cả",) * 3
-    if kw or _filt:   # kết quả tra cứu chỉ hiện khi đang gõ / đang lọc
-        kw = pn_parse(kw) or kw   # gõ số PO NCC thiếu gạch / chữ thường vẫn ra
-        with st.container(key="card_po_search"):
-            _t = " · ".join(x for x in [f"“{_esc(kw)}”" if kw else "", "" if f_cust == "Tất cả" else _esc(f_cust),
-                                        "" if f_year == "Tất cả" else f"năm {f_year}", "" if f_mon == "Tất cả" else f"tháng {f_mon}"] if x)
-            st.markdown(f'<span class="crm-eyebrow">KẾT QUẢ TRA CỨU {_t}</span>', unsafe_allow_html=True)
-            res = {}
-            for tb, title in [("db_customer_orders", "👤 PO Khách hàng"), ("db_supplier_orders", "🏭 PO Nhà cung cấp")]:
-                d = load_data(tb)
-                if d.empty: st.caption(f"{title}: chưa có dữ liệu"); res[tb] = d; continue
-                d = po_filter(d, kw, f_cust, f_year, f_mon); res[tb] = d
-                st.write(f"**{title}: {len(d)} dòng**")
-                if not d.empty: st.dataframe(d.drop(columns=[c for c in ["created_at"] if c in d.columns]), width="stretch", hide_index=True,
-                                             height=min(400, 35 * (len(d) + 1) + 3))
-            # Bảng MATCHING PO khách ↔ PO NCC (user 26/10): mỗi PO khách cần những PO NCC nào, đã nhận bao nhiêu, còn thiếu không
-            pos = set()
-            for tb, col in [("db_customer_orders", "po_number"), ("db_supplier_orders", "customer_po")]:
-                if not res[tb].empty and col in res[tb].columns: pos |= {safe_str(x) for x in res[tb][col] if safe_str(x)}
-            mt = po_ncc_matching(pos, fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"))
-            if not mt.empty:
-                st.markdown("**🔗 Matching PO khách ↔ PO nhà cung cấp**")
-                st.dataframe(mt, width="stretch", hide_index=True, height=min(400, 35 * (len(mt) + 1) + 3))
+    render_po_register(pn_parse(kw) or kw, f_cust, f_year, f_mon)
 
     if 'po_main_df' not in st.session_state: st.session_state.po_main_df = pd.DataFrame()
 
@@ -10877,6 +11126,17 @@ def render_po_follow():
                   total=len(df), on_clear=set_ticks("pf_ver", f"ed_pf_{st.session_state.get('pf_ver', 0)}", "Chọn"))
 
 if t5:
+    if st.session_state.get("_po_tracking_number"):
+        _pc = st.session_state["_po_tracking_customer"]
+        _pn = st.session_state["_po_tracking_number"]
+        st.info(f"Đang tra cứu PO {_pn} · {_pc}. Các bảng Tracking bên dưới vẫn có bộ lọc riêng.")
+        _related = [r for r in fetch_all_rows("crm_tracking") if r.get("order_type") == "KH" and po_register_key(r.get("partner"), r.get("po_no")) == po_register_key(_pc, _pn)]
+        _related_suppliers = {(safe_str(r.get("supplier")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_supplier_orders") if po_register_key(r.get("customer"), r.get("customer_po")) == po_register_key(_pc, _pn)}
+        _related += [r for r in fetch_all_rows("crm_tracking") if r.get("order_type") == "NCC" and (safe_str(r.get("partner")), safe_str(r.get("po_no"))) in _related_suppliers]
+        if _related: st.dataframe(pd.DataFrame(_related), hide_index=True, width="stretch")
+        else: st.caption("PO này chưa có bản Tracking.")
+        if st.button("Đóng tra cứu PO", key="po_tracking_close"):
+            st.session_state.pop("_po_tracking_number", None); st.session_state.pop("_po_tracking_customer", None); st.rerun()
     tk_l, tk_r = st.columns([3, 2], vertical_alignment="bottom")
     with tk_l:
         sec("TRACKING · GIAO HÀNG & THANH TOÁN", "Theo dõi đơn hàng",
