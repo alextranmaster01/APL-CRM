@@ -1,0 +1,34 @@
+// Giống ROLE_PAGES / PERMS / norm_role / customer_match / my_customers của Streamlit.
+import { fetchAll } from "./db";
+import { parseDate } from "./today";
+
+export const normKey = (v: any) => String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]/g, "");
+const ROLES = ["Giám đốc", "Sales", "Kế toán", "Admin"];
+export const normRole = (r: string) => ROLES.find((x) => normKey(x) === normKey(r)) ?? r;
+const ROLE_PAGES: Record<string, string[] | "all"> = {
+  "Giám đốc": "all",
+  Sales: ["Việc hôm nay", "Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data"],
+  "Kế toán": ["Việc hôm nay", "Dashboard", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Issue", "Master data"],
+  Admin: ["Kho hàng", "Giao nhận & sửa chữa", "Issue", "Master data", "Người dùng"],
+};
+// Trang React -> trang Streamlit tương ứng để xét quyền
+const ALIAS: Record<string, string> = { "Hồ sơ PO": "Quản lý PO" };
+export function canPage(role: string, page: string) {
+  const p = ROLE_PAGES[normRole(role)];
+  return p === "all" || !!p?.includes(ALIAS[page] ?? page);
+}
+const PERMS: Record<string, string[]> = { see_cost: ["Giám đốc", "Sales", "Admin"], see_price: ["Giám đốc", "Sales", "Kế toán"], pay_supplier: ["Giám đốc", "Kế toán"] };
+export const can = (perm: string, role: string) => !!PERMS[perm]?.includes(normRole(role));
+
+export function customerMatch(short: any, text: any) {
+  const a = normKey(short), b = normKey(text);
+  return !!a && (a === b || (a.length >= 3 && b.includes(a)));
+}
+/** Khách Sales đang phụ trách hôm nay (crm_sales_assignments); lỗi / chưa có bảng -> []. */
+export async function myCustomers(username: string): Promise<string[]> {
+  const rows = await fetchAll("crm_sales_assignments").catch(() => []), t = new Date(); t.setHours(0, 0, 0, 0);
+  return [...new Set(rows.filter((a) => {
+    const f = parseDate(a.from_date), to = parseDate(a.to_date);
+    return String(a.sales_user ?? "").trim() === username && f && f <= t && (!to || t <= to);
+  }).map((a) => String(a.customer ?? "").trim()).filter(Boolean))].sort();
+}

@@ -15,10 +15,16 @@ export function mockRows(t: string): Record<string, any>[] {
     if (i < 12) r.push({ po_no: `PO-2026-${100 + i}-SKM`, partner: ["SMC", "Keyence", "Omron"][i % 3], order_type: "NCC", eta: f(i - 4),
       status: i % 4 === 0 ? "Chờ đặt hàng" : ["Ordered", "Shipping", "Arrived"][i % 3], created_ts: new Date(now.getTime() - (i * 7 + 2) * 36e5).toISOString().slice(0, 19) });
   }
+  if (t === "crm_supplier_payments") for (let i = 0; i < 6; i++) r.push({ supplier_po: `PO-2026-${100 + i}-SKM`, supplier: ["SMC", "Keyence", "Omron"][i % 3],
+    stage: i % 2 ? "Còn lại 70%" : "Cọc 30%", due_date: f(i * 3 - 5), amount_vnd_est: 40e6 + i * 5e6, status: i === 4 ? "Đã trả" : "Chưa trả" });
+  if (t === "crm_quote_outcomes") r.push({ quote_no: "Q-26-0811", customer: "Amphenol VN", po_no: "PO-2026-101", status: "won" });
+  if (t === "crm_documents") r.push({ po_no: "PO-2026-101", doc_type: "Biên bản giao hàng" }, { po_no: "PO-2026-101", doc_type: "Hóa đơn GTGT" });
+  if (t === "crm_sales_assignments") r.push({ sales_user: "sale", customer: "Amphenol", from_date: "2026-01-01" });
   if (t === "crm_quotations_log") for (let i = 0; i < 8; i++) r.push({ quote_no: `Q-26-${900 + i}`, customer: C[i % C.length], date: d(i + 1) });
   if (t === "crm_audit") ["lưu báo giá Q-26-1030", "xác nhận đặt hàng NCC", "cập nhật tracking PO-2026-118", "ghi nhận thanh toán", "thêm mã hàng KHD200-306"]
     .forEach((a, i) => r.push({ ts: `2026-10-30 ${String(10 - i).padStart(2, "0")}:2${i}:00`, username: ["alex", "linh", "hung"][i % 3], action: a }));
-  if (t === "crm_users") r.push({ username: "demo", full_name: "Alex Tran", role: "Giám đốc", active: "Y",
+  if (t === "crm_users") r.push({ username: "sale", full_name: "Linh Nguyen", role: "Sales", active: "Y",
+    pw_hash: "pbkdf2$1000$abc$" + require("crypto").pbkdf2Sync("demo1234", "abc", 1000, 32, "sha256").toString("hex") }, { username: "demo", full_name: "Alex Tran", role: "Giám đốc", active: "Y",
     pw_hash: "pbkdf2$1000$abc$" + require("crypto").pbkdf2Sync("demo1234", "abc", 1000, 32, "sha256").toString("hex") });
   return r;
 }
