@@ -804,6 +804,12 @@ def search_box(key, placeholder="Tìm…", width=240):
     """Ô tìm kiếm gọn trên thanh công cụ (không nhãn, không chiếm 1 hàng riêng)."""
     return st.text_input("Tìm", key=key, placeholder=f"🔍  {placeholder}", label_visibility="collapsed", width=width)
 
+def page_head(eyebrow, title, sub="", help="", ratio=(2, 3)):
+    """Đầu trang 1 hàng: trái = tiêu đề (sec), phải = thanh thao tác toolbar(). Dùng: with page_head(...): nút / ô tìm…"""
+    l, r = st.columns(list(ratio), vertical_alignment="bottom")
+    with l: sec(eyebrow, title, sub, help)
+    return r.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
+
 def toolbar():
     """Thanh thao tác đầu trang kiểu CRM (Salesforce/HubSpot): luôn hiện, căn phải, cùng hàng tiêu đề.
     Nút hay dùng để ngoài; việc ít dùng / nguy hiểm gom vào popover ⋯."""
@@ -6821,11 +6827,11 @@ def shipment_party(label,options,key,current=''):
 
 def render_shipments(customs=False):
     prefix='hq' if customs else 'ship'
-    st.subheader('Invoice(HQ)' if customs else '📦 Kiện hàng & nhận hàng')
-    st.caption('Dùng chung mã kiện và số lượng nhận với Tracking; chọn mã kiện mới mở danh sách item.')
-    if st.button('↻ Tải lại kiện hàng',key=prefix+'_refresh'):
-        for t in ('crm_shipments','crm_shipment_lines','db_supplier_orders'):_bump(t)
-        st.rerun()
+    with page_head('HÀNG VỀ · INVOICE(HQ)' if customs else 'TRACKING · KIỆN HÀNG', 'Invoice(HQ)' if customs else 'Kiện hàng & nhận hàng',
+                   'Dùng chung mã kiện và số lượng nhận với Tracking; chọn mã kiện mới mở danh sách item.'):
+        if st.button('↻ Tải lại kiện hàng',key=prefix+'_refresh'):
+            for t in ('crm_shipments','crm_shipment_lines','db_supplier_orders'):_bump(t)
+            st.rerun()
     try:
         packages=fetch_all_rows('crm_shipments');lines=fetch_all_rows('crm_shipment_lines');orders=fetch_all_rows('db_supplier_orders')
     except Exception as e:
@@ -7328,9 +7334,9 @@ def repair_image_bytes(file_id):
 
 def render_repair_jobs():
     import uuid
-    sec("GIAO NHẬN · SỬA CHỮA", "Quản lý giao nhận & bảo hành")
+    with page_head("GIAO NHẬN · SỬA CHỮA", "Quản lý giao nhận & bảo hành"):
+        search = search_box("repair_search", "Tìm phiếu / hàng / serial / khách / NCC", width=320)
     rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
-    search = st.text_input("Tìm phiếu / hàng / serial / khách / NCC",key="repair_search")
     show = [r for r in rows if not search or norm_key(search) in norm_key(" ".join(safe_str(r.get(c)) for c in ("job_key","item_name","specs","serial_no","customer","supplier")))]
     labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
               "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
@@ -7928,10 +7934,10 @@ def cash_weeks(cash_in, cash_out, today, n=8):
     return out
 
 def render_report():
-    sec("TỔNG QUAN · BÁO CÁO QUẢN TRỊ", "Báo cáo quản trị", help="Tuần / tháng / quý / năm: báo giá, PO, trả NCC, thuế, thu tiền, lãi dự kiến và lãi thực tế.")
-    c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
-    kind = c1.radio("Kỳ", REPORT_PERIODS, index=1, horizontal=True, key="rep_kind", label_visibility="collapsed")
-    ref = c2.date_input("Trong kỳ chứa ngày", value=vn_now().date(), format="DD/MM/YYYY", key="rep_ref")
+    with page_head("TỔNG QUAN · BÁO CÁO QUẢN TRỊ", "Báo cáo quản trị", help="Tuần / tháng / quý / năm: báo giá, PO, trả NCC, thuế, thu tiền, lãi dự kiến và lãi thực tế."):
+        kind = st.radio("Kỳ", REPORT_PERIODS, index=1, horizontal=True, key="rep_kind", label_visibility="collapsed")
+        ref = st.date_input("Trong kỳ chứa ngày", value=vn_now().date(), format="DD/MM/YYYY", key="rep_ref", label_visibility="collapsed", width=150,
+                            help="Trong kỳ chứa ngày")
     a, b = period_range(kind, ref); today = vn_now().date()
     st.caption(f"Từ **{a:%d/%m/%Y}** đến **{b:%d/%m/%Y}**")
     d = report_data(a, b, today)
@@ -13428,14 +13434,14 @@ if t7:
     _cust_opts = [""] + (sorted(_cdb["short_name"].dropna().astype(str).unique().tolist()) if not _cdb.empty and "short_name" in _cdb.columns else [])
     _is_gd = CURRENT_USER["role"] == "Giám đốc"
     _now_s = lambda: vn_now().strftime("%Y-%m-%d %H:%M")
-    sec("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án",
+    _prj_bar = page_head("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án",
         "Giai đoạn · bước tiếp theo (Telegram nhắc khi đến hạn) · nhật ký · hạng mục nháp → báo giá",
         help="Dự án sửa chữa / cải tiến / phần mềm thường chưa đủ data để báo giá: ghi nhật ký + đặt bước tiếp theo có hạn; "
              "khi đủ data thì Hạng mục nháp › Tạo báo giá. Báo giá / PO tự gắn ngược về dự án.")
     if st.session_state.get("_prj_msg"): st.success(st.session_state.pop("_prj_msg"))
 
-    # --- Thanh công cụ: tìm · hiện dự án đã đóng · tạo dự án mới ---
-    with toolbar():
+    # --- Thanh công cụ (cùng hàng tiêu đề): tìm · hiện dự án đã đóng · tạo dự án mới ---
+    with _prj_bar:
         _q = search_box("prj_q", "Tìm mã, tên, khách, bước tiếp theo…", 280)
         _show_closed = st.toggle("Hiện dự án đã đóng", key="prj_closed")
         with st.popover("➕ Dự án mới"):
@@ -13746,7 +13752,7 @@ def issue_changes(old, new):
     return pay, line
 
 if t_issue:
-    sec("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
+    _iss_bar = page_head("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
     _iss = fetch_all_rows("crm_issues")
     _has_watch = not _iss or "watch" in _iss[0]
     _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])} - {""})
@@ -13756,9 +13762,9 @@ if t_issue:
     _today = vn_now().date()
     _open = [i for i in _iss if safe_str(i.get("status")) not in ("Resolved", "Closed")]
     _stale = [i for i in _open if (parse_date(safe_str(i.get("last_updated"))[:10]) or _today) <= _today - timedelta(days=2)]
-    with toolbar():
+    with _iss_bar:
         st.markdown(f'<div class="crm-chips"><span class="crm-chip warn">Đang mở: {len(_open)}</span>'
-                    f'<span class="crm-chip {"bad" if _stale else "ok"}">≥ 2 ngày chưa cập nhật: {len(_stale)}</span></div>', unsafe_allow_html=True)
+                    f'<span class="crm-chip {"bad" if _stale else "ok"}">≥ 2 ngày chưa cập nhật: {len(_stale)}</span></div>', unsafe_allow_html=True, width="content")
         _show_all = st.toggle("Hiện cả issue đã xong", key="iss_all")
         with st.popover("➕ Issue mới"):
             with st.form("f_new_issue", clear_on_submit=True):
