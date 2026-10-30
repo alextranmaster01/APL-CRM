@@ -9258,9 +9258,11 @@ if t3:
         title, view = st.columns([4, 1])
         title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
-        compact = ["Select", "No", "Item code", "Item name", "Q'ty", "Buying price(VND)",
+        compact = ["Select", "No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)",
                    "AP price(VND)", "Unit price(VND)", "Total price(VND)", "Profit(VND)","Profit(%)"]
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
+        quote_first = [c for c in ("Select", "Item code", "Item name", "Specs") if c in visible]
+        visible = quote_first + [c for c in visible if c not in quote_first]
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
             table_labels.update({"Buying price(VND)": "Giá vốn", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán",
@@ -9273,6 +9275,10 @@ if t3:
                    disabled=c not in QUOTE_EDIT_FIELDS, help=QUOTE_SHEET_LABELS.get(c, c))
                    for c in df_display.columns}
         col_cfg["Select"] = st.column_config.CheckboxColumn("✓", width=48)
+        # Streamlit moves pinned columns ahead of all others: pin the entire
+        # requested leading group so selection stays at the far left.
+        for c in quote_first:
+            col_cfg[c]["pinned"] = True
         col_cfg["__row_id"] = None
         # Use the existing single selection toolbar for delete/copy; suppress the
         # global dynamic-editor wrapper's additional delete checkbox column.
