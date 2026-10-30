@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Nền: văn phòng kính lúc hoàng hôn (vẽ bằng CSS, không ảnh nặng) – nắng vàng phải, ánh xanh trái, khung cửa, bóng tòa nhà */
+body {
+  color: #F6FAFF; font-feature-settings: "tnum" 1;
+  background:
+    radial-gradient(900px 620px at 92% 0%, rgba(232,200,157,.30), transparent 60%),
+    radial-gradient(1000px 600px at 5% -10%, rgba(47,155,255,.30), transparent 60%),
+    radial-gradient(800px 600px at 60% 115%, rgba(88,213,255,.12), transparent 60%),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 300' preserveAspectRatio='none'><path fill='rgba(140,180,240,0.08)' d='M0 300V170h60v-40h50v60h40V90h70v100h30v-60h60v-50h20v-30h30v80h50v100h40V120h80v70h30V60h25V30h30v30h25v130h40v-70h60v-40h40v110h50V100h70v90h40v-50h50v-90h20v-20h30v110h60v60h40V130h60v60h50v-80h40v80h45V150h55v150z'/></svg>") bottom / 100% 34vh no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 15vw, rgba(189,235,255,.035) 15vw calc(15vw + 4px)),
+    linear-gradient(180deg, #0E2036 0%, #0A1626 55%, #081120 100%);
+  background-attachment: fixed;
+}
+
+@layer components {
+  /* Tấm kính: trong suốt 15–30%, blur 24px, viền ice, highlight trong, bóng đổ dọc */
+  .glass {
+    @apply relative overflow-hidden rounded-[20px];
+    background: linear-gradient(135deg, rgba(210,230,245,.16), rgba(45,75,105,.18));
+    backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%);
+    border: 1px solid rgba(225,245,255,.22);
+    box-shadow: 0 12px 32px rgba(0,12,30,.35), inset 0 1px 0 rgba(255,255,255,.30), inset 0 -1px 0 rgba(90,170,220,.14);
+  }
+  .glass::before { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+    background: linear-gradient(125deg, rgba(255,255,255,.12), transparent 45%, rgba(95,180,255,.05)); }
+  .glass > * { position: relative; z-index: 1; }
+  .lift { transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease; }
+  .lift:hover { transform: translateY(-4px); border-color: rgba(189,235,255,.45); box-shadow: 0 20px 40px rgba(0,12,30,.45), 0 0 24px rgba(47,155,255,.25), inset 0 1px 0 rgba(255,255,255,.4); }
+  /* Đế phát sáng dưới icon 3D */
+  .pedestal { position: absolute; left: 50%; bottom: 6px; width: 70%; height: 16px; transform: translateX(-50%); border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(88,213,255,.75), rgba(47,155,255,.25) 60%, transparent); filter: blur(2px); }
+  .ico3d { filter: drop-shadow(0 14px 14px rgba(0,0,0,.45)) drop-shadow(0 0 18px rgba(47,155,255,.30)); }
+  .pill { @apply inline-flex items-center rounded-full px-3 py-0.5 text-xs font-medium text-white; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+}
+@media (prefers-reduced-motion: reduce) { .lift, .lift:hover { transition: none; transform: none; } }

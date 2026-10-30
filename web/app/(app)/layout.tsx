@@ -1,0 +1,29 @@
+import { redirect } from "next/navigation";
+import { getUser } from "@/lib/auth";
+import { logout } from "../login/actions";
+import Sidebar from "@/components/Sidebar";
+
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const u = getUser();
+  if (!u) redirect("/login");
+  const legacy = process.env.STREAMLIT_URL || "#";
+  return (
+    <>
+      <Sidebar active="Dashboard" legacy={legacy} />
+      <div className="lg:pl-[max(220px,min(15.3vw,320px))]">
+        <header className="sticky top-0 z-10 flex items-center gap-3 px-[1.6vw] py-3 backdrop-blur-md">
+          <a href={legacy} target="_blank" rel="noreferrer" className="glass lift flex items-center gap-2 !rounded-full px-4 py-2 text-sm text-sub">↗ Mở app hiện tại (đầy đủ chức năng)</a>
+          <div className="ml-auto flex items-center gap-3">
+            <a href={legacy} target="_blank" rel="noreferrer" className="glass lift grid h-11 w-11 place-items-center !rounded-full" title="Thông báo"><img src="/3d/envelope.png" alt="" className="h-6 w-6" /></a>
+            <div className="glass flex items-center gap-3 !rounded-full py-1.5 pl-1.5 pr-4">
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-electric to-royal font-bold">{u.full_name.split(" ").pop()?.[0]}</span>
+              <div className="leading-tight"><div className="text-sm font-semibold">{u.full_name}</div><div className="text-xs text-sub">{u.role}</div></div>
+              <form action={logout}><button className="ml-2 text-xs text-sub hover:text-ink">Đăng xuất</button></form>
+            </div>
+          </div>
+        </header>
+        <main className="px-[1.6vw] pb-8">{children}</main>
+      </div>
+    </>
+  );
+}
