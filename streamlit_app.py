@@ -8061,17 +8061,16 @@ if t3:
     QUOTE_MODES = ["🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ"]
     qh_l = st.container()
     qh_r, _quote_input_slot = st.columns([1, 1], vertical_alignment="top")
-    with qh_r, st.expander("⋯ Chức năng", expanded=False).container(horizontal=True, vertical_alignment="center", gap="small"), st.container(horizontal=True, vertical_alignment="center", gap="small"):
+    with qh_r, st.container(horizontal=True, vertical_alignment="center", gap="small"):
         quote_mode = st.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
         _slot_drafts = st.container(horizontal=True, width="content")
-        with st.popover("⋯ Công cụ", help="Lịch sử, tra cứu trạng thái, quản trị báo giá"):
-            st.button("🗂 Lịch sử & tra cứu báo giá", key="tool_q_hist", width="stretch", on_click=panel_cb("_panel_q", "history"))
+        st.button("🗂 Lịch sử & tra cứu báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"))
     is_service = quote_mode == QUOTE_MODES[1]
     with qh_l:
         sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Làm báo giá",
             help=("Sửa chữa & Dịch vụ: thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn (VND)." if is_service else
                   "Chọn khách → import RFQ hoặc thêm hạng mục → đặt giá bằng công thức / % lãi mục tiêu → Lưu lịch sử / Xuất báo giá. "
-                  "Bảng tự lưu nháp; lịch sử & tra cứu ở menu ⋯ Công cụ."))
+                  "Bảng tự lưu nháp; bấm Lịch sử & tra cứu báo giá để tìm báo giá đã lưu."))
     prev_mode = st.session_state.get("_active_quote_mode", QUOTE_MODES[0])
     if prev_mode != quote_mode:
         old_source = st.session_state.get("q_input_source", "✍️ Nhập tay")
@@ -8260,14 +8259,16 @@ if t3:
     # -------------------------------------------------------------------------
     # UI TAB 3
     # -------------------------------------------------------------------------
-    # Lịch sử / tra cứu / quản trị báo giá: panel ẨN, mở từ menu ⋯ Công cụ (không chiếm chỗ khi không dùng)
+    # Tiêu đề luôn hiện; mũi tên cạnh tiêu đề đóng/mở lịch sử, không xóa lựa chọn.
     _q_panel = st.session_state.get("_panel_q")
-    if _q_panel:
-      with st.container(key="card_panel_q"):
-        _p1, _p2 = st.columns([6, 1], vertical_alignment="center")
-        _p1.markdown('<span class="crm-eyebrow">LỊCH SỬ & TRA CỨU BÁO GIÁ</span>', unsafe_allow_html=True)
-        _p2.button("✕ Đóng", key="close_panel_q", on_click=panel_cb("_panel_q"))
+    with st.container(key="card_panel_q"):
+      with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        st.markdown('<span class="crm-eyebrow">LỊCH SỬ & TRA CỨU BÁO GIÁ</span>', unsafe_allow_html=True, width="content")
+        st.button("▴" if _q_panel else "▾", key="toggle_panel_q", help="Ẩn bảng lịch sử" if _q_panel else "Hiện bảng lịch sử",
+                  on_click=panel_cb("_panel_q", None if _q_panel else "history"))
+      if _q_panel:
         h_view, h_search, h_admin = st.tabs(["📂 Xem / nạp báo giá cũ", "🔎 Tra cứu & trạng thái", "🛠️ Quản trị"])
+    if _q_panel:
       with h_admin:
           c_adm1, c_adm2 = st.columns([3, 1])
           c_adm1.warning("⚠️ Chức năng này sẽ xóa vĩnh viễn dữ liệu.")
@@ -8382,12 +8383,26 @@ if t3:
                               st.session_state["_qh_sel_seen"] = _disp
                               st.session_state["qh_sel"] = _disp; st.session_state["_qh_autoload"] = _disp
                               st.rerun()
-              _opts_h = list(_dfh.sort_values("date", ascending=False)['display'].unique()) if not _dfh.empty else []
+              _opts_h = list(df_hist_idx['display'].unique())
               if st.session_state.get("qh_sel") not in [""] + _opts_h: st.session_state["qh_sel"] = ""
-              sel_quote_hist = st.selectbox("Chọn báo giá cũ:", [""] + _opts_h, key="qh_sel")
+              sel_quote_hist = st.session_state.get("qh_sel", "")
               if sel_quote_hist:
                   hist_rows = df_hist_idx[df_hist_idx['display'] == sel_quote_hist]
                   hist_row = hist_rows.iloc[0]
+                  st.caption(f"Đã chọn: {hist_row['quote_no']} · {hist_row['customer']}")
+                  _history_actions = st.container(horizontal=True, vertical_alignment="center", gap="small")
+                  _reload_history = _history_actions.button("↻ Nạp lại", key="btn_load_old_quote", help="Nạp lại báo giá đang chọn vào bảng tính và mở preview")
+                  if can("danger") and pw_button("🗑 Xóa phiên bản", f"qh_delete_{sel_quote_hist}", _history_actions,
+                                                help=f"Xóa riêng {hist_row['quote_no']} của {hist_row['customer']}; cần mật khẩu xác nhận"):
+                      try:
+                          supabase.table("crm_quotations_log").delete().eq("customer", safe_str(hist_row['customer'])).eq("quote_no", safe_str(hist_row['quote_no'])).eq("date", safe_str(hist_row['date'])).execute()
+                          st.cache_data.clear()
+                          for _key in ("qh_sel", "_qh_sel_seen", "_qh_autoload", "qh_sum", "loaded_quote_id", f"qh_delete_{sel_quote_hist}_pw"):
+                              st.session_state.pop(_key, None)
+                          st.toast(f"Đã xóa phiên bản {hist_row['quote_no']}", icon="🗑️")
+                          st.rerun()
+                      except Exception:
+                          st.error("Không xóa được phiên bản báo giá. Vui lòng thử lại.")
                   config_loaded = {}
                   if hist_row.get('config_data'):
                       try: config_loaded = json.loads(hist_row['config_data'])
@@ -8452,7 +8467,7 @@ if t3:
                       _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
                       _pc1, _pc2 = st.columns([1, 2], vertical_alignment="bottom")
                       _po_no_q = _pc1.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
-                      _pb = _pc2.expander("⋯ Chức năng báo giá đã lưu",expanded=False).container(horizontal=True, vertical_alignment="center", gap="small")
+                      _pb = _history_actions
                       _go_po = _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary",
                                           disabled=not _sel_lines, help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
                                                                         "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
@@ -8495,8 +8510,7 @@ if t3:
                           st.session_state["_pending_nav"] = "Quản lý PO"
                           st.rerun()
                       _auto = st.session_state.get("_qh_autoload") == sel_quote_hist
-                      if st.button("📝 Sửa báo giá này (nạp lại vào bảng tính)", key="btn_load_old_quote",
-                                   help="Mở để sửa: đổi giá rồi LƯU -> bản sửa đổi -R1, -R2…; không đổi thì không lưu") or _auto or _preview_apply:
+                      if _reload_history or _auto or _preview_apply:
                           st.session_state.pop("_qh_autoload", None)
                           df_load = df_full.drop(columns=[c for c in ["Profit_Pct_Raw"] if c in df_full.columns])
                           if "Select" not in df_load.columns: df_load.insert(0, "Select", False)
@@ -8511,7 +8525,7 @@ if t3:
                           st.session_state["_pending_q_entity"] = config_loaded.get("entity") if config_loaded.get("entity") in ENTITIES else ""
                           st.session_state["_pending_q_warranty"] = config_loaded.get("warranty") or WARRANTY_DEFAULT
                           if config_loaded.get("code_labels"): st.session_state["quote_code_labels"] = config_loaded["code_labels"]
-                          st.session_state.show_review = False
+                          st.session_state.show_review = True
                           st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                           st.toast(f"✅ Đã mở {hist_row['quote_no']} để sửa – đổi giá rồi bấm 💾 LƯU (tự thành bản -R mới)", icon="📝")
                           st.rerun()
