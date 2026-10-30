@@ -5778,6 +5778,14 @@ def ncc_links(supp_rows):
     return {safe_str(r.get("po_number")).upper(): (safe_str(r.get("customer_po")).upper(), safe_str(r.get("customer")))
             for r in supp_rows if safe_str(r.get("po_number"))}
 
+TRACK_STATUS_VI = {"Ordered": "Đã đặt hàng", "Shipping": "Đang vận chuyển", "Arrived": "Hàng đã về kho", "Delivered": "Đã giao",
+                   "Waiting": "Chờ hàng về"}
+def track_status_vi(status, otype=""):
+    """Nhãn tiếng Việt cho trạng thái Tracking (DB giữ mã tiếng Anh). PO NCC: Waiting = Chờ đặt hàng (gộp 1)."""
+    s_ = safe_str(status)
+    if otype == "NCC" and s_ in ("", "Waiting", ORDER_WAIT): return ORDER_WAIT
+    return TRACK_STATUS_VI.get(s_, s_)
+
 NCC_STATE_OPTS = ["Chờ đặt hàng", "Đã đặt hàng", "Đang vận chuyển", "Đã về kho", "Đã giao khách", "Chưa có tracking"]
 def ncc_state_label(tr):
     """Trạng thái PO NCC theo Tracking (Ordered/Shipping/…) -> nhãn tiếng Việt dùng cho lọc & bảng."""
@@ -6015,7 +6023,9 @@ def render_alerts(al, key_prefix):
     with st.expander(f"Chi tiết {sum(len(al[k]) for k, _, _ in hit)} cảnh báo"):
         for k, t, _ in hit:
             st.markdown(f"**{t}: {len(al[k])} đơn**")
-            st.dataframe(pd.DataFrame(al[k]), width="stretch", hide_index=True,column_config={"__target_kind":None,"__target_id":None})
+            _adf = pd.DataFrame(al[k])
+            if "Trạng thái" in _adf.columns: _adf["Trạng thái"] = [track_status_vi(v, t) for v, t in zip(_adf["Trạng thái"], _adf.get("Loại", [""] * len(_adf)))]
+            st.dataframe(_adf, width="stretch", hide_index=True,column_config={"__target_kind":None,"__target_id":None})
             choices=[r for r in al[k] if r.get("__target_id") is not None]
             if choices:
                 chosen=st.selectbox("Cảnh báo cần cập nhật",range(len(choices)),key=f"{key_prefix}_progress_pick_{k}",
@@ -8007,8 +8017,10 @@ if t1:
     if rev.empty and cost.empty:
         st.caption("Chưa có dữ liệu PO để vẽ biểu đồ. Hãy lưu PO Khách hàng / PO Nhà cung cấp ở tab QUẢN LÝ PO.")
     else:
-        ch1, ch2, ch3, ch4 = st.tabs(["📈 Doanh số theo tháng", "📊 Theo năm", "🏭 Chi phí mua theo NCC", "🍰 Cơ cấu"])
-        with ch1:
+        # Chỉ vẽ biểu đồ đang chọn (st.tabs vẽ cả 4 mỗi lần bấm -> chậm ~1-2s)
+        _CH = ["📈 Doanh số theo tháng", "📊 Theo năm", "🏭 Chi phí mua theo NCC", "🍰 Cơ cấu"]
+        _ch = st.segmented_control("Biểu đồ", _CH, default=_CH[0], key="dash_chart", label_visibility="collapsed") or _CH[0]
+        if _ch == _CH[0]:
             if not rev.empty:
                 chart_data = rev.groupby(["Month", "Who"])["Amount"].sum().reset_index()
                 line_data = rev.groupby("Month")["Amount"].sum().reset_index()
@@ -8020,7 +8032,7 @@ if t1:
                 txt = alt.Chart(line_data).mark_text(dy=-10, color=UI["warn"], font="IBM Plex Mono").encode(x="Month:N", y="Amount:Q", text=alt.Text("Amount:Q", format=",.0f"))
                 st.altair_chart(bar + line + txt, width="stretch")
             else: st.caption("Chưa có doanh thu.")
-        with ch2:
+        if _ch == _CH[1]:
             yr = pd.concat([
                 rev.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Doanh thu"),
                 cost.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Chi phí mua"),
@@ -8032,7 +8044,7 @@ if t1:
                     tooltip=["Year", "Loại", alt.Tooltip("Amount", format=",.0f")]), width="stretch")
                 pv = yr.pivot_table(index="Year", columns="Loại", values="Amount", aggfunc="sum").fillna(0)
                 st.dataframe(pv.map(fmt_num), width="stretch")
-        with ch3:
+        if _ch == _CH[2]:
             if not cost.empty:
                 cd = cost.groupby(["Month", "Who"])["Amount"].sum().reset_index()
                 st.altair_chart(alt.Chart(cd).mark_bar().encode(
@@ -8043,7 +8055,7 @@ if t1:
                 tb["Chi phí (VND)"] = tb["Chi phí (VND)"].apply(fmt_num)
                 st.dataframe(tb, width="stretch", hide_index=True)
             else: st.caption("Chưa có PO nhà cung cấp.")
-        with ch4:
+        if _ch == _CH[3]:
             def pie(df_src, title):
                 agg = df_src.groupby("Who")["Amount"].sum().reset_index()
                 agg = agg[agg["Amount"] > 0]
@@ -8862,21 +8874,20 @@ if t3:
         h_view, h_search, h_admin = st.tabs(["📂 Xem / nạp báo giá cũ", "🔎 Tra cứu & trạng thái", "🛠️ Quản trị"])
     if _q_panel:
       with h_admin:
-          c_adm1, c_adm2 = st.columns([3, 1])
-          c_adm1.warning("⚠️ Chức năng này sẽ xóa vĩnh viễn dữ liệu.")
-          adm_pass_q = c_adm2.text_input("Mật khẩu Admin", type="password", key="pass_reset_quote_tab3")
-        
-          if c_adm2.button("🔴 XÓA HẾT LỊCH SỬ", key="btn_clear_hist_tab3"):
-              if adm_pass_q == ADMIN_PASS: 
+          # Xóa hết: mật khẩu CÁ NHÂN của người bấm (quyền danger) + ghi nhật ký – giống mọi nút xóa khác (user 30/10)
+          if not can("danger"): st.caption("Chỉ Giám đốc / Admin được xóa toàn bộ lịch sử báo giá.")
+          else:
+              st.warning("⚠️ Xóa vĩnh viễn TOÀN BỘ lịch sử báo giá của mọi khách. Không hoàn tác được.")
+              if pw_button("🔴 XÓA HẾT LỊCH SỬ", "btn_clear_hist_tab3"):
                   try:
                       # Chỉ xóa lịch sử BÁO GIÁ. (Bản cũ xóa luôn crm_shared_history = chi phí/lợi nhuận PO -> mất số liệu Dashboard)
                       supabase.table("crm_quotations_log").delete().neq("history_id", "0").execute()
+                      audit("xóa toàn bộ lịch sử báo giá", "crm_quotations_log", "tất cả")
                       clear_deleted_quote_cache()
-                      st.toast("✅ Đã xóa sạch 100% dữ liệu và Cache!", icon="🗑️")
+                      st.toast("✅ Đã xóa sạch lịch sử báo giá và cache!", icon="🗑️")
                       time.sleep(1)
                       st.rerun()
                   except Exception as e: st.error(f"Lỗi xóa DB: {e}")
-              else: st.error("Sai mật khẩu!")
 
       with h_search:
           c_src1, c_src2 = st.columns(2)
@@ -11613,8 +11624,10 @@ if t5:
                     if curr.get('TRANG_THAI_TIEN') == "❌ CHƯA" and curr.get("status") == "Delivered":
                         st.caption("👉 Đã giao – đơn chỉ kết thúc khi nhận được thanh toán (Hóa đơn & Chứng từ › Thanh toán).")
 
-                ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered", "Waiting"]
+                # PO NCC: "Chờ đặt hàng" (Waiting cũ gộp vào) · PO khách: "Chờ hàng về" – mỗi loại chỉ 1 trạng thái chờ
+                ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] if otype == "NCC" else ["Waiting", "Ordered", "Shipping", "Arrived", "Delivered"]
                 st_now = safe_str(curr.get("status")) or "Ordered"
+                if otype == "NCC" and st_now == "Waiting": st_now = ORDER_WAIT
                 if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
                     _h = next((h for r_, h in order_pending([curr]) ), 0.0)
                     (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(
@@ -11623,7 +11636,8 @@ if t5:
                     if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
                         try: confirm_supplier_order(sel_po); st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
                         except Exception as e: st.error(str(e))
-                new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}")
+                new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
+                                      format_func=lambda v, t=otype: track_status_vi(v, t))
                 new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
                 actual_day=st.date_input("Ngày nhận / giao thực tế",value=parse_date(curr.get("received_on") if otype=="NCC" else curr.get("delivered_on")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"actual_act_{sel_po}")
                 # Bằng chứng giao hàng: file BẤT KỲ (ảnh, biên bản PDF / Word, phiếu xuất kho…) – user 24/10
@@ -11686,6 +11700,7 @@ if t5:
                 front = [c for c in ["HẠN GIAO", "po_no", "order_type", "partner", "status", "eta", "TRANG_THAI_TIEN"] if c in show.columns]
                 show = show[front + [c for c in show.columns if c not in front]]
                 if "proof_image" in show.columns: show["proof_image"] = show["proof_image"].apply(drive_img_url)
+                if "status" in show.columns: show["status"] = [track_status_vi(v, t) for v, t in zip(show["status"], show.get("order_type", [""] * len(show)))]
                 st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")}, width="stretch", hide_index=True)
         else:
@@ -11698,6 +11713,8 @@ if t5:
         st.markdown('<span class="crm-eyebrow">ĐƠN HÀNG ĐÃ HOÀN TẤT</span>', unsafe_allow_html=True)
         if not df_track_history.empty:
             st.dataframe(df_track_history.drop(columns=[c for c in ["id", "created_at"] if c in df_track_history.columns])
+                         .assign(**({"status": [track_status_vi(v, t) for v, t in zip(df_track_history["status"], df_track_history.get("order_type", [""] * len(df_track_history)))]}
+                                    if "status" in df_track_history.columns else {}))
                          .assign(**({"proof_image": df_track_history["proof_image"].apply(drive_img_url)} if "proof_image" in df_track_history.columns else {})),
                          column_config={"proof_image": st.column_config.ImageColumn("Proof")}, width="stretch", hide_index=True)
             with st.popover("🗑 Xóa tracking cũ…"):
