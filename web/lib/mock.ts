@@ -20,6 +20,8 @@ export function mockRows(t: string): Record<string, any>[] {
   if (t === "crm_quote_outcomes") r.push({ quote_no: "Q-26-0811", customer: "Amphenol VN", po_no: "PO-2026-101", status: "won" }, { quote_no: "Q-26-905", customer: "Nexga", status: "won" }, { quote_no: "Q-26-906", customer: "OLP DRT", status: "lost" });
   if (t === "crm_documents") r.push({ po_no: "PO-2026-101", doc_type: "Biên bản giao hàng" }, { po_no: "PO-2026-101", doc_type: "Hóa đơn GTGT" });
   if (t === "crm_sales_assignments") r.push({ sales_user: "sale", customer: "Amphenol", from_date: "2026-01-01" });
+  if (t === "crm_purchases") for (let i = 0; i < 30; i++) r.push({ item_code: `KHD${200 + i}-30${i % 7}`, item_name: ["Cylinder", "Sensor", "Valve", "Nozzle"][i % 4], specs: `Bore ${10 + i}mm, stroke ${50 + i * 5}mm`,
+    supplier_name: ["SMC", "Keyence", "Omron"][i % 3], customer: C[i % C.length], po_no: `PO-2026-${100 + i}`, po_date: d(i), qty: 1 + (i % 5), buying_price_rmb: 120 + i * 15, buying_price_vnd: (120 + i * 15) * 3500, po_unit_price_vnd: (120 + i * 15) * 5200 });
   if (t === "crm_quotations_log") for (let i = 0; i < 8; i++) for (let j = 0; j <= i % 3; j++) r.push({ quote_no: `Q-26-${900 + i}`, customer: C[i % C.length], date: d(i + 1), total_price_vnd: 15e6 + i * 4e6, profit_vnd: 3e6 + i * 5e5, created_by: ["alex", "linh"][i % 2] });
   if (t === "crm_audit") ["lưu báo giá Q-26-1030", "xác nhận đặt hàng NCC", "cập nhật tracking PO-2026-118", "ghi nhận thanh toán", "thêm mã hàng KHD200-306"]
     .forEach((a, i) => r.push({ ts: `2026-10-30 ${String(10 - i).padStart(2, "0")}:2${i}:00`, username: ["alex", "linh", "hung"][i % 3], action: a }));

@@ -4,7 +4,7 @@ export const NAV: { g: string; items: [string, string, string?][] }[] = [
   { g: "Bán hàng", items: [["Báo giá", "memo", "/quotes"], ["Quản lý PO", "cart"], ["Hồ sơ PO", "memo", "/po"], ["Dự án", "target"]] },
   { g: "Hàng về & giao", items: [["Tracking", "truck", "/tracking"], ["Invoice(HQ)", "passport"], ["Giao nhận & sửa chữa", "wrench"]] },
   { g: "Tài chính", items: [["Hóa đơn & Chứng từ", "card"]] },
-  { g: "Dữ liệu", items: [["Kho hàng", "package"], ["Master data", "dividers"]] },
+  { g: "Dữ liệu", items: [["Kho hàng", "package", "/kho"], ["Master data", "dividers"]] },
   { g: "Quản trị", items: [["Issue", "bug"], ["Người dùng", "people"]] },
 ];
 
