@@ -6837,11 +6837,11 @@ def render_today():
         try: render_po_profile(cached_po_groups())
         except Exception as e: st.caption(f"Chưa dựng được hồ sơ PO: {str(e)[:160]}")
 
-ALL_PAGES = ["Việc hôm nay", "Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng"]
-NAV_GROUPS = {"Việc hôm nay": "Tổng quan", "Dashboard": "Tổng quan", "Báo giá": "Bán hàng", "Quản lý PO": "Bán hàng", "Dự án": "Bán hàng",
+ALL_PAGES = ["Việc hôm nay", "Báo cáo quản trị", "Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng"]
+NAV_GROUPS = {"Việc hôm nay": "Tổng quan", "Báo cáo quản trị": "Tổng quan", "Dashboard": "Tổng quan", "Báo giá": "Bán hàng", "Quản lý PO": "Bán hàng", "Dự án": "Bán hàng",
               "Tracking": "Hàng về & giao", "Invoice(HQ)": "Hàng về & giao", "Giao nhận & sửa chữa": "Hàng về & giao",
               "Hóa đơn & Chứng từ": "Tài chính", "Kho hàng": "Dữ liệu", "Master data": "Dữ liệu", "Issue": "Quản trị", "Người dùng": "Quản trị"}
-NAV_ORDER = ["Việc hôm nay", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Invoice(HQ)", "Giao nhận & sửa chữa",
+NAV_ORDER = ["Việc hôm nay", "Báo cáo quản trị", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Invoice(HQ)", "Giao nhận & sửa chữa",
              "Hóa đơn & Chứng từ", "Kho hàng", "Master data", "Issue", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
@@ -7546,6 +7546,127 @@ def render_customs_decl():
                          hide_index=True, width="stretch",
                          column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Trị giá tính thuế", "Thuế NK", "VAT", "Cước + phí")})
 
+# ============================== BÁO CÁO QUẢN TRỊ (Đợt E) ==============================
+REPORT_PERIODS = ["Tuần", "Tháng", "Quý", "Năm"]
+
+def period_range(kind, ref):
+    """(từ, đến) chứa ngày ref: Tuần (T2–CN) / Tháng / Quý / Năm."""
+    if kind == "Tuần": a = ref - timedelta(days=ref.weekday()); return a, a + timedelta(days=6)
+    if kind == "Năm": return ref.replace(month=1, day=1), ref.replace(month=12, day=31)
+    m0 = (ref.month - 1) // 3 * 3 + 1 if kind == "Quý" else ref.month
+    a = ref.replace(month=m0, day=1); m1 = m0 + (3 if kind == "Quý" else 1)
+    b = (a.replace(year=a.year + 1, month=1) if m1 > 12 else a.replace(month=m1)) - timedelta(days=1)
+    return a, b
+
+def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False):
+    """Lãi 1 PO khách: dự kiến (bảng chi phí PO) và THỰC = dự kiến + (dự kiến − thực) của giá mua, thuế NK, cước, VAT (chỉ DN chế xuất).
+    Thực chỉ thay khi đã có dữ liệu: giá mua = sổ trả NCC (đợt đã trả lấy VND thực, đợt chưa trả lấy dự kiến), thuế/cước/VAT = tờ khai gắn PO NCC."""
+    key = safe_str(po).strip().upper()
+    hrows = [h for h in hist if safe_str(h.get("quote_no")).strip().upper() == key and customer_match(customer, h.get("customer"))]
+    exp = sum(to_float(h.get("profit_vnd")) for h in hrows)
+    full = []
+    for h in hrows:
+        try: full += json.loads(safe_str(h.get("config_data")) or "{}").get("full_data") or []
+        except Exception: pass
+    est = {k: sum(to_float(r.get(c)) for r in full) for k, c in (("buy", "Total buying price(VND)"), ("tax", "Import tax(%)"),
+                                                                ("ship", "Transportation"), ("vat", "VAT"))}
+    sups = {safe_str(o.get("po_number")).strip().upper(): 0.0 for o in sup_orders if safe_str(o.get("customer_po")).strip().upper() == key}
+    for o in sup_orders:
+        k = safe_str(o.get("po_number")).strip().upper()
+        if k in sups: sups[k] += to_float(o.get("total_vnd"))
+    act, src = dict(est), []
+    pays = [p for p in sup_pays if safe_str(p.get("supplier_po")).strip().upper() in sups]
+    if pays:
+        act["buy"] = sum(to_float(p.get("amount_vnd_paid")) if safe_str(p.get("status")) == SUP_PAY_DONE else to_float(p.get("amount_vnd_est")) for p in pays)
+        src.append("trả NCC" + ("" if all(safe_str(p.get("status")) == SUP_PAY_DONE for p in pays) else " (1 phần)"))
+    tot_tax = tot_ship = tot_vat = 0.0; hit = False
+    for d in decls:
+        if d.get("kind") != "IMP": continue
+        linked = [x.strip().upper() for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()]
+        mine = [x for x in linked if x in sups]
+        if not mine: continue
+        share = sum(sups[x] for x in mine) / (sum(sups.get(x, 0.0) for x in linked) or 1.0) if len(linked) > 1 else 1.0
+        tot_tax += to_float(d.get("import_tax")) * share; tot_ship += to_float(d.get("freight_vnd")) * share; tot_vat += to_float(d.get("vat")) * share; hit = True
+    if hit:
+        act.update(tax=tot_tax, ship=tot_ship, vat=tot_vat if epe else est["vat"]); src.append("tờ khai")
+    real = exp + sum(est[k] - act[k] for k in est)
+    return {"exp": exp, "real": real, "src": ", ".join(src) or "chưa có dữ liệu thực", "has_cost": bool(full)}
+
+def report_data(a, b, today=None):
+    """Số liệu quản trị trong [a, b]: báo giá, PO, tiền ra NCC, thuế, tiền vào, sắp thu, lãi."""
+    today = today or vn_now().date()
+    inr = lambda v: (d := parse_date(v)) is not None and a <= d <= b
+    ql = [q for q in fetch_all_rows("crm_quotations_log") if inr(q.get("date"))]
+    orders = [o for o in fetch_all_rows("db_customer_orders") if inr(o.get("order_date"))]
+    pos = {}
+    for o in orders: pos.setdefault((safe_str(o.get("customer")), safe_str(o.get("po_number"))), []).append(o)
+    sp = supplier_pay_rows() or []; dc = decl_rows() or []
+    paid_sup = [p for p in sp if safe_str(p.get("status")) == SUP_PAY_DONE and inr(p.get("paid_date"))]
+    imp = [d for d in dc if d.get("kind") == "IMP" and inr(d.get("reg_date"))]
+    pays = fetch_all_rows("crm_payments")
+    got = [p for p in pays if is_paid_row(p) and inr(p.get("payment_date"))]
+    due = [p for p in pays if not is_paid_row(p) and safe_str(p.get("invoice_no")) and parse_date(p.get("eta_payment"))]
+    hist, sups = fetch_all_rows("crm_shared_history"), fetch_all_rows("db_supplier_orders")
+    prof = []
+    for (cus, po), rs in sorted(pos.items(), key=lambda x: x[0][1]):
+        p = po_profit_actual(po, cus, hist, sups, sp, dc, is_epe_customer(cus))
+        prof.append({"PO": po, "Khách": cus, "Doanh số": sum(to_float(r.get("total_price")) for r in rs),
+                     "Lãi dự kiến": p["exp"], "Lãi thực": p["real"], "Chênh": p["real"] - p["exp"], "Nguồn số thực": p["src"]})
+    return {"n_quote": len({safe_str(q.get("quote_no")) for q in ql} - {""}), "n_quote_cust": len({norm_key(q.get("customer")) for q in ql} - {""}),
+            "quote_value": sum(to_float(q.get("total_price_vnd")) for q in ql), "n_po": len(pos), "n_po_cust": len({c for c, _ in pos}),
+            "revenue": sum(to_float(o.get("total_price")) for o in orders), "paid_sup": sum(to_float(p.get("amount_vnd_paid")) for p in paid_sup),
+            "import_tax": sum(to_float(d.get("import_tax")) for d in imp), "vat_in": sum(to_float(d.get("vat")) for d in imp),
+            "freight": sum(to_float(d.get("freight_vnd")) for d in imp), "received": sum(to_float(p.get("amount")) for p in got),
+            "overdue": sum(to_float(p.get("amount")) for p in due if parse_date(p.get("eta_payment")) < today),
+            "due_30": sum(to_float(p.get("amount")) for p in due if 0 <= (parse_date(p.get("eta_payment")) - today).days <= 30),
+            "profit_exp": sum(r["Lãi dự kiến"] for r in prof), "profit_real": sum(r["Lãi thực"] for r in prof), "profit_rows": prof,
+            "cash_in": [(parse_date(p.get("eta_payment")), to_float(p.get("amount"))) for p in due],
+            "cash_out": [(parse_date(p.get("due_date")), to_float(p.get("amount_vnd_est"))) for p in sp
+                         if safe_str(p.get("status")) != SUP_PAY_DONE and parse_date(p.get("due_date"))]}
+
+def cash_weeks(cash_in, cash_out, today, n=8):
+    """Dòng tiền n tuần tới (quá hạn dồn vào tuần này): [(tuần, vào, ra, ròng)]."""
+    w0 = today - timedelta(days=today.weekday()); out = []
+    for i in range(n):
+        a, b = w0 + timedelta(weeks=i), w0 + timedelta(weeks=i, days=6)
+        f = lambda xs: sum(v for d, v in xs if (d <= b if i == 0 else a <= d <= b))
+        vi, vo = f(cash_in), f(cash_out)
+        out.append({"Tuần": f"{a:%d/%m}–{b:%d/%m}", "Tiền vào (dự kiến)": vi, "Tiền ra NCC": vo, "Ròng": vi - vo})
+    return out
+
+def render_report():
+    sec("TỔNG QUAN · BÁO CÁO QUẢN TRỊ", "Báo cáo quản trị", help="Tuần / tháng / quý / năm: báo giá, PO, trả NCC, thuế, thu tiền, lãi dự kiến và lãi thực tế.")
+    c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
+    kind = c1.radio("Kỳ", REPORT_PERIODS, index=1, horizontal=True, key="rep_kind", label_visibility="collapsed")
+    ref = c2.date_input("Trong kỳ chứa ngày", value=vn_now().date(), format="DD/MM/YYYY", key="rep_ref")
+    a, b = period_range(kind, ref); today = vn_now().date()
+    st.caption(f"Từ **{a:%d/%m/%Y}** đến **{b:%d/%m/%Y}**")
+    d = report_data(a, b, today)
+    m = lambda v: f"{v:,.0f}"
+    rows = [[("📨 Báo giá", f"{d['n_quote']} BG", f"{d['n_quote_cust']} khách · {m(d['quote_value'])}"),
+             ("🧾 PO khách", f"{d['n_po']} PO", f"{d['n_po_cust']} khách"), ("💰 Doanh số PO", m(d["revenue"]), "VND"),
+             ("📈 Lãi dự kiến", m(d["profit_exp"]), "theo bảng chi phí PO"), ("✅ Lãi thực", m(d["profit_real"]), f"chênh {m(d['profit_real'] - d['profit_exp'])}")],
+            [("🏦 Đã trả NCC", m(d["paid_sup"]), "VND thực trả"), ("🛃 Thuế NK", m(d["import_tax"]), "theo tờ khai"),
+             ("🧮 VAT nhập", m(d["vat_in"]), "khấu trừ (trừ DN chế xuất)"), ("🚚 Cước + phí", m(d["freight"]), "theo tờ khai"),
+             ("💵 Đã thu", m(d["received"]), "khách đã trả trong kỳ")]]
+    for row in rows:
+        for col, (t, v, sub) in zip(st.columns(len(row)), row): col.metric(t, v, sub, delta_color="off", border=True)
+    x1, x2 = st.columns(2)
+    x1.metric("🔴 Khách nợ quá hạn", m(d["overdue"]), "đến hôm nay", delta_color="off", border=True)
+    x2.metric("🟠 Sắp thu ≤ 30 ngày", m(d["due_30"]), "theo hạn trên hóa đơn", delta_color="off", border=True)
+    t1, t2 = st.tabs(["📊 Lãi theo PO", "💸 Dòng tiền 8 tuần"])
+    with t1:
+        if d["profit_rows"]:
+            st.dataframe(pd.DataFrame(d["profit_rows"]), hide_index=True, width="stretch",
+                         column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Doanh số", "Lãi dự kiến", "Lãi thực", "Chênh")})
+            st.caption("Lãi thực = lãi dự kiến + (dự kiến − thực) của giá mua (sổ trả NCC, tỷ giá thực), thuế NK + cước (tờ khai), VAT nhập (chỉ khách DN chế xuất). "
+                       "Chưa có số thực thì giữ số dự kiến.")
+        else: st.info("Không có PO khách trong kỳ.")
+    with t2:
+        cw = pd.DataFrame(cash_weeks(d["cash_in"], d["cash_out"], today))
+        st.dataframe(cw, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in cw.columns if c != "Tuần"})
+        st.caption("Tiền vào = hóa đơn chưa thu theo hạn thanh toán (quá hạn dồn vào tuần này). Tiền ra = đợt trả NCC chưa trả theo hạn.")
+
 def rename_customer_po(customer, old, new):
     customer, old, new = (safe_str(v).strip() for v in (customer,old,new))
     if not customer or not old or not new: raise ValueError("Điền đủ khách hàng, số PO cũ và số PO final.")
@@ -8074,6 +8195,7 @@ if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
 if _nav == "Invoice(HQ)":
     render_shipments(customs=True); st.divider(); render_customs_decl()
 if _nav == "Việc hôm nay": render_today()
+if _nav == "Báo cáo quản trị": render_report()
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
