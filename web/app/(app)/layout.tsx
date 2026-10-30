@@ -15,6 +15,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="lg:pl-[max(220px,min(15.3vw,320px))]">
         <header className="sticky top-0 z-10 flex items-center gap-3 px-[1.6vw] py-3 backdrop-blur-md">
           <a href={legacy} target="_blank" rel="noreferrer" className="glass lift flex items-center gap-2 !rounded-full px-4 py-2 text-sm text-sub">↗ Mở app hiện tại (đầy đủ chức năng)</a>
+          <form action="/search" className="glass flex flex-1 items-center gap-2 !rounded-full px-4 py-1.5 max-w-[520px]"><span className="text-sub">🔍</span><input name="q" placeholder="Tìm PO, khách, báo giá, mã hàng…" className="w-full bg-transparent py-1 outline-none placeholder:text-sub/70" /></form>
           <div className="ml-auto flex items-center gap-3">
             <a href={legacy} target="_blank" rel="noreferrer" className="glass lift grid h-11 w-11 place-items-center !rounded-full" title="Thông báo"><img src="/3d/envelope.png" alt="" className="h-6 w-6" /></a>
             <div className="glass flex items-center gap-3 !rounded-full py-1.5 pl-1.5 pr-4">
