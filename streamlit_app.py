@@ -8413,10 +8413,25 @@ if t3:
                           if _c != "Chọn": _pick[_c] = _pick[_c].apply(lambda v: (f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}")
                                                                          if isinstance(v, (int, float)) and not isinstance(v, bool) else safe_str(v))
                       _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
-                                                disabled=[c for c in _pick.columns if c not in ("Chọn", "Q'ty")],
+                                                height=min(680, max(300, 80 + 68 * len(_pick))),
+                                                disabled=[c for c in _pick.columns if c not in ("Chọn", "Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)")],
                                                 column_config={"Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
                                                                "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
+                      st.caption("Sửa số lượng, Giá vốn, AP, Giá bán trực tiếp; bấm Áp dụng bên dưới rồi LƯU ở bảng tính để tạo bản sửa đổi. Thành tiền và lợi nhuận được tính lại.")
+                      _preview_apply = st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
+                      if _preview_apply:
+                          df_full = df_full.copy()
+                          for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)"):
+                              if _field in _pick_ed:
+                                  for _idx in range(len(df_full)):
+                                      _new = local_parse_money(_pick_ed.iloc[_idx][_field])
+                                      if _new != local_parse_money(df_full.iloc[_idx].get(_field)):
+                                          df_full.at[df_full.index[_idx], _field] = _new
+                                          _formulas = df_full.iloc[_idx].get("__formulas")
+                                          if isinstance(_formulas, dict):
+                                              df_full.at[df_full.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
+                          df_full = quote_calculate(df_full, clean_config_for_ui)
                       _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
                       _pc1, _pc2 = st.columns([1, 2], vertical_alignment="bottom")
                       _po_no_q = _pc1.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
@@ -8464,7 +8479,7 @@ if t3:
                           st.rerun()
                       _auto = st.session_state.get("_qh_autoload") == sel_quote_hist
                       if st.button("📝 Sửa báo giá này (nạp lại vào bảng tính)", key="btn_load_old_quote",
-                                   help="Mở để sửa: đổi giá rồi LƯU -> bản sửa đổi -R1, -R2…; không đổi thì không lưu") or _auto:
+                                   help="Mở để sửa: đổi giá rồi LƯU -> bản sửa đổi -R1, -R2…; không đổi thì không lưu") or _auto or _preview_apply:
                           st.session_state.pop("_qh_autoload", None)
                           df_load = df_full.drop(columns=[c for c in ["Profit_Pct_Raw"] if c in df_full.columns])
                           if "Select" not in df_load.columns: df_load.insert(0, "Select", False)
@@ -8595,8 +8610,8 @@ if t3:
 
     apply_all_costs = False
     # Cấu hình chi phí + Công thức giá: 2 nút XỔ XUỐNG gọn 1 hàng bên phải (user 26/10, kiểu menu ☰) – tóm tắt phí hiện bên trái
-    _cfg_bar = _action_r.expander("⚙️ Thiết lập & công thức",expanded=False)
-    with _cfg_bar.popover("⚙️ Cấu hình chi phí", help="End user, Buyer, Thuế NK, VAT, Payback, Quản lý, vận chuyển, tỷ giá, làm tròn, TNDN, loại hàng"):
+    _cfg_bar = st.expander("⚙️ Cấu hình chi phí · End user, Buyer, thuế, vận chuyển & công thức", expanded=True)
+    with _cfg_bar:
         cols = st.columns(3) * 3
         keys = ["end", "buy", "pay", "mgmt", "tax", "vat", "trans"]
         labels = {"end": "END USER (%)", "buy": "BUYER (%)", "tax": "THUẾ NK (%)", "vat": "VAT tính chi phí (%)",
