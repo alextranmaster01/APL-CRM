@@ -2884,6 +2884,46 @@ def po_customer_quote_history(rows, customer, preferred_quote=""):
         to_float(r.get("id")), safe_str(r.get("history_id"))), reverse=True)
 
 
+def clear_deleted_quote_cache(customer=None, quote_no=None):
+    """Discard cached history and loaded previews only after a successful deletion."""
+    state = st.session_state
+    def same(cust, number):
+        return customer is None or (norm_key(cust) == norm_key(customer) and safe_str(number) == safe_str(quote_no))
+    _RUN_CACHE.clear()
+    st.cache_data.clear()
+    # The history table selection belongs to the snapshot that was just invalidated.
+    for key in ("qh_sel", "_qh_sel_seen", "_qh_autoload", "qh_sum", "loaded_quote_id"):
+        state.pop(key, None)
+    if same(state.get("_pending_q_cust") or state.get("q_cust"), state.get("_pending_q_no") or state.get("q_no")):
+        active = state.get("quote_df", pd.DataFrame())
+        # Workspace copies of the loaded preview must not restore it on a mode switch.
+        for key in list(state):
+            cached = state[key]
+            if key.startswith(("_q_workspace_", "_quote_store_")) and isinstance(cached, pd.DataFrame) and cached.equals(active):
+                state.pop(key, None)
+        state["quote_df"] = pd.DataFrame()
+        state["show_review"] = False
+        state["q_no"] = ""
+        for key in ("_pending_q_no", "_pending_q_cust", "_pending_q_entity", "_pending_q_warranty", "_draft_saved_hash"):
+            state.pop(key, None)
+        state["editor_ver"] = state.get("editor_ver", 0) + 1
+    pending = state.get("_po_from_quote") or {}
+    if pending and same(pending.get("customer"), pending.get("quote_no")):
+        state.pop("_po_from_quote", None)
+    po = state.get("po_main_df", pd.DataFrame())
+    po_customer = state.get("_pending_po_cust") or state.get("po_cust_sel")
+    refs = set(po.get("_quote_no", pd.Series(dtype=str)).map(safe_str)) | set(po.get("Báo giá nguồn", pd.Series(dtype=str)).map(safe_str))
+    affected = any(ref and same(po_customer, ref) for ref in refs)
+    # Saved PO figures are business records; only discard the unsaved matching preview.
+    if affected and not state.get("_po_edit_identity"):
+        state["po_main_df"] = pd.DataFrame()
+        clear_po_outputs()
+        state["po_editor_ver"] = state.get("po_editor_ver", 0) + 1
+        state["_po_load_msgs"] = ["Lịch sử báo giá nguồn đã bị xóa; bấm Tải PO & Load Lịch Sử để matching lại."]
+    elif state.get("_po_quote_ref") and same(po_customer, state.get("_po_quote_ref")):
+        state.pop("_po_quote_ref", None)
+
+
 def price_history_index(logs, customer, exclude_quote=""):
     """Giá đã báo cho 1 khách: khóa (SKU / mã hàng / mã khách / tên+quy cách) -> list lần báo, MỚI NHẤT trước."""
     idx = {}
@@ -8329,9 +8369,9 @@ if t3:
           if c_adm2.button("🔴 XÓA HẾT LỊCH SỬ", key="btn_clear_hist_tab3"):
               if adm_pass_q == ADMIN_PASS: 
                   try:
-                      st.cache_data.clear()
                       # Chỉ xóa lịch sử BÁO GIÁ. (Bản cũ xóa luôn crm_shared_history = chi phí/lợi nhuận PO -> mất số liệu Dashboard)
                       supabase.table("crm_quotations_log").delete().neq("history_id", "0").execute()
+                      clear_deleted_quote_cache()
                       st.toast("✅ Đã xóa sạch 100% dữ liệu và Cache!", icon="🗑️")
                       time.sleep(1)
                       st.rerun()
@@ -8463,9 +8503,8 @@ if t3:
                                                 help=f"Xóa riêng {hist_row['quote_no']} của {hist_row['customer']}; cần mật khẩu xác nhận"):
                       try:
                           supabase.table("crm_quotations_log").delete().eq("customer", safe_str(hist_row['customer'])).eq("quote_no", safe_str(hist_row['quote_no'])).eq("date", safe_str(hist_row['date'])).execute()
-                          st.cache_data.clear()
-                          for _key in ("qh_sel", "_qh_sel_seen", "_qh_autoload", "qh_sum", "loaded_quote_id", f"qh_delete_{sel_quote_hist}_pw"):
-                              st.session_state.pop(_key, None)
+                          clear_deleted_quote_cache(safe_str(hist_row['customer']), safe_str(hist_row['quote_no']))
+                          st.session_state.pop(f"qh_delete_{sel_quote_hist}_pw", None)
                           st.toast(f"Đã xóa phiên bản {hist_row['quote_no']}", icon="🗑️")
                           st.rerun()
                       except Exception:
