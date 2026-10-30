@@ -2862,6 +2862,28 @@ def price_history_records(sheets, cust_map, existing_logs, batch_id):
                          "config_data": json.dumps({"source": "import", "sheet": sh["sheet"]}, ensure_ascii=False)})
     return recs, n_dup, n_nocust
 
+def po_read_quote_history():
+    """Read a fresh, deterministically paged snapshot for an explicit PO load.
+
+    Do not reuse the shared cache: another server/session may have saved or deleted quotes.
+    Let read failures stop the load instead of silently treating all items as unquoted.
+    """
+    rows, start, size = [], 0, 1000
+    while True:
+        batch = supabase.table("crm_quotations_log").select("*").order("history_id").order("item_code").order("specs").order("id").range(start, start + size - 1).execute().data or []
+        rows.extend(batch)
+        if len(batch) < size: return rows
+        start += size
+
+
+def po_customer_quote_history(rows, customer, preferred_quote=""):
+    rows = [r for r in rows if norm_key(r.get("customer")) == norm_key(customer)]
+    return sorted(rows, key=lambda r: (
+        bool(preferred_quote and safe_str(r.get("quote_no")) == preferred_quote),
+        safe_str(r.get("date"))[:10], safe_str(r.get("created_at")),
+        to_float(r.get("id")), safe_str(r.get("history_id"))), reverse=True)
+
+
 def price_history_index(logs, customer, exclude_quote=""):
     """Giá đã báo cho 1 khách: khóa (SKU / mã hàng / mã khách / tên+quy cách) -> list lần báo, MỚI NHẤT trước."""
     idx = {}
@@ -9896,6 +9918,8 @@ if t4:
                 ap_total = round(ap_vnd * qty, 0)
                 unit_price = local_parse_money(row.get("Unit price(VND)", 0))
                 total_sell = round(unit_price * qty, 0)
+                if safe_str(row.get("Báo giá nguồn")) and local_parse_money(row.get("Giá báo giá(VND)")) > 0:
+                    df.at[idx, "Chênh PO-BG(VND)"] = unit_price - local_parse_money(row.get("Giá báo giá(VND)"))
                 gap = total_sell - ap_total
                 val_imp_tax = local_parse_money(row.get("Import tax(%)", 0))
                 val_end = local_parse_money(row.get("End user(%)", 0))
@@ -10035,9 +10059,11 @@ if t4:
                 df_po, msgs = pd.DataFrame(), []
                 if _fq:
                     df_po = pd.DataFrame(_fq["lines"]); uploaded_files = []
+                # One fresh quote snapshot for OCR and matching; no stale/deleted history.
+                po_quote_rows = po_read_quote_history()
                 # Mã hàng đã biết (Kho + Lịch sử báo giá) -> giúp OCR sửa mã đọc sai
                 known_codes = [(r.get("item_code"), None) for r in fetch_all_rows("crm_purchases")] + \
-                              [(r.get("item_code"), to_float(r.get("unit_price")) or None) for r in fetch_all_rows("crm_quotations_log")]
+                              [(r.get("item_code"), to_float(r.get("unit_price")) or None) for r in po_quote_rows]
                 prio = lambda f: 0 if f.name.lower().endswith(('.xlsx', '.xls', '.csv')) else (1 if f.name.lower().endswith('.pdf') else 2)
                 for f in sorted(uploaded_files or [], key=prio):   # Excel trước, rồi PDF, cuối cùng ảnh chụp (OCR)
                     if not f.name.lower().endswith(('.xlsx', '.xls', '.csv', '.pdf', '.png', '.jpg', '.jpeg','.webp','.bmp','.tif','.tiff','.docx','.doc','.odt','.rtf')): continue
@@ -10060,26 +10086,24 @@ if t4:
                 elif not eff_cust:
                     st.error("Chưa chọn Khách hàng (và không nhận được từ file)!")
                 else:
-                    hist_recs = []
-                    df_hist = load_data("crm_quotations_log")
-                    if not df_hist.empty:
-                        df_hf = df_hist[df_hist['customer'].astype(str).str.lower() == str(eff_cust).lower()]
-                        sort_cols = [c for c in ["date", "history_id"] if c in df_hf.columns]
-                        if sort_cols: df_hf = df_hf.sort_values(by=sort_cols, ascending=False)
-                        hist_recs = df_hf.to_dict('records')
-                        if _fq:   # dòng của ĐÚNG báo giá đã chọn lên trước -> giá bán / cấu hình phí lấy từ báo giá đó
-                            hist_recs = [h for h in hist_recs if safe_str(h.get("quote_no")) == _fq["quote_no"]] + \
-                                        [h for h in hist_recs if safe_str(h.get("quote_no")) != _fq["quote_no"]]
+                    hist_recs = po_customer_quote_history(po_quote_rows, eff_cust, (_fq or {}).get("quote_no", ""))
                     master_recs = load_data("crm_purchases").to_dict('records')
                     ordered_recs = fetch_all_rows("db_customer_orders")
                     alias_idx = build_alias_index()
-                    has_price = lambda h: to_float(h.get('buying_price_vnd', 0)) > 0 or to_float(h.get('buying_price_rmb', 0)) > 0
+                    has_price = lambda h: any(to_float(h.get(k)) > 0 for k in ("unit_price", "ap_price_vnd", "buying_price_vnd", "buying_price_rmb"))
 
                     res_po = []
                     for i, r in enumerate(df_po.to_dict('records')):
                         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
                         p_qty = r["qty"] or 1.0
                         match_hist = match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", has_price)
+                        if not match_hist:
+                            # Saved customer codes / SKU are exact aliases, never fuzzy substitutes.
+                            pkey = norm_key(p_code)
+                            psku = lookup_sku(alias_idx, [p_code], eff_cust)
+                            match_hist = next((h for h in hist_recs if has_price(h) and (
+                                (pkey and pkey == norm_key(h.get("cust_item_code"))) or
+                                (psku and safe_str(h.get("sku")).upper() == psku.upper()))), None)
                         match_master = None if match_hist else po_stock_match(master_recs,p_code,p_name,p_specs,alias_idx,eff_cust)
 
                         buy_rmb = ex_rate = buy_vnd = ap_vnd = unit_price = 0.0
@@ -10090,7 +10114,7 @@ if t4:
                         p_tax_, p_end_, p_buy_, p_vat_, p_mgmt_, p_pay_ = (g_tax / 100, g_end / 100, g_buy / 100, g_vat / 100, g_mgmt / 100, g_pay / 100)
 
                         if match_hist:
-                            warning = ""
+                            warning = "✓ Khớp báo giá " + safe_str(match_hist.get("quote_no"))
                             supplier, lt = get_deep_history_info(match_hist, match_hist.get('item_code', ''))
                             leadtime = leadtime or lt
                             if not supplier:
@@ -10099,6 +10123,8 @@ if t4:
                             buy_vnd = to_float(match_hist.get('buying_price_vnd', 0))
                             if buy_vnd == 0 and buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
                             ap_vnd = to_float(match_hist.get('ap_price_vnd', 0)); unit_price = to_float(match_hist.get('unit_price', 0))
+                            if buy_rmb <= 0 and buy_vnd <= 0:
+                                warning += " | ⚠️ Báo giá chưa có giá mua"
                             hidden_cfg = get_history_config(match_hist)
                             p_tax_ = to_float(hidden_cfg.get('tax', g_tax)) / 100.0; p_end_ = to_float(hidden_cfg.get('end', g_end)) / 100.0
                             p_buy_ = to_float(hidden_cfg.get('buy', g_buy)) / 100.0; p_vat_ = to_float(hidden_cfg.get('vat', g_vat)) / 100.0
@@ -10165,6 +10191,9 @@ if t4:
                             "SKU": lookup_sku(alias_idx, [p_code] + list((r.get("codes") or {}).values()), eff_cust)
                                    or (safe_str((match_hist or match_master or {}).get("sku")).upper()),
                             "Item code": p_code, "Item name": p_name, "SPECS": p_specs, "Q'ty": float(p_qty),
+                            "Báo giá nguồn": safe_str((match_hist or {}).get("quote_no")),
+                            "Giá báo giá(VND)": to_float((match_hist or {}).get("unit_price")) if match_hist else None,
+                            "Chênh PO-BG(VND)": float(unit_price) - to_float(match_hist.get("unit_price")) if match_hist and to_float(match_hist.get("unit_price")) > 0 else None,
                             CAT_COL: p_cat if p_cat in PRODUCT_CATS else guess_category({"SKU": safe_str((match_hist or match_master or {}).get("sku"))}),
                             "Buying price(RMB)": float(buy_rmb), "Exchange rate": float(ex_rate), "Buying price(VND)": float(buy_vnd),
                             "AP price(VND)": float(ap_vnd), "Unit price(VND)": float(unit_price),
@@ -10207,7 +10236,7 @@ if t4:
         cols_show = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", CAT_COL,
                      "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)",
                      "Buying price(VND)", "Total buying price(VND)",
-                     "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Total price(VND)", "GAP",
+                     "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Chênh PO-BG(VND)", "Total price(VND)", "GAP",
                      "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Management fee(%)", "Transportation", "Payback(%)",
                      "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"]
         for c in cols_show:
@@ -10216,13 +10245,14 @@ if t4:
         st.session_state.po_main_df = recalculate_po_logic_final(st.session_state.po_main_df)
         df_show = st.session_state.po_main_df[cols_show].copy()
 
-        cols_fmt_vnd = ["Buying price(VND)", "Total buying price(VND)",
+        cols_fmt_vnd = ["Giá báo giá(VND)", "Chênh PO-BG(VND)", "Buying price(VND)", "Total buying price(VND)",
                         "AP price(VND)", "AP total price(VND)", "Unit price(VND)",
                         "Total price(VND)", "GAP", "End user(%)", "Buyer(%)",
                         "Import tax(%)", "VAT", "Management fee(%)", "Transportation", "Payback(%)", "Profit(VND)"]
         cols_fmt_rmb = ["Exchange rate", "Buying price(RMB)", "Total buying price(rmb)"]
         df_show["Q'ty"] = df_show["Q'ty"].apply(fmt_num)
-        for c in cols_fmt_vnd: df_show[c] = df_show[c].apply(local_fmt_vnd)
+        for c in cols_fmt_vnd:
+            df_show[c] = df_show[c].apply(lambda v: "" if c in ("Giá báo giá(VND)", "Chênh PO-BG(VND)") and (v is None or pd.isna(v) or v == "") else local_fmt_vnd(v))
         for c in cols_fmt_rmb: df_show[c] = df_show[c].apply(local_fmt_rmb)
 
         total_row = {"No": "TOTAL", "Item code": "", "Item name": ""}
@@ -10248,6 +10278,9 @@ if t4:
             "✅": st.column_config.CheckboxColumn("✅", width="small"),
             "No": st.column_config.TextColumn("No", width="small", disabled=True),
             "Cảnh báo": st.column_config.TextColumn("Cảnh báo", width="medium", disabled=True),
+            "Báo giá nguồn": st.column_config.TextColumn("Báo giá nguồn", disabled=True),
+            "Giá báo giá(VND)": st.column_config.TextColumn("Giá báo giá(VND)", disabled=True),
+            "Chênh PO-BG(VND)": st.column_config.TextColumn("Chênh PO-BG(VND)", disabled=True),
             "Supplier": st.column_config.TextColumn("Supplier", width="medium"),
             "Leadtime": st.column_config.TextColumn("Leadtime", width="small"),
             "Profit(%)": st.column_config.TextColumn("Profit(%)", disabled=True),
