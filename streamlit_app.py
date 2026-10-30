@@ -8018,8 +8018,8 @@ if t1:
         st.caption("Chưa có dữ liệu PO để vẽ biểu đồ. Hãy lưu PO Khách hàng / PO Nhà cung cấp ở tab QUẢN LÝ PO.")
     else:
         # Chỉ vẽ biểu đồ đang chọn (st.tabs vẽ cả 4 mỗi lần bấm -> chậm ~1-2s)
-        _CH = ["📈 Doanh số theo tháng", "📊 Theo năm", "🏭 Chi phí mua theo NCC", "🍰 Cơ cấu"]
-        _ch = st.segmented_control("Biểu đồ", _CH, default=_CH[0], key="dash_chart", label_visibility="collapsed") or _CH[0]
+        _CH = ["Doanh số theo tháng", "Theo năm", "Chi phí mua theo NCC", "Cơ cấu"]
+        _ch = st.radio("Biểu đồ", _CH, horizontal=True, key="dash_chart", label_visibility="collapsed")
         if _ch == _CH[0]:
             if not rev.empty:
                 chart_data = rev.groupby(["Month", "Who"])["Amount"].sum().reset_index()
@@ -9391,8 +9391,8 @@ if t3:
                     code2 = next((v for v in vals if norm_key(v) != norm_key(code1)), "")
                     match, warning, sku = find_in_master(index, code1, r["name"], r["specs"], codes, cust_name)
                     if match is None: warning = note_similar(index, code1, r["name"], r["specs"], warning)
-                    else: warning = note_buy_options(index, code1, r["name"], r["specs"], codes, cust_name, warning)
                     item = index["items"].get(sku, {})
+                    if match is not None: warning = note_buy_options(index, code1, r["name"] or safe_str(item.get("item_name")), r["specs"] or safe_str(item.get("specs")), codes, cust_name, warning)
                     new_row = make_quote_row(len(cur) + len(res) + 1, code1, r["name"] or safe_str(item.get("item_name")),
                                               r["specs"] or safe_str(item.get("specs")), r["qty"] or 1.0, match, warning,
                                               sku=sku, code2=code2, vat=line_vat_default(item))
@@ -9446,7 +9446,7 @@ if t3:
                 for src, dst in [("item_name", "Item name"), ("specs", "Specs"), ("supplier_name", "Supplier")]:
                     if not safe_str(r.get(dst)): r[dst] = safe_str(match.get(src))
                 # Matching identifies the item; applying stock prices requires explicit consent below.
-                warning = note_buy_options(index, code, name, specs, None, cust_name, warning)
+                warning = note_buy_options(index, code, r.get("Item name"), r.get("Specs"), None, cust_name, warning)
                 r["__stock_ref"] = quote_stock_reference(r, match)
             elif parse_number(r.get("Buying price(VND)"), 0) > 0 or parse_number(r.get("Buying price(RMB)"), 0) > 0:
                 warning = "✍️ Giá mua nhập tay"
