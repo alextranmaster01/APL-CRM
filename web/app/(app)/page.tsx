@@ -5,6 +5,8 @@ import { TrendChart, StatusDonut } from "@/components/Charts";
 import { fmtShort } from "@/lib/fmt";
 import { canPage } from "@/lib/roles";
 import NoAccess from "@/components/NoAccess";
+import { NAV } from "@/lib/nav";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 const PERIODS: [Period, string][] = [["month", "Tháng này"], ["year", "Năm nay"], ["all", "Tất cả"]];
@@ -24,7 +26,11 @@ function Kpi({ label, value, unit, note, tone = "text-ok", ico }: { label: strin
 
 export default async function Dashboard({ searchParams }: { searchParams: { p?: Period } }) {
   const u = getUser()!;
-  if (!canPage(u.role, "Dashboard")) return <NoAccess page="Dashboard" />;
+  if (!canPage(u.role, "Dashboard")) {   // vai trò không có Dashboard (Admin) -> trang React đầu tiên được phép
+    const first = NAV.flatMap((x) => x.items).find(([n, , h]) => h && canPage(u.role, n));
+    if (first) redirect(first[2]!);
+    return <NoAccess page="Dashboard" />;
+  }
   const p: Period = PERIODS.some(([k]) => k === searchParams.p) ? searchParams.p! : "month";
   const d = await dashboard(p);
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
