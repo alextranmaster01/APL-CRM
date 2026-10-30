@@ -1,28 +1,32 @@
-# Giao diện CRM – nền tối DỊU MẮT (không đen tuyền, chữ không trắng tinh), nhấn teal, IBM Plex.
+# Giao diện CRM – kính mờ 3D nền navy, nhấn xanh dương điện (mẫu anh Alex 30/10), IBM Plex.
 # Giống THEME_OPTS trong app: thiếu file này app vẫn tự đặt theme, nhưng có file thì lần mở đầu tiên không bị nháy.
 [theme]
 base = "dark"
-primaryColor = "#4CC7B7"
-backgroundColor = "#151B22"
-secondaryBackgroundColor = "#1F2833"
-textColor = "#D2D9E1"
-borderColor = "#2C3846"
+primaryColor = "#2F9BFF"
+backgroundColor = "#0A1626"
+secondaryBackgroundColor = "#152740"
+textColor = "#EAF2FB"
+borderColor = "#284466"
 showWidgetBorder = true
-dataframeBorderColor = "#26303B"
-dataframeHeaderBackgroundColor = "#1A222B"
-linkColor = "#7FE3D6"
-greenColor = "#4CC7B7"
-redColor = "#E5706F"
-orangeColor = "#F5B54A"
-yellowColor = "#F5B54A"
-blueColor = "#5B8CFF"
+dataframeBorderColor = "#1E3352"
+dataframeHeaderBackgroundColor = "#101E30"
+linkColor = "#8FD0FF"
+greenColor = "#26D991"
+redColor = "#F45D67"
+orangeColor = "#FFB547"
+yellowColor = "#FFB547"
+blueColor = "#2F9BFF"
 violetColor = "#B58CFF"
-font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
 codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
 baseFontSize = 14
-baseRadius = "10px"
-buttonRadius = "9px"
-chartCategoricalColors = ["#4CC7B7", "#5B8CFF", "#F5B54A", "#B58CFF", "#E5706F", "#7FE3D6"]
+baseRadius = "12px"
+buttonRadius = "10px"
+chartCategoricalColors = ["#2F9BFF", "#58D5FF", "#FFB547", "#26D991", "#B58CFF", "#F45D67"]
+
+[server]
+# Icon 3D giao diện ở static/3d/ (app/static/3d/*.png)
+enableStaticServing = true
 
 [client]
 toolbarMode = "minimal"
