@@ -6611,6 +6611,11 @@ def render_shipments(customs=False):
         if events:st.dataframe(pd.DataFrame([{k:r.get(k) for k in ('created_at','action','new_status','actor','note')} for r in events]),hide_index=True,width='stretch')
 
 ALL_PAGES = ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng"]
+NAV_GROUPS = {"Dashboard": "Tổng quan", "Báo giá": "Bán hàng", "Quản lý PO": "Bán hàng", "Dự án": "Bán hàng",
+              "Tracking": "Hàng về & giao", "Invoice(HQ)": "Hàng về & giao", "Giao nhận & sửa chữa": "Hàng về & giao",
+              "Hóa đơn & Chứng từ": "Tài chính", "Kho hàng": "Dữ liệu", "Master data": "Dữ liệu", "Issue": "Quản trị", "Người dùng": "Quản trị"}
+NAV_ORDER = ["Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Invoice(HQ)", "Giao nhận & sửa chữa",
+             "Hóa đơn & Chứng từ", "Kho hàng", "Master data", "Issue", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
     "Sales": ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data"],
@@ -6960,15 +6965,18 @@ def store_supplier_po_file(supplier_po, supplier, customer_po, customer, filenam
     return payload["file_link"]
 
 def confirm_supplier_order(po_no):
-    orders = [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == po_no]
-    if not orders: raise ValueError("Không tìm thấy PO nhà cung cấp.")
+    """Xác nhận đã đặt hàng NCC – dùng chung cho Quản lý PO và Tracking."""
     tracking = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po_no and r.get("order_type")=="NCC"),None)
     if tracking and safe_str(tracking.get("ordered_at")): return False
+    orders = [] if tracking else [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == po_no]
     if not tracking:
+        if not orders: raise ValueError("Không tìm thấy PO nhà cung cấp.")
         upsert_tracking(po_no,orders[0].get("supplier"),"NCC",ORDER_WAIT,orders[0].get("eta",""))
     payload = dict(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"),ordered_by=CURRENT_USER["username"],last_update=vn_now().strftime("%d/%m/%Y"))
     if not tracking or safe_str(tracking.get("status")) in ("",ORDER_WAIT,"Waiting"): payload["status"]="Ordered"
     supabase.table("crm_tracking").update(payload).eq("po_no",po_no).eq("order_type","NCC").execute()
+    _partner = (tracking or {}).get("partner") or (orders[0].get("supplier") if orders else "")
+    tg_event(f"ordered:{po_no}", f"🛒 Đã đặt hàng NCC: PO <b>{tg_esc(po_no)}</b> · {tg_esc(_partner)} · {tg_esc(CURRENT_USER['full_name'])}", "po")
     return True
 
 def rename_customer_po(customer, old, new):
@@ -7395,7 +7403,7 @@ def render_po_manager():
 CURRENT_USER = st.session_state.get("auth_user") or require_login()
 ensure_auto_image_worker()        # tự tìm ảnh đúng mã cho dòng kho chưa có ảnh (chạy nền, 1 luồng / server)
 ensure_telegram_worker()          # Telegram: gộp tin, chống trùng, tổng hợp mỗi sáng (chạy nền, 1 luồng / server)
-NAV_PAGES = [p for p in ALL_PAGES if p in ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])]
+NAV_PAGES = [p for p in NAV_ORDER if p in ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])]
 _boot.empty()
 st.session_state["_crm_initialized"] = True
 _drive_err = drive_health()
@@ -7417,18 +7425,30 @@ if "Tracking" in NAV_PAGES:      # việc cần xử lý (quá hạn giao / côn
         if _al[_k]: notify(f"{len(_al[_k])} {_t} → xem ở Tracking / Dashboard", _lv, key=f"al:{_k}")
         else: st.session_state.get("_notices", {}).pop(f"al:{_k}", None)
 # Khách của tôi: PO của khách mình phụ trách sắp đến hạn / quá hạn giao -> chuông riêng (Sales nắm ngay để xử lý)
-MY_CUSTOMERS = []
-try:
+def my_po_alerts(username):
+    """(khách mình phụ trách, PO quá hạn, PO sắp đến hạn) của 1 Sales."""
     _sa, _sa_err = load_sales_assignments()
-    if not _sa_err: MY_CUSTOMERS = my_customers(sales_periods(_sa), CURRENT_USER["username"])
-except Exception: pass
+    mine = [] if _sa_err else my_customers(sales_periods(_sa), username)
+    late, soon = set(), set()
+    if mine:
+        for r in cached_po_follow()[0]:
+            if not any(customer_match(c, r.get("customer")) for c in mine): continue
+            lv = follow_status(r)[0]
+            if lv == "overdue": late.add((safe_str(r.get("customer")), safe_str(r.get("po_no"))))
+            elif lv in ("today", "crit", "high"): soon.add((safe_str(r.get("customer")), safe_str(r.get("po_no"))))
+    return mine, late, soon
+
+@st.cache_data(ttl=30, max_entries=32, show_spinner=False)
+def _my_po_alerts_snapshot(username, versions, bucket):
+    return my_po_alerts(username)
+
+MY_CUSTOMERS, _late, _soon = [], set(), set()
+try:
+    MY_CUSTOMERS, _late, _soon = (_my_po_alerts_snapshot(CURRENT_USER["username"], table_versions(("crm_sales_assignments", "crm_po_follow",
+        "db_customer_orders", "crm_purchases", "crm_tracking", "crm_customers")), int(time.time()//30)) if CACHE_TTL > 0 else my_po_alerts(CURRENT_USER["username"]))
+    st.session_state.get("_notices", {}).pop("mine_err", None)
+except Exception as e: notify(f"Không tính được cảnh báo 'Khách của tôi': {str(e)[:120]}", "warn", key="mine_err")
 if MY_CUSTOMERS:
-    _late, _soon = set(), set()
-    for _r in cached_po_follow()[0]:
-        if not any(customer_match(_c, _r.get("customer")) for _c in MY_CUSTOMERS): continue
-        _lv = follow_status(_r)[0]
-        if _lv == "overdue": _late.add((safe_str(_r.get("customer")), safe_str(_r.get("po_no"))))
-        elif _lv in ("today", "crit", "high"): _soon.add((safe_str(_r.get("customer")), safe_str(_r.get("po_no"))))
     if _late or _soon:
         notify(f"👤 Khách của bạn: {len(_late)} PO QUÁ HẠN giao, {len(_soon)} PO sắp đến hạn (≤ 7 ngày) → Tracking › Đếm ngược (bật 'Khách của tôi')",
                "bad" if _late else "warn", key="mine")
@@ -7444,7 +7464,7 @@ with st.container(key="crm_header", horizontal=True, vertical_alignment="center"
                 unsafe_allow_html=True, width="content")
     if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
     # ô chọn có mũi tên ▾: bấm mới xổ danh sách trang, chọn xong TỰ ĐÓNG (popover không tự đóng được)
-    _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {p}", width=190)
+    _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {NAV_GROUPS.get(p, '')} › {p}", width=280)
     st.space("stretch")
     with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
         if not _notices: st.caption("Không có thông báo.")
@@ -7878,6 +7898,7 @@ if t2:
                 _xo = io.BytesIO(); _xd.to_excel(_xo, index=False)
                 st.download_button("⬇️ Xuất kho ra Excel", _xo.getvalue(), f"KHO_HANG_{datetime.now():%Y%m%d}.xlsx", key="dl_inv", width="stretch")
             if can("danger"):
+                st.divider(); st.caption("Quản trị · thao tác hàng loạt")
                 st.button("🗑 Xoá toàn bộ ảnh…", key="tool_inv_imgreset", width="stretch", on_click=panel_cb("_panel_inv", "imgreset"),
                           help="Ảnh sai hàng loạt: xoá ảnh trong app + cho file ảnh trên Google Drive vào Thùng rác, rồi tìm lại theo luật mới")
             if can("danger"):
@@ -11145,8 +11166,8 @@ if t5:
     with tk_r, toolbar():
         if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): _RUN_CACHE.clear(); st.cache_data.clear(); st.rerun()
     render_alerts(compute_alerts(), "trk")
-    t5_0, t5_1, t5_2, t5_3 = st.tabs(["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "💸 THANH TOÁN", "📜 LỊCH SỬ"])
-    with st.expander("📦 Theo dõi kiện vận chuyển & Invoice(HQ)",expanded=False):render_shipments()
+    t5_0, t5_1, t5_ship, t5_2, t5_3 = st.tabs(["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG", "💸 THANH TOÁN", "📜 LỊCH SỬ"])
+    with t5_ship: render_shipments()
     with t5_0: render_po_follow()
 
     def sv_fetch_data(table_name):
@@ -11296,12 +11317,8 @@ if t5:
                         f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ"
                         + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + "). Đặt hàng xong bấm nút bên dưới.")
                     if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
-                        db_update("crm_tracking", {"status": "Ordered", "ordered_at": vn_now().strftime("%Y-%m-%d %H:%M"),
-                                                   "ordered_by": CURRENT_USER["username"], "last_update": datetime.now().strftime("%d/%m/%Y")},
-                                  "po_no", sel_po)
-                        tg_event(f"ordered:{sel_po}", f"🛒 Đã đặt hàng NCC: PO <b>{tg_esc(sel_po)}</b> · {tg_esc(curr.get('partner'))} · "
-                                 f"{tg_esc(CURRENT_USER['full_name'])}", "po")
-                        st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
+                        try: confirm_supplier_order(sel_po); st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
+                        except Exception as e: st.error(str(e))
                 new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}")
                 new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
                 actual_day=st.date_input("Ngày nhận / giao thực tế",value=parse_date(curr.get("received_on") if otype=="NCC" else curr.get("delivered_on")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"actual_act_{sel_po}")
