@@ -8337,31 +8337,34 @@ if t3:
               for c in ["date", "customer", "quote_no", "config_data"]:
                   if c not in df_hist_idx.columns: df_hist_idx[c] = ""
               df_hist_idx['display'] = df_hist_idx.apply(lambda x: f"{x['date']} | {x['customer']} | Quote: {x['quote_no']}", axis=1)
-              # Lọc: khách hàng + số báo giá (mới nhất trước) -> tìm nhanh báo giá khi nhận PO
-              _hc1, _hc2 = st.columns([1, 1], vertical_alignment="bottom")
-              _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
-              _fcust = _hc1.selectbox("Khách hàng", ["(Tất cả)"] + _custs_h, key="qh_cust")
-              _fq_no = _hc2.text_input("Số báo giá", key="qh_qno", placeholder="Gõ số BG…")
-              _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
-              if _fcust != "(Tất cả)": _dfh = _dfh[_dfh["customer"].astype(str) == _fcust]
-              if _fq_no.strip(): _dfh = _dfh[_dfh["quote_no"].astype(str).str.contains(_fq_no.strip(), case=False, regex=False)]
-              if not _dfh.empty:
-                  _sum = (_dfh.assign(_tot=_dfh.get("total_price_vnd", 0)).groupby(["date", "customer", "quote_no"], as_index=False)
-                          .agg(**{"Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
-                          .sort_values("date", ascending=False))
-                  _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
-                  _sum = _sum.reset_index(drop=True)
-                  st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
-                             "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
-                  _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
-                                     height=min(260, 38 + 35 * (len(_sum) + 1)), on_select="rerun", selection_mode="single-row", key="qh_sum")
-                  _rows_sel = list(getattr(getattr(_ev, "selection", None), "rows", None) or [])
-                  if _rows_sel and _rows_sel[0] < len(_sum):
-                      _r = _sum.iloc[_rows_sel[0]]
-                      _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
-                      if st.session_state.get("_qh_sel_seen") != _disp:      # bấm dòng mới -> mở + nạp vào bảng tính để sửa
-                          st.session_state["_qh_sel_seen"] = _disp
-                          st.session_state["qh_sel"] = _disp; st.session_state["_qh_autoload"] = _disp
+              _history_selected = bool(st.session_state.get("qh_sel"))
+              with st.expander("📋 Danh sách lịch sử báo giá" + (" · mở để chọn báo giá khác" if _history_selected else " · chọn báo giá"), expanded=not _history_selected):
+                  # Lọc: khách hàng + số báo giá (mới nhất trước) -> tìm nhanh báo giá khi nhận PO
+                  _hc1, _hc2 = st.columns([1, 1], vertical_alignment="bottom")
+                  _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
+                  _fcust = _hc1.selectbox("Khách hàng", ["(Tất cả)"] + _custs_h, key="qh_cust")
+                  _fq_no = _hc2.text_input("Số báo giá", key="qh_qno", placeholder="Gõ số BG…")
+                  _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
+                  if _fcust != "(Tất cả)": _dfh = _dfh[_dfh["customer"].astype(str) == _fcust]
+                  if _fq_no.strip(): _dfh = _dfh[_dfh["quote_no"].astype(str).str.contains(_fq_no.strip(), case=False, regex=False)]
+                  if not _dfh.empty:
+                      _sum = (_dfh.assign(_tot=_dfh.get("total_price_vnd", 0)).groupby(["date", "customer", "quote_no"], as_index=False)
+                              .agg(**{"Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
+                              .sort_values("date", ascending=False))
+                      _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
+                      _sum = _sum.reset_index(drop=True)
+                      st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
+                                 "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
+                      _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
+                                         height=min(260, 38 + 35 * (len(_sum) + 1)), on_select="rerun", selection_mode="single-row", key="qh_sum")
+                      _rows_sel = list(getattr(getattr(_ev, "selection", None), "rows", None) or [])
+                      if _rows_sel and _rows_sel[0] < len(_sum):
+                          _r = _sum.iloc[_rows_sel[0]]
+                          _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
+                          if st.session_state.get("_qh_sel_seen") != _disp:      # bấm dòng mới -> mở + nạp vào bảng tính để sửa
+                              st.session_state["_qh_sel_seen"] = _disp
+                              st.session_state["qh_sel"] = _disp; st.session_state["_qh_autoload"] = _disp
+                              st.rerun()
               _opts_h = list(_dfh.sort_values("date", ascending=False)['display'].unique()) if not _dfh.empty else []
               if st.session_state.get("qh_sel") not in [""] + _opts_h: st.session_state["qh_sel"] = ""
               sel_quote_hist = st.selectbox("Chọn báo giá cũ:", [""] + _opts_h, key="qh_sel")
