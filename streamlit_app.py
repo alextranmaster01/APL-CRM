@@ -9757,25 +9757,45 @@ if t4:
     def normalize_match_str(val):
         return norm_key(val)
 
-    def get_history_config(record):
+    def get_history_payload(record):
+        raw = record.get("config_data")
         try:
-            if record.get('config_data'):
-                return json.loads(record['config_data']).get('params', {})
-        except: pass
-        return {}
+            cfg = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+            return cfg if isinstance(cfg, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    def get_history_config(record):
+        params = get_history_payload(record).get("params", {})
+        return params if isinstance(params, dict) else {}
+
+    def get_history_line(record, target_code):
+        rows = get_history_payload(record).get("full_data", [])
+        if not isinstance(rows, list): return {}
+        candidates = [r for r in rows if isinstance(r, dict) and normalize_match_str(r.get("Item code")) == normalize_match_str(target_code)]
+        exact = [r for r in candidates if normalize_match_str(r.get("Item name")) == normalize_match_str(record.get("item_name"))
+                 and normalize_match_str(r.get("Specs", r.get("SPECS"))) == normalize_match_str(record.get("specs"))]
+        candidates = exact or candidates
+        return candidates[0] if len(candidates) == 1 else {}
 
     def get_deep_history_info(record, target_code):
-        supp, lead = safe_str(record.get('supplier_name')), safe_str(record.get('leadtime'))
-        try:
-            if (not supp or not lead) and record.get('config_data'):
-                norm_target = normalize_match_str(target_code)
-                for item in json.loads(record['config_data']).get('full_data', []):
-                    if normalize_match_str(item.get('Item code', '')) == norm_target:
-                        if not supp: supp = safe_str(item.get('Supplier', ''))
-                        if not lead: lead = safe_str(item.get('Leadtime', ''))
-                        break
-        except: pass
-        return supp, lead
+        item = get_history_line(record, target_code)
+        return (safe_str(record.get("supplier_name")) or safe_str(item.get("Supplier")),
+                safe_str(record.get("leadtime")) or safe_str(item.get("Leadtime")))
+
+    def po_history_stock_supplier(record, rows, code, name, specs, aliases, customer):
+        # Only recover an unambiguous supplier at the quoted buying price.
+        price = kho_buy_vnd(record)
+        hits = [r for r in rows if safe_str(r.get("supplier_name")) and price > 0
+                and abs(kho_buy_vnd(r) - price) < 0.5
+                and po_stock_match([r], code, name, specs, aliases, customer)]
+        suppliers = {norm_key(r.get("supplier_name")) for r in hits}
+        return safe_str(hits[0].get("supplier_name")) if len(suppliers) == 1 else ""
+
+    def po_missing_suppliers(df):
+        return [str(r.get("No", i + 1)) + " (" + safe_str(r.get("Item code")) + ")"
+                for i, r in enumerate(df.to_dict("records"))
+                if safe_str(r.get("Supplier")).strip().upper() in ("", "UNKNOWN", "NAN", "NONE")]
 
     def kho_latest_buy(rows, code, name, specs, codes=()):
         """Dòng kho có giá mua GẦN NHẤT (theo PO date, rồi ngày tạo) cho mặt hàng: khớp mã (P/N / HEV / IMV) hoặc tên + quy cách."""
@@ -10014,6 +10034,8 @@ if t4:
                             warning = ""
                             supplier, lt = get_deep_history_info(match_hist, match_hist.get('item_code', ''))
                             leadtime = leadtime or lt
+                            if not supplier:
+                                supplier = po_history_stock_supplier(match_hist, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
                             buy_rmb = to_float(match_hist.get('buying_price_rmb', 0)); ex_rate = to_float(match_hist.get('exchange_rate', 0))
                             buy_vnd = to_float(match_hist.get('buying_price_vnd', 0))
                             if buy_vnd == 0 and buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
@@ -10033,11 +10055,13 @@ if t4:
                             if lb:
                                 buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
                                 buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
-                                supplier = safe_str(lb.get("supplier_name")) or supplier
+                                supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
                                 leadtime = leadtime or safe_str(lb.get("leadtime"))
                                 _d = safe_str(lb.get("po_date"))[:10] or safe_str(lb.get("created_at"))[:10]
                                 warning = (warning + " | " if warning else "") + f"💰 Giá mua gần nhất Kho{(' ' + fmt_dmy(_d)) if _d else ''}"
                             elif not match_hist: warning = "⚠️ Chưa có giá mua trong Kho"
+                        if not supplier:
+                            warning = (warning + " | " if warning else "") + "⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"
                         if not hidden_cfg: hidden_cfg = {'tax': g_tax, 'end': g_end, 'buy': g_buy, 'vat': g_vat, 'mgmt': g_mgmt, 'pay': g_pay}
                         if repeat and "Repeat order" not in warning:
                             warning = "↻ Repeat order · " + safe_str(repeat.get("po_number")) + (" | " + warning if warning else "")
@@ -10060,13 +10084,11 @@ if t4:
                         p_cat = safe_str((match_hist or {}).get("category"))
                         if match_hist:   # lấy % VAT / % thuế NK / loại hàng của đúng dòng đó trong báo giá (sửa tay từng dòng)
                             try:
-                                cfg_h = json.loads(match_hist.get("config_data") or "{}")
-                                for it in cfg_h.get("full_data", []):
-                                    if normalize_match_str(it.get("Item code")) == normalize_match_str(match_hist.get("item_code")):
-                                        if cfg_h.get("vat_mode") == "buy" and safe_str(it.get("VAT %")) != "": vpct = to_float(it.get("VAT %"))
-                                        if safe_str(it.get(TAX_PCT_COL)) != "": tpct = to_float(it.get(TAX_PCT_COL))
-                                        p_cat = p_cat or safe_str(it.get(CAT_COL))
-                                        break
+                                cfg_h = get_history_payload(match_hist)
+                                it = get_history_line(match_hist, match_hist.get("item_code"))
+                                if cfg_h.get("vat_mode") == "buy" and safe_str(it.get("VAT %")) != "": vpct = to_float(it.get("VAT %"))
+                                if safe_str(it.get(TAX_PCT_COL)) != "": tpct = to_float(it.get(TAX_PCT_COL))
+                                p_cat = p_cat or safe_str(it.get(CAT_COL))
                             except Exception: pass
                         if vpct is None: vpct = float(g_vat)
                         if tpct is None: tpct = p_tax_ * 100
@@ -10341,7 +10363,9 @@ if t4:
 
         def create_supplier_pos():
             curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
-            df["Supplier"] = df["Supplier"].apply(lambda s: safe_str(s).strip().upper() or "UNKNOWN")
+            missing = po_missing_suppliers(df)
+            if missing: raise ValueError("Thiếu nhà cung cấp tại dòng " + ", ".join(missing) + ". Điền cột Supplier trước khi đặt hàng.")
+            df["Supplier"] = df["Supplier"].apply(lambda s: safe_str(s).strip().upper())
             all_supp = fetch_all_rows("db_supplier_orders")
             olds = [r for r in all_supp if safe_str(r.get("customer_po")).upper() == curr_po.upper() and safe_str(r.get("customer")).lower() == str(cust_name).lower()]
             keep = {safe_str(r.get("supplier")).upper(): safe_str(r.get("po_number")) for r in olds if safe_str(r.get("po_number"))}
@@ -10425,12 +10449,15 @@ if t4:
             except Exception: lnk = ""
             return lnk
 
-        def check_ready(need_cust=True):
+        def check_ready(need_cust=True, need_supplier=False):
             editing=st.session_state.get("_po_edit_identity")
             if editing and editing != (cust_name,st.session_state.get("po_no_input")):
                 st.error("Đang sửa PO đã lưu. Dùng Cập nhật số PO khách (mật khẩu + xác nhận) để đổi số đồng bộ; không tạo bản PO trùng."); return False
             if not st.session_state.get("po_no_input"): st.error("Thiếu số PO Khách Hàng!"); return False
             if need_cust and not cust_name: st.error("Chưa chọn Khách hàng!"); return False
+            missing = po_missing_suppliers(st.session_state.po_main_df) if need_supplier else []
+            if missing:
+                st.error("Thiếu nhà cung cấp tại dòng " + ", ".join(missing) + ". Điền cột Supplier trước khi đặt hàng."); return False
             return True
 
         # --- 5. XÁC NHẬN PO (1 NÚT – ĐÚNG WORKFLOW) ---
@@ -10447,11 +10474,10 @@ if t4:
         b_all, b_sales, b_ncc = po_save_menu.columns(3)
         if b_all.button("✅ XÁC NHẬN PO (Lưu tất cả)", type="primary", key="btn_confirm_po", width="stretch",
                         help="Lưu PO khách + tách PO NCC + chi phí + tracking"):
-            if check_ready() and not _blocked():
+            if check_ready(need_supplier=True) and not _blocked():
                 try:
                     lnk, _ = save_customer_po(); supps = create_supplier_pos(); save_cost()
                     st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!")
-                    if any(x.startswith("UNKNOWN:") for x in supps): st.warning("⚠️ Có dòng chưa có Nhà cung cấp → đang để 'UNKNOWN'. Sửa cột Supplier rồi lưu lại (ghi đè).")
                     if lnk: st.markdown(f"📂 [Link File Drive]({lnk}) – form PO chuẩn + file PO gốc của khách")
                     if st.session_state.get("_po_doc_err"): st.warning(f"⚠️ {st.session_state.pop('_po_doc_err')} – thêm tay ở Hóa đơn & Chứng từ.")
                     if st.session_state.get("_po_std_file"):
@@ -10473,7 +10499,7 @@ if t4:
                 except Exception as e: st.error(f"Lỗi lưu PO: {e}")
         if b_ncc.button("🏭 Đặt hàng NCC (link sang chi phí)", key="btn_po_ncc_only", width="stretch",
                         help="Chỉ tách & đặt PO cho từng NCC + lưu chi phí (Dashboard). Không lưu PO khách vào doanh số."):
-            if check_ready():
+            if check_ready(need_supplier=True):
                 try:
                     supps = create_supplier_pos(); save_cost()
                     st.success(f"✅ Đã đặt {len(supps)} PO NCC ({', '.join(supps)}) + lưu chi phí.")
