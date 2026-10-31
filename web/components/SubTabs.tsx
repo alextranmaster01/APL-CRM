@@ -4,7 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 
 /** Thanh tab con của trang gộp (như st.tabs). tabs đã lọc quyền ở layout. */
 export default function SubTabs({ groups }: { groups: [string, string][][] }) {
-  const path = usePathname(), sp = useSearchParams(), cur = path + (sp.get("h") ? "?h=1" : "");
+  const path = usePathname(), sp = useSearchParams(), t = sp.get("t"), cur = path + (sp.get("h") ? "?h=1" : t && t !== "po" ? `?t=${t === "inv" ? "pay" : t}` : "");
   const g = groups.find((t) => t.some(([, h]) => h === cur || h.split("?")[0] === path));
   if (!g || g.length < 2) return null;
   return (

@@ -1,9 +1,10 @@
+import DashExtra from "@/components/DashExtra";
 import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { dashboard, Period } from "@/lib/dashboard";
 import { TrendChart, StatusDonut } from "@/components/Charts";
 import { fmtShort } from "@/lib/fmt";
-import { canPage } from "@/lib/roles";
+import { can, canPage } from "@/lib/roles";
 import NoAccess from "@/components/NoAccess";
 import { NAV } from "@/lib/nav";
 import { redirect } from "next/navigation";
@@ -24,7 +25,7 @@ function Kpi({ label, value, unit, note, tone = "text-ok", ico }: { label: strin
   );
 }
 
-export default async function Dashboard({ searchParams }: { searchParams: { p?: Period; kho?: string } }) {
+export default async function Dashboard({ searchParams }: { searchParams: { p?: Period; kho?: string; wr?: string; tg?: string; ok?: string; err?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Dashboard")) {   // vai trò không có Dashboard (Admin) -> trang React đầu tiên được phép
     const first = NAV.flatMap((x) => x.items).find(([n, , h]) => h && canPage(u.role, n));
@@ -34,7 +35,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
   const p: Period = PERIODS.some(([k]) => k === searchParams.p) ? searchParams.p! : "month";
   const kho = searchParams.kho !== "0", d = await dashboard(p, kho), q = kho ? "" : "&kho=0";
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
-  const legacy = process.env.STREAMLIT_URL || "#";
+  const legacy = process.env.STREAMLIT_URL || "#", seePrice = can("see_price", u.role), seeCost = can("see_cost", u.role), both = seePrice && seeCost;
   const total = d.status.reduce((a, s) => a + s.value, 0);
   const maxC = Math.max(1, ...d.topCustomers.map((c) => c.value));
   return (
@@ -54,10 +55,10 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
       </section>
 
       <section className="grid grid-cols-2 gap-[.8vw] md:grid-cols-3 xl:grid-cols-6">
-        <Kpi label="Doanh thu (PO khách)" value={fmtShort(d.revenue)} unit="VND" note={`${d.orders} PO`} ico="chart_up" />
-        <Kpi label="Chi phí mua (PO NCC)" value={fmtShort(d.cost)} unit="VND" note="Theo PO nhà cung cấp" tone="text-sub" ico="package" />
-        <Kpi label="Lợi nhuận" value={fmtShort(d.profit)} unit="VND" note="Theo bảng chi phí PO" ico="moneybag" />
-        <Kpi label="Biên lợi nhuận" value={d.margin.toFixed(1)} unit="%" note="Lợi nhuận / doanh thu" tone={d.margin >= 0 ? "text-ok" : "text-bad"} ico="target" />
+        <Kpi label="Doanh thu (PO khách)" value={seePrice ? fmtShort(d.revenue) : "🔒"} unit={seePrice ? "VND" : ""} note={`${d.orders} PO`} ico="chart_up" />
+        <Kpi label="Chi phí mua (PO NCC)" value={seeCost ? fmtShort(d.cost) : "🔒"} unit={seeCost ? "VND" : ""} note="Theo PO nhà cung cấp" tone="text-sub" ico="package" />
+        <Kpi label="Lợi nhuận" value={both ? fmtShort(d.profit) : "🔒"} unit={both ? "VND" : ""} note="Theo bảng chi phí PO" ico="moneybag" />
+        <Kpi label="Biên lợi nhuận" value={both ? d.margin.toFixed(1) : "🔒"} unit={both ? "%" : ""} note="Lợi nhuận / doanh thu" tone={d.margin >= 0 ? "text-ok" : "text-bad"} ico="target" />
         <Kpi label="Phải thu (chưa TT)" value={fmtShort(d.receivable)} unit="VND" note={`${d.unpaidCount} khoản`} tone="text-warn" ico="calendar" />
         <Kpi label="Đơn đang theo dõi" value={String(total)} note="PO khách có tracking" tone="text-cyan" ico="truck" />
       </section>
@@ -115,6 +116,8 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
           </ul>
         </div>
       </section>
+      {searchParams.ok && <p className="text-sm text-emerald-400">✅ {searchParams.ok}</p>}{searchParams.err && <p className="text-sm text-rose-400">{searchParams.err}</p>}
+      {seePrice && <DashExtra allRev={d.allRev} khoList={d.khoList} wr={searchParams.wr} tg={searchParams.tg} />}
     </div>
   );
 }

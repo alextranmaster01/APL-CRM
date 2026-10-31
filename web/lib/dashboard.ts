@@ -58,5 +58,5 @@ export async function dashboard(period: Period, useKho = true) {
   const activities = audit.slice().sort((a, b) => str(b.ts).localeCompare(str(a.ts))).slice(0, 6)
     .map((a) => ({ who: str(a.username), action: str(a.action), detail: str(a.detail).slice(0, 80), ts: str(a.ts) }));
   return { revenue, cost, profit, margin: revenue ? (profit / revenue) * 100 : 0, receivable, unpaidCount: unpaid.length,
-           orders: Object.keys(po).length, khoRevenue: sum(khoRev, "order_date", "total_price"), khoRows: khoRev.length, trend, status, topCustomers, recentOrders, activities };
+           orders: Object.keys(po).length, khoList: khoRev.filter((r) => inP(parseDate(r.order_date))), allRev: cpo, khoRevenue: sum(khoRev, "order_date", "total_price"), khoRows: khoRev.length, trend, status, topCustomers, recentOrders, activities };
 }

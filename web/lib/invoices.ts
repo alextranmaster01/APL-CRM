@@ -79,3 +79,47 @@ export async function issueInvoice(u: User, ids: number[], no: string, day: stri
   await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Xuất hoá đơn (web)", tbl: "crm_payments", detail: `${no} · ${cus} · ${ps.map((p) => p.po_no).join(", ")}` });
   return { ...r, load };
 }
+
+/** 💾 LƯU & CẬP NHẬT 1 phiếu (port render_payments › CẬP NHẬT THANH TOÁN). */
+export async function savePayment(u: User, id: number, inv: string, invDay: string, st: string, paidDay: string, files: { name: string; data: Buffer; type: string }[]) {
+  const OPS = [INVOICE_WAIT, "Đợi thanh toán", PAID];
+  const p = (await fetchAll("crm_payments")).find((r) => Number(r.id) === id); if (!p) throw new Error("Không tìm thấy phiếu.");
+  if (!OPS.includes(st)) throw new Error("Trạng thái không hợp lệ.");
+  const no = s(inv), docs = await fetchAll("crm_documents").catch(() => [] as Row[]);
+  const hasInv = docs.some((d) => d.doc_type === "Hóa đơn GTGT" && s(d.doc_no) === no && s(d.po_no).toUpperCase().split(/[;,]/).map((x) => x.trim()).includes(s(p.po_no).toUpperCase()));
+  if (st !== INVOICE_WAIT && rushLocked(p)) throw new Error("⚡ PO giao gấp – hàng NK chưa về, chưa xuất HĐ được. Hàng về rồi thì mở ở mục ⚡ Giao gấp.");
+  if (st !== INVOICE_WAIT && !no) throw new Error("Nhập Số Hóa Đơn trước khi chuyển sang 'Đợi thanh toán'!");
+  if (st !== INVOICE_WAIT && !hasInv && !files.length) throw new Error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) cho số HĐ này – chưa lưu gì.");
+  const d = new Date((invDay || new Date().toISOString().slice(0, 10)) + "T00:00:00Z");
+  if (files.length) { const { saveDocs } = await import("./docs"); await saveDocs(u, files, { doc_type: "Hóa đơn GTGT", doc_no: no, doc_date: dmy(d), customer: s(p.partner), po_no: s(p.po_no), amount: toFloat(p.amount) }); }
+  const load: Row = { invoice_no: no, payment_status: st };
+  if (st !== INVOICE_WAIT) { load.invoice_date = dmy(d); load.eta_payment = dmy(await dueDate(s(p.partner), d)); }
+  load.payment_date = st === PAID ? (paidDay || new Date().toISOString().slice(0, 10)).split("-").reverse().join("/") : "";
+  if (MOCK) return;
+  const { error } = await writeDb().from("crm_payments").update(load).eq("id", id); if (error) throw new Error(error.message);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Cập nhật thanh toán (web)", tbl: "crm_payments", detail: `${p.po_no} · ${st} · HĐ ${no}` });
+}
+export async function delPayment(u: User, id: number, pw: string) {
+  const { findUser } = await import("./db"), { checkPw } = await import("./auth"), me = await findUser(u.username);
+  if (!pw || !me || !checkPw(pw, me.pw_hash)) throw new Error("Sai mật khẩu!");
+  if (MOCK) return;
+  const { error } = await writeDb().from("crm_payments").delete().eq("id", id); if (error) throw new Error(error.message);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Xóa phiếu thanh toán (web)", tbl: "crm_payments", detail: String(id) });
+}
+/** ⚡ Giao gấp chờ NK (render_urgent_wait): hàng NCC về tới đâu. */
+export async function urgentWait() {
+  const [pays, trk, sup] = await Promise.all([fetchAll("crm_payments"), fetchAll("crm_tracking"), fetchAll("db_supplier_orders")]);
+  const links = new Map(sup.filter((r) => s(r.po_number)).map((r) => [s(r.po_number).toUpperCase(), s(r.customer_po).toUpperCase()]));
+  return pays.filter((p) => rushLocked(p) && s(p.payment_status) === INVOICE_WAIT).map((p) => {
+    const po = s(p.po_no).toUpperCase(), kids = trk.filter((t) => s(t.order_type) === "NCC" && (links.get(s(t.po_no).toUpperCase()) === po || s(t.po_no).toUpperCase().startsWith(po + "-")));
+    const got = kids.filter((t) => ["Arrived", "Delivered"].includes(s(t.status))).length, dd = parseDate(p.delivered_date);
+    return { id: p.id, po: s(p.po_no), cus: s(p.partner), day: s(p.delivered_date), amount: toFloat(p.amount), ncc: kids.length ? `${got}/${kids.length}` : "chưa có PO NCC", wait: dd ? Math.round((Date.now() - dd.getTime()) / 864e5) : null };
+  });
+}
+export async function releaseUrgent(u: User, ids: number[]) {
+  if (!ids.length) throw new Error("Chọn PO.");
+  if (MOCK) return;
+  const { URGENT_DONE } = await import("./customs");
+  const { error } = await writeDb().from("crm_payments").update({ source: URGENT_DONE }).in("id", ids); if (error) throw new Error(error.message);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "mở xuất HĐ giao gấp (web)", tbl: "crm_payments", detail: ids.join(", ") });
+}
