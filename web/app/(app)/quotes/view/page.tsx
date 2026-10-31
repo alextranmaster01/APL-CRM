@@ -27,6 +27,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
       <div className="flex flex-wrap items-center gap-2 print:hidden">
         <Link href="/quotes" className="text-sm text-sub hover:text-ink">← Lịch sử báo giá</Link>
         <Link href={`/quotes/new?open=${enc(q.quoteNo)}&c=${enc(q.customer)}`} className="ml-auto rounded-xl border border-white/15 px-4 py-2 text-sm">✏️ Sửa</Link>
+        <a href={`/api/quote-xlsx?no=${enc(q.quoteNo)}&c=${enc(q.customer)}`} className="rounded-xl border border-white/15 px-4 py-2 text-sm">📊 Xuất Excel (form pháp nhân)</a>
         <PrintButton />
       </div>
       {f.ok && <div className="glass p-3 text-ok print:hidden">✅ {f.ok}</div>}
