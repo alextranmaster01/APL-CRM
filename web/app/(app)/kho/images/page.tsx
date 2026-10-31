@@ -6,7 +6,6 @@ import { inputCls } from "@/components/Filter";
 import { toolAction } from "../tools/actions";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
 
 // Kho › ⋯ › 🖼 Tự tìm ảnh hàng tiêu chuẩn (render_auto_images): tìm ảnh đúng mã → xem trước → bỏ tick ảnh sai → lưu Google Drive.
 export default async function KhoImages({ searchParams: f }: { searchParams: { n?: string; ok?: string; err?: string } }) {
@@ -21,7 +20,7 @@ export default async function KhoImages({ searchParams: f }: { searchParams: { n
     <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Kho hàng · tự tìm ảnh <a href="/kho" className="ml-2 text-base font-normal text-sub">← về Kho</a></h1>
     {f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{(f.err || fail) && <p className="text-sm text-rose-400">{f.err || fail}</p>}
     {R && <section className="glass space-y-2 p-4">
-      <p className="text-sm text-sub">Hàng tiêu chuẩn chưa có ảnh: <b className="text-white">{R.todo}</b> · hàng khác chưa có ảnh: {R.other} (tự upload ảnh). Chỉ nhận ảnh khi MÃ HÀNG khớp nguyên vẹn với tiêu đề / trang nguồn; ảnh lưu ở Google Drive, bảng chỉ giữ link. {R.prov === "free" ? "Tìm MIỄN PHÍ (~2 giây/mặt hàng, mỗi lần tối đa ~45 giây)." : `Đang dùng API ${R.prov}.`}</p>
+      <p className="text-sm text-sub">Hàng tiêu chuẩn chưa có ảnh: <b className="text-white">{R.todo}</b> · hàng khác chưa có ảnh: {R.other} (tự upload ảnh). Chỉ nhận ảnh khi MÃ HÀNG khớp nguyên vẹn với tiêu đề / trang nguồn; ảnh lưu ở Google Drive, bảng chỉ giữ link. {R.prov === "free" ? "Tìm MIỄN PHÍ (~2 giây/mặt hàng, mỗi lần tối đa ~7 giây, bấm lại để tìm tiếp)." : `Đang dùng API ${R.prov}.`}</p>
       {R.todo > 0 && <form className="flex flex-wrap items-end gap-2"><label className="text-xs text-sub">Số mặt hàng mỗi lần<input name="n" type="number" min={1} max={200} defaultValue={want || Math.min(15, R.todo)} className={`${inputCls} block w-28`} /></label><button className="rounded-lg bg-cyan/20 px-3 py-1.5 text-sm text-cyan">🔎 Tìm ảnh</button></form>}
       {R.err && <p className="text-sm text-rose-400">Lỗi tìm ảnh (đã tìm xong {R.hits.length} mặt hàng – bấm lại để tìm tiếp): {R.err}</p>}
       {want > 0 && miss.length > 0 && <p className="text-xs text-sub">Không tìm được ảnh khớp đúng mã ({miss.length}): {miss.slice(0, 15).map((h) => h.row?.specs || h.row?.item_name).join("; ")}{miss.length > 15 ? " …" : ""}</p>}

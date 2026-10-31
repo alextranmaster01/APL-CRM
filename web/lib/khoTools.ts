@@ -127,7 +127,7 @@ export async function findImages(n: number) {
   const { std, prov } = await (await pyPost("kho", { op: "count", rows: noImg.map(slim) })).json();
   const stdSet = new Set(std), todo = noImg.filter((r) => stdSet.has(r.id));
   if (!n || !todo.length) return { todo: todo.length, other: noImg.length - todo.length, prov, hits: [] as any[], err: "" };
-  const { hits, err } = await (await pyPost("kho", { op: "find", rows: todo.slice(0, n).map(slim), codes, budget: 45 })).json();
+  const { hits, err } = await (await pyPost("kho", { op: "find", rows: todo.slice(0, n).map(slim), codes, budget: 7 })).json();
   const byId = new Map(todo.map((r) => [r.id, r]));
   return { todo: todo.length, other: noImg.length - todo.length, prov, err, hits: (hits as any[]).map((h) => ({ ...h, row: byId.get(h.id) })) };
 }
