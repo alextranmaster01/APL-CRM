@@ -76,3 +76,30 @@ export async function tgTest(u: User) {
   const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text: `✅ CRM kết nối Telegram OK · ${t} · gửi bởi ${u.full_name}` }) });
   if (!r.ok) throw new Error(`Gửi KHÔNG được: ${(await r.text()).slice(0, 200)}`); return "Đã gửi – xem nhóm Telegram.";
 }
+
+// Gợi ý gắn SKU cho giá mua Kho chưa có mã (Python difflib như app cũ) + gắn mã đã xác nhận.
+export async function skuSugg() {
+  if (MOCK) return [];
+  const items = (await fetchAll("crm_items")).map((i) => ({ sku: i.sku, item_name: i.item_name, specs: i.specs }));
+  const buys = (await fetchAll("crm_purchases")).filter((b) => !s(b.sku)).map((b) => ({ id: b.id, item_code: b.item_code, item_name: b.item_name, specs: b.specs }));
+  if (!items.length || !buys.length) return [];
+  return (await (await pyPost("md", { op: "sugg", items, buys })).json()).rows as { id: number; ok: boolean; buy: string; specs: string; sku: string; name: string; score: number }[];
+}
+export async function linkSku(u: User, picks: { id: number; sku: string }[]) {
+  const valid = new Set((await fetchAll("crm_items")).map((i) => s(i.sku).toUpperCase())), ok = picks.filter((p) => valid.has(p.sku.trim().toUpperCase()));
+  if (!ok.length) throw new Error("Chưa có dòng xác nhận với mã hợp lệ."); if (MOCK) return "MOCK.";
+  for (const p of ok) { const { error } = await writeDb().from("crm_purchases").update({ sku: p.sku.trim().toUpperCase() }).eq("id", p.id); if (error) throw new Error(error.message); }
+  await audit(u, "Gắn mã chuẩn cho giá mua (web)", "crm_purchases", `${ok.length} dòng`); return `Đã gắn mã chuẩn cho ${ok.length} dòng giá mua.`;
+}
+// Bản tổng hợp sáng (tg_digest của app cũ) – xem trước / gửi Telegram ngay.
+export async function tgDigestText() {
+  if (MOCK) return "☀️ TỔNG HỢP CRM (MOCK)";
+  const [tracking, follow, payments, tasks, projects, issues] = await Promise.all(["crm_tracking", "crm_po_follow", "crm_payments", "crm_project_tasks", "crm_projects", "crm_issues"].map((t) => fetchAll(t).catch(() => [])));
+  return (await (await pyPost("md", { op: "digest", data: { tracking, follow, payments, tasks, projects, issues }, today: new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10) })).json()).text as string;
+}
+export async function tgDigestSend(u: User) {
+  if (!tgReady()) throw new Error("Chưa cài TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID trên Vercel."); const text = await tgDigestText(); if (MOCK) return "MOCK.";
+  const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text, parse_mode: "HTML", disable_web_page_preview: true }) });
+  if (!r.ok) throw new Error(`Gửi KHÔNG được: ${(await r.text()).slice(0, 200)}`);
+  await audit(u, "Gửi tổng hợp Telegram (web)", "", text.slice(0, 200)); return "Đã gửi bản tổng hợp – xem nhóm Telegram.";
+}

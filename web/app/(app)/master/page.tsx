@@ -17,7 +17,7 @@ export default async function Master({ searchParams: f }: { searchParams: { k?: 
   if (!canPage(u.role, "Master data")) return <NoAccess page="Master data" />;
   const tabs = [...(Object.keys(MASTER) as string[]).map((x) => [x, MASTER[x as MKey].label]), ...(Object.keys(XTAB) as XKey[]).map((x) => [x, XTAB[x].label])];
   const nav = <div className="flex flex-wrap gap-2">{tabs.map(([x, l]) => <Link key={x} href={`/master?k=${x}`} className={`rounded-lg px-3 py-1.5 text-sm ${x === (f.k ?? "kh") ? "bg-electric/70 text-ink" : "border border-white/15"}`}>{l}</Link>)}</div>;
-  if (f.k && f.k in XTAB) return <div className="space-y-[1vw]">{nav}{f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}<Extra k={f.k as XKey} q={f.q} role={u.role} /></div>;
+  if (f.k && f.k in XTAB) return <div className="space-y-[1vw]">{nav}{f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}<Extra k={f.k as XKey} q={f.q} role={u.role} sugg={!!(f as any).sugg} /></div>;
   const k = (f.k && f.k in MASTER ? f.k : "kh") as MKey, rows = await masterRows(k, f.q);
   const cur = f.edit ? rows.find((r) => String(r.id) === f.edit) ?? {} : null;
   return (
