@@ -26,7 +26,7 @@ const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "nam
   { k: "payV", l: "Payback (VND)", w: "w-24", cost: true, out: (c) => n0(c.payV) }, { k: "profit", l: "Profit (VND)", w: "w-28", cost: true, out: (c) => n0(c.profit) },
   { k: "pct", l: "Profit (%)", w: "w-20", cost: true, out: pct }, { k: "supplier", l: "NCC", w: "w-28" }, { k: "leadtime", l: "Leadtime", w: "w-24" }];
 
-type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service?: boolean } | null;
+type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service?: boolean; project?: { code: string; name: string; ids: unknown[] } } | null;
 export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCost, init }: { customers: string[]; codes?: Record<string, string>; defaultRate: number; seeCost: boolean; init: Init }) {
   const [customer, setCustomer] = useState(""), [entity, setEntity] = useState(""), [quoteNo, setQuoteNo] = useState(""), [warranty, setWarranty] = useState(WARRANTY_DEFAULT);
   const [params, setParams] = useState<Params>({ ...DEFAULT_PARAMS, rate: defaultRate });
@@ -37,11 +37,12 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
   const [cand, setCand] = useState<{ i: number; opts: { kind: string; k: any }[]; pick: number; old: any; useOld: boolean }[] | null>(null);
   const [nb, setNb] = useState<{ i: number; why: string; buy: number; rmb: number; rate: number; supplier: string; rec: any; on: boolean }[] | null>(null);
   const [foc, setFoc] = useState(""), [fAp, setFAp] = useState(""), [fUnit, setFUnit] = useState("");
+  const [prj, setPrj] = useState<{ code: string; name: string; ids: unknown[] } | null>(null);
   const [full, setFull] = useState(false), [ver, setVer] = useState(0), [wOther, setWOther] = useState(false);   // bảo hành "Khác" -> ô tự điền   // đổi khi nạp báo giá cũ / nháp -> ô cấu hình hiện đúng số đã lưu
 
   // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
   useEffect(() => { if (init) { setCustomer(init.customer); setEntity(init.entity); setQuoteNo(init.quoteNo); setWarranty(init.warranty || WARRANTY_DEFAULT); setService(!!init.service);
-    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); setVer((v) => v + 1); return; }
+    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); setPrj(init.project ?? null); setVer((v) => v + 1); return; }
     try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (d?.lines?.length) { setCustomer(d.customer ?? ""); setEntity(d.entity ?? ""); setQuoteNo(d.quoteNo ?? ""); setWarranty(d.warranty || WARRANTY_DEFAULT); setService(!!d.service); setParams({ ...DEFAULT_PARAMS, ...d.params }); setLines(d.lines); setVer((v) => v + 1); } } catch {} }, [init, defaultRate]);
   useEffect(() => { try { localStorage.setItem(DRAFT, JSON.stringify({ customer, entity, quoteNo, warranty, service, params, lines })); } catch {} }, [customer, entity, quoteNo, warranty, service, params, lines]);
 
@@ -101,10 +102,10 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
     setMsg(null);
     const typed = quoteNo.trim() || (await suggestNoAction());   // để trống -> tự sinh số BGyymmdd-NN
     const no = entity ? entityQuoteNo(entity, typed) : typed;
-    const r = await saveQuoteAction({ customer, quoteNo: no, entity, warranty, params, service, lines: service ? lines.map((l) => ({ ...l, category: l.category || "Service" })) : lines });
+    const r = await saveQuoteAction({ customer, quoteNo: no, entity, warranty, params, service, lines: service ? lines.map((l) => ({ ...l, category: l.category || "Service" })) : lines, ...(prj ? { project: { code: prj.code, ids: prj.ids } } : {}) });
     if (!r.ok) return setMsg({ ok: false, t: (r as any).msg });
-    const x = r as any; setQuoteNo(x.no);
-    setMsg({ ok: true, t: x.status === "same" ? `Báo giá ${x.no} không đổi so với bản mới nhất – không lưu thêm.` : x.status === "rev" ? `Đã lưu bản sửa đổi ${x.no} (${x.n} dòng).` : `Đã lưu báo giá ${x.no} (${x.n} dòng).` });
+    const x = r as any; setQuoteNo(x.no); if (prj && x.status !== "same") setPrj(null);
+    setMsg({ ok: true, t: (x.status === "same" ? `Báo giá ${x.no} không đổi so với bản mới nhất – không lưu thêm.` : x.status === "rev" ? `Đã lưu bản sửa đổi ${x.no} (${x.n} dòng).` : `Đã lưu báo giá ${x.no} (${x.n} dòng).`) + (prj && x.status !== "same" ? ` Đã gắn vào dự án ${prj.code}.` : "") });
   });
   // Chọn khách / thêm dòng -> tự điền mã nội bộ KH + NCC từ Kho của khách (chỉ ô trống)
   const link = (ls: Line[], cust = customer) => { if (!customers.includes(cust) || !ls.some((l) => l.code || l.code2)) return;
@@ -127,6 +128,7 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
       <div className="flex gap-2">{["🆕 Hàng mới", "🔧 Sửa chữa & Dịch vụ"].map((t, i) => <button key={t} type="button" onClick={() => setService(!!i)}
         className={`rounded-lg px-3 py-1.5 text-sm ${service === !!i ? "bg-electric/70 text-ink" : "border border-white/15"}`}>{t}</button>)}
         {service && <span className="self-center text-xs text-sub">Thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn VND.</span>}</div>
+      {prj && <p className="rounded-lg border border-electric/40 px-3 py-2 text-sm">📁 Báo giá cho dự án <b>{prj.code}</b> · {prj.name} ({prj.ids.length} hạng mục nháp). Lưu xong sẽ gắn số BG vào dự án và đánh dấu hạng mục đã báo giá.</p>}
       <div className="glass grid gap-3 p-4 md:grid-cols-5">
         <label className="text-sm text-sub">Pháp nhân<select value={entity} onChange={(e) => setEntity(e.target.value)} className={`${inp} mt-1 text-ink`}><option value="">(không)</option>{ENTITIES.map((e) => <option key={e}>{e}</option>)}</select></label>
         <label className="text-sm text-sub">Chọn Khách Hàng *<input list="custs" value={customer} onChange={(e) => { setCustomer(e.target.value); link(lines, e.target.value); }} className={`${inp} mt-1 text-ink`} /><datalist id="custs">{customers.map((c) => <option key={c} value={c} />)}</datalist></label>
