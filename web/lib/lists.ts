@@ -23,7 +23,7 @@ export async function tracking(f: { q?: string; t?: string; st?: string; open?: 
 }
 
 /** Lịch sử báo giá gộp theo (ngày, khách, số BG) – giống bảng tổng của tab Lịch sử báo giá. */
-export async function quotes(f: { q?: string }, role: string, mine: string[]) {
+export async function quotes(f: { q?: string; old?: string }, role: string, mine: string[]) {
   const [logs, outs] = await Promise.all([fetchAll("crm_quotations_log"), fetchAll("crm_quote_outcomes").catch(() => [] as Row[])]);
   const base = (q: any) => s(q).replace(/-R\d+$/i, ""), key = (c: any, q: any) => s(c).toLowerCase() + "|" + base(q);
   const res = new Map<string, string>();
@@ -36,9 +36,11 @@ export async function quotes(f: { q?: string }, role: string, mine: string[]) {
     const e = g.get(k) ?? { date: parseDate(h.date), d: fmtDate(h.date), customer: s(h.customer), no: s(h.quote_no), n: 0, total: 0, profit: 0, by: s(h.created_by) };
     e.n++; e.total += Number(h.total_price_vnd) || 0; e.profit += Number(h.profit_vnd) || 0; g.set(k, e);
   }
+  const year = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric" }));
   const OUT: Record<string, string> = { won: "Trúng", lost: "Trượt" };
   const rows = [...g.values()].map((e) => ({ ...e, result: OUT[res.get(key(e.customer, e.no)) ?? ""] ?? (res.get(key(e.customer, e.no)) || "Chờ phản hồi") }))
     .filter((r) => !q || `${r.no} ${r.customer} ${r.by}`.toLowerCase().includes(q))
+    .filter((r) => f.old || !r.date || r.date.getFullYear() >= year)   // mặc định chỉ năm nay; tick "Hiện các năm trước" để xem hết
     .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
   return { rows, price, profit };
 }

@@ -9,7 +9,7 @@ import { FilterBar, inputCls } from "@/components/Filter";
 export const dynamic = "force-dynamic";
 const TONE: Record<string, string> = { "Trúng": "bg-ok/80 text-midnight", "Trượt": "bg-bad/80", "Chờ phản hồi": "bg-warn/80 text-midnight" };
 
-export default async function Quotes({ searchParams: f }: { searchParams: { q?: string; all?: string } }) {
+export default async function Quotes({ searchParams: f }: { searchParams: { q?: string; all?: string; old?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Báo giá")) return <NoAccess page="Báo giá" />;
   const sales = normRole(u.role) === "Sales", mine = sales && !f.all ? await myCustomers(u.username) : [];
@@ -28,6 +28,7 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
       </section>
       <FilterBar>
         <input name="q" defaultValue={f.q} placeholder="Số BG, khách, người lập…" className={`${inputCls} min-w-[220px] flex-1`} />
+        <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="old" value="1" defaultChecked={!!f.old} />Hiện các năm trước</label>
         {sales && <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="all" value="1" defaultChecked={!!f.all} />Mọi khách</label>}
       </FilterBar>
       <div className="glass overflow-x-auto p-4">
@@ -42,7 +43,7 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
             </tr>))}</tbody>
         </table>
       </div>
-      <p className="text-xs text-sub">Lập / sửa báo giá vẫn làm ở app hiện tại.</p>
+      {!f.old && <p className="text-xs text-sub">Đang hiện báo giá năm {new Date().getFullYear()}. Tick "Hiện các năm trước" rồi bấm Lọc để xem cả năm cũ.</p>}
     </div>
   );
 }
