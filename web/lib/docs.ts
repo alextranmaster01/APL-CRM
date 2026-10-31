@@ -42,3 +42,20 @@ export async function saveDocs(u: User, files: { name: string; data: Buffer; typ
 
 export const filesFrom = async (fd: FormData, key = "files") =>
   Promise.all((fd.getAll(key) as File[]).filter((f) => f && f.size > 0).map(async (f) => ({ name: f.name, type: f.type, data: Buffer.from(await f.arrayBuffer()) })));
+
+const norm = (v: any) => s(v).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
+/** Port doc_filter: tìm không dấu, mới nhất trước. trash=true -> chỉ thùng rác. */
+export async function docList(q = "", type = "", trash = false) {
+  const k = norm(q), dt = (r: Row) => s(r.doc_date).split("/").reverse().join("");
+  return (await fetchAll("crm_documents").catch(() => [] as Row[]))
+    .filter((r) => !yes(r.purged) && yes(r.deleted) === trash && (!type || r.doc_type === type)
+      && (!k || norm(["doc_no", "po_no", "customer", "note", "file_name", "orig_name", "doc_type"].map((c) => r[c]).join(" ")).includes(k)))
+    .sort((a, b) => (dt(b) + s(b.uploaded_at)).localeCompare(dt(a) + s(a.uploaded_at)));
+}
+/** Port doc_trash: vào/ra thùng rác (không xoá thật). */
+export async function docTrash(u: User, id: number, restore: boolean) {
+  if (MOCK) return;
+  const pay = restore ? { deleted: false, deleted_by: "", deleted_at: "" } : { deleted: true, deleted_by: u.username, deleted_at: vn().toISOString().slice(0, 16).replace("T", " ") };
+  const { error } = await writeDb().from("crm_documents").update(pay).eq("id", id); if (error) throw new Error(error.message);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: restore ? "khôi phục chứng từ (web)" : "cho chứng từ vào thùng rác (web)", tbl: "crm_documents", detail: String(id) });
+}
