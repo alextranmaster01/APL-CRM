@@ -1,4 +1,5 @@
 import "server-only";
+import { storeSupplierPo } from "./poFile";
 import { createHash, randomInt } from "crypto";
 import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { normKey, toFloat } from "./num";
@@ -80,9 +81,11 @@ export async function confirmPo(u: User, q: PoIn) {
   if (oldS.length) chk(await db.from("db_supplier_orders").delete().in("id", oldS));
   for (const p of plan) {
     if (p.old && p.old.toUpperCase() !== p.no) await db.from("crm_tracking").update({ po_no: p.no }).eq("po_no", p.old);
-    chk(await db.from("db_supplier_orders").insert(p.idx.map((i) => ({ po_number: p.no, customer_po: po, customer: cust, supplier: p.sup, order_date: today, item_code: lines[i].code,
+    const recs = p.idx.map((i) => ({ po_number: p.no, customer_po: po, customer: cust, supplier: p.sup, order_date: today, item_code: lines[i].code,
       item_name: lines[i].name, specs: lines[i].specs, qty: calc[i].qty, buying_price_rmb: calc[i].rmb, total_rmb: calc[i].rmb * calc[i].qty, exchange_rate: calc[i].rate,
-      buying_price_vnd: calc[i].buy, total_vnd: calc[i].btotal, leadtime: s(lines[i].leadtime), eta: eta(lines[i].leadtime) }))));
+      buying_price_vnd: calc[i].buy, total_vnd: calc[i].btotal, leadtime: s(lines[i].leadtime), eta: eta(lines[i].leadtime) }));
+    chk(await db.from("db_supplier_orders").insert(recs));
+    await storeSupplierPo(p.no, p.sup, po, cust, today, recs).catch(() => ""); // lỗi Drive không chặn chốt PO
     await upsertTracking(p.no, p.sup, "NCC", ORDER_WAIT, maxEta(p.idx.map((i) => lines[i].leadtime)));
   }
   // 3. chi phí (Dashboard)

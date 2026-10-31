@@ -36,7 +36,7 @@ export default async function Po({ searchParams }: { searchParams: { q?: string;
             </div>))}
         </div>
         {p.ncc.length > 0 && <div className="glass p-4"><div className="mb-2 font-semibold">PO NCC</div>
-          <table className="w-full text-sm"><tbody>{p.ncc.map((n) => <tr key={n.po} className="border-t border-white/5"><td className="py-1.5 font-mono">{n.po}</td><td>{n.who}</td><td className="text-sub">{n.status || "Chờ đặt hàng"}</td><td>ETA {n.eta}</td></tr>)}</tbody></table></div>}
+          <table className="w-full text-sm"><tbody>{p.ncc.map((n) => <tr key={n.po} className="border-t border-white/5"><td className="py-1.5 font-mono">{n.po}</td><td>{n.who}</td><td className="text-sub">{n.status || "Chờ đặt hàng"}</td><td>ETA {n.eta}</td><td>{n.file && <a href={n.file} target="_blank" rel="noreferrer" className="text-electric">📂 File</a>}</td></tr>)}</tbody></table></div>}
       </>}
     </div>
   );
