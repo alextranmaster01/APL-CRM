@@ -107,6 +107,14 @@ export function resolveLine(l: Line, p: Params): Line {
   return out;
 }
 
+/** Tính 1 công thức (vd "=BUY*1.1") trên giá trị hiện tại của dòng – dùng cho nút Apply AP / Apply Unit. */
+export function evalOnLine(l: Line, p: Params, f: string): number | null {
+  const r = resolveLine(l, p), vars: Record<string, number> = { TAX: lp(l.tax, p.tax), VAT: lp(l.vatPct, p.vat), END: lp(l.end, p.end), BUYER: lp(l.buyer, p.buy), MGMT: lp(l.mgmt, p.mgmt), PAY: lp(l.pay, p.pay), SHIP: p.trans };
+  for (const [k, v] of FX) vars[v] = k === "rate" && p.rate > 0 && toFloat(r.rate) <= 0 ? p.rate : k === "qty" && !String(r.qty).trim() ? 1 : toFloat(r[k]);
+  if (!(toFloat(r.buyVnd) > 0) && vars.RMB > 0 && vars.RATE > 0) vars.BUY = vars.RMB * vars.RATE;
+  return evalFormula(f.trim().startsWith("=") ? f.trim() : "=" + f.trim(), vars);
+}
+
 /** Thông tin pháp nhân in trên báo giá (lấy từ form QUOTE-<PN> trong tests-shared/fixtures/forms). */
 export const ENTITY_INFO: Record<string, { name: string; addr: string; contact: string }> = {
   APL: { name: "APOLLO HITECH VIETNAM CO., LTD", addr: "No. 2, Residential Group No. 6, Le Quang Dao St., Phu Do Ward, Nam Tu Liem Dist., Hanoi, Vietnam", contact: "Tel: (+84) 584 741 548 · Email: sale@apollo-techno.vn" },

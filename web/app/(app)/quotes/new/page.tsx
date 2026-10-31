@@ -17,7 +17,7 @@ export default async function NewQuote({ searchParams: f }: { searchParams: { op
   return (
     <div className="space-y-[1vw]">
       <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">{init ? `Sửa báo giá ${init.quoteNo}` : f.open ? `Không tìm thấy báo giá ${f.open}` : "Làm báo giá"}</h1>
-      <QuoteEditor customers={customers} defaultRate={rate} seeCost={can("see_cost", u.role)} init={init} key={f.open ?? "new"} />
+      <QuoteEditor customers={customers} codes={Object.fromEntries(custs.map((c) => [String(c.short_name ?? "").trim(), String(c.cust_code ?? "").trim()]))} defaultRate={rate} seeCost={can("see_cost", u.role)} init={init} key={f.open ?? "new"} />
     </div>
   );
 }
