@@ -16,5 +16,7 @@ export const SUBTABS: Record<string, [string, string, string][]> = {
   Dashboard: [["📊 Dashboard", "/", "Dashboard"], ["📈 Báo cáo quản trị", "/report", "Báo cáo quản trị"]],
   Tracking: [["⏱️ Đếm ngược giao hàng", "/delivery", "Tracking"], ["📦 Theo dõi (Active)", "/tracking", "Tracking"], ["🚛 Kiện hàng", "/shipments", "Tracking"],
     ["📜 Lịch sử", "/tracking?h=1", "Tracking"], ["🔍 QC", "/qc", "Tracking"]],
+  "Hóa đơn & Chứng từ": [["📋 Theo PO", "/invoices", "Hóa đơn & Chứng từ"], ["💸 Thanh toán & xuất HĐ", "/invoices?t=pay", "Hóa đơn & Chứng từ"], ["📁 Chứng từ", "/invoices?t=docs", "Hóa đơn & Chứng từ"],
+    ["🚚 Tạo biên bản giao", "/invoices/bbgh", "Hóa đơn & Chứng từ"], ["🏦 Trả NCC", "/suppay", "pay_supplier"]],
   "Giao nhận & sửa chữa": [["🔧 Giao nhận & sửa chữa", "/repair", "Giao nhận & sửa chữa"], ["🛃 Invoice & tờ khai HQ", "/customs", "Invoice(HQ)"]],
 };

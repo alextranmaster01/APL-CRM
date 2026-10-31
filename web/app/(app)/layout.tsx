@@ -5,7 +5,7 @@ import Sidebar from "@/components/Sidebar";
 import { NAV_NAMES, SUBTABS } from "@/lib/nav";
 import SubTabs from "@/components/SubTabs";
 import { Suspense } from "react";
-import { canPage } from "@/lib/roles";
+import { can, canPage } from "@/lib/roles";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const u = getUser();
@@ -27,7 +27,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
-        <main className="px-[1.6vw] pb-8"><Suspense><SubTabs groups={Object.values(SUBTABS).map((t) => t.filter(([, , p]) => canPage(u.role, p)).map(([l, h]) => [l, h] as [string, string]))} /></Suspense>{children}</main>
+        <main className="px-[1.6vw] pb-8"><Suspense><SubTabs groups={Object.values(SUBTABS).map((t) => t.filter(([, , p]) => (p === "pay_supplier" ? can(p, u.role) : canPage(u.role, p))).map(([l, h]) => [l, h] as [string, string]))} /></Suspense>{children}</main>
       </div>
     </>
   );

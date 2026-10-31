@@ -59,3 +59,11 @@ export async function docTrash(u: User, id: number, restore: boolean) {
   const { error } = await writeDb().from("crm_documents").update(pay).eq("id", id); if (error) throw new Error(error.message);
   await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: restore ? "khôi phục chứng từ (web)" : "cho chứng từ vào thùng rác (web)", tbl: "crm_documents", detail: String(id) });
 }
+/** 💾 Lưu sửa thông tin chứng từ (không đổi file). */
+export async function docEdit(u: User, id: number, d: Row) {
+  const pick = Object.fromEntries(["doc_no", "doc_date", "entity", "customer", "po_no", "amount", "note"].filter((k) => k in d).map((k) => [k, k === "amount" ? Number(d[k]) || 0 : s(d[k])]));
+  if (MOCK) return;
+  const { error } = await writeDb().from("crm_documents").update(pick).eq("id", id); if (error) throw new Error(error.message);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "sửa thông tin chứng từ (web)", tbl: "crm_documents", detail: String(id) });
+}
+export const DOC_ENTITIES = ENTITIES;
