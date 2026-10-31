@@ -32,3 +32,37 @@ export async function savePay(u: User, id: number, d: Row) {
   const { error } = await writeDb().from(SUP_PAY).update(pay).eq("id", id); if (error) throw new Error(error.message);
   await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "ghi trả NCC (web)", tbl: SUP_PAY, detail: `${o.supplier_po} · ${o.stage} · ${pay.status ? "đã trả" : "đổi hạn"}` });
 }
+
+// Port supplier_pay_plan / supplier_po_totals / supplier_pay_create: tự chia đợt trả theo điều khoản NCC.
+const addD = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const fmt = (d: Date) => `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+export function payPlan(term: string, od: Date, eta?: any): [string, number, Date][] {
+  const t = s(term).toLowerCase();
+  let pcts = [...t.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)].map((m) => parseFloat(m[1].replace(",", ".")));
+  const days = [...[...t.matchAll(/(\d+)\s*(?:days?|ngày|ngay)/g)].map((m) => +m[1]), ...[...t.matchAll(/net\s*(\d+)/g)].map((m) => +m[1])];
+  const arrive = parseDate(eta) ?? od, sum = pcts.reduce((a, b) => a + b, 0);
+  if (!pcts.length || sum > 100.5) pcts = [100]; else if (sum < 99.5) pcts.push(Math.round((100 - sum) * 100) / 100);
+  const late = days.length ? addD(arrive, days[0]) : arrive;
+  if (pcts.length === 1) return [["Trả 100%", 100, days.length ? late : od]];
+  return [[`Cọc ${pcts[0]}%`, pcts[0], od], ...pcts.slice(1).map((p): [string, number, Date] => [`Còn lại ${p}%`, p, late])];
+}
+
+export async function createPlans(u: User) {
+  const { normKey } = await import("./num"), { ORDER_WAIT } = await import("./today");
+  const [cur, orders, trk, sups] = await Promise.all([fetchAll(SUP_PAY), fetchAll("db_supplier_orders"), fetchAll("crm_tracking"), fetchAll("crm_suppliers")]);
+  const have = new Set(cur.map((r) => s(r.supplier_po).toUpperCase())), tots = new Map<string, Row>();
+  for (const o of orders) { const po = s(o.po_number); if (!po) continue;
+    const g = tots.get(po) ?? { supplier: s(o.supplier), customer: s(o.customer), customer_po: s(o.customer_po), od: parseDate(o.order_date), eta: s(o.eta), rmb: 0, vnd: 0 };
+    g.rmb += toFloat(o.total_rmb); g.vnd += toFloat(o.total_vnd); tots.set(po, g); }
+  const open = new Set(["", "Waiting", ORDER_WAIT, "Ordered", "Shipping"]), terms = new Map(sups.map((r) => [normKey(r.short_name), s(r.payment_term)]));
+  const pos = new Set(trk.filter((r) => r.order_type === "NCC" && open.has(s(r.status))).map((r) => s(r.po_no)).filter(Boolean));
+  const rows: Row[] = []; let done = 0;
+  for (const po of pos) { const t = tots.get(po); if (have.has(po.toUpperCase()) || !t || (t.rmb <= 0 && t.vnd <= 0)) continue;
+    for (const [lb, pc, due] of payPlan(terms.get(normKey(t.supplier)) ?? "", t.od ?? new Date(), t.eta))
+      rows.push({ supplier_po: po, supplier: t.supplier, customer: t.customer, customer_po: t.customer_po, stage: lb, percent: pc, currency: t.rmb > 0 ? "RMB" : "VND",
+        amount_fc: t.rmb > 0 ? Math.round(t.rmb * pc) / 100 : 0, amount_vnd_est: Math.round(t.vnd * pc / 100), due_date: fmt(due), status: "Chờ trả", created_by: u.username });
+    done++; }
+  if (rows.length && !MOCK) { const { error } = await writeDb().from(SUP_PAY).insert(rows); if (error) throw new Error(error.message);
+    await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "tạo lịch trả NCC (web)", tbl: SUP_PAY, detail: `${done} PO` }); }
+  return done;
+}
