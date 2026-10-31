@@ -1,8 +1,9 @@
 import "server-only";
 import { fetchAll, Row } from "./db";
+import { khoSalesOrders } from "./khoSales";
 
 // Số liệu Dashboard – cùng nguồn với Streamlit (render_dashboard): Doanh thu = PO khách (db_customer_orders.total_price),
-// Chi phí mua = PO NCC (db_supplier_orders.total_vnd), Lợi nhuận = crm_shared_history.profit_vnd. Chưa cộng doanh số từ Kho (đợt sau).
+// Chi phí mua = PO NCC (db_supplier_orders.total_vnd), Lợi nhuận = crm_shared_history.profit_vnd. + doanh số Kho (kho_sales_orders, chống trùng) khi bật "Tính cả Kho" (mặc định như Streamlit).
 const num = (v: any) => { const n = Number(String(v ?? "").replace(/,/g, "")); return Number.isFinite(n) ? n : 0; };
 const str = (v: any) => (v == null ? "" : String(v).trim());
 export function parseDate(v: any): Date | null {
@@ -15,9 +16,12 @@ const PAID = "Đã nhận thanh toán";
 const TRACK_VI: Record<string, string> = { Ordered: "Đã đặt hàng", Shipping: "Đang vận chuyển", Arrived: "Hàng đã về kho", Delivered: "Đã giao", Waiting: "Chờ hàng về" };
 
 export type Period = "month" | "year" | "all";
-export async function dashboard(period: Period) {
-  const [cpo, spo, hist, pays, track, audit] = await Promise.all(
-    ["db_customer_orders", "db_supplier_orders", "crm_shared_history", "crm_payments", "crm_tracking", "crm_audit"].map((t) => fetchAll(t).catch(() => [] as Row[])));
+export async function dashboard(period: Period, useKho = true) {
+  const [appPo, spo, hist, pays, track, audit, items, custs, arch] = await Promise.all(
+    ["db_customer_orders", "db_supplier_orders", "crm_shared_history", "crm_payments", "crm_tracking", "crm_audit", ...(useKho ? ["crm_purchases", "crm_customers", "crm_po_archive"] : [])]
+      .map((t) => fetchAll(t).catch(() => [] as Row[])));
+  const khoRev = useKho && items?.length ? khoSalesOrders(items, appPo, custs ?? [], arch ?? []) : [];
+  const cpo = appPo.concat(khoRev);
   const now = new Date();
   const inP = (d: Date | null) => period === "all" || (!!d && d.getFullYear() === now.getFullYear() && (period === "year" || d.getMonth() === now.getMonth()));
   const sum = (rows: Row[], dc: string, ac: string) => rows.filter((r) => inP(parseDate(r[dc]))).reduce((a, r) => a + num(r[ac]), 0);
@@ -54,5 +58,5 @@ export async function dashboard(period: Period) {
   const activities = audit.slice().sort((a, b) => str(b.ts).localeCompare(str(a.ts))).slice(0, 6)
     .map((a) => ({ who: str(a.username), action: str(a.action), detail: str(a.detail).slice(0, 80), ts: str(a.ts) }));
   return { revenue, cost, profit, margin: revenue ? (profit / revenue) * 100 : 0, receivable, unpaidCount: unpaid.length,
-           orders: Object.keys(po).length, trend, status, topCustomers, recentOrders, activities };
+           orders: Object.keys(po).length, khoRevenue: sum(khoRev, "order_date", "total_price"), khoRows: khoRev.length, trend, status, topCustomers, recentOrders, activities };
 }

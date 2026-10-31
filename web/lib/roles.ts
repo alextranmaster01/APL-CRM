@@ -2,7 +2,8 @@
 import { fetchAll } from "./db";
 import { parseDate } from "./today";
 
-export const normKey = (v: any) => String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]/g, "");
+import { normKey } from "./num";
+export { normKey };
 const ROLES = ["Giám đốc", "Sales", "Kế toán", "Admin"];
 export const normRole = (r: string) => ROLES.find((x) => normKey(x) === normKey(r)) ?? r;
 const ROLE_PAGES: Record<string, string[] | "all"> = {

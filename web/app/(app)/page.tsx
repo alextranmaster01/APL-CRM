@@ -24,7 +24,7 @@ function Kpi({ label, value, unit, note, tone = "text-ok", ico }: { label: strin
   );
 }
 
-export default async function Dashboard({ searchParams }: { searchParams: { p?: Period } }) {
+export default async function Dashboard({ searchParams }: { searchParams: { p?: Period; kho?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Dashboard")) {   // vai trò không có Dashboard (Admin) -> trang React đầu tiên được phép
     const first = NAV.flatMap((x) => x.items).find(([n, , h]) => h && canPage(u.role, n));
@@ -32,7 +32,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
     return <NoAccess page="Dashboard" />;
   }
   const p: Period = PERIODS.some(([k]) => k === searchParams.p) ? searchParams.p! : "month";
-  const d = await dashboard(p);
+  const kho = searchParams.kho !== "0", d = await dashboard(p, kho), q = kho ? "" : "&kho=0";
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
   const legacy = process.env.STREAMLIT_URL || "#";
   const total = d.status.reduce((a, s) => a + s.value, 0);
@@ -47,8 +47,9 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
         <div className="ml-auto flex items-center gap-3">
           <div className="glass flex items-center gap-3 px-4 py-2"><img src="/3d/calendar.png" alt="" className="h-8 w-8" /><div className="leading-tight"><div className="font-semibold">{now.toLocaleDateString("vi-VN", { day: "2-digit", month: "short", year: "numeric" })}</div><div className="text-xs text-sub">{now.toLocaleDateString("vi-VN", { weekday: "long" })}, {now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}</div></div></div>
           <div className="glass flex gap-1 !rounded-full p-1">
-            {PERIODS.map(([k, l]) => <Link key={k} href={`/?p=${k}`} className={`rounded-full px-4 py-1.5 text-sm transition ${k === p ? "bg-gradient-to-b from-electric to-royal font-semibold shadow-[0_4px_14px_-4px_rgba(20,121,255,.9)]" : "text-sub hover:text-ink"}`}>{l}</Link>)}
+            {PERIODS.map(([k, l]) => <Link key={k} href={`/?p=${k}${q}`} className={`rounded-full px-4 py-1.5 text-sm transition ${k === p ? "bg-gradient-to-b from-electric to-royal font-semibold shadow-[0_4px_14px_-4px_rgba(20,121,255,.9)]" : "text-sub hover:text-ink"}`}>{l}</Link>)}
           </div>
+          <Link href={`/?p=${p}${kho ? "&kho=0" : ""}`} title={kho ? `Đang cộng ${d.khoRows} dòng doanh số từ Kho (PO không lưu trong app)` : "Chỉ PO lưu trong app"} className={`glass !rounded-full px-4 py-2 text-sm ${kho ? "text-cyan" : "text-sub"}`}>{kho ? "☑" : "☐"} Tính cả Kho</Link>
         </div>
       </section>
 
