@@ -1,0 +1,95 @@
+import "server-only";
+import { createHash, randomInt } from "crypto";
+import { fetchAll, MOCK, Row, writeDb } from "./db";
+import { normKey, toFloat } from "./num";
+import { calcLine, Line, Params } from "./quoteCalc";
+import { fullData, recordOutcome } from "./quoteSave";
+import { ORDER_WAIT } from "./today";
+import type { User } from "./auth";
+
+// Port "✅ XÁC NHẬN PO" (save_customer_po + create_supplier_pos + save_cost) – bỏ phần file Drive (làm ở app cũ khi cần).
+const s = (v: any) => (v == null ? "" : String(v).trim());
+const PN_ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXY";
+const PN_SEQ_RE = /^([A-Z][A-Z0-9]{1,7})-([A-Z2-9]{5})-(\d{1,2})-(\d{1,2})$/;
+const vnNow = () => new Date(Date.now() + 7 * 36e5);
+const ddmmyyyy = (d: Date) => `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
+export function leadtimeDays(v: any) {
+  const t = s(v).toLowerCase();
+  if (!t || ["ex-stock", "exstock", "sẵn", "san hang", "in stock", "có sẵn"].some((w) => t.includes(w))) return 0;
+  const nums = (t.match(/\d+(?:[.,]\d+)?/g) ?? []).map((x) => parseFloat(x.replace(",", ".")));
+  if (!nums.length) return 0;
+  let n = Math.max(...nums);
+  if (/week|wk|tuần|tuan/.test(t)) n *= 7; else if (/month|tháng|thang/.test(t)) n *= 30;
+  return Math.round(n);
+}
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 864e5);
+const eta = (lt: any) => ddmmyyyy(addDays(vnNow(), leadtimeDays(lt)));
+const maxEta = (lts: any[]) => ddmmyyyy(addDays(vnNow(), Math.max(0, ...lts.map(leadtimeDays))));
+const followKey = (r: Row, n: number) => createHash("sha1").update([normKey(r.po_no), normKey(r.customer), s(r.po_date), normKey(r.item_code), normKey(r.item_name), String(n)].join("|")).digest("hex").slice(0, 20);
+
+export type PoIn = { poNo: string; customer: string; quoteNo: string; params: Params; lines: Line[] };
+
+async function upsertTracking(po: string, partner: string, type: "KH" | "NCC", status: string, e: string) {
+  const ex = (await fetchAll("crm_tracking")).find((r) => s(r.po_no).toUpperCase() === po.toUpperCase());
+  if (ex) await writeDb().from("crm_tracking").update({ eta: e, partner }).eq("po_no", ex.po_no);
+  else await writeDb().from("crm_tracking").insert({ po_no: po, partner, status, order_type: type, last_update: ddmmyyyy(vnNow()), eta: e, created_ts: new Date().toISOString().slice(0, 19) });
+}
+
+export async function confirmPo(u: User, q: PoIn) {
+  const po = s(q.poNo), cust = s(q.customer), lines = q.lines.filter((l) => l.code || l.name);
+  if (!po) throw new Error("Thiếu số PO khách hàng.");
+  if (!cust) throw new Error("Chưa chọn khách hàng.");
+  if (!lines.length) throw new Error("PO chưa có dòng hàng.");
+  const miss = lines.map((l, i) => (s(l.supplier) ? 0 : i + 1)).filter(Boolean);
+  if (miss.length) throw new Error(`Thiếu nhà cung cấp tại dòng ${miss.join(", ")}.`);
+  const calc = lines.map((l) => calcLine(l, q.params)), today = ddmmyyyy(vnNow()), iso = vnNow().toISOString().slice(0, 10);
+  const same = (r: Row, f: string) => s(r[f]).toUpperCase() === po.toUpperCase() && s(r.customer).toLowerCase() === cust.toLowerCase();
+  const asg = (await fetchAll("crm_sales_assignments").catch(() => [])).filter((a) => normKey(a.customer) === normKey(cust) && s(a.from_date) <= iso && (!s(a.to_date) || iso <= s(a.to_date)));
+  const owner = s(asg[asg.length - 1]?.sales_user);
+  // tính trước số PO NCC (giữ mã đơn chung khi lưu lại)
+  const allSup = await fetchAll("db_supplier_orders"), olds = allSup.filter((r) => same(r, "customer_po"));
+  const keep = new Map(olds.filter((r) => s(r.po_number)).map((r) => [s(r.supplier).toUpperCase(), s(r.po_number)]));
+  const taken = new Set([...allSup.map((r) => s(r.po_number).toUpperCase()), ...(await fetchAll("crm_tracking")).map((r) => s(r.po_no).toUpperCase())]);
+  const cores = new Set([...taken].map((x) => x.match(PN_SEQ_RE)?.[2]).filter(Boolean));
+  let core = [...keep.values()].map((v) => v.toUpperCase().match(PN_SEQ_RE)?.[2]).find(Boolean);
+  while (!core) { const c = Array.from({ length: 5 }, () => PN_ALPHA[randomInt(PN_ALPHA.length)]).join(""); if (!cores.has(c)) core = c; }
+  const sups = new Map((await fetchAll("crm_suppliers")).map((r) => [s(r.short_name).toUpperCase(), r]));
+  const groups = new Map<string, number[]>(); lines.forEach((l, i) => { const k = s(l.supplier).toUpperCase(); groups.set(k, [...(groups.get(k) ?? []), i]); });
+  const names = [...groups.keys()].sort(), plan = names.map((sup, i) => {
+    const code = s(sups.get(sup)?.supp_code).toUpperCase() || sup.replace(/[^A-Z0-9]/g, "").slice(0, 6) || "NCC", old = keep.get(sup) ?? "";
+    return { sup, old, no: old && !PN_SEQ_RE.test(old.toUpperCase()) ? old : `${code}-${core}-${i + 1}-${names.length}`, idx: groups.get(sup)! };
+  });
+  if (MOCK) return { po, ncc: plan.map((p) => `${p.sup}: ${p.no}`) };
+  const db = writeDb(), chk = (r: { error: any }) => { if (r.error) throw new Error(r.error.message); };
+  // 1. PO khách (ghi đè)
+  const oldC = (await fetchAll("db_customer_orders")).filter((r) => same(r, "po_number")).map((r) => r.id).filter((x) => x != null);
+  if (oldC.length) chk(await db.from("db_customer_orders").delete().in("id", oldC));
+  chk(await db.from("db_customer_orders").insert(lines.map((l, i) => ({ po_number: po, customer: cust, order_date: today, item_code: l.code, item_name: l.name, specs: l.specs,
+    qty: calc[i].qty, unit_price: calc[i].unit, total_price: calc[i].total, eta: eta(l.leadtime), category: l.category, created_by: u.username, quote_ref: s(q.quoteNo), sales_owner: owner }))));
+  if (q.quoteNo) await recordOutcome(u, q.quoteNo, cust, lines.map((l, i) => ({ code: l.code, name: l.name, specs: l.specs, qty: calc[i].qty })), true, po, "", "").catch(() => {});
+  await upsertTracking(po, cust, "KH", "Waiting", maxEta(lines.map((l) => l.leadtime)));
+  // đếm ngược giao hàng (follow_from_crm_po + follow_sync: chỉ thêm dòng mới, giữ trạng thái dòng cũ)
+  const have = new Set((await fetchAll("crm_po_follow").catch(() => [])).map((r) => s(r.follow_key))), seen = new Map<string, number>();
+  const fl = lines.map((l, i) => { const r: Row = { source: "CRM", sheet: "", po_no: po, customer: cust, po_date: iso, deadline: addDays(vnNow(), leadtimeDays(l.leadtime) || 30).toISOString().slice(0, 10),
+    item_code: s(l.code), item_name: s(l.name), qty: calc[i].qty, unit: "", unit_price: calc[i].unit, amount: calc[i].total, note: "" };
+    const k0 = followKey(r, 0), n = seen.get(k0) ?? 0; seen.set(k0, n + 1); r.follow_key = followKey(r, n); return r; }).filter((r) => !have.has(r.follow_key));
+  if (fl.length) await db.from("crm_po_follow").insert(fl.map((r) => ({ ...r, status: "open" })));
+  // 2. PO NCC
+  const oldS = olds.map((r) => r.id).filter((x) => x != null);
+  if (oldS.length) chk(await db.from("db_supplier_orders").delete().in("id", oldS));
+  for (const p of plan) {
+    if (p.old && p.old.toUpperCase() !== p.no) await db.from("crm_tracking").update({ po_no: p.no }).eq("po_no", p.old);
+    chk(await db.from("db_supplier_orders").insert(p.idx.map((i) => ({ po_number: p.no, customer_po: po, customer: cust, supplier: p.sup, order_date: today, item_code: lines[i].code,
+      item_name: lines[i].name, specs: lines[i].specs, qty: calc[i].qty, buying_price_rmb: calc[i].rmb, total_rmb: calc[i].rmb * calc[i].qty, exchange_rate: calc[i].rate,
+      buying_price_vnd: calc[i].buy, total_vnd: calc[i].btotal, leadtime: s(lines[i].leadtime), eta: eta(lines[i].leadtime) }))));
+    await upsertTracking(p.no, p.sup, "NCC", ORDER_WAIT, maxEta(p.idx.map((i) => lines[i].leadtime)));
+  }
+  // 3. chi phí (Dashboard)
+  const oldH = (await fetchAll("crm_shared_history")).filter((r) => same(r, "quote_no")).map((r) => r.id).filter((x) => x != null);
+  if (oldH.length) chk(await db.from("crm_shared_history").delete().in("id", oldH));
+  const ts = Math.floor(Date.now() / 1000), cfg = JSON.stringify({ full_data: fullData(lines, q.params) });
+  chk(await db.from("crm_shared_history").insert(lines.map((l, i) => ({ history_id: `PO_${po}_${ts}_${i}`, date: iso, quote_no: po, customer: cust, item_code: l.code, qty: calc[i].qty,
+    unit_price: calc[i].unit, total_price_vnd: calc[i].total, profit_vnd: calc[i].profit, config_data: cfg }))));
+  await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: `Xác nhận PO ${po} (web)`, tbl: "db_customer_orders", detail: `${cust} · ${lines.length} dòng · ${plan.length} PO NCC` });
+  return { po, ncc: plan.map((p) => `${p.sup}: ${p.no}`) };
+}

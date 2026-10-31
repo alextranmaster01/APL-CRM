@@ -6,7 +6,7 @@ import { calcLine } from "@/lib/quoteCalc";
 import { itemKey, loadQuote, outcomesFor, LOST_REASONS } from "@/lib/quoteSave";
 import NoAccess from "@/components/NoAccess";
 import PrintButton from "@/components/PrintButton";
-import { outcomeAction } from "./actions";
+import { outcomeAction, poAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
@@ -54,6 +54,11 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
           <li>Hiệu lực báo giá: 30 ngày. / Validity: 30 days.</li>
         </ul>
       </article>
+      {canPage(u.role, "Quản lý PO") && <form action={poAction} className="glass flex flex-wrap items-center gap-2 p-4 print:hidden">
+        <input type="hidden" name="no" value={q.quoteNo} /><input type="hidden" name="c" value={q.customer} />
+        <b>Khách đã ra PO?</b><input name="po" required placeholder="Số PO khách *" className="rounded-xl border border-white/10 bg-midnight/60 px-4 py-2" />
+        <button className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">✅ Xác nhận PO</button>
+        <span className="text-xs text-sub">Lưu PO khách + tách PO từng NCC + chi phí + tracking + đánh dấu TRÚNG. Sửa SL/giá thì bấm ✏️ Sửa báo giá trước.</span></form>}
       <form key={`${f.ok ?? ""}${f.err ?? ""}`} action={outcomeAction} className="glass space-y-3 p-4 print:hidden">
         <div className="font-semibold">Ghi kết quả báo giá</div>
         <input type="hidden" name="no" value={q.quoteNo} /><input type="hidden" name="c" value={q.customer} />
