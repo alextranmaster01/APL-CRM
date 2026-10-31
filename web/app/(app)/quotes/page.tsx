@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { canPage, myCustomers, normRole } from "@/lib/roles";
 import { quotes } from "@/lib/lists";
@@ -16,7 +17,7 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
   const won = rows.filter((r) => r.result === "Trúng").length;
   return (
     <div className="space-y-[1vw]">
-      <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Lịch sử báo giá</h1>
+      <div className="flex items-end gap-3 pt-2"><h1 className="font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Lịch sử báo giá</h1><Link href="/quotes/new" className="ml-auto rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">＋ Làm báo giá</Link></div>
       <section className="grid grid-cols-2 gap-[1vw] md:grid-cols-4">
         {[["Báo giá", rows.length, "memo"], ["Trúng", won, "target"], ["Tỷ lệ trúng", rows.length ? Math.round((won / rows.length) * 100) + "%" : "–", "chart_up"],
           ...(price ? [["Giá trị", fmtShort(rows.reduce((a, r) => a + r.total, 0)), "moneybag"]] : [])].map(([t, v, i]) => (
