@@ -30,7 +30,7 @@
 - Còn ~45 chỗ datetime.now() khác trong Streamlit (dashboard, hóa đơn, ETA…) ngoài phạm vi báo giá/giá mua – chưa đổi.
 - PO dòng cũ (không cấu hình BG) dùng Math.round, Streamlit round() – chỉ lệch khi đúng .5 đồng.
 
-## File đã sửa (PR xem bên dưới)
+## File đã sửa – PR #143 (branch claude/kiem-tra-cong-thuc; Claude bị chặn tự merge → anh Alex bấm merge)
 - web/lib/quoteCalc.ts: calcLine (làm tròn chỉ khi Unit là công thức, cảnh báo đúng chữ, `bad` = lỗi công thức/thiếu tỷ giá), applyTarget, pyRound, roundPrice, pctStr, badFormulas/resolveFx.
 - MỚI web/lib/quoteRecs.ts: phần thuần của Lưu báo giá (quoteRecords, fullData, quoteSig, planSave, rowActive, lineFormulas). quoteSave.ts dùng lại + loadQuote khôi phục công thức.
 - web/components/QuoteEditor.tsx: Apply AP/Unit, % LN, khóa Lưu khi lỗi, gửi Mã KH. PoNew.tsx: toFloat, pctStr. quoteMatch.ts: tỷ giá.
@@ -40,7 +40,7 @@
 ## Cách test
 - `cd web && npm ci` rồi `N=1500 tests-parity/run.sh` → "KHỚP 100%" cả 2 chiều. Sửa công thức ở Streamlit/web xong chạy lại.
 - `MOCK=1 npx next build` OK; Playwright MOCK /quotes/new: giá gõ 1.234.567 + làm tròn 10.000 giữ nguyên; =AP*1.2 ra 1.080.000; công thức lỗi → nút Lưu khóa; 0 lỗi trang.
-- test_dot1 Streamlit: xem kết quả trong PR.
+- test_dot1 Streamlit: 79 PASS; d07 FAIL khi chạy cả bộ nhưng PASS khi chạy riêng ở CẢ bản cũ lẫn bản mới (lỗi phụ thuộc thứ tự test có sẵn, không do PR này); d82–d101 chạy riêng.
 
 ## Lưu ý lần sau
 - Đổi công thức giá ở 1 bên → bắt buộc chạy tests-parity/run.sh.
