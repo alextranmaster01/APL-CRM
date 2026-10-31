@@ -1,7 +1,8 @@
 import "server-only";
 import * as XLSX from "xlsx";
-import { writeDb, Row } from "./db";
-import { driveReady, upload, safeName } from "./drive";
+import { writeDb, Row, fetchAll } from "./db";
+import { driveReady, upload, safeName, download } from "./drive";
+import { createHash } from "crypto";
 
 /** Port supplier_po_text: bảng chữ căn cột để dán chat/email NCC. */
 export function poText(recs: Row[]) {
@@ -15,8 +16,22 @@ export function poText(recs: Row[]) {
   return lines.join("\n") + "\n";
 }
 
-// File PO NCC dạng bảng (fallback _wb_from của app cũ) -> Drive PO_NCC/năm/NCC/tháng/PO khách + crm_po_files.
+// File PO NCC: form QUOTE-APL (fill_supplier_po), lỗi thì bảng (fallback _wb_from) -> Drive PO_NCC/năm/NCC/tháng/PO khách + crm_po_files.
 const NOTE = "MUST write this PO No. on invoice, packing list, cartons and DHL Shipper's Reference / 请务必在发票、装箱单、外箱及DHL运单参考号上注明此PO号";
+/** Form QUOTE-APL (Master data › Template) -> PO NCC qua hàm Python /api/po_form (đúng code app cũ). Lỗi -> null (dùng bảng). */
+async function formPo(no: string, sup: string, recs: Row[]) {
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL; if (!host) return null;
+  const t = (await fetchAll("crm_templates")).reverse().find((r) => String(r.template_name ?? "").trim().toUpperCase() === "QUOTE-APL" && r.file_id); if (!t) return null;
+  const tpl = Buffer.from(await (await download(String(t.file_id))).arrayBuffer()).toString("base64");
+  const sr = (await fetchAll("crm_suppliers")).find((r) => String(r.short_name ?? "") === sup) ?? {}, rmb = recs.some((r) => Number(r.buying_price_rmb) > 0);
+  const lts = recs.map((r) => String(r.leadtime ?? "")).filter(Boolean), ltd = (v: string) => Number(v.match(/\d+/)?.[0] ?? 0);
+  const r = await fetch(`https://${host}/api/po_form`, { method: "POST", headers: { "content-type": "application/json", "x-key": createHash("sha256").update(process.env.GOOGLE_CLIENT_SECRET ?? "").digest("hex") },
+    body: JSON.stringify({ template: tpl, entity: "APL", po_no: no, currency: rmb ? "CNY" : "VND", leadtime: lts.sort((a, b) => ltd(b) - ltd(a))[0] ?? "",
+      supplier: { short: sup, name: sr.eng_name || sr.vn_name || sup, address: sr.address_1 ?? "", contact: sr.contact_person ?? "", phone: sr.phone ?? "" },
+      lines: recs.map((x) => ({ name: x.item_name, code: x.item_code, specs: x.specs, qty: Number(x.qty) || 0, unit: "EA", price: Number(rmb ? x.buying_price_rmb : x.buying_price_vnd) || 0 })) }) });
+  return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+}
+
 export async function storeSupplierPo(no: string, sup: string, cpo: string, cus: string, date: string, recs: Row[]) {
   if (!driveReady()) return "";
   const cols = ["item_code", "item_name", "specs", "qty", "buying_price_rmb", "total_rmb", "exchange_rate", "buying_price_vnd", "total_vnd", "leadtime"];
@@ -25,7 +40,8 @@ export async function storeSupplierPo(no: string, sup: string, cpo: string, cus:
     ["TOTAL", "", "", sum("qty"), "", sum("total_rmb"), "", "", sum("total_vnd"), ""]]);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "PO NCC");
   const d = new Date(Date.now() + 7 * 36e5), path = ["PO_NCC", String(d.getUTCFullYear()), safeName(sup), String(d.getUTCMonth() + 1).padStart(2, "0"), safeName(cpo)], name = `${safeName(no)}.xlsx`;
-  const { id, folderId } = await upload(Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" })), path, name, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  const data = (await formPo(no, sup, recs).catch(() => null)) ?? Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+  const { id, folderId } = await upload(data, path, name, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   const link = `https://drive.google.com/file/d/${id}/view`;
   await upload(Buffer.from(poText(recs), "utf8"), path, `${safeName(no)}.txt`, "text/plain").catch(() => null);
   await writeDb().from("crm_po_files").upsert({ supplier_po: no, supplier: sup, customer_po: cpo, customer: cus, file_name: name, file_id: id, folder_link: `https://drive.google.com/drive/folders/${folderId}`, file_link: link, stored_path: [...path, name].join(" / ") }, { onConflict: "supplier_po" });
