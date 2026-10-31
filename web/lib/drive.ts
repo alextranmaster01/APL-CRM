@@ -42,3 +42,13 @@ export async function download(id: string) {
   const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: `Bearer ${await token()}` } });
   if (!r.ok) throw new Error(`Drive: ${r.status}`); return r;
 }
+
+/** Ảnh sản phẩm: cho ai có link xem được + link thumbnail như upload_to_drive_simple. */
+export async function shareLink(id: string) {
+  await api(`/drive/v3/files/${id}/permissions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: "reader", type: "anyone" }) }).catch(() => {});
+  return `https://drive.google.com/thumbnail?id=${id}&sz=w1000`;
+}
+/** Cho file vào Thùng rác (khôi phục được 30 ngày) – trash_drive_files. */
+export async function trash(id: string) {
+  await api(`/drive/v3/files/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }) });
+}

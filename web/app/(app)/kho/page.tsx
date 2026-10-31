@@ -1,5 +1,5 @@
 import { getUser } from "@/lib/auth";
-import { canPage } from "@/lib/roles";
+import { can, canPage } from "@/lib/roles";
 import { khoTable, KHO_COLS, KHO_FIT, KHO_PRICE, KHO_COST } from "@/lib/lists";
 import { fmtDate } from "@/lib/today";
 import NoAccess from "@/components/NoAccess";
@@ -17,7 +17,7 @@ type SP = { q?: string; ok?: string; err?: string; edit?: string; cols?: string;
 export default async function Kho({ searchParams: f }: { searchParams: SP }) {
   const u = getUser()!;
   if (!canPage(u.role, "Kho hàng")) return <NoAccess page="Kho hàng" />;
-  const { rows, hit, total, pairs, cost, price } = await khoTable(f, u.role);
+  const { rows, hit, total, pairs, cost, price } = await khoTable(f, u.role), danger = can("danger", u.role);
   const edit = f.edit ? rows.find((r) => Number(r.id) === Number(f.edit)) : undefined;
   const qs = (o: Partial<SP>) => { const p = new URLSearchParams(); const m = { q: f.q, cols: f.cols, all: f.all, ...o }; for (const [k, v] of Object.entries(m)) if (v) p.set(k, v); return `/kho?${p}`; };
   const back = new URLSearchParams(Object.entries({ q: f.q, cols: f.cols, all: f.all }).filter(([, v]) => v) as [string, string][]).toString();
@@ -42,7 +42,9 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
               <input name="rate" placeholder="Tỷ giá RMB" className={`${inputCls} w-28`} />
               <select name="mode" className={inputCls}><option value="new">Chỉ import dòng mới</option><option value="overwrite">Ghi đè dòng trùng</option></select><button className={btn}>Import</button></form>
             <div className="flex flex-col gap-2"><a href="/api/kho-xlsx" className={btn}>⬇️ Xuất kho ra Excel</a>
-              <span className="text-xs text-sub">Tự gắn SKU MISA, tìm ảnh, import mã nội bộ, dọn dòng trùng: dùng app cũ.</span></div>
+              <a href="/master?k=sku&sugg=1" className={btn} title="Gợi ý / gắn mã MISA cho bảng giá mua (Master data › Mã hàng)">🔗 Gắn SKU (MISA)</a>
+              <a href="/kho/images" className={btn}>🖼 Tự tìm ảnh hàng tiêu chuẩn</a>
+              {danger && <a href="/kho/tools" className="rounded-lg bg-rose-500/15 px-3 py-1.5 text-sm text-rose-300">Quản trị: mã nội bộ · dọn trùng · xoá ảnh…</a>}</div>
           </div></details>
         <details className="glass p-3" open={!!edit}><summary className="cursor-pointer text-sm">{edit ? `✏️ Sửa dòng #${edit.id}` : "➕ Thêm dòng"}</summary>
           <form action={khoAction} className="mt-2 flex flex-wrap gap-2"><input type="hidden" name="op" value="save" /><input type="hidden" name="id" value={edit?.id ?? 0} /><input type="hidden" name="back" value={back} />
