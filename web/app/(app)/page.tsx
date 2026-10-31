@@ -1,4 +1,5 @@
 import DashExtra from "@/components/DashExtra";
+import Territory from "@/components/Territory";
 import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { dashboard, Period } from "@/lib/dashboard";
@@ -25,7 +26,7 @@ function Kpi({ label, value, unit, note, tone = "text-ok", ico }: { label: strin
   );
 }
 
-export default async function Dashboard({ searchParams }: { searchParams: { p?: Period; kho?: string; wr?: string; tg?: string; ok?: string; err?: string } }) {
+export default async function Dashboard({ searchParams }: { searchParams: { p?: Period; kho?: string; wr?: string; tg?: string; ok?: string; err?: string; tb?: string; off?: string; rg?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Dashboard")) {   // vai trò không có Dashboard (Admin) -> trang React đầu tiên được phép
     const first = NAV.flatMap((x) => x.items).find(([n, , h]) => h && canPage(u.role, n));
@@ -34,6 +35,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
   }
   const p: Period = PERIODS.some(([k]) => k === searchParams.p) ? searchParams.p! : "month";
   const kho = searchParams.kho !== "0", d = await dashboard(p, kho), q = kho ? "" : "&kho=0";
+  const nw = new Date(), inP = (x: Date | null) => p === "all" || (!!x && x.getFullYear() === nw.getFullYear() && (p === "year" || x.getMonth() === nw.getMonth()));
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
   const legacy = process.env.STREAMLIT_URL || "#", seePrice = can("see_price", u.role), seeCost = can("see_cost", u.role), both = seePrice && seeCost;
   const total = d.status.reduce((a, s) => a + s.value, 0);
@@ -117,6 +119,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
         </div>
       </section>
       {searchParams.ok && <p className="text-sm text-emerald-400">✅ {searchParams.ok}</p>}{searchParams.err && <p className="text-sm text-rose-400">{searchParams.err}</p>}
+      {seePrice && <Territory allRev={d.allRev} inP={inP} sp={searchParams} />}
       {seePrice && <DashExtra allRev={d.allRev} khoList={d.khoList} wr={searchParams.wr} tg={searchParams.tg} />}
     </div>
   );
