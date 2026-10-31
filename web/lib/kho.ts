@@ -1,0 +1,41 @@
+import "server-only";
+import { fetchAll, MOCK, writeDb } from "./db";
+import { pyPost } from "./py";
+import type { User } from "./auth";
+
+// Port import Kho (read_kho_file + kho_sig chạy Python). mode new = bỏ dòng trùng; overwrite = xoá dòng cũ trùng rồi ghi mới.
+const F = ["id", "note", "customer", "item_code", "item_name", "specs", "buying_price_vnd", "supplier_name", "po_no", "po_date", "hev_code", "qty", "po_unit_price_vnd", "nuoc"];
+const audit = (u: User, action: string, detail: string) => writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action, tbl: "crm_purchases", detail });
+
+export async function importKho(u: User, file: File, rate: number, mode: string) {
+  if (!file?.size) throw new Error("Chọn file Excel Kho.");
+  if (MOCK) return `MOCK: đọc ${file.name}.`;
+  const old = (await fetchAll("crm_purchases")).map((r) => Object.fromEntries(F.map((k) => [k, r[k]])));
+  const { recs } = await (await pyPost("kho", { file: Buffer.from(await file.arrayBuffer()).toString("base64"), rate, old })).json();
+  const best = new Map<string, any>();
+  for (const r of recs as any[]) { const b = best.get(r._sig); if (!b || (Number(r.buying_price_rmb) || 0) < (Number(b.buying_price_rmb) || 0)) best.set(r._sig, r); }
+  const all = [...best.values()], dup = all.filter((r) => r._dup != null);
+  const ins = (mode === "overwrite" ? all : all.filter((r) => r._dup == null)).map(({ _sig, _dup, id, ...r }) => r);
+  if (mode === "overwrite") for (let i = 0; i < dup.length; i += 200) { const { error } = await writeDb().from("crm_purchases").delete().in("id", dup.slice(i, i + 200).map((r) => r._dup)); if (error) throw new Error(error.message); }
+  for (let i = 0; i < ins.length; i += 500) { const { error } = await writeDb().from("crm_purchases").insert(ins.slice(i, i + 500)); if (error) throw new Error(error.message); }
+  const msg = `Đọc ${recs.length} dòng · ghi ${ins.length} · trùng ${dup.length}${mode === "overwrite" ? " (đã ghi đè)" : " (bỏ qua)"}.`;
+  await audit(u, "Import Kho (web)", `${file.name}: ${msg}`);
+  return msg;
+}
+
+const EDIT = ["item_code", "item_name", "specs", "supplier_name", "customer", "po_no", "qty", "buying_price_rmb", "buying_price_vnd", "po_unit_price_vnd"];
+export async function saveKhoRow(u: User, id: number, fd: FormData) {
+  const row: any = {}; for (const k of EDIT) { const v = String(fd.get(k) ?? "").trim(); row[k] = /qty|price/.test(k) ? Number(v.replace(/,/g, "")) || 0 : v; }
+  if (!row.item_code && !row.item_name) throw new Error("Cần Mã hoặc Tên.");
+  if (MOCK) return id ? "MOCK: đã sửa." : "MOCK: đã thêm.";
+  const { error } = id ? await writeDb().from("crm_purchases").update(row).eq("id", id) : await writeDb().from("crm_purchases").insert(row);
+  if (error) throw new Error(error.message);
+  await audit(u, id ? "Sửa Kho (web)" : "Thêm Kho (web)", `${id || ""} ${row.item_code || row.item_name}`);
+  return id ? "Đã sửa dòng." : "Đã thêm dòng.";
+}
+export async function delKhoRow(u: User, id: number) {
+  if (MOCK) return "MOCK: đã xoá.";
+  const { error } = await writeDb().from("crm_purchases").delete().eq("id", id); if (error) throw new Error(error.message);
+  await audit(u, "Xoá Kho (web)", String(id));
+  return "Đã xoá dòng.";
+}
