@@ -27,6 +27,7 @@ export function mockRows(t: string): Record<string, any>[] {
     .forEach((a, i) => r.push({ ts: `2026-10-30 ${String(10 - i).padStart(2, "0")}:2${i}:00`, username: ["alex", "linh", "hung"][i % 3], action: a }));
   if (t === "crm_customers") C.forEach((c: string, i: number) => r.push({ id: i + 1, no: i + 1, short_name: c, eng_name: `${c} Co., Ltd`, vn_name: "", address_1: "KCN Quế Võ, Bắc Ninh", contact_person: "Mr. A", phone: "0900000000", tax_code: `23001${i}`, payment_term: "30 days" }));
   if (t === "crm_suppliers") ["SKM", "Misumi", "Omron"].forEach((c, i) => r.push({ id: i + 1, no: i + 1, short_name: c, eng_name: `${c} Ltd`, phone: "", tax_code: "", payment_term: "TT" }));
+  if (t === "crm_issues") ["Máy CNC lỗi trục Z", "Thiếu CO hàng Omron", "Khách đổi spec sensor"].forEach((x, i) => r.push({ id: i + 1, description: x, customer_name: C[i], assignee: "Linh Nguyen", status: i === 2 ? "Resolved" : "Open", progress_pct: i * 30, date_reported: d(i * 2), last_updated: d(i * 2) }));
   if (t === "crm_users") for (const [un, fn, ro] of [["ketoan", "Mai Pham", "Kế toán"], ["admin", "Hung Le", "Admin"]]) r.push({ username: un, full_name: fn, role: ro, active: "Y",
     pw_hash: "pbkdf2$1000$abc$" + require("crypto").pbkdf2Sync("demo1234", "abc", 1000, 32, "sha256").toString("hex") });
   if (t === "crm_users") r.push({ username: "sale", full_name: "Linh Nguyen", role: "Sales", active: "Y",
