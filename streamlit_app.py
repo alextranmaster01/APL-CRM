@@ -12399,7 +12399,7 @@ def po_follow_groups(rows, today=None):
 def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
-    today = _dt.date.today()
+    today = vn_now().date()   # giờ VN (Cloud chạy UTC: 0h–7h VN là ngày hôm trước)
     f_l, f_r = st.columns([3, 2], vertical_alignment="bottom")
     with f_l:
         sec("TRACKING · ĐẾM NGƯỢC GIAO HÀNG", "PO cần giao",
