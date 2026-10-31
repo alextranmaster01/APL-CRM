@@ -47,16 +47,12 @@
 - **Chưa test dữ liệu thật:** tìm ảnh Bing/DDG (sandbox chặn), PO 261030 dòng N210130983AB, template Drive + Supabase thật cho Xem/In báo giá, Matching, ECUS, Kho Excel, Nhập PO thật, ghi tiến độ, linkCustInfo.
 - Đề xuất gọn thêm (chưa làm): Issue gộp vào Việc hôm nay; gộp Kiện hàng + Invoice HQ 1 chỗ.
 
-## 5. PR chờ merge (kiểm bằng gh lúc 18:10 VN)
-| PR | Nội dung | Trạng thái |
-|---|---|---|
-| #132 | Web Nhập PO: cột Total báo giá + khớp theo giá PO | Mở, sẵn sàng merge |
-| #133 | Streamlit PO: cùng sửa như #132 | Draft – bấm Ready rồi merge |
-| #129 | Web: tạo báo giá từ dự án (?prj=) | Draft – bấm Ready rồi merge |
-| #134, #130, #87 | | ĐÃ MERGE |
+## 5. PR (cập nhật 18:15 VN 31/10)
+- Anh Alex cho Claude TỰ MERGE mọi PR (31/10 18:13): không chờ anh, build OK + không conflict là merge.
+- Đã merge hết: #132 (web Total báo giá), #133 (Streamlit Total báo giá), #129 (báo giá từ dự án), #134, #130, #87, #135 (file này). Không còn PR mở.
 
 ## 6. Việc anh Alex cần làm
-1. Merge #132, #133, #129 (gộp 1 lần cho đỡ lượt deploy).
+1. (Đã xong – Claude tự merge.) Kiểm Vercel deploy main xanh.
 2. Vercel → Settings → Environment Variables: `SMTP_USER`, `SMTP_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (rồi Redeploy).
 3. Dán Google OAuth client MỚI (client id, secret, refresh token) vào Streamlit Secrets (xem `handoff/SO_TAY_KET_NOI_GOOGLE.md`).
 4. Domain: đặt `apl-crm.vercel.app` trong Vercel → Domains.
@@ -69,7 +65,7 @@
 ## 7. Cách làm tiếp lần sau
 1. Mở project APL CRM, bảo: "đọc handoff/HANDOFF_20261031_TONG-HOP.md rồi làm tiếp mục …".
 2. Claude đọc file này + handoff liên quan (grep), KHÔNG đọc lại toàn bộ code.
-3. Kiểm PR mở: `gh api "repos/alextranmaster01/APL-CRM/pulls?state=open"`.
+3. Kiểm PR mở (Claude tự merge khi build OK): `gh api "repos/alextranmaster01/APL-CRM/pulls?state=open"`.
 4. Sửa Streamlit: backup vào `backup/streamlit_app_v<ngày>-<việc>_truoc-sua.py`, thêm test vào tests-shared, chạy hồi quy. Nếu hàm dùng cho web → sinh lại `web/api/_*.py`.
 5. Sửa web: branch từ origin/main → `npx next build` → MOCK + Playwright → 1 PR gộp.
 6. Ưu tiên tiếp: (a) nghiệm thu dữ liệu thật mục 6.9 rồi sửa lỗi; (b) đợt F MISA khi có file; (c) gọn thêm mục 4.
