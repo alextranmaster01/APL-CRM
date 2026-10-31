@@ -58,7 +58,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
       {canPage(u.role, "Quản lý PO") && <form action={poAction} className="glass flex flex-wrap items-center gap-2 p-4 print:hidden">
         <input type="hidden" name="no" value={q.quoteNo} /><input type="hidden" name="c" value={q.customer} />
         <b>Khách đã ra PO?</b><input name="po" required placeholder="Số PO khách *" className="rounded-xl border border-white/10 bg-midnight/60 px-4 py-2" />
-        <label className="text-sm"><input type="checkbox" name="sales" value="1" /> Chỉ lưu doanh số (PO cũ, không đặt NCC)</label><button className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">✅ Xác nhận PO</button>
+        <input name="files" type="file" multiple title="File PO khách (tuỳ chọn) → kho chứng từ" className="w-48 text-xs" /><label className="text-sm"><input type="checkbox" name="sales" value="1" /> Chỉ lưu doanh số (PO cũ, không đặt NCC)</label><button className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">✅ Xác nhận PO</button>
         <span className="text-xs text-sub">Lưu PO khách + tách PO từng NCC + chi phí + tracking + đánh dấu TRÚNG. Sửa SL/giá thì bấm ✏️ Sửa báo giá trước.</span></form>}
       <form key={`${f.ok ?? ""}${f.err ?? ""}`} action={outcomeAction} className="glass space-y-3 p-4 print:hidden">
         <div className="font-semibold">Ghi kết quả báo giá</div>

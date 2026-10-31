@@ -1,5 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
+import { filesFrom, saveDocs } from "@/lib/docs";
 import { getUser } from "@/lib/auth";
 import { loadQuote, recordOutcome } from "@/lib/quoteSave";
 import { confirmPo } from "@/lib/poSave";
@@ -24,7 +25,9 @@ export async function poAction(fd: FormData) {
     if (!canPage(u.role, "Quản lý PO")) throw new Error("Không có quyền tạo PO.");
     const q = await loadQuote(no, c); if (!q) throw new Error("Không tìm thấy báo giá.");
     const r = await confirmPo(u, { poNo: String(fd.get("po") ?? ""), customer: q.customer, quoteNo: q.quoteNo, params: q.params, lines: q.lines, salesOnly: fd.get("sales") === "1" });
-    m = `ok=${encodeURIComponent(r.ncc.length ? `Đã lưu PO ${r.po} + ${r.ncc.length} PO NCC (${r.ncc.join(", ")}) + chi phí + tracking.` : `Đã lưu PO ${r.po} vào doanh số (không đặt NCC).`)}`;
+    const fs = await filesFrom(fd); let w = "";
+    if (fs.length) try { const d = await saveDocs(u, fs, { doc_type: "PO khách hàng", doc_no: r.po, customer: q.customer, po_no: r.po }); w = ` · lưu ${d.saved.length} file PO khách`; } catch (e: any) { w = ` · ⚠️ chưa lưu file PO (${e?.message})`; }
+    m = `ok=${encodeURIComponent((r.ncc.length ? `Đã lưu PO ${r.po} + ${r.ncc.length} PO NCC (${r.ncc.join(", ")}) + chi phí + tracking.` : `Đã lưu PO ${r.po} vào doanh số (không đặt NCC).`) + w)}`;
   } catch (e: any) { m = `err=${encodeURIComponent(e?.message ?? String(e))}`; }
   redirect(`${back}&${m}`);
 }
