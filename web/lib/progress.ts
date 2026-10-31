@@ -1,0 +1,44 @@
+import "server-only";
+import { createClient } from "@supabase/supabase-js";
+import { fetchAll, MOCK, Row } from "./db";
+import { canPage } from "./roles";
+import type { User } from "./auth";
+
+// Ghi tiến độ = đúng RPC crm_update_progress của Streamlit (update_progress): RPC tự ghi crm_progress_events (audit) + kiểm p_expected chống ghi đè.
+const sb = () => createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_KEY!, { auth: { persistSession: false } });
+export const TABLE = { tracking: "crm_tracking", payment: "crm_payments" } as const;
+export type Kind = keyof typeof TABLE;
+
+export function actionsFor(kind: Kind, row: Row): Record<string, string> {
+  const a: Record<string, string> = kind === "payment" ? { paid: "Đã nhận thanh toán" }
+    : row.order_type === "NCC" ? { ordered: "Đã đặt hàng NCC", received: "Đã nhận đủ hàng" } : { delivered: "Đã giao hàng cho khách" };
+  return { ...a, reschedule: "Hẹn lại / cập nhật hạn mới" };
+}
+
+export async function loadTarget(kind: Kind, id: number) {
+  return (await fetchAll(TABLE[kind])).find((r) => Number(r.id) === id) ?? null;
+}
+
+export async function events(kind: Kind, id: number): Promise<Row[]> {
+  if (MOCK) return [];
+  const { data } = await sb().from("crm_progress_events").select("action,effective_date,new_status,note,actor,created_at")
+    .eq("target_kind", kind).eq("target_id", id).order("created_at", { ascending: false }).limit(20);
+  return data ?? [];
+}
+
+export async function updateProgress(u: User, kind: Kind, id: number, action: string, day: string, note: string) {
+  if (!canPage(u.role, "Tracking")) throw new Error("Không có quyền cập nhật tiến độ.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Chọn ngày thực tế.");
+  const row = await loadTarget(kind, id);
+  if (!row) throw new Error("Dòng đã bị xóa hoặc thay đổi.");
+  if (!(action in actionsFor(kind, row))) throw new Error("Hành động không hợp lệ.");
+  if (kind === "tracking" && row.order_type === "NCC" && action === "received") {   // shipment_order_managed
+    const ids = new Set((await fetchAll("db_supplier_orders")).filter((r) => String(r.po_number ?? "").toUpperCase() === String(row.po_no ?? "").toUpperCase()).map((r) => r.id));
+    if ((await fetchAll("crm_shipment_lines").catch(() => [])).some((r) => ids.has(r.supplier_order_id)))
+      throw new Error("PO đã chia kiện: nhận từng item tại Kiện hàng / Invoice(HQ) ở app hiện tại.");
+  }
+  if (MOCK) return;
+  const { error } = await sb().rpc("crm_update_progress", { p_kind: kind, p_id: id, p_action: action, p_date: day, p_note: note.trim(),
+    p_actor: u.username, p_proof: "", p_expected: String((kind === "payment" ? row.payment_status : row.status) ?? "") });
+  if (error) throw new Error(error.message);
+}
