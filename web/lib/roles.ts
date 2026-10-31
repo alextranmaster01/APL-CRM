@@ -13,7 +13,7 @@ const ROLE_PAGES: Record<string, string[] | "all"> = {
   Admin: ["Kho hàng", "Giao nhận & sửa chữa", "Issue", "Master data", "Người dùng"],
 };
 // Trang React -> trang Streamlit tương ứng để xét quyền
-const ALIAS: Record<string, string> = { "Hồ sơ PO": "Việc hôm nay", "Giao hàng": "Tracking", "QC hàng về": "Tracking" };   // Streamlit: Hồ sơ PO nằm trong Việc hôm nay
+const ALIAS: Record<string, string> = { "Hồ sơ PO": "Việc hôm nay", "Giao hàng": "Tracking", "QC hàng về": "Tracking", "Tờ khai HQ": "Invoice(HQ)" };   // Streamlit: Hồ sơ PO nằm trong Việc hôm nay
 export function canPage(role: string, page: string) {
   const p = ROLE_PAGES[normRole(role)];
   return p === "all" || !!p?.includes(ALIAS[page] ?? page);

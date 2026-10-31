@@ -4,6 +4,7 @@ import { canPage, can } from "@/lib/roles";
 import { invoices, BUCKET_NAMES, waiting, rushLocked } from "@/lib/invoices";
 import { driveReady } from "@/lib/drive";
 import { MOCK } from "@/lib/db";
+import { urgentRelease } from "@/lib/customs";
 import { badge } from "@/lib/today";
 import NoAccess from "@/components/NoAccess";
 import { paidAction, invAction, docAction } from "./actions";
@@ -15,6 +16,7 @@ const m = (v: any) => Math.round(Number(v) || 0).toLocaleString("vi-VN"), sm = "
 export default async function Invoices({ searchParams: f }: { searchParams: { q?: string; dt?: string; bin?: string; t?: string; ok?: string; err?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Hóa đơn & Chứng từ")) return <NoAccess page="Hóa đơn & Chứng từ" />;
+  if (!MOCK) await urgentRelease().catch(() => 0);   // như app cũ: mở trang -> mở xuất HĐ cho PO giao gấp đã có hàng NK
   const [{ check, aging, active }, wait] = await Promise.all([invoices(), waiting()]), t = ["pay", "inv", "docs"].includes(f.t ?? "") ? f.t! : "po", drive = MOCK || driveReady(), nMiss = check.filter((c) => c.miss).length, legacy = process.env.STREAMLIT_URL || "#";
   const docs = t === "docs" ? await docList(f.q, f.dt, !!f.bin) : [];
   const today = new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10), seePrice = can("see_price", u.role);
