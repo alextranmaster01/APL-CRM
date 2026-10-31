@@ -1,13 +1,12 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
-import { fetchAll, MOCK, Row } from "./db";
+import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { canPage } from "./roles";
 import { normKey, toFloat } from "./num";
 import { calcLine, Line, Params } from "./quoteCalc";
 import type { User } from "./auth";
 
 // Lưu báo giá = cùng bảng / cột / luật số -R như nút "LƯU LỊCH SỬ" của Streamlit (plan_quote_save, quote_content_sig).
-const sb = () => createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_KEY!, { auth: { persistSession: false } });
+const sb = writeDb;
 const s = (v: any) => (v == null ? "" : String(v).trim());
 const base = (q: any) => s(q).replace(/-R\d+$/i, ""), rev = (q: any) => +(s(q).match(/-R(\d+)$/i)?.[1] ?? 0);
 const r8 = (v: any) => Math.round(toFloat(v) * 1e8) / 1e8;

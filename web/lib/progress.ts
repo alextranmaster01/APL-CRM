@@ -1,11 +1,10 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
-import { fetchAll, MOCK, Row } from "./db";
+import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { canPage } from "./roles";
 import type { User } from "./auth";
 
 // Ghi tiến độ = đúng RPC crm_update_progress của Streamlit (update_progress): RPC tự ghi crm_progress_events (audit) + kiểm p_expected chống ghi đè.
-const sb = () => createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_KEY!, { auth: { persistSession: false } });
+const sb = writeDb;
 export const TABLE = { tracking: "crm_tracking", payment: "crm_payments" } as const;
 export type Kind = keyof typeof TABLE;
 
