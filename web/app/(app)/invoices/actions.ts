@@ -35,7 +35,7 @@ export async function docAction(fd: FormData) {
       const g = (k: string) => String(fd.get(k) ?? "").trim(), day = g("day");
       if (!g("customer") || !g("po_no")) throw new Error("Nhập khách và số PO.");
       const r = await saveDocs(u, await filesFrom(fd), { doc_type: g("doc_type"), doc_no: g("doc_no"), doc_date: day && day.split("-").reverse().join("/"), customer: g("customer"), po_no: g("po_no"), note: g("note") });
-      if (!r.saved.length && !r.dups.length) throw new Error("Chọn file."); msg = `${r.saved.length} file${r.dups.length ? ` · trùng: ${r.dups.join("; ")}` : ""}`; } }
+      if (!r.saved.length && !r.dups.length) throw new Error("Chọn file."); if (!r.saved.length) throw new Error(`File này đã có trong kho, không lưu lại: ${r.dups.join("; ")}`); msg = `${r.saved.length} file${r.dups.length ? ` · bỏ qua file trùng: ${r.dups.join("; ")}` : ""}`; } }
   catch (e: any) { err = e?.message ?? String(e); }
   redirect(`/invoices?t=docs&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
 }
