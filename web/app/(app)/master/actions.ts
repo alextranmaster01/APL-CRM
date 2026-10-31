@@ -23,3 +23,16 @@ export async function xAction(fd: FormData) {
   catch (e: any) { err = e?.message ?? String(e); }
   redirect(`/master?k=${k}&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
 }
+
+import { syncPartners, importStock, importPrice, newSku, markSynced, addAlias, delAlias } from "@/lib/mdImport";
+export async function mdAction(fd: FormData) {
+  const u = getUser(); if (!u) redirect("/login");
+  const k = String(fd.get("k")), g = (n: string) => String(fd.get(n) ?? ""), f = fd.get("file") as File; let err = "", msg = "";
+  try { if (!canPage(u.role, "Master data")) throw new Error("Không có quyền.");
+    const op = g("op");
+    msg = op === "kh" ? await syncPartners(u, f, "crm_customers") : op === "ncc" ? await syncPartners(u, f, "crm_suppliers") : op === "stock" ? await importStock(u, f)
+      : op === "price" ? await importPrice(u, f) : op === "sku" ? await newSku(u, g("type"), g("name"), g("specs"), g("unit"), Number(g("vat")), g("force") === "1")
+      : op === "sync" ? await markSynced(u, fd.getAll("id").map(Number)) : op === "alias" ? await addAlias(u, g("sku"), g("pt"), g("partner"), g("ct"), g("code")) : await delAlias(u, Number(g("aid"))); }
+  catch (e: any) { err = e?.message ?? String(e); }
+  redirect(`/master?k=${k}&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
+}
