@@ -2,9 +2,21 @@ import { writeDb, MOCK } from "@/lib/db";
 import { can, pagesOf } from "@/lib/roles";
 import { ROLES } from "@/lib/users";
 import { inputCls } from "@/components/Filter";
+import { recipients } from "@/lib/notify";
+import { notifyAction } from "./actions";
 
 const ok = (b: boolean) => (b ? "✓" : "—");
-export default async function UserTabs({ f }: { f: { t?: string; fu?: string; q?: string } }) {
+export default async function UserTabs({ f }: { f: { t?: string; fu?: string; q?: string; ok?: string; err?: string } }) {
+  const flash = <>{f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}</>;
+  if (f.t === "tg") { const rs = await recipients(); const H = (p: { children: any }) => <input type="hidden" name="id" value={p.children} />; return (
+    <div className="glass space-y-3 p-4 text-sm">{flash}
+      <p className="text-sub">Email cảnh báo quá hạn (đặt hàng NCC, giao hàng, thanh toán, dự án, issue) gửi tới danh sách dưới. Gửi bằng Gmail App Password: cài SMTP_USER + SMTP_PASSWORD trong Vercel → Settings → Environment Variables (không ghi vào code).</p>
+      {rs.map((r: any) => <div key={r.id} className="flex flex-wrap gap-2"><form action={notifyAction} className="flex flex-wrap gap-2"><H>{r.id}</H>
+        <input name="name" defaultValue={r.name} placeholder="Họ tên" className={inputCls} /><input name="email" defaultValue={r.email} className={inputCls} />
+        <select name="active" defaultValue={r.active || "Y"} className={inputCls}><option value="Y">Nhận</option><option value="N">Tạm ngừng</option></select><button className="rounded-lg bg-cyan/20 px-3 text-cyan">Lưu</button></form>
+        <form action={notifyAction}><H>{r.id}</H><input type="hidden" name="op" value="del" /><button className="px-2 py-1.5">🗑</button></form></div>)}
+      <form action={notifyAction} className="flex flex-wrap gap-2"><input name="name" placeholder="Họ tên" className={inputCls} /><input name="email" placeholder="email@..." required className={inputCls} /><input type="hidden" name="active" value="Y" /><button className="rounded-lg bg-electric/70 px-3 text-ink">＋ Thêm</button></form>
+      <form action={notifyAction}><input type="hidden" name="op" value="test" /><button className="rounded-lg border border-white/15 px-3 py-1.5">📧 Gửi email thử</button></form></div>); }
   if (f.t === "perm") return (
     <div className="glass overflow-x-auto p-4"><table className="w-full text-sm"><thead className="text-left text-sub"><tr><th className="py-1.5 pr-3">Vai trò</th><th className="pr-3">Được vào trang</th><th className="pr-3">Giá vốn</th><th className="pr-3">Giá bán</th><th>Trả NCC</th></tr></thead>
       <tbody>{ROLES.map((r) => <tr key={r} className="border-t border-white/5 align-top"><td className="py-1.5 pr-3 font-semibold">{r}</td><td className="pr-3 text-sub">{pagesOf(r)}</td><td className="pr-3">{ok(can("see_cost", r))}</td><td className="pr-3">{ok(can("see_price", r))}</td><td>{ok(can("pay_supplier", r))}</td></tr>)}</tbody></table>

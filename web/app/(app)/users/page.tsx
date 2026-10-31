@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export default async function Users({ searchParams: f }: { searchParams: { edit?: string; ok?: string; err?: string; t?: string; fu?: string; q?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Người dùng")) return <NoAccess page="Người dùng" />;
-  const tabs = <div className="flex gap-2 text-sm">{[["", "Tài khoản"], ["perm", "Phân quyền"], ["log", "Nhật ký"], ["bk", "Sao lưu"]].map(([k, l]) => <Link key={k} href={`/users${k ? `?t=${k}` : ""}`} className={`rounded-lg px-3 py-1.5 ${(f.t ?? "") === k ? "bg-electric/70 text-ink" : "glass"}`}>{l}</Link>)}</div>;
+  const tabs = <div className="flex gap-2 text-sm">{[["", "Tài khoản"], ["perm", "Phân quyền"], ["log", "Nhật ký"], ["bk", "Sao lưu"], ["tg", "📣 Thông báo"]].map(([k, l]) => <Link key={k} href={`/users${k ? `?t=${k}` : ""}`} className={`rounded-lg px-3 py-1.5 ${(f.t ?? "") === k ? "bg-electric/70 text-ink" : "glass"}`}>{l}</Link>)}</div>;
   if (f.t) return <div className="space-y-[1vw]">{tabs}<UserTabs f={f} /></div>;
   const rows = await users(), isNew = f.edit === "new", cur = isNew ? {} : f.edit ? rows.find((r) => r.username === f.edit) : null;
   return (
