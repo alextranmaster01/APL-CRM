@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { canPage, can } from "@/lib/roles";
-import { invoices, BUCKET_NAMES, waiting } from "@/lib/invoices";
+import { invoices, BUCKET_NAMES, waiting, rushLocked } from "@/lib/invoices";
 import { driveReady } from "@/lib/drive";
 import { MOCK } from "@/lib/db";
 import { badge } from "@/lib/today";
@@ -41,7 +41,7 @@ export default async function Invoices({ searchParams: f }: { searchParams: { q?
       </> : t === "inv" ? (!drive ? <p className="glass p-3 text-sm text-amber-300">⚠️ Chưa nối Google Drive – cần thêm GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN trên Vercel. Tạm xuất HĐ ở app cũ.</p>
         : wait.length ? wait.map(([cus, ps]) => <form key={cus} action={invAction} className="glass space-y-2 p-3 text-sm">
           <b>{cus}</b> <span className="text-xs text-sub">· {ps.length} PO chờ xuất HĐ – tick PO gộp chung 1 hoá đơn</span>
-          <div className="flex flex-wrap gap-3">{ps.map((p) => <label key={p.id} className="flex items-center gap-1"><input type="checkbox" name="id" value={p.id} defaultChecked />{p.po_no}{seePrice ? <span className="text-xs text-sub">({m(p.amount)})</span> : null}</label>)}</div>
+          <div className="flex flex-wrap gap-3">{ps.map((p) => <label key={p.id} className="flex items-center gap-1"><input type="checkbox" name="id" value={p.id} defaultChecked={!rushLocked(p)} disabled={rushLocked(p)} />{p.po_no}{rushLocked(p) && <span className="text-xs text-amber-300">🔒 giao gấp, chờ NK</span>}{seePrice ? <span className="text-xs text-sub">({m(p.amount)})</span> : null}</label>)}</div>
           <div className="flex flex-wrap items-center gap-2"><input name="no" required placeholder="Số HĐ" className={sm} /><input name="day" type="date" required defaultValue={today} max={today} className={sm} />
             <input name="files" type="file" required multiple accept=".pdf,.xml,.jpg,.png" className="text-xs" /><button className="rounded-lg bg-electric/70 px-3 py-1 text-ink">🧾 Xuất HĐ</button></div>
         </form>) : <p className="text-sm text-sub">👏 Không có đơn chờ xuất hoá đơn.</p>)
