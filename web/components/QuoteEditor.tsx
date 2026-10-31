@@ -7,7 +7,7 @@ import { saveQuoteAction, suggestNoAction, lookupKho } from "@/app/(app)/quotes/
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
 const inp = "w-full rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 outline-none focus:border-cyan";
 const DRAFT = "apl_quote_draft";
-const WARRANTY_OPTS = ["3 tháng", "6 tháng", "12 tháng", "24 tháng"], WARRANTY_DEFAULT = "12 tháng";   // giống Streamlit
+const WARRANTY_OPTS = ["N/A", "03 tháng", "06 tháng", "12 tháng", "24 tháng"], WARRANTY_DEFAULT = "12 tháng", OTHER = "Khác (tự điền)…";
 const COLS: [keyof Line, string, string][] = [["code", "Mã hàng", "w-36"], ["name", "Tên hàng", "w-40"], ["specs", "Specs", "w-52"], ["qty", "SL", "w-16"],
   ["rmb", "Mua RMB", "w-24"], ["buyVnd", "Mua VND", "w-28"], ["ap", "AP VND", "w-28"], ["price", "Giá bán VND", "w-28"], ["supplier", "NCC", "w-28"], ["leadtime", "Leadtime", "w-24"]];
 
@@ -19,7 +19,7 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
   const [service, setService] = useState(false), [target, setTarget] = useState("15"), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [pending, start] = useTransition();
   const [paste, setPaste] = useState<string | null>(null);
   const [look, setLook] = useState<{ i: number; rows: any[] } | null>(null);
-  const [ver, setVer] = useState(0);   // đổi khi nạp báo giá cũ / nháp -> ô cấu hình hiện đúng số đã lưu
+  const [ver, setVer] = useState(0), [wOther, setWOther] = useState(false);   // bảo hành "Khác" -> ô tự điền   // đổi khi nạp báo giá cũ / nháp -> ô cấu hình hiện đúng số đã lưu
 
   // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
   useEffect(() => { if (init) { setCustomer(init.customer); setEntity(init.entity); setQuoteNo(init.quoteNo); setWarranty(init.warranty || WARRANTY_DEFAULT); setService(!!init.service);
@@ -60,7 +60,8 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
         <label className="text-sm text-sub">Pháp nhân<select value={entity} onChange={(e) => setEntity(e.target.value)} className={`${inp} mt-1 text-ink`}><option value="">(không)</option>{ENTITIES.map((e) => <option key={e}>{e}</option>)}</select></label>
         <label className="text-sm text-sub md:col-span-2">Số báo giá<input value={quoteNo} onChange={(e) => setQuoteNo(e.target.value)} placeholder="Để trống = tự sinh số khi lưu" className={`${inp} mt-1 text-ink`} />
           {entity && quoteNo && <span className="text-xs">Sẽ lưu: {entityQuoteNo(entity, quoteNo)}</span>}</label>
-        <label className="text-sm text-sub">Bảo hành<select value={warranty} onChange={(e) => setWarranty(e.target.value)} className={`${inp} mt-1 text-ink`}>{[...new Set([...WARRANTY_OPTS, warranty])].map((w) => <option key={w}>{w}</option>)}</select></label>
+        <label className="text-sm text-sub">Bảo hành<select value={wOther || !WARRANTY_OPTS.includes(warranty) ? OTHER : warranty} onChange={(e) => { const v = e.target.value, o = v === OTHER; setWOther(o); setWarranty(o ? "" : v); }} className={`${inp} mt-1 text-ink`}>{[...WARRANTY_OPTS, OTHER].map((w) => <option key={w}>{w}</option>)}</select>
+          {(wOther || !WARRANTY_OPTS.includes(warranty)) && <input autoFocus value={warranty} onChange={(e) => setWarranty(e.target.value)} placeholder="Nhập nội dung bảo hành" className={`${inp} mt-1 text-ink`} />}</label>
       </div>
       <details className="glass p-4">
         <summary className="cursor-pointer font-semibold">⚙️ Cấu hình chi phí <span className="ml-2 text-sm font-normal text-sub">{summary || "chưa đặt (bấm để mở)"}</span></summary>
@@ -112,7 +113,7 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
         {seeCost && <><div><div className="text-xs text-sub">Lãi</div><div className={`font-display text-2xl font-extrabold ${tot.profit < 0 ? "text-bad" : "text-ok"}`}>{n0(tot.profit)} ₫</div></div>
           <div><div className="text-xs text-sub">% lãi</div><div className="font-display text-2xl font-extrabold">{tot.total ? ((tot.profit / tot.total) * 100).toFixed(1) : "0"}%</div></div></>}
         <div className="ml-auto flex gap-2">
-          <button type="button" onClick={() => { if (confirm("Xóa bảng đang làm?")) { setLines([emptyLine()]); setQuoteNo(""); setCustomer(""); setEntity(""); setWarranty(WARRANTY_DEFAULT); setService(false); setMsg(null); } }} className="rounded-xl border border-white/15 px-4 py-2">↺ Làm mới</button>
+          <button type="button" onClick={() => { if (confirm("Xóa bảng đang làm?")) { setLines([emptyLine()]); setQuoteNo(""); setCustomer(""); setEntity(""); setWarranty(WARRANTY_DEFAULT); setWOther(false); setService(false); setMsg(null); } }} className="rounded-xl border border-white/15 px-4 py-2">↺ Làm mới</button>
           <button type="button" disabled={pending} onClick={save} className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50">{pending ? "Đang lưu…" : "💾 Lưu lịch sử"}</button></div>
         {msg && <div className={`w-full ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.ok ? "✅ " : "⚠️ "}{msg.t}{msg.ok && /lưu|không đổi/.test(msg.t) && <a href={`/quotes/view?no=${encodeURIComponent(quoteNo)}&c=${encodeURIComponent(customer)}`} className="ml-3 text-cyan underline">👁 Xem / in PDF</a>}</div>}
         <p className="w-full text-xs text-sub">Bản in theo mẫu riêng từng pháp nhân (Excel/PDF đóng dấu) vẫn dùng app hiện tại; báo giá lưu ở đây mở được bên đó.</p>
