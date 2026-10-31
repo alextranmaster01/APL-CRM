@@ -87,7 +87,12 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
             <span className="font-mono">{k.code}</span><span className="truncate text-sub">{k.name} {k.specs}</span><span className="ml-auto whitespace-nowrap">{k.sup} · {k.rmb ? `${k.rmb} RMB` : `${n0(k.vnd)} VND`} · {k.d}</span></button>)
             : <div className="text-sub">Không thấy trong Kho.</div>}</div>}
         <div className="mt-2 flex gap-2"><button type="button" onClick={() => setLines((ls) => [...ls, emptyLine()])} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">＋ Thêm dòng</button>
-          <button type="button" onClick={() => setPaste(paste == null ? "" : null)} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">📋 Dán từ Excel / RFQ</button></div>
+          <button type="button" onClick={() => setPaste(paste == null ? "" : null)} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">📋 Dán từ Excel / RFQ</button>
+          <label className="cursor-pointer rounded-lg border border-white/15 px-3 py-1.5 text-sm">📂 Nhập file .xlsx<input type="file" accept=".xlsx,.xls,.csv" hidden onChange={async (e) => {
+            const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; const X = await import("xlsx");
+            const wb = X.read(await f.arrayBuffer()); const add = parsePaste(X.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { FS: "\t", blankrows: false }));
+            if (!add.length) return setMsg({ ok: false, t: "File không có dòng hợp lệ." });
+            setLines((ls) => [...ls.filter((l) => l.code || l.name || l.specs), ...add]); setMsg({ ok: true, t: `Đã nhập ${add.length} dòng từ ${f.name}.` }); }} /></label></div>
         {paste != null && <div className="mt-2 space-y-2 rounded-xl border border-cyan/40 p-3 text-sm">
           <div className="text-sub">Copy các ô trong Excel (có hoặc không dòng tiêu đề) rồi dán vào đây. Không có tiêu đề thì thứ tự cột: Mã | Tên | Specs | SL | ĐVT.</div>
           <textarea value={paste} onChange={(e) => setPaste(e.target.value)} rows={6} className={`${inp} font-mono text-xs`} />
