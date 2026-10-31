@@ -4,12 +4,12 @@ import { canPage, myCustomers, normRole } from "@/lib/roles";
 import { quotes } from "@/lib/lists";
 import { fmtShort } from "@/lib/fmt";
 import NoAccess from "@/components/NoAccess";
-import { FilterBar, inputCls } from "@/components/Filter";
+import { FilterBar, inputCls, Select } from "@/components/Filter";
 
 export const dynamic = "force-dynamic";
 const TONE: Record<string, string> = { "Trúng": "bg-ok/80 text-midnight", "Trượt": "bg-bad/80", "Chờ phản hồi": "bg-warn/80 text-midnight" };
 
-export default async function Quotes({ searchParams: f }: { searchParams: { q?: string; all?: string; old?: string } }) {
+export default async function Quotes({ searchParams: f }: { searchParams: { q?: string; all?: string; old?: string; m?: string; r?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Báo giá")) return <NoAccess page="Báo giá" />;
   const sales = normRole(u.role) === "Sales", mine = sales && !f.all ? await myCustomers(u.username) : [];
@@ -27,7 +27,9 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
           </div>))}
       </section>
       <FilterBar>
-        <input name="q" defaultValue={f.q} placeholder="Số BG, khách, người lập…" className={`${inputCls} min-w-[220px] flex-1`} />
+        <input name="q" defaultValue={f.q} placeholder="Số BG, khách, mã hàng, specs…" className={`${inputCls} min-w-[220px] flex-1`} />
+        <select name="m" defaultValue={f.m ?? ""} className={inputCls}><option value="">Mọi tháng</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>Tháng {i + 1}</option>)}</select>
+        <Select name="r" value={f.r} opts={["Chờ phản hồi", "Trúng", "Trượt"]} all="Mọi kết quả" />
         <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="old" value="1" defaultChecked={!!f.old} />Hiện các năm trước</label>
         {sales && <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="all" value="1" defaultChecked={!!f.all} />Mọi khách</label>}
       </FilterBar>
