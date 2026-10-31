@@ -11,7 +11,9 @@ import { DEFAULT_PARAMS, type Line } from "@/lib/quoteCalc";
 export type Cfg = { tax: number; end: number; buy: number; vat: number; mgmt: number; pay: number };
 export type PoRow = { warn: string; code: string; name: string; specs: string; qty: number; sku: string; quote_no: string; quote_price: number | null; quote_total?: number | null; category: string;
   rmb: number; rate: number; buy: number; ap: number; price: number; tax: number; vat: number; end: number; buyer: number; mgmt: number; pay: number; trans: number;
-  supplier: string; leadtime: string; src_quote: string };
+  supplier: string; leadtime: string; src_quote: string;
+  // PR #138 Streamlit: tính theo công thức Báo giá (auto) – công thức AP/Unit của dòng báo giá, round_step, AP/SL báo giá để đối chiếu
+  forms?: Record<string, string>; round_step?: number; auto?: boolean; bg_ap?: number; bg_qty?: number };
 const need = () => { const u = getUser(); if (!u || !canPage(u.role, "Quản lý PO")) throw new Error("Không có quyền."); return u; };
 
 export async function poDefaultsAction(customer: string): Promise<Cfg> {
@@ -28,7 +30,7 @@ export async function poLoadAction(fd: FormData): Promise<{ rows?: PoRow[]; msgs
     if (!fs.length) throw new Error("Chưa upload file PO!");
     const customer = String(fd.get("customer") ?? ""), params = JSON.parse(String(fd.get("params") ?? "{}"));
     if (MOCK) return { rows: [
-      { warn: "✓ Khớp báo giá Q-001", code: "KHD-01", name: "Valve", specs: "DN15", qty: 3, sku: "", quote_no: "Q-001", quote_price: 1200000, quote_total: 3600000, category: "Spare part", rmb: 200, rate: 3600, buy: 720000, ap: 1100000, price: 1200000, tax: 5, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "SKM", leadtime: "2-4WKS", src_quote: "Q-001" },
+      { warn: "✓ Khớp báo giá Q-001", code: "KHD-01", name: "Valve", specs: "DN15", qty: 3, sku: "", quote_no: "Q-001", quote_price: 1200000, quote_total: 3600000, category: "Spare part", rmb: 200, rate: 3600, buy: 720000, ap: 1100000, price: 1200000, tax: 5, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "SKM", leadtime: "2-4WKS", src_quote: "Q-001", auto: true, forms: { "AP price(VND)": "=BUY*1.5278" }, round_step: 0, bg_ap: 1100000, bg_qty: 3 },
       { warn: "⚠️ New Item | ⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng", code: "XYZ-9", name: "Pump", specs: "", qty: 1, sku: "", quote_no: "", quote_price: null, category: "", rmb: 0, rate: 0, buy: 0, ap: 5000000, price: 5000000, tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "", leadtime: "", src_quote: "" }],
       msgs: [], po_no: "", po_date: "", customer: customer || "Samsung Electronics" };
     const files = await Promise.all(fs.map(async (f) => ({ name: f.name, b64: Buffer.from(await f.arrayBuffer()).toString("base64") })));
