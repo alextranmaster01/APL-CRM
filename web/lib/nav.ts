@@ -2,7 +2,7 @@
 export const NAV: { g: string; items: [string, string, string?][] }[] = [
   { g: "Tổng quan", items: [["Việc hôm nay", "sun", "/today"], ["Dashboard", "chart", "/"], ["Báo cáo quản trị", "chart_up", "/report"]] },
   { g: "Bán hàng", items: [["Báo giá", "memo", "/quotes"], ["Quản lý PO", "cart"], ["Hồ sơ PO", "memo", "/po"], ["Dự án", "target", "/projects"]] },
-  { g: "Hàng về & giao", items: [["Tracking", "truck", "/tracking"], ["Invoice(HQ)", "passport"], ["Giao nhận & sửa chữa", "wrench"]] },
+  { g: "Hàng về & giao", items: [["Tracking", "truck", "/tracking"], ["Invoice(HQ)", "passport", "/shipments"], ["Giao nhận & sửa chữa", "wrench"]] },
   { g: "Tài chính", items: [["Hóa đơn & Chứng từ", "card"], ["Trả NCC", "card", "/suppay"]] },
   { g: "Dữ liệu", items: [["Kho hàng", "package", "/kho"], ["Master data", "dividers", "/master"]] },
   { g: "Quản trị", items: [["Issue", "bug", "/issues"], ["Người dùng", "people", "/users"]] },
