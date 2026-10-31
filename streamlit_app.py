@@ -2553,6 +2553,21 @@ def doc_po_summary(docs):
     return " · ".join([f"🚚 Biên bản giao hàng {c['Biên bản giao hàng']}", f"🧾 Hoá đơn {c['Hóa đơn GTGT']}"]
                       + [f"{t} {n}" for t, n in c.items() if t not in ("Biên bản giao hàng", "Hóa đơn GTGT")])
 
+def po_doc_missing(p, ds):
+    """Phiếu thanh toán p + chứng từ ds của PO -> (số BB giao, số file HĐ, [còn thiếu])."""
+    bb = sum(d.get("doc_type") == "Biên bản giao hàng" for d in ds)
+    inv_no = safe_str(p.get("invoice_no")).strip()
+    hd = sum(d.get("doc_type") == "Hóa đơn GTGT" and (not inv_no or safe_str(d.get("doc_no")).strip() == inv_no) for d in ds)
+    return bb, hd, (["biên bản giao hàng"] if not bb else []) + (["file hoá đơn"] if inv_no and not hd else [])
+
+def docs_missing_digest(pays, by_po, limit=10):
+    """Tin Telegram hằng ngày: PO đã giao còn thiếu chứng từ (rỗng = đủ hết)."""
+    miss = [(safe_str(p.get("po_no")), safe_str(p.get("partner")), m) for p in pays if safe_str(p.get("po_no"))
+            for m in [po_doc_missing(p, by_po.get(po_key(p.get("po_no")), []))[2]] if m]
+    if not miss: return ""
+    lines = [f"• {tg_esc(po)} · {tg_esc(c)}: thiếu {', '.join(m)}" for po, c, m in miss[:limit]]
+    return f"📎 <b>{len(miss)} PO thiếu chứng từ</b> (Hóa đơn & Chứng từ › 📋 Theo PO)\n" + "\n".join(lines) + ("\n…" if len(miss) > limit else "")
+
 def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount=0.0, entity="", note=""):
     """Ghi file của luồng PO vào kho chứng từ (1 bản cho mọi PO trong pos). Trả (ok, lỗi): ok=True khi mọi file đã có trong kho."""
     pos = list(dict.fromkeys(safe_str(p).strip() for p in pos if safe_str(p).strip()))
@@ -7166,6 +7181,8 @@ def render_today():
             _sh, _day = _shared(), f"{vn_now():%Y%m%d}"
             if _sh.get("aging_day") != _day and (_dg := aging_digest(receivable_aging(fetch_all_rows("crm_payments")))):
                 _sh["aging_day"] = _day; tg_event(f"aging:{_day}", _dg, "po")
+            if _sh.get("docmiss_day") != _day and (_dm := docs_missing_digest(fetch_all_rows("crm_payments"), docs_by_po())):
+                _sh["docmiss_day"] = _day; tg_event(f"docmiss:{_day}", _dm, "po")
         except Exception: pass
     if sp_late or sp_near:
         with st.expander(f"🏦 {len(sp_late)} đợt trả NCC quá hạn · {len(sp_near)} đợt đến hạn ≤ {WARN_DAYS} ngày", expanded=True):
@@ -13949,24 +13966,24 @@ if t_docs:
     _po_chk = []                       # PO đã giao (có phiếu thanh toán): đủ biên bản giao hàng + file hoá đơn chưa?
     for p in _pays:
         k = po_key(p.get("po_no")); ds = _by_po.get(k, [])
-        bb = sum(d.get("doc_type") == "Biên bản giao hàng" for d in ds)
-        inv_no = safe_str(p.get("invoice_no")).strip()
-        hd = sum(d.get("doc_type") == "Hóa đơn GTGT" and (not inv_no or safe_str(d.get("doc_no")).strip() == inv_no) for d in ds)
-        miss = (["biên bản giao hàng"] if not bb else []) + (["file hoá đơn"] if inv_no and not hd else [])
+        bb, hd, miss = po_doc_missing(p, ds); inv_no = safe_str(p.get("invoice_no")).strip()
         _po_chk.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
                         "Thanh toán": safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
                         "Chứng từ khác": len(ds) - bb - hd, "Còn thiếu": ", ".join(miss) or "✅ Đủ"})
     _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
     _sp_tab = can("pay_supplier")
-    d_po, d_pay, d_bb, d_add, d_find, d_bin, d_bak, *d_sup = st.tabs([f"📋 Theo PO ({_n_miss} thiếu)", "💸 Thanh toán & xuất HĐ", "🚚 Tạo biên bản giao hàng", "📤 Thêm chứng từ", f"🔎 Tra cứu & tải về ({len(_live)})",
-                                                 f"🗑 Thùng rác ({len(_bin)})", "📦 Sao lưu"] + (["🏦 Trả NCC"] if _sp_tab else []))
+    # 31/10 đơn giản hóa: 4 tab chính; mọi việc với file chứng từ gom vào 1 tab "📁 Chứng từ"
+    d_po, d_pay, d_doc, *d_sup = st.tabs([f"📋 Theo PO ({_n_miss} thiếu)", "💸 Thanh toán & xuất HĐ", f"📁 Chứng từ ({len(_live)})"]
+                                         + (["🏦 Trả NCC"] if _sp_tab else []))
+    d_add, d_bb, d_find, d_bin = d_doc.tabs(["📤 Thêm", "🚚 Tạo biên bản giao", "🔎 Tra cứu & tải về", f"🗑 Thùng rác ({len(_bin)}) & sao lưu"])
+    d_bak = d_bin
 
     with d_pay: render_payments()
     if d_sup:
         with d_sup[0]: render_supplier_payments()
     with d_po:
         st.caption("Luồng PO: hàng về → GIAO (file bằng chứng tự lưu thành 🚚 Biên bản giao hàng) → XUẤT HOÁ ĐƠN ở Hóa đơn & Chứng từ › Thanh toán "
-                   "(bắt buộc file HĐ, tự lưu 🧾) → thu tiền. Bảng dưới kiểm từng PO đã đủ chứng từ chưa; thiếu thì thêm ở tab 📤.")
+                   "(bắt buộc file HĐ, tự lưu 🧾) → thu tiền. Bảng dưới kiểm từng PO đã đủ chứng từ chưa; thiếu thì thêm ở 📁 Chứng từ › 📤 Thêm.")
         if not _po_chk: st.caption("Chưa có PO nào giao xong.")
         else:
             _only = st.toggle("Chỉ PO còn thiếu", value=bool(_n_miss), key="doc_po_miss")
@@ -13974,7 +13991,7 @@ if t_docs:
 
     with d_bb:
         st.caption("Tạo biên bản để IN cho khách ký (lưu kho loại 'Biên bản giao hàng (bản in)'). Giao xong: chụp / scan bản đã ký, nộp ở "
-                   "Tracking › Đếm ngược › 🚚 Giao hàng (PO) hoặc tab 📤 (chưa có PO) với loại 'Biên bản giao hàng'.")
+                   "Tracking › Đếm ngược › 🚚 Giao hàng (PO) hoặc 📁 Chứng từ › 📤 Thêm (chưa có PO) với loại 'Biên bản giao hàng'.")
         _follow, _orders = fetch_all_rows("crm_po_follow"), fetch_all_rows("db_customer_orders")
         _cust_rows = {safe_str(c.get("short_name")): c for c in (_custs.to_dict("records") if not _custs.empty else [])}
         bb_mode = st.radio("Tạo theo", ["Theo PO", "Khách cũ – chưa có PO", "Khách mới"], horizontal=True, key="bb_mode")
@@ -14091,7 +14108,7 @@ if t_docs:
             _years = sorted({str(d.year) for d in (parse_date(r.get("doc_date")) for r in _live) if d}, reverse=True)
             f_y = st.selectbox("Năm", [""] + _years, key="doc_f_year", format_func=lambda x: x or "Mọi năm", label_visibility="collapsed", width=130)
         _view = doc_filter(_live, f_q, f_t, f_e, f_y)
-        if not _view: st.caption("Chưa có chứng từ nào khớp." if _live else "Chưa có chứng từ. Thêm ở tab 📤 Thêm chứng từ.")
+        if not _view: st.caption("Chưa có chứng từ nào khớp." if _live else "Chưa có chứng từ. Thêm ở 📁 Chứng từ › 📤 Thêm.")
         else:
             _ec = ["doc_type", "doc_no", "doc_date", "entity", "customer", "po_no", "amount", "note"]
             df_d = pd.DataFrame([{"id": r["id"], "pick": False, **{c: r.get(c) for c in _ec},
