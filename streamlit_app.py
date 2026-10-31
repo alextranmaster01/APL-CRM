@@ -3849,7 +3849,7 @@ def read_po_follow(data, window_days=FOLLOW_WINDOW_DAYS, lead_days=FOLLOW_LEAD_D
     """Đọc file theo dõi PO (mọi sheet THÁNG): tự tìm dòng tiêu đề, bỏ dòng hướng dẫn ('ACC điền'), bỏ dòng không có hàng.
     Chỉ lấy PO có ngày trong window_days gần nhất. Trả (lines, info)."""
     import datetime as _dt, collections
-    today = today or _dt.date.today()
+    today = today or vn_now().date()
     since = today - _dt.timedelta(days=window_days)
     wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     lines, info, seen = [], {"sheets": [], "skipped_old": 0, "no_date": 0}, collections.Counter()
@@ -3895,7 +3895,7 @@ def read_po_follow(data, window_days=FOLLOW_WINDOW_DAYS, lead_days=FOLLOW_LEAD_D
 def follow_status(r, today=None):
     """(bậc, nhãn, số ngày còn lại / trễ). Đã giao: đúng hạn hoặc trễ n ngày. Chưa giao: bậc màu theo số ngày còn lại."""
     import datetime as _dt
-    today = today or _dt.date.today()
+    today = today or vn_now().date()
     dl = parse_po_date(r.get("deadline"))
     if safe_str(r.get("status")) == "delivered":
         dd = parse_po_date(r.get("delivered_date")) or today
@@ -3942,7 +3942,7 @@ def follow_save_lines(lines, rows=None):
 def follow_from_crm_po(po_no, customer, df, po_date=None):
     """Chế độ 1 (theo quy trình): XÁC NHẬN PO trong app -> các dòng PO vào bảng đếm ngược (hạn = leadtime, không có thì +30 ngày)."""
     import datetime as _dt, collections
-    d0 = po_date or _dt.date.today()
+    d0 = po_date or vn_now().date()
     lines, seen = [], collections.Counter()
     for r in df.to_dict("records"):
         lt = leadtime_days(r.get("Leadtime"))
