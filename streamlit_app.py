@@ -2043,6 +2043,10 @@ def tg_digest(data, today, now=None):
             lines += ["", f"<b>🧾 CUỐI THÁNG – CHỜ XUẤT HOÁ ĐƠN</b> ({sum(len(v) for v in w.values())} đơn)"]
             lines += [f"• {tg_esc(c)}: {len(v)} đơn ({tg_esc(', '.join(safe_str(p.get('po_no')) for p in v[:5]))}{'…' if len(v) > 5 else ''})"
                       for c, v in list(w.items())[:TG_MAX_LINES]]
+    urg = [p for p in data.get("payments", []) if urgent_waiting(p)]
+    if urg:
+        lines += ["", f"<b>⚡ GIAO GẤP – CHỜ HÀNG NK VỀ ĐỂ BÙ HĐ</b> ({len(urg)} PO)"]
+        lines += [f"• {tg_esc(p.get('po_no'))} · {tg_esc(p.get('partner'))} – giao {tg_esc(p.get('delivered_date'))}" for p in urg[:TG_MAX_LINES]]
     watched = [f"📌 Dự án <b>{tg_esc(p.get('project_name') or p.get('project_code'))}</b> – {tg_esc(prj_stage(p))}"
                + (f" · ➡️ {tg_esc(p.get('next_action'))}" if safe_str(p.get("next_action")) else "")
                for p in data.get("projects", []) if p.get("watch") in (True, "true", "TRUE", 1) and prj_is_open(p)]
@@ -2339,27 +2343,72 @@ def upload_proof(po_no, files):
             img, _ = upload_to_drive_simple(io.BytesIO(data), "CRM_PROOF", f"PRF_{safe_fname(po_key(po_no))}_{int(time.time())}_{k}_{f.name}")
     return folder, img, names
 
-def invoice_rows_needed(delivered, payments):
-    """PO vừa giao (list (po, khách, ngày giao, tiền)) -> các phiếu 'Đợi xuất hóa đơn' CẦN TẠO (PO đã có phiếu thì thôi)."""
+# GIAO GẤP (user 31/10): khách cần gấp -> giao trước bằng hàng sẵn có, hàng NK chính ngạch về sau mới bù hoá đơn.
+# Phiếu chờ HĐ ghi source = URGENT_SRC: chưa vào xuất HĐ cuối tháng; hàng NCC của PO về đủ (Tracking Arrived / có tờ khai NK) -> tự mở.
+URGENT_SRC = "giao gấp"
+URGENT_DONE = "giao gấp · NK đã về"
+
+def urgent_waiting(p):
+    return safe_str(p.get("source")) == URGENT_SRC and safe_str(p.get("payment_status")) == INVOICE_WAIT
+
+def po_import_status(po, track, links, decl_pos=()):
+    """PO khách -> (số PO NCC đã về, tổng PO NCC). Về = Tracking NCC Arrived/Delivered hoặc PO NCC đã gắn tờ khai nhập."""
+    kids = [t for t in track if safe_str(t.get("order_type")) == "NCC" and is_ncc_of(po_key(po), t.get("po_no"), links)]
+    got = sum(safe_str(t.get("status")) in ("Arrived", "Delivered") or po_key(t.get("po_no")) in decl_pos for t in kids)
+    return got, len(kids)
+
+def import_decl_pos(decls):
+    return {po_key(x) for d in decls or [] if safe_str(d.get("kind")) == "IMP" for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()}
+
+def urgent_ready(pays, track, links, decl_pos=()):
+    """Phiếu giao gấp mà hàng NK đã về đủ -> [phiếu] được mở xuất HĐ."""
+    return [p for p in pays if urgent_waiting(p) and (lambda g, n: n and g >= n)(*po_import_status(p.get("po_no"), track, links, decl_pos))]
+
+def urgent_release():
+    """Tự mở xuất HĐ cho PO giao gấp đã có hàng NK (gọi khi mở trang Thanh toán / lưu Tracking NCC / lưu tờ khai). Trả số phiếu mở."""
+    try:
+        ready = urgent_ready(fetch_all_rows("crm_payments"), fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")),
+                             import_decl_pos(decl_rows()))
+    except Exception: return 0
+    for p in ready:
+        db_update("crm_payments", {"source": URGENT_DONE}, "id", p.get("id"))
+        tg_event(f"urgent:{po_key(p.get('po_no'))}", f"📦 Hàng NK về đủ – PO giao gấp <b>{tg_esc(p.get('po_no'))}</b> · {tg_esc(p.get('partner'))} → xuất HĐ bù", "po")
+    return len(ready)
+
+def urgent_box(pos, key):
+    """Ô '⚡ Giao gấp' ở 2 nút giao (Đếm ngược + Tracking): tự tick khi PO còn hàng NCC chưa về."""
+    try:
+        track, links, dp = fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")), import_decl_pos(decl_rows())
+        miss = [po for po in dict.fromkeys(safe_str(p).strip() for p in pos if safe_str(p).strip())
+                if (lambda g, n: n and g < n)(*po_import_status(po, track, links, dp))]
+    except Exception: miss = []
+    return st.checkbox("⚡ Giao gấp – hàng NK chưa về, xuất HĐ bù sau", value=bool(miss), key=key,
+                       help="Khách cần gấp: giao trước bằng hàng sẵn có. Phiếu chờ HĐ tạm khóa, tự mở khi hàng NCC của PO về đủ "
+                            "(Tracking 'Hàng đã về kho' hoặc lưu tờ khai nhập)." + (f" Chưa về: {', '.join(miss)}." if miss else ""))
+
+def invoice_rows_needed(delivered, payments, urgent=False):
+    """PO vừa giao (list (po, khách, ngày giao, tiền)) -> các phiếu 'Đợi xuất hóa đơn' CẦN TẠO (PO đã có phiếu thì thôi).
+    urgent: giao gấp, hàng NK chưa về -> phiếu chờ bù HĐ."""
     have = {po_key(p.get("po_no")) for p in payments}
     out = {}
     for po, cus, dd, amt in delivered:
         k = po_key(po)
         if not k or k in have: continue
         r = out.setdefault(k, {"po_no": safe_str(po).strip(), "partner": safe_str(cus), "payment_status": INVOICE_WAIT, "eta_payment": "",
-                               "delivered_date": dd, "amount": 0.0, "source": "giao hàng"})
+                               "delivered_date": dd, "amount": 0.0, "source": URGENT_SRC if urgent else "giao hàng"})
         r["amount"] += to_float(amt)
         r["delivered_date"] = max(r["delivered_date"], dd)
     return list(out.values())
 
-def invoice_rows_topup(delivered, payments):
-    """Giao nốt phần còn lại của PO đã có phiếu 'Đợi xuất hóa đơn' -> [(id, {amount cộng dồn, ngày giao mới nhất})]."""
+def invoice_rows_topup(delivered, payments, urgent=False):
+    """Giao nốt phần còn lại của PO đã có phiếu 'Đợi xuất hóa đơn' -> [(id, {amount cộng dồn, ngày giao mới nhất})]. urgent: phiếu chuyển giao gấp."""
     wait = {po_key(p.get("po_no")): p for p in payments if safe_str(p.get("payment_status")) == INVOICE_WAIT and p.get("id") is not None}
     add = {}
     for po, _cus, dd, amt in delivered:
         p = wait.get(po_key(po))
         if not p: continue
         a = add.setdefault(p["id"], {"amount": to_float(p.get("amount")), "delivered_date": safe_str(p.get("delivered_date"))})
+        if urgent: a["source"] = URGENT_SRC
         a["amount"] += to_float(amt)
         if parse_date(dd) and (not parse_date(a["delivered_date"]) or parse_date(dd) > parse_date(a["delivered_date"])): a["delivered_date"] = dd
     return list(add.items())
@@ -2385,7 +2434,7 @@ def invoice_waiting(payments, today=None):
     """Đơn đã giao CHỜ XUẤT HOÁ ĐƠN gom theo khách: {khách: [phiếu…]} (khách nhiều đơn lên trước)."""
     g = {}
     for p in payments:
-        if safe_str(p.get("payment_status")) == INVOICE_WAIT: g.setdefault(safe_str(p.get("partner")) or "(chưa rõ khách)", []).append(p)
+        if safe_str(p.get("payment_status")) == INVOICE_WAIT and not urgent_waiting(p): g.setdefault(safe_str(p.get("partner")) or "(chưa rõ khách)", []).append(p)
     return dict(sorted(g.items(), key=lambda kv: (-len(kv[1]), kv[0])))
 
 def invoice_batch_payload(customer, inv_no, inv_date):
@@ -6267,7 +6316,7 @@ def compute_alerts():
         if is_paid_row(p): continue
         row = {"PO": p.get("po_no"), "Khách hàng": p.get("partner"), "Trạng thái": p.get("payment_status"),
                "Hóa đơn": p.get("invoice_no"), "Hạn TT": p.get("eta_payment"), "Hạn": deadline_badge(p.get("eta_payment"))}
-        if safe_str(p.get("payment_status")) == "Đợi xuất hóa đơn": al["need_invoice"].append(row)
+        if safe_str(p.get("payment_status")) == "Đợi xuất hóa đơn" and not urgent_waiting(p): al["need_invoice"].append(row)
         n = days_left(p.get("eta_payment"))
         if n is not None and n < 0: al["pay_overdue"].append(row)
         elif n is not None and n <= WARN_DAYS: al["pay_soon"].append(row)
@@ -7853,6 +7902,7 @@ def save_declaration(h, lines, pos, freight, file=None):
     db_insert(DECL_LINE_TABLE, [{"decl_no": no, **{k: l.get(k) for k in ("line_no", "hs_code", "description", "qty", "uom", "invoice_value", "unit_price",
                                 "customs_value_vnd", "import_tax_rate", "import_tax", "vat_rate", "vat", "est_kg", "freight_vnd")}} for l in lines])
     _bump(DECL_TABLE); _bump(DECL_LINE_TABLE); audit("lưu tờ khai HQ", DECL_TABLE, f"{no} · {', '.join(pos)}")
+    if imp and pos: urgent_release()                       # tờ khai nhập của PO NCC -> mở HĐ bù PO giao gấp
     if imp:   # tự học vào IMPORT DATA (Master data): mô tả HQ + HS + thuế suất cho lần báo giá / khai sau
         try:
             lib = fetch_all_rows("crm_import_data"); seen = {(safe_str(r.get("hscode")), norm_key(r.get("clearance_custom_info"))) for r in lib}
@@ -12103,8 +12153,32 @@ def render_aging(pays):
                      column_config={c: st.column_config.NumberColumn(format="localized") for c in [n for n, *_ in AGING_BUCKETS] + ["Tổng nợ"]})
         st.caption("Hạn thu = ngày hóa đơn + điều khoản thanh toán của khách (tự tính khi xuất HĐ). Mỗi sáng app tự nhắn Telegram danh sách khách quá hạn.")
 
+def render_urgent_wait():
+    """⚡ PO giao gấp chờ hàng NK: xem hàng NCC về tới đâu; hàng về mà chưa cập nhật Tracking/tờ khai -> mở xuất HĐ tay."""
+    urg = [p for p in fetch_all_rows("crm_payments") if urgent_waiting(p)]
+    if not urg: return
+    track, links, dp = fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")), import_decl_pos(decl_rows())
+    today = vn_now().date()
+    with st.expander(f"⚡ Giao gấp – chờ hàng NK về để bù HĐ ({len(urg)} PO)", expanded=True):
+        st.caption("Đã giao trước cho khách. Hàng NCC về đủ (Tracking 'Hàng đã về kho' hoặc lưu tờ khai nhập) → tự chuyển xuống Xuất hoá đơn.")
+        rows = []
+        for p in urg:
+            g, n = po_import_status(p.get("po_no"), track, links, dp); d = parse_date(p.get("delivered_date"))
+            rows.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
+                         "Giá trị": to_float(p.get("amount")) or None, "Hàng NCC về": f"{g}/{n}" if n else "chưa có PO NCC",
+                         "Chờ (ngày)": (today - d).days if d else None})
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+                     column_config={"Giá trị": st.column_config.NumberColumn("Giá trị (VND)", format="localized")})
+        u1, u2 = st.columns([3, 1], vertical_alignment="bottom")
+        rel = u1.multiselect("Hàng đã về nhưng chưa cập nhật? Chọn PO để mở xuất HĐ", [r["PO"] for r in rows], key="urg_rel")
+        if u2.button("✅ Mở xuất HĐ", key="btn_urg_rel", disabled=not rel, width="stretch"):
+            for p in urg:
+                if safe_str(p.get("po_no")) in rel: db_update("crm_payments", {"source": URGENT_DONE}, "id", p.get("id"))
+            audit("mở xuất HĐ giao gấp", "crm_payments", ", ".join(rel)); st.rerun()
+
 def render_payments():
     """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking)."""
+    if (_n_rel := urgent_release()): st.toast(f"📦 Hàng NK đã về: {_n_rel} PO giao gấp đã mở xuất HĐ", icon="✅")
     df_pay = pd.DataFrame(fetch_all_rows("crm_payments"))
     for c in ["po_no", "partner", "payment_status", "payment_date", "invoice_no", "eta_payment"]:
         if not df_pay.empty and c not in df_pay.columns: df_pay[c] = ""
@@ -12115,6 +12189,7 @@ def render_payments():
             lambda e: deadline_badge(e) if safe_str(e) else "🧾 Chờ xuất hóa đơn"))
     _docs_po = docs_by_po()
     render_aging(df_pay.to_dict("records") if not df_pay.empty else [])
+    render_urgent_wait()
     # --- XUẤT HOÁ ĐƠN CUỐI THÁNG: gom đơn đã giao chờ HĐ theo khách -> 1 số HĐ cho nhiều PO ---
     _wait = invoice_waiting(fetch_all_rows("crm_payments"))
     # khung LUÔN hiện (ô nhập không tự biến mất khi hết đơn chờ – tránh mất trạng thái ô đang nhập)
@@ -12172,7 +12247,9 @@ def render_payments():
 
             if st.button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay"):
                 _need_f = new_st_p != "Đợi xuất hóa đơn" and inv.strip() and not _has_inv(inv.strip())
-                if new_st_p != "Đợi xuất hóa đơn" and not inv.strip():
+                if new_st_p != "Đợi xuất hóa đơn" and urgent_waiting(row_p.to_dict()):
+                    st.error("⚡ PO giao gấp – hàng NK chưa về, chưa xuất HĐ được. Hàng về rồi thì mở ở mục ⚡ Giao gấp phía trên.")
+                elif new_st_p != "Đợi xuất hóa đơn" and not inv.strip():
                     st.error("Nhập Số Hóa Đơn trước khi chuyển sang 'Đợi thanh toán'!")
                 elif _need_f and not inv_f:
                     st.error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) cho số HĐ này – chưa lưu gì.")
@@ -12363,6 +12440,7 @@ def render_po_follow():
     def _deliver():
         with st.popover(f"🚚 Giao hàng ({len(sel)})", help="Chốt đã giao – xóa trạng thái cảnh báo của đơn"):
             whole = st.checkbox("Giao cả PO (mọi dòng cùng số PO + khách)", value=True, key="pf_whole")
+            urgent = urgent_box([r.get("po_no") for r in sel], "pf_urgent")
             dd = st.date_input("Ngày giao", value=today, format="DD/MM/YYYY", key="pf_dd")
             proofs = st.file_uploader("📎 Bằng chứng giao hàng * (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
                                       accept_multiple_files=True, key="pf_proof")
@@ -12392,16 +12470,18 @@ def render_po_follow():
                                                 "proof_files": ", ".join(names)}, "id", r.get("id"))
                 # Giao xong -> phiếu 'Đợi xuất hóa đơn' (cuối tháng xuất HĐ ở Hóa đơn & Chứng từ › Thanh toán)
                 _dlv, _pays = [(r.get("po_no"), r.get("customer"), dd.strftime("%d/%m/%Y"), r.get("amount")) for r in targets], fetch_all_rows("crm_payments")
-                new_inv = invoice_rows_needed(_dlv, _pays)
+                new_inv = invoice_rows_needed(_dlv, _pays, urgent)
                 if new_inv: db_insert("crm_payments", new_inv)
-                for pid, pay in invoice_rows_topup(_dlv, _pays): db_update("crm_payments", pay, "id", pid)   # giao 1 phần trước đó
+                for pid, pay in invoice_rows_topup(_dlv, _pays, urgent): db_update("crm_payments", pay, "id", pid)   # giao 1 phần trước đó
                 for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets): tracking_mark_delivered(po, dd, folder.get(po, ""))
                 for (po, cus) in dict.fromkeys((safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in targets):
                     n = sum(1 for r in targets if safe_str(r.get("po_no")) == po)
-                    tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → chờ xuất HĐ", "po")
+                    tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → "
+                             + ("⚡ giao gấp, chờ hàng NK về bù HĐ" if urgent else "chờ xuất HĐ"), "po")
                 st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1
                 st.session_state["_pf_msg"] = (f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
-                                               + f" · lưu {len(names)} file bằng chứng" + (f" · tạo {len(new_inv)} phiếu chờ xuất hoá đơn" if new_inv else ""))
+                                               + f" · lưu {len(names)} file bằng chứng" + (f" · tạo {len(new_inv)} phiếu chờ xuất hoá đơn" if new_inv else "")
+                                               + (" · ⚡ giao gấp: HĐ bù khi hàng NK về" if urgent else ""))
                 st.rerun()
             _qc_ok = qc_confirm([r.get("po_no") for r in sel], "pf_qc_override")
             if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary", disabled=not _qc_ok): _confirm()
@@ -12614,6 +12694,7 @@ if t5:
                 if otype == "KH": st.caption(f"📎 Chứng từ PO (trang Hóa đơn & Chứng từ): {doc_po_summary(_docs_po.get(po_key(sel_po), []))}")
 
                 _qc_ok = qc_confirm([sel_po], f"trk_qc_override_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else True
+                _urg = urgent_box([sel_po], f"trk_urgent_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else False
                 if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok):
                     has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                     if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
@@ -12639,6 +12720,7 @@ if t5:
                             _ok, _err = doc_link_po([sel_po], up_imgs, "Biên bản giao hàng", curr.get("partner", ""))
                             if _err: st.warning(f"⚠️ {_err}. Vào Hóa đơn & Chứng từ thêm tay.")
                         db_update("crm_tracking", load, "po_no", sel_po)
+                        if otype == "NCC" and new_st in ("Arrived", "Delivered"): urgent_release()     # hàng NK về -> mở HĐ bù PO giao gấp
                         _old_eta = parse_date(curr.get("eta"))
                         if new_st != st_now or (_old_eta and _old_eta != new_eta):        # Telegram: chỉ khi trạng thái / hạn THẬT SỰ đổi
                             _ic = {"Arrived": "📦 Hàng về", "Delivered": "✅ Đã giao", "Shipping": "🚚 Đang vận chuyển", "Waiting": "⏸ Chờ"}.get(new_st, "🔄")
@@ -12650,7 +12732,7 @@ if t5:
                         if new_st == "Delivered" and otype == "KH":
                             _amt = sum(to_float(o.get("total_price")) for o in fetch_all_rows("db_customer_orders") if po_key(o.get("po_number")) == po_key(sel_po))
                             _ni = invoice_rows_needed([(sel_po, curr.get("partner", ""), actual_day.strftime("%d/%m/%Y"), _amt)],
-                                                      df_pay.to_dict("records") if not df_pay.empty else [])
+                                                      df_pay.to_dict("records") if not df_pay.empty else [], _urg)
                             if _ni: db_insert("crm_payments", _ni)
                             follow_mark_delivered(sel_po, actual_day, load.get("proof_folder", ""), load.get("proof_files", ""))
                         st.success("Đã lưu!")
@@ -13986,7 +14068,7 @@ if t_docs:
         k = po_key(p.get("po_no")); ds = _by_po.get(k, [])
         bb, hd, miss = po_doc_missing(p, ds); inv_no = safe_str(p.get("invoice_no")).strip()
         _po_chk.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
-                        "Thanh toán": safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
+                        "Thanh toán": "⚡ Giao gấp – chờ hàng NK" if urgent_waiting(p) else safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
                         "Chứng từ khác": len(ds) - bb - hd, "Còn thiếu": ", ".join(miss) or "✅ Đủ"})
     _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
     _sp_tab = can("pay_supplier")
