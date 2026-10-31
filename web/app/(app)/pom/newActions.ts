@@ -54,3 +54,33 @@ export async function poSaveAction(fd: FormData): Promise<{ ok?: string; warn?: 
     return { ok, warn };
   } catch (e: any) { return { err: e?.message ?? String(e) }; }
 }
+
+/** 📥 Mở sửa PO (po_open_saved): bản chi phí đã lưu (full_data) -> nạp nguyên; chưa có -> dòng PO khách + giá mua gần nhất Kho. */
+export type Money = { mEnd: number; mBuyer: number; mTax: number; mVat: number; mMgmt: number; mTrans: number; mPay: number };
+export async function poOpenAction(customer: string, number: string): Promise<{ poNo?: string; customer?: string; poDate?: string; rows?: (PoRow & Partial<Money>)[]; msgs?: string[]; err?: string }> {
+  try {
+    need();
+    const K = (c: any, n: any) => `${String(c ?? "").trim().toLowerCase()}\u0001${String(n ?? "").trim().toLowerCase()}`, key = K(customer, number);
+    const chosen = (await fetchAll("db_customer_orders")).filter((r) => K(r.customer, r.po_number) === key);
+    if (!chosen.length) throw new Error("PO này chưa có trong PO khách đã lưu. Xem dữ liệu nguồn trước khi nhập PO mới.");
+    const d0 = String(chosen[0].order_date ?? ""), m = d0.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/), poDate = m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : d0.slice(0, 10);
+    let saved: any[] = [];
+    for (const r of await fetchAll("crm_shared_history")) {
+      if (K(r.customer, r.quote_no) !== key) continue;
+      try { let c = r.config_data ?? {}; if (typeof c === "string") c = JSON.parse(c); if (Array.isArray(c?.full_data) && c.full_data.length) saved = c.full_data; } catch { /* bỏ qua */ }
+    }
+    const n = (v: any) => Number(String(v ?? "").replace(/,/g, "")) || 0, t = (v: any) => String(v ?? "").trim();
+    if (saved.length) return { poNo: number, customer, poDate, msgs: [], rows: saved.filter((x) => x && typeof x === "object").map((x) => ({
+      warn: t(x["Cảnh báo"]), code: t(x["Item code"]), name: t(x["Item name"]), specs: t(x.SPECS ?? x.Specs), qty: n(x["Q'ty"]) || 1, sku: t(x.SKU), quote_no: t(x["Báo giá nguồn"]),
+      quote_price: x["Giá báo giá(VND)"] == null || x["Giá báo giá(VND)"] === "" ? null : n(x["Giá báo giá(VND)"]), category: t(x["Loại hàng"]),
+      rmb: n(x["Buying price(RMB)"]), rate: n(x["Exchange rate"]), buy: n(x["Buying price(VND)"]), ap: n(x["AP price(VND)"]), price: n(x["Unit price(VND)"]),
+      tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: t(x.Supplier), leadtime: t(x.Leadtime), src_quote: t(x._quote_no ?? x["Báo giá nguồn"]),
+      mEnd: n(x["End user(%)"]), mBuyer: n(x["Buyer(%)"]), mTax: n(x["Import tax(%)"]), mVat: n(x.VAT), mMgmt: n(x["Management fee(%)"]), mTrans: n(x.Transportation), mPay: n(x["Payback(%)"]) })) };
+    const lines = chosen.map((r) => ({ code: r.item_code, name: r.item_name, specs: r.specs, qty: r.qty, unit_price: r.unit_price, po_no: number, po_date: r.order_date }));
+    if (MOCK) return { poNo: number, customer, poDate, msgs: [], rows: lines.map((l) => ({ warn: "💰 Giá mua gần nhất Kho", code: t(l.code), name: t(l.name), specs: t(l.specs), qty: n(l.qty) || 1, sku: "", quote_no: "", quote_price: null, category: "",
+      rmb: 0, rate: 0, buy: 0, ap: n(l.unit_price), price: n(l.unit_price), tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "", leadtime: "", src_quote: "" })) };
+    const cfg = await poDefaultsAction(customer);
+    const r = await (await pyPost("po_read", { mode: "load", customer, params: cfg, lines })).json();
+    return { poNo: number, customer, poDate, rows: r.rows, msgs: r.msgs };
+  } catch (e: any) { return { err: e?.message ?? String(e) }; }
+}

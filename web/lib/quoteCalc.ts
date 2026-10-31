@@ -5,7 +5,7 @@ import { toFloat } from "./num";
 export type Params = { end: number; buy: number; tax: number; vat: number; pay: number; mgmt: number; trans: number; rate: number; cit: number; round_step: number };
 export const DEFAULT_PARAMS: Params = { end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 };
 export type Line = { code: string; code2?: string; note?: string; name: string; specs: string; unit: string; supplier: string; leadtime: string; category: string;
-  qty: string; rmb: string; rate: string; buyVnd: string; ap: string; price: string; tax: string; vatPct: string; end: string; buyer: string; mgmt: string; pay: string };
+  qty: string; rmb: string; rate: string; buyVnd: string; ap: string; price: string; tax: string; vatPct: string; end: string; buyer: string; mgmt: string; pay: string; ship?: string };   // ship: tiền vận chuyển riêng dòng (Quản lý PO), trống = ô chung
 export const emptyLine = (): Line => ({ code: "", name: "", specs: "", unit: "", supplier: "", leadtime: "2-4WKS", category: "", qty: "1", rmb: "", rate: "", buyVnd: "", ap: "", price: "", tax: "", vatPct: "", end: "", buyer: "", mgmt: "", pay: "" });
 
 export type Calc = { qty: number; rmb: number; rate: number; buy: number; ap: number; unit: number; btotal: number; aptotal: number; total: number; gap: number;
@@ -23,7 +23,7 @@ export function calcLine(l0: Line, p: Params): Calc {
   if (p.round_step > 0 && unit > 0) unit = Math.ceil(unit / p.round_step - 1e-9) * p.round_step;
   const r = { end: lp(l.end, p.end), buy: lp(l.buyer, p.buy), tax: lp(l.tax, p.tax), vat: lp(l.vatPct, p.vat), mgmt: lp(l.mgmt, p.mgmt), pay: lp(l.pay, p.pay) };
   const btotal = buy * qty, aptotal = ap * qty, total = unit * qty, gap = total - aptotal;
-  const endV = aptotal * r.end / 100, buyerV = total * r.buy / 100, taxV = btotal * r.tax / 100, vatV = btotal * r.vat / 100, mgmtV = total * r.mgmt / 100, ship = p.trans, payV = gap * r.pay / 100;
+  const endV = aptotal * r.end / 100, buyerV = total * r.buy / 100, taxV = btotal * r.tax / 100, vatV = btotal * r.vat / 100, mgmtV = total * r.mgmt / 100, ship = String(l.ship ?? "").trim() !== "" ? toFloat(l.ship) : p.trans, payV = gap * r.pay / 100;
   const profit = total - (btotal + gap + endV + buyerV + taxV + vatV + ship + mgmtV) + payV;
   if (qty <= 0) warn.push("⚠️ Số lượng phải lớn hơn 0");
   else if (total <= 0) warn.push("⚠️ Chưa có giá bán");
