@@ -4,6 +4,8 @@ import { ROLES } from "@/lib/users";
 import { inputCls } from "@/components/Filter";
 import { recipients } from "@/lib/notify";
 import { notifyAction } from "./actions";
+import { ptAction } from "../master/actions";
+import { tgReady } from "@/lib/mdMore";
 
 const ok = (b: boolean) => (b ? "✓" : "—");
 export default async function UserTabs({ f }: { f: { t?: string; fu?: string; q?: string; ok?: string; err?: string } }) {
@@ -16,7 +18,9 @@ export default async function UserTabs({ f }: { f: { t?: string; fu?: string; q?
         <select name="active" defaultValue={r.active || "Y"} className={inputCls}><option value="Y">Nhận</option><option value="N">Tạm ngừng</option></select><button className="rounded-lg bg-cyan/20 px-3 text-cyan">Lưu</button></form>
         <form action={notifyAction}><H>{r.id}</H><input type="hidden" name="op" value="del" /><button className="px-2 py-1.5">🗑</button></form></div>)}
       <form action={notifyAction} className="flex flex-wrap gap-2"><input name="name" placeholder="Họ tên" className={inputCls} /><input name="email" placeholder="email@..." required className={inputCls} /><input type="hidden" name="active" value="Y" /><button className="rounded-lg bg-electric/70 px-3 text-ink">＋ Thêm</button></form>
-      <form action={notifyAction}><input type="hidden" name="op" value="test" /><button className="rounded-lg border border-white/15 px-3 py-1.5">📧 Gửi email thử</button></form></div>); }
+      <form action={notifyAction}><input type="hidden" name="op" value="test" /><button className="rounded-lg border border-white/15 px-3 py-1.5">📧 Gửi email thử</button></form>
+      <div className="border-t border-white/10 pt-3"><b>Telegram</b><p className="text-sub">{tgReady() ? "Đã cài bot." : "Chưa cài: thêm TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID trong Vercel (thêm bot vào nhóm team trước)."} Tin tự động + bản tổng hợp sáng vẫn do app cũ gửi.</p>
+        <form action={ptAction} className="mt-2"><input type="hidden" name="k" value="tg" /><input type="hidden" name="op" value="tg" /><button className="rounded-lg border border-white/15 px-3 py-1.5">📨 Gửi tin Telegram thử</button></form></div></div>); }
   if (f.t === "perm") return (
     <div className="glass overflow-x-auto p-4"><table className="w-full text-sm"><thead className="text-left text-sub"><tr><th className="py-1.5 pr-3">Vai trò</th><th className="pr-3">Được vào trang</th><th className="pr-3">Giá vốn</th><th className="pr-3">Giá bán</th><th>Trả NCC</th></tr></thead>
       <tbody>{ROLES.map((r) => <tr key={r} className="border-t border-white/5 align-top"><td className="py-1.5 pr-3 font-semibold">{r}</td><td className="pr-3 text-sub">{pagesOf(r)}</td><td className="pr-3">{ok(can("see_cost", r))}</td><td className="pr-3">{ok(can("see_price", r))}</td><td>{ok(can("pay_supplier", r))}</td></tr>)}</tbody></table>

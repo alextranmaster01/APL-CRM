@@ -57,15 +57,16 @@ export async function importStock(u: User, file: File) {
   await audit(u, "Nhập tồn MISA (web)", "crm_misa_stock", msg); return msg;
 }
 
-export async function importPrice(u: User, file: File) {
+export async function importPrice(u: User, file: File, mapText = "") {
+  const override = Object.fromEntries(mapText.split(/\n/).map((l) => l.split("=").map((x) => x.trim())).filter((a) => a.length === 2 && a[0] && a[1]));
   const data = await b64(file); if (MOCK) return "MOCK: nhập giá cũ.";
   const pick = (r: any, ks: string[]) => Object.fromEntries(ks.map((k) => [k, r[k]]));
   const customers = (await fetchAll("crm_customers")).map((c) => pick(c, ["short_name", "cust_code", "eng_name", "vn_name", "misa_code"]));
   const logs = (await fetchAll("crm_quotations_log")).map((r) => pick(r, ["customer", "item_code", "item_name", "date", "unit_price"]));
   const batch = "IMP-" + new Date(Date.now() + 7 * 36e5).toISOString().replace(/\D/g, "").slice(2, 14);
-  const { recs, dup, nocust, skip } = await (await pyPost("md", { op: "price", file: data, customers, logs, batch })).json();
+  const { recs, dup, nocust, skip } = await (await pyPost("md", { op: "price", file: data, customers, logs, batch, override })).json();
   await ins("crm_quotations_log", recs, 500);
-  const msg = `Đã nhập ${recs.length} dòng giá cũ` + (dup ? ` · bỏ ${dup} dòng đã có` : "") + (nocust ? ` · bỏ ${nocust} dòng chưa ghép được khách (${skip.slice(0, 8).join(", ")}) – thêm khách vào Master data rồi nhập lại` : "") + ".";
+  const msg = `Đã nhập ${recs.length} dòng giá cũ` + (dup ? ` · bỏ ${dup} dòng đã có` : "") + (nocust ? ` · bỏ ${nocust} dòng chưa ghép được khách (${skip.slice(0, 8).join(", ")}) – ghép tay ở ô 'Tên trong file = Khách CRM' rồi nhập lại` : "") + ".";
   await audit(u, "Nhập giá cũ (web)", "crm_quotations_log", `${file.name}: ${msg}`); return msg;
 }
 

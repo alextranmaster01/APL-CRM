@@ -6,6 +6,7 @@ import NoAccess from "@/components/NoAccess";
 import { FilterBar, inputCls } from "@/components/Filter";
 import { saveMasterAction } from "./actions";
 import Extra from "./extra";
+import PartnerTools from "./partnerTools";
 import { XTAB, XKey } from "@/lib/master2";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,7 @@ export default async function Master({ searchParams: f }: { searchParams: { k?: 
         <tbody>{rows.slice(0, 500).map((r) => <tr key={r.id ?? r.short_name} className="border-t border-white/5">{SHOW.map((c) => <td key={c} className="px-3 py-1.5">{r[c]}</td>)}
           <td className="px-3"><Link href={`/master?k=${k}&edit=${r.id}`} className="text-electric">Sửa</Link></td></tr>)}</tbody></table>
         <p className="p-3 text-xs text-sub">{rows.length} dòng</p></div>
+      <PartnerTools k={k} />
     </div>
   );
 }
