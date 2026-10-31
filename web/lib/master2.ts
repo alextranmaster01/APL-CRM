@@ -6,7 +6,7 @@ import { upload } from "./drive";
 
 // Các tab Master data còn lại: SKU, Giá cũ, Tồn MISA (xem/tìm), Template (upload/xoá), Import data (ghi đè).
 export const XTAB = {
-  sku: { t: "crm_items", label: "Mã hàng (SKU)", cols: ["sku", "item_name", "specs", "brand", "unit", "hs_code"], perm: "" },
+  sku: { t: "crm_items", label: "Mã hàng (SKU)", cols: ["sku", "item_name", "specs", "unit", "item_type", "vat_pct", "source", "misa_synced"], perm: "" },
   gia: { t: "crm_quotations_log", label: "Giá cũ", cols: ["history_id", "date", "customer", "item_code", "item_name", "specs", "qty", "unit_price"], perm: "see_price" },
   misa: { t: "crm_misa_stock", label: "Tồn MISA", cols: ["misa_code", "item_name", "unit", "qty", "value", "updated_at"], perm: "" },
   tmpl: { t: "crm_templates", label: "Template", cols: ["template_name", "file_id", "last_updated"], perm: "" },
