@@ -40,7 +40,10 @@ def load(d):
         b = io.BytesIO(base64.b64decode(f["b64"])); b.name = f["name"]; files.append(b)
     prio = lambda f: 0 if f.name.lower().endswith(('.xlsx', '.xls', '.csv')) else (1 if f.name.lower().endswith('.pdf') else 2)
     df_po, msgs = pd.DataFrame(), []
-    for f in sorted(files, key=prio):
+    fq = bool(d.get("lines"))   # 📥 Mở sửa PO (po_open_saved): dòng PO đã lưu thay cho file
+    if fq: df_po = pd.DataFrame([dict(code=safe_str(x.get("code")), name=safe_str(x.get("name")), specs=safe_str(x.get("specs")), qty=to_float(x.get("qty")),
+                                      unit_price=to_float(x.get("unit_price")), leadtime="", po_no=safe_str(x.get("po_no")), po_date=x.get("po_date"), customer=cust_name) for x in d["lines"]])
+    for f in ([] if fq else sorted(files, key=prio)):
         if not f.name.lower().endswith(('.xlsx', '.xls', '.csv', '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.docx', '.doc', '.odt', '.rtf')): continue
         dd, msg = read_po_file(f, known_codes)
         if msg: msgs.append(msg)
@@ -94,6 +97,16 @@ def load(d):
             buy_rmb = to_float(match_master.get('buying_price_rmb')); ex_rate = to_float(match_master.get('exchange_rate'))
             buy_vnd = to_float(match_master.get('buying_price_vnd'))
             if buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
+        if fq:   # từ PO đã lưu: giá mua = giá GẦN NHẤT trong Kho
+            lb = kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values()) if isinstance(r.get("codes"), dict) else []) or match_master
+            if lb:
+                buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
+                buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
+                supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
+                leadtime = leadtime or safe_str(lb.get("leadtime"))
+                _d = safe_str(lb.get("po_date"))[:10] or safe_str(lb.get("created_at"))[:10]
+                warning = (warning + " | " if warning else "") + f"💰 Giá mua gần nhất Kho{(' ' + fmt_dmy(_d)) if _d else ''}"
+            elif not match_hist: warning = "⚠️ Chưa có giá mua trong Kho"
         if not supplier: warning = (warning + " | " if warning else "") + "⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"
         if repeat and "Repeat order" not in warning: warning = "↻ Repeat order · " + safe_str(repeat.get("po_number")) + (" | " + warning if warning else "")
         po_price = to_float(r.get("unit_price", 0.0))

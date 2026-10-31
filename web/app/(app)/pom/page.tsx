@@ -47,7 +47,7 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
         <p className="text-sm text-sub">Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục cần mật khẩu.</p>
         <form className="glass flex gap-2 p-4"><input type="hidden" name="m" value="Lưu trữ" /><select name="c2" defaultValue={c} className={inputCls}><option value="">— Khách hàng —</option>{custs.map((x) => <option key={x}>{x}</option>)}</select><button className={`${btn} bg-cyan/20 text-cyan`}>Xem PO</button></form>
         {c && <form action={pomAction} className="glass space-y-3 p-4"><input type="hidden" name="c" value={c} /><input type="hidden" name="back" value={`/pom?m=${encodeURIComponent("Lưu trữ")}&c2=${encodeURIComponent(c)}`} />
-          <div className="flex flex-wrap gap-3 text-sm">{nums.map((n) => <label key={n} className="flex items-center gap-1"><input type="checkbox" name="n" value={n} />{n}</label>)}{!nums.length && <span className="text-sub">Khách này chưa có PO.</span>}</div>
+          <div className="flex flex-wrap gap-3 text-sm">{nums.map((n) => <label key={n} className="flex items-center gap-1"><input type="checkbox" name="n" value={n} />{n}<Link href={`/pom?ec=${encodeURIComponent(c)}&en=${encodeURIComponent(n)}`} title="📥 Mở PO để sửa toàn bộ" className="text-cyan">📥</Link></label>)}{!nums.length && <span className="text-sub">Khách này chưa có PO.</span>}</div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="ok" value="1" />Xác nhận xoá PO đã chọn cùng tracking, NCC, chi phí (lưu bản khôi phục)</label>
           <div className="flex gap-2"><input type="password" name="pw" placeholder="Mật khẩu của bạn" required className={inputCls} /><button className={`${btn} bg-rose-500/20 text-rose-300`}>🗑 Xoá PO đã chọn</button></div></form>}
         {arch.length > 0 && <form action={pomAction} className="glass flex flex-wrap gap-2 p-4"><input type="hidden" name="op" value="restore" /><input type="hidden" name="back" value={`/pom?m=${encodeURIComponent("Lưu trữ")}`} />
@@ -63,7 +63,7 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
   const yearNow = new Date().getFullYear();
   return (
     <div className="space-y-[1vw]">{head}{msg}
-      <PoNew customers={custNames} />
+      <PoNew customers={custNames} edit={one(f.ec) && one(f.en) ? { customer: one(f.ec), number: one(f.en) } : null} />
       <form className="glass flex flex-wrap items-center gap-2 p-3"><input type="hidden" name="m" value={mode} /><input type="hidden" name="fs" value="1" />
         <input name="q" defaultValue={fl.kw} placeholder="Tra cứu số PO, khách, NCC, mã hàng, specs, HEV code…" className={`${inputCls} min-w-[260px] flex-1`} />
         <select name="c" defaultValue={fl.cust} className={inputCls}><option value="">Khách: Tất cả</option>{opts.custs.map((x) => <option key={x}>{x}</option>)}</select>
@@ -115,6 +115,7 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
 
       {/* Nút xử lý (render_po_workflow_actions) */}
       <div className="flex flex-wrap gap-2">
+        {chosen && <Link href={href({ sel, p: "", ec: chosen.customer, en: chosen.number })} className={`${btn} bg-electric/20 text-cyan ${chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>📥 Mở sửa PO</Link>}
         {chosen && <Link href={`/tracking?q=${encodeURIComponent(chosen.number)}`} className={`${btn} bg-electric/20 text-cyan`}>📦 Tracking</Link>}
         <Link href={href({ sel, p: panel === "supplier" ? "" : "supplier" })} className={`${btn} ${panel === "supplier" ? "bg-electric/40" : "bg-electric/20"} text-cyan ${chosen && !chosen.suppliers.length ? "pointer-events-none opacity-40" : ""}`}>🏭 PO NCC · xác nhận đã đặt hàng</Link>
         <Link href={href({ sel, p: panel === "rename" ? "" : "rename" })} className={`${btn} ${panel === "rename" ? "bg-electric/40" : "bg-electric/20"} text-cyan ${chosen && chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>✏️ Cập nhật số PO khách</Link>
