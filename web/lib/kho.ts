@@ -39,3 +39,17 @@ export async function delKhoRow(u: User, id: number) {
   await audit(u, "Xoá Kho (web)", String(id));
   return "Đã xoá dòng.";
 }
+
+/** ✏️ Đổi số PO đồng bộ (rename_customer_po → RPC crm_rename_customer_po, đổi ở kho + mọi bảng liên quan). Cần mật khẩu + xác nhận. */
+export async function renameCustomerPo(u: User, pair: string, nw: string, pw: string, ok: boolean) {
+  const [customer, old] = pair.split("\t").map((x) => x.trim()), neu = nw.trim();
+  if (!customer || !old || !neu) throw new Error("Điền đủ khách hàng, số PO cũ và số PO final.");
+  const { findUser } = await import("./db"), { checkPw } = await import("./auth"), me = await findUser(u.username);
+  if (!ok || !pw || !me || !checkPw(pw, me.pw_hash)) throw new Error("Chưa đổi số PO: Cần mật khẩu và xác nhận.");
+  if (neu === old) return "Số PO không đổi.";
+  if (MOCK) return `MOCK: ${customer} · ${old} → ${neu}.`;
+  const { error } = await writeDb().rpc("crm_rename_customer_po", { p_customer: customer, p_old: old, p_new: neu });
+  if (error) throw new Error(`Chưa đổi số PO: ${error.message}`);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "đổi số PO khách (web)", tbl: "db_customer_orders", detail: `${customer}: ${old} -> ${neu}` });
+  return "Đã đồng bộ số PO.";
+}

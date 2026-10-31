@@ -57,3 +57,43 @@ export async function kho(f: { q?: string }, role: string) {
     .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
   return { rows, total: all.length, cost: can("see_cost", role), price: can("see_price", role) };
 }
+
+export const KHO_COLS: [string, string][] = [["po_date", "PO date"], ["customer", "Customer"], ["po_no", "PO No"], ["supplier_name", "Supplier"], ["item_name", "Name"], ["specs", "Specs"], ["hev_code", "HEV CODE"], ["qty", "Q'ty"], ["imv_code", "IMV CODE"],
+  ["po_unit_price_vnd", "PO Unit Price (VND)"], ["po_total_price_vnd", "PO Total Price (VND)"], ["buying_price_rmb", "Buying Unit Price (RMB)"], ["exchange_rate", "Exchange"], ["nuoc", "New/Used"], ["sku", "SKU(Misa)"], ["item_code", "Code (nội bộ)"], ["image_path", "Image"],
+  ["total_buying_price_rmb", "Total Buying (RMB)"], ["buying_price_vnd", "Buying Unit Price (VND)"], ["total_buying_price_vnd", "Total Buying (VND)"], ["leadtime", "Leadtime"], ["note", "Ghi chú"]];
+export const KHO_FIT = ["po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "qty", "po_unit_price_vnd", "buying_price_rmb", "image_path"];
+export const KHO_PRICE = ["po_unit_price_vnd", "po_total_price_vnd"], KHO_COST = ["buying_price_rmb", "exchange_rate", "total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd"];
+const fold = (v: any) => s(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+const num = (v: any) => Number(String(v ?? "").replace(/,/g, "")) || 0;
+const nk = (v: any) => fold(v).replace(/[^a-z0-9]/g, "");
+const isUrl = (v: any) => /^https?:\/\//i.test(s(v));
+/** Tính lại thành tiền như Streamlit: mua VND = RMB × tỷ giá nếu trống; tổng = giá × SL. */
+const calc = (r: Row): Row => { const q = num(r.qty), rmb = num(r.buying_price_rmb), rate = num(r.exchange_rate), vnd = num(r.buying_price_vnd) || (rmb && rate ? Math.round(rmb * rate) : 0), sell = num(r.po_unit_price_vnd);
+  return { ...r, buying_price_vnd: vnd, total_buying_price_rmb: rmb * q || num(r.total_buying_price_rmb), total_buying_price_vnd: vnd * q || num(r.total_buying_price_vnd), po_total_price_vnd: sell * q || num(r.po_total_price_vnd) }; };
+const kPrice = (r: Row) => { const p = num(r.po_unit_price_vnd); if (p > 0) return Math.round(p); const rmb = num(r.buying_price_rmb), rate = num(r.exchange_rate); return Math.round(rmb > 0 && rate > 0 ? rmb * rate : num(r.buying_price_vnd)); };
+/** kho_compact: cùng item + khách -> giữ giá cao nhất / thấp thứ 2 / thấp nhất, cùng giá gộp SL. */
+export function khoCompact(rows: Row[]) {
+  const when = (r: Row) => parseDate(r.po_date)?.getTime() ?? parseDate(r.created_at)?.getTime() ?? 0;
+  const g = new Map<string, [number, Row][]>(); rows.forEach((r, i) => { const k = [r.item_code, r.item_name, r.specs, r.customer].map(nk).join("|"); g.set(k, [...(g.get(k) ?? []), [i, r]]); });
+  const out: [number, Row][] = [];
+  for (const items of g.values()) {
+    const bp = new Map<number, [number, Row][]>(); for (const x of items) { const p = kPrice(x[1]); bp.set(p, [...(bp.get(p) ?? []), x]); }
+    const prices = [...bp.keys()].sort((a, b) => a - b), keep = prices.length <= 3 ? prices : [...new Set([prices[0], prices[1], prices[prices.length - 1]])].sort((a, b) => a - b);
+    for (const p of keep) {
+      const same = bp.get(p)!, rep: Row = { ...same.reduce((a, b) => (when(b[1]) > when(a[1]) ? b : a))[1] };
+      if (same.length > 1) { rep.qty = same.reduce((t, [, r]) => t + num(r.qty), 0); if (num(rep.po_unit_price_vnd) > 0) rep.po_total_price_vnd = Math.round(num(rep.po_unit_price_vnd) * rep.qty); }
+      if (!isUrl(rep.image_path)) rep.image_path = items.find(([, r]) => isUrl(r.image_path))?.[1].image_path ?? rep.image_path;
+      rep._n = same.length; rep._hidden = prices.length - keep.length; out.push([Math.min(...same.map((x) => x[0])), rep]);
+    }
+  }
+  return out.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+}
+export async function khoTable(f: { q?: string; all?: string }, role: string) {
+  const words = fold(f.q).split(/\s+/).filter(Boolean);
+  const all = await fetchAll("crm_purchases");
+  const sorted = [...all].sort((a, b) => num(a.row_order) - num(b.row_order) || num(a.id) - num(b.id));
+  const hit = sorted.filter((r) => { const t = fold(KHO_COLS.map(([c]) => r[c]).join(" ")); return words.every((w) => t.includes(w)); }).map(calc);
+  const rows = f.all ? hit : khoCompact(hit);
+  const pairs = [...new Set(all.filter((r) => s(r.customer) && s(r.po_no)).map((r) => `${s(r.customer)}\t${s(r.po_no)}`))].sort();
+  return { rows, hit: hit.length, total: all.length, pairs, cost: can("see_cost", role), price: can("see_price", role) };
+}

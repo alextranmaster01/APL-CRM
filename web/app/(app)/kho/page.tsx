@@ -1,6 +1,7 @@
 import { getUser } from "@/lib/auth";
 import { canPage } from "@/lib/roles";
-import { kho } from "@/lib/lists";
+import { khoTable, KHO_COLS, KHO_FIT, KHO_PRICE, KHO_COST } from "@/lib/lists";
+import { fmtDate } from "@/lib/today";
 import NoAccess from "@/components/NoAccess";
 import { FilterBar, inputCls } from "@/components/Filter";
 import { khoAction } from "./actions";
@@ -8,40 +9,62 @@ const EF: [string, string][] = [["item_code", "Mã"], ["item_name", "Tên"], ["s
 const btn = "rounded-lg bg-cyan/20 px-3 py-1.5 text-sm text-cyan";
 
 export const dynamic = "force-dynamic";
-const n0 = (v: number) => (v ? v.toLocaleString("vi-VN") : "");
 
-export default async function Kho({ searchParams: f }: { searchParams: { q?: string; ok?: string; err?: string; edit?: string } }) {
+const NUM = new Set(["qty", "po_unit_price_vnd", "po_total_price_vnd", "buying_price_rmb", "exchange_rate", "total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd"]);
+const n2 = (v: any) => { const x = Number(v) || 0; return x ? x.toLocaleString("vi-VN", { maximumFractionDigits: 2 }) : ""; };
+type SP = { q?: string; ok?: string; err?: string; edit?: string; cols?: string; all?: string };
+
+export default async function Kho({ searchParams: f }: { searchParams: SP }) {
   const u = getUser()!;
   if (!canPage(u.role, "Kho hàng")) return <NoAccess page="Kho hàng" />;
-  const { rows, total, cost, price } = await kho(f, u.role);
-  const edit = f.edit ? rows.find((r) => r.id === Number(f.edit)) : undefined;
+  const { rows, hit, total, pairs, cost, price } = await khoTable(f, u.role);
+  const edit = f.edit ? rows.find((r) => Number(r.id) === Number(f.edit)) : undefined;
+  const qs = (o: Partial<SP>) => { const p = new URLSearchParams(); const m = { q: f.q, cols: f.cols, all: f.all, ...o }; for (const [k, v] of Object.entries(m)) if (v) p.set(k, v); return `/kho?${p}`; };
+  const back = new URLSearchParams(Object.entries({ q: f.q, cols: f.cols, all: f.all }).filter(([, v]) => v) as [string, string][]).toString();
+  const cols = KHO_COLS.filter(([k]) => (f.cols === "full" || KHO_FIT.includes(k)) && (price || !KHO_PRICE.includes(k)) && (cost || !KHO_COST.includes(k)));
+  const tg = (on: boolean) => `rounded-lg px-3 py-1.5 text-sm ${on ? "bg-cyan/25 text-cyan" : "bg-white/5 text-sub"}`;
   return (
     <div className="space-y-[1vw]">
-      <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Kho hàng · tra giá mua</h1>
+      <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Kho hàng · giá mua <span className="text-base font-normal text-sub">{total.toLocaleString("vi-VN")} mặt hàng</span></h1>
       {f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}
-      {cost && <div className="grid gap-3 md:grid-cols-2">
-        <form action={khoAction} className="glass flex flex-wrap items-center gap-2 p-4"><input type="hidden" name="op" value="import" />
-          <b className="w-full text-sm">📥 Import file Kho (Excel)</b><input type="file" name="file" accept=".xlsx,.xls" required className="text-sm" />
-          <input name="rate" placeholder="Tỷ giá RMB" className={`${inputCls} w-28`} />
-          <select name="mode" className={inputCls}><option value="new">Bỏ qua dòng trùng</option><option value="overwrite">Ghi đè dòng trùng</option></select><button className={btn}>Import</button></form>
-        <form action={khoAction} className="glass flex flex-wrap gap-2 p-4"><input type="hidden" name="op" value="save" /><input type="hidden" name="id" value={edit?.id ?? 0} />
-          <b className="w-full text-sm">{edit ? `✏️ Sửa dòng #${edit.id}` : "➕ Thêm dòng"}{edit && <a href="/kho" className="ml-2 text-sub">huỷ</a>}</b>
-          {EF.map(([k, l]) => <input key={`${edit?.id}${k}`} name={k} placeholder={l} defaultValue={edit ? String(edit.raw[k] ?? "") : ""} className={`${inputCls} w-32`} />)}<button className={btn}>Lưu</button></form>
+      {cost && <div className="flex flex-wrap items-start gap-2">
+        <details className="glass p-3"><summary className="cursor-pointer text-sm">✏️ Đổi số PO đồng bộ</summary>
+          {pairs.length ? <form action={khoAction} className="mt-2 flex flex-wrap items-center gap-2"><input type="hidden" name="op" value="rename" /><input type="hidden" name="back" value={back} />
+            <select name="pair" className={inputCls} title="PO trong kho">{pairs.map((p) => <option key={p} value={p}>{p.replace("\t", " · ")}</option>)}</select>
+            <input name="new" required placeholder="Số PO mới" className={`${inputCls} w-36`} /><input name="pw" type="password" required placeholder="Mật khẩu xác nhận" className={`${inputCls} w-40`} />
+            <label className="text-sm"><input type="checkbox" name="confirm" value="1" /> Xác nhận đồng bộ số PO</label><button className={btn}>Lưu số PO đồng bộ</button>
+            <p className="w-full text-xs text-sub">Đổi số PO ở kho và tất cả bảng liên quan (PO khách, PO NCC, Tracking, Thanh toán, Chứng từ, Dự án…).</p></form>
+          : <p className="mt-2 text-xs text-sub">Chưa có PO khách liên kết với kho.</p>}</details>
+        <details className="glass p-3"><summary className="cursor-pointer text-sm">⋯ Công cụ</summary>
+          <div className="mt-2 grid gap-3 md:grid-cols-2">
+            <form action={khoAction} className="flex flex-wrap items-center gap-2"><input type="hidden" name="op" value="import" />
+              <b className="w-full text-sm">📥 Import kho từ Excel</b><input type="file" name="file" accept=".xlsx,.xls" required className="text-sm" />
+              <input name="rate" placeholder="Tỷ giá RMB" className={`${inputCls} w-28`} />
+              <select name="mode" className={inputCls}><option value="new">Chỉ import dòng mới</option><option value="overwrite">Ghi đè dòng trùng</option></select><button className={btn}>Import</button></form>
+            <div className="flex flex-col gap-2"><a href="/api/kho-xlsx" className={btn}>⬇️ Xuất kho ra Excel</a>
+              <span className="text-xs text-sub">Tự gắn SKU MISA, tìm ảnh, import mã nội bộ, dọn dòng trùng: dùng app cũ.</span></div>
+          </div></details>
+        <details className="glass p-3" open={!!edit}><summary className="cursor-pointer text-sm">{edit ? `✏️ Sửa dòng #${edit.id}` : "➕ Thêm dòng"}</summary>
+          <form action={khoAction} className="mt-2 flex flex-wrap gap-2"><input type="hidden" name="op" value="save" /><input type="hidden" name="id" value={edit?.id ?? 0} /><input type="hidden" name="back" value={back} />
+            {EF.map(([k, l]) => <input key={`${edit?.id}${k}`} name={k} placeholder={l} defaultValue={edit ? String(edit[k] ?? "") : ""} className={`${inputCls} w-32`} />)}<button className={btn}>Lưu</button>{edit && <a href={qs({})} className="self-center text-sm text-sub">huỷ</a>}</form></details>
       </div>}
-      <FilterBar><input name="q" defaultValue={f.q} autoFocus placeholder="Mã, tên, specs, HEV, NCC… (nhiều từ = phải có đủ)" className={`${inputCls} min-w-[260px] flex-1`} /></FilterBar>
+      <FilterBar>{f.cols && <input type="hidden" name="cols" value={f.cols} />}{f.all && <input type="hidden" name="all" value={f.all} />}
+        <input name="q" defaultValue={f.q} autoFocus placeholder="Tìm theo tên, mã, quy cách… (nhiều từ = phải có đủ, không cần dấu)" className={`${inputCls} min-w-[260px] flex-1`} /></FilterBar>
       <div className="glass overflow-x-auto p-4">
-        <div className="mb-2 text-sm text-sub">{rows.length.toLocaleString("vi-VN")} / {total.toLocaleString("vi-VN")} dòng{rows.length > 300 ? " · hiện 300 dòng mới nhất" : ""}</div>
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-sub">
+          <a href={qs({ cols: undefined })} className={tg(f.cols !== "full")}>🖥 Vừa màn hình</a><a href={qs({ cols: "full" })} className={tg(f.cols === "full")}>Đủ cột</a>
+          <a href={qs({ all: f.all ? undefined : "1" })} className={tg(!!f.all)}>📚 Xem toàn bộ lịch sử ({hit.toLocaleString("vi-VN")} dòng)</a>
+          <span className="ml-auto">{f.all ? `${rows.length.toLocaleString("vi-VN")} dòng` : `Xem gọn: ${rows.length.toLocaleString("vi-VN")} dòng · gộp/ẩn ${(hit - rows.length).toLocaleString("vi-VN")}`}{rows.length > 500 ? " · hiện 500 dòng đầu" : ""}</span></div>
         <table className="w-full text-sm">
-          <thead className="text-left text-sub"><tr><th className="py-1.5 pr-2"></th><th className="pr-3">Mã / Tên</th><th className="pr-3">Specs</th><th className="pr-3">NCC</th><th className="pr-3">Khách · PO</th><th className="pr-3">Ngày</th><th className="pr-3 text-right">SL</th>
-            {cost && <><th className="pr-3 text-right">Mua RMB</th><th className="pr-3 text-right">Mua VND</th></>}{price && <th className="text-right">Bán VND</th>}{cost && <th></th>}</tr></thead>
-          <tbody>{rows.slice(0, 300).map((r, i) => (
+          <thead className="text-left text-sub"><tr>{cols.map(([k, l]) => <th key={k} className={`whitespace-nowrap py-1.5 pr-3 ${NUM.has(k) ? "text-right" : ""}`}>{l}</th>)}{cost && <th></th>}</tr></thead>
+          <tbody>{rows.slice(0, 500).map((r, i) => (
             <tr key={i} className="border-t border-white/5 align-top">
-              <td className="py-1.5 pr-2">{r.img ? <a href={r.img} target="_blank" rel="noreferrer" className="text-cyan">🖼</a> : null}</td>
-              <td className="pr-3"><div className="font-mono">{r.code}</div><div className="text-sub">{r.name}</div>{r.hev && <div className="text-xs text-sub">HEV {r.hev}</div>}</td>
-              <td className="max-w-[28ch] pr-3 text-sub">{r.specs}</td><td className="pr-3">{r.sup}</td>
-              <td className="pr-3">{r.cust}<div className="font-mono text-xs text-sub">{r.po}</div></td><td className="pr-3">{r.d}</td><td className="pr-3 text-right">{n0(r.qty)}</td>
-              {cost && <><td className="pr-3 text-right">{n0(r.rmb)}</td><td className="pr-3 text-right">{n0(r.vnd)}</td></>}{price && <td className="text-right">{n0(r.sell)}</td>}
-              {cost && <td className="whitespace-nowrap pl-2"><a href={`/kho?edit=${r.id}`} title="Sửa">✏️</a><form action={khoAction} className="inline"><input type="hidden" name="op" value="del" /><input type="hidden" name="id" value={r.id} /><button title="Xoá" className="ml-2">🗑</button></form></td>}
+              {cols.map(([k]) => <td key={k} className={`py-1.5 pr-3 ${NUM.has(k) ? "text-right" : ""} ${k === "specs" ? "min-w-[24ch] max-w-[36ch] text-sub" : k === "item_name" ? "min-w-[14ch]" : "whitespace-nowrap"}`}>
+                {k === "image_path" ? (/^https?:/i.test(String(r[k] ?? "")) ? <a href={r[k]} target="_blank" rel="noreferrer" className="text-cyan">🖼</a> : null)
+                  : NUM.has(k) ? n2(r[k]) : k === "po_date" ? fmtDate(r[k]) : String(r[k] ?? "")}
+                {k === "qty" && r._n > 1 && <div className="text-xs text-sub">×{r._n} lần</div>}
+                {k === "item_name" && r._hidden > 0 && <div className="text-xs text-sub">· ẩn {r._hidden} giá</div>}</td>)}
+              {cost && <td className="whitespace-nowrap pl-2">{(!r._n || r._n === 1) && <><a href={qs({ edit: String(r.id) })} title="Sửa">✏️</a><form action={khoAction} className="inline"><input type="hidden" name="op" value="del" /><input type="hidden" name="id" value={r.id} /><input type="hidden" name="back" value={back} /><button title="Xoá" className="ml-2">🗑</button></form></>}</td>}
             </tr>))}</tbody>
         </table>
       </div>
