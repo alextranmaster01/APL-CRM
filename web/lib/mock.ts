@@ -25,6 +25,8 @@ export function mockRows(t: string): Record<string, any>[] {
   if (t === "crm_quotations_log") for (let i = 0; i < 8; i++) for (let j = 0; j <= i % 3; j++) r.push({ quote_no: `Q-26-${900 + i}`, customer: C[i % C.length], date: d(i + 1), item_code: `KHD${300 + j}`, item_name: "Valve", qty: 1, unit_price: 15e6 + i * 4e6, ap_price_vnd: 15e6 + i * 4e6, buying_price_vnd: 9e6, history_id: `H${i}`, total_price_vnd: 15e6 + i * 4e6, profit_vnd: 3e6 + i * 5e5, created_by: ["alex", "linh"][i % 2] });
   if (t === "crm_audit") ["lưu báo giá Q-26-1030", "xác nhận đặt hàng NCC", "cập nhật tracking PO-2026-118", "ghi nhận thanh toán", "thêm mã hàng KHD200-306"]
     .forEach((a, i) => r.push({ ts: `2026-10-30 ${String(10 - i).padStart(2, "0")}:2${i}:00`, username: ["alex", "linh", "hung"][i % 3], action: a }));
+  if (t === "crm_customers") C.forEach((c: string, i: number) => r.push({ id: i + 1, no: i + 1, short_name: c, eng_name: `${c} Co., Ltd`, vn_name: "", address_1: "KCN Quế Võ, Bắc Ninh", contact_person: "Mr. A", phone: "0900000000", tax_code: `23001${i}`, payment_term: "30 days" }));
+  if (t === "crm_suppliers") ["SKM", "Misumi", "Omron"].forEach((c, i) => r.push({ id: i + 1, no: i + 1, short_name: c, eng_name: `${c} Ltd`, phone: "", tax_code: "", payment_term: "TT" }));
   if (t === "crm_users") for (const [un, fn, ro] of [["ketoan", "Mai Pham", "Kế toán"], ["admin", "Hung Le", "Admin"]]) r.push({ username: un, full_name: fn, role: ro, active: "Y",
     pw_hash: "pbkdf2$1000$abc$" + require("crypto").pbkdf2Sync("demo1234", "abc", 1000, 32, "sha256").toString("hex") });
   if (t === "crm_users") r.push({ username: "sale", full_name: "Linh Nguyen", role: "Sales", active: "Y",

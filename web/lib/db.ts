@@ -7,6 +7,7 @@ let _sb: SupabaseClient | null = null;
 // Nhận cả tên biến do Vercel–Supabase Integration tự tạo
 const SB_KEY = () => process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
 const sb = () => (_sb ??= createClient(process.env.SUPABASE_URL!, SB_KEY()!, { auth: { persistSession: false } }));
+export const writeDb = sb;
 export const MOCK = process.env.MOCK === "1";
 
 export type Row = Record<string, any>;
