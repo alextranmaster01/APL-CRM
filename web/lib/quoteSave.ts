@@ -28,7 +28,7 @@ export function planSave(quoteNo: string, customer: string, recs: Row[], logs: R
 }
 
 export type QuoteIn = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service: boolean };
-export const fullData = (lines: Line[], p: Params) => lines.map((l, i) => { const c = calcLine(l, p); return { No: i + 1, "Item code": l.code, "Item name": l.name, Specs: l.specs, "ĐVT": l.unit, Supplier: l.supplier,
+export const fullData = (lines: Line[], p: Params) => lines.map((l, i) => { const c = calcLine(l, p); return { No: i + 1, "Item code": l.code, "Item code 2": l.code2 ?? "", "Item name": l.name, Specs: l.specs, "ĐVT": l.unit, Supplier: l.supplier,
     Leadtime: l.leadtime, "Loại hàng": l.category, "Q'ty": c.qty, "Buying price(RMB)": c.rmb, "Exchange rate": c.rate, "Buying price(VND)": c.buy, "AP price(VND)": c.ap,
     "Unit price(VND)": c.unit, "Thuế NK %": c.rates.tax, "VAT %": c.rates.vat, "End user %": l.end, "Buyer %": l.buyer, "Quản lý %": l.mgmt, "Payback %": l.pay,
     "Total buying price(rmb)": c.rmb * c.qty, "Total buying price(VND)": c.btotal, "AP total price(VND)": c.aptotal, "Total price(VND)": c.total, GAP: c.gap,
@@ -88,7 +88,7 @@ export async function loadQuote(no: string, customer: string) {
   let cfg: any = {}; try { cfg = JSON.parse(s(mine[0].config_data) || "{}"); } catch {}
   const st = (v: any) => (v == null || v === 0 || v === "0" ? "" : String(v));
   const full: Row[] = Array.isArray(cfg.full_data) && cfg.full_data.length ? cfg.full_data : [];
-  const lines: Line[] = full.length ? full.map((r) => ({ code: s(r["Item code"]), name: s(r["Item name"]), specs: s(r.Specs), unit: s(r["ĐVT"]), supplier: s(r.Supplier), leadtime: s(r.Leadtime),
+  const lines: Line[] = full.length ? full.map((r) => ({ code: s(r["Item code"]), code2: s(r["Item code 2"]), name: s(r["Item name"]), specs: s(r.Specs), unit: s(r["ĐVT"]), supplier: s(r.Supplier), leadtime: s(r.Leadtime),
       category: s(r["Loại hàng"]), qty: String(r["Q'ty"] ?? 1), rmb: st(r["Buying price(RMB)"]), rate: st(r["Exchange rate"]), buyVnd: toFloat(r["Buying price(RMB)"]) ? "" : st(r["Buying price(VND)"]),
       ap: st(r["AP price(VND)"]), price: st(r["Unit price(VND)"]), tax: s(r["Thuế NK %"]), vatPct: s(r["VAT %"]), end: s(r["End user %"]), buyer: s(r["Buyer %"]), mgmt: s(r["Quản lý %"]), pay: s(r["Payback %"]) }))
     : mine.map((r) => ({ code: s(r.item_code), name: s(r.item_name), specs: s(r.specs), unit: "", supplier: s(r.supplier_name), leadtime: s(r.leadtime), category: s(r.category),
