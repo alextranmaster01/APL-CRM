@@ -12,3 +12,14 @@ export async function saveMasterAction(fd: FormData) {
   catch (e: any) { err = e?.message ?? String(e); }
   redirect(err ? `${back}&edit=${id ?? "new"}&err=${encodeURIComponent(err)}` : `${back}&ok=1`);
 }
+
+import { saveTemplate, delTemplates, importData } from "@/lib/master2";
+export async function xAction(fd: FormData) {
+  const u = getUser(); if (!u) redirect("/login");
+  const k = String(fd.get("k")); let err = "", msg = "";
+  try { if (!canPage(u.role, "Master data")) throw new Error("Không có quyền.");
+    const op = fd.get("op"), pw = String(fd.get("pw") ?? "");
+    msg = op === "tmpl" ? await saveTemplate(u, fd.get("file") as File, String(fd.get("name") ?? "")) : op === "tdel" ? await delTemplates(u, fd.getAll("id").map(Number), pw) : await importData(u, fd.get("file") as File, pw); }
+  catch (e: any) { err = e?.message ?? String(e); }
+  redirect(`/master?k=${k}&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
+}
