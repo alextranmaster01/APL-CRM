@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { canPage } from "@/lib/roles";
 import { markPaid, issueInvoice } from "@/lib/invoices";
-import { filesFrom } from "@/lib/docs";
+import { filesFrom, saveDocs, docTrash } from "@/lib/docs";
 import { driveReady } from "@/lib/drive";
 import { MOCK } from "@/lib/db";
 
@@ -24,4 +24,18 @@ export async function invAction(fd: FormData) {
     msg = `HĐ ${fd.get("no")} · hạn TT ${r.load.eta_payment}${r.dups.length ? ` · file trùng: ${r.dups.join("; ")}` : ""}`; }
   catch (e: any) { err = e?.message ?? String(e); }
   redirect(`/invoices?t=inv&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
+}
+
+export async function docAction(fd: FormData) {
+  const u = getUser(); if (!u) redirect("/login");
+  let err = "", msg = "1";
+  try { if (!canPage(u.role, "Hóa đơn & Chứng từ")) throw new Error("Không có quyền.");
+    if (fd.get("trash")) await docTrash(u, Number(fd.get("trash")), fd.get("restore") === "1");
+    else { if (!MOCK && !driveReady()) throw new Error("Chưa nối Google Drive.");
+      const g = (k: string) => String(fd.get(k) ?? "").trim(), day = g("day");
+      if (!g("customer") || !g("po_no")) throw new Error("Nhập khách và số PO.");
+      const r = await saveDocs(u, await filesFrom(fd), { doc_type: g("doc_type"), doc_no: g("doc_no"), doc_date: day && day.split("-").reverse().join("/"), customer: g("customer"), po_no: g("po_no"), note: g("note") });
+      if (!r.saved.length && !r.dups.length) throw new Error("Chọn file."); msg = `${r.saved.length} file${r.dups.length ? ` · trùng: ${r.dups.join("; ")}` : ""}`; } }
+  catch (e: any) { err = e?.message ?? String(e); }
+  redirect(`/invoices?t=docs&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
 }
