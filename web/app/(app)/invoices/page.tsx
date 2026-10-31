@@ -35,7 +35,8 @@ export default async function Invoices({ searchParams: f }: { searchParams: { q?
             <button className="rounded-lg bg-electric/70 px-3 py-1 text-ink">💾 Lưu</button></form></details> : <p className="text-sm text-amber-300">⚠️ Chưa nối Google Drive – chỉ xem danh mục.</p>}
         <div className="glass overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-sub"><th className="px-3 py-2">Ngày</th><th>Loại</th><th>Số CT</th><th>Khách</th><th>PO</th><th>File</th><th></th></tr></thead>
           <tbody>{docs.slice(0, 300).map((d) => <tr key={d.id} className="border-t border-white/5"><td className="px-3 py-1">{d.doc_date}</td><td>{d.doc_type}</td><td>{d.doc_no}</td><td>{d.customer}</td><td>{d.po_no}</td>
-            <td>{d.file_id ? <a href={`/api/doc/${d.file_id}`} className="text-electric">⬇ {d.orig_name || d.file_name}</a> : d.orig_name || d.file_name}</td>
+            <td>{d.file_id ? <a href={`/api/doc/${d.file_id}`} className="text-electric">⬇ {d.orig_name || d.file_name}</a> : d.orig_name || d.file_name}
+              {d.folder_id && <a href={`https://drive.google.com/drive/folders/${d.folder_id}`} target="_blank" rel="noreferrer" title="Mở thư mục lưu trên Google Drive" className="ml-2 text-xs text-sub hover:text-electric">📁 Thư mục</a>}</td>
             <td><form action={docAction}><input type="hidden" name="trash" value={d.id} />{f.bin && <input type="hidden" name="restore" value="1" />}<button className="text-xs text-sub">{f.bin ? "↩️ Khôi phục" : "🗑"}</button></form></td></tr>)}</tbody></table>
           {!docs.length && <p className="p-3 text-sm text-sub">Không có chứng từ.</p>}</div>
       </> : t === "inv" ? (!drive ? <p className="glass p-3 text-sm text-amber-300">⚠️ Chưa nối Google Drive – cần thêm GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN trên Vercel. Tạm xuất HĐ ở app cũ.</p>
