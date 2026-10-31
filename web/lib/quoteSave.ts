@@ -77,3 +77,22 @@ export async function suggestNo() {
   const n = used.filter((q) => q.startsWith(p) && /^\d+$/.test(q.slice(p.length))).map((q) => +q.slice(p.length));
   return `${p}${String((n.length ? Math.max(...n) : 0) + 1).padStart(2, "0")}`;
 }
+
+/** Mở lại 1 báo giá đã lưu (bản đúng số đó) -> dữ liệu cho form. Ưu tiên config_data.full_data (giữ % từng dòng), thiếu thì dựng từ cột log. */
+export async function loadQuote(no: string, customer: string) {
+  const rows = (await fetchAll("crm_quotations_log")).filter((h) => s(h.quote_no) === s(no) && (!customer || s(h.customer) === s(customer)));
+  if (!rows.length) return null;
+  const hid = rows.map((r) => s(r.history_id)).sort().pop()!, mine = rows.filter((r) => s(r.history_id) === hid);
+  let cfg: any = {}; try { cfg = JSON.parse(s(mine[0].config_data) || "{}"); } catch {}
+  const st = (v: any) => (v == null || v === 0 || v === "0" ? "" : String(v));
+  const full: Row[] = Array.isArray(cfg.full_data) && cfg.full_data.length ? cfg.full_data : [];
+  const lines: Line[] = full.length ? full.map((r) => ({ code: s(r["Item code"]), name: s(r["Item name"]), specs: s(r.Specs), unit: s(r["ĐVT"]), supplier: s(r.Supplier), leadtime: s(r.Leadtime),
+      category: s(r["Loại hàng"]), qty: String(r["Q'ty"] ?? 1), rmb: st(r["Buying price(RMB)"]), rate: st(r["Exchange rate"]), buyVnd: toFloat(r["Buying price(RMB)"]) ? "" : st(r["Buying price(VND)"]),
+      ap: st(r["AP price(VND)"]), price: st(r["Unit price(VND)"]), tax: s(r["Thuế NK %"]), vatPct: s(r["VAT %"]), end: s(r["End user %"]), buyer: s(r["Buyer %"]), mgmt: s(r["Quản lý %"]), pay: s(r["Payback %"]) }))
+    : mine.map((r) => ({ code: s(r.item_code), name: s(r.item_name), specs: s(r.specs), unit: "", supplier: s(r.supplier_name), leadtime: s(r.leadtime), category: s(r.category),
+      qty: String(r.qty ?? 1), rmb: st(r.buying_price_rmb), rate: st(r.exchange_rate), buyVnd: toFloat(r.buying_price_rmb) ? "" : st(r.buying_price_vnd), ap: st(r.ap_price_vnd),
+      price: st(r.unit_price), tax: s(r.import_tax_pct), vatPct: s(r.vat_pct), end: s(r.end_user_pct), buyer: s(r.buyer_pct), mgmt: s(r.management_fee_pct), pay: s(r.payback_pct) }));
+  const p = cfg.params ?? {};
+  const params = Object.fromEntries(Object.keys({ end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 }).map((k) => [k, toFloat(p[k], k === "cit" ? 20 : 0)])) as Params;
+  return { customer: s(mine[0].customer), quoteNo: s(no), entity: s(cfg.entity), warranty: s(cfg.warranty), params, lines };
+}
