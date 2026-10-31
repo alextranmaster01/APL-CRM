@@ -106,3 +106,10 @@ export function resolveLine(l: Line, p: Params): Line {
   for (const k of todo) out[k] = "0";
   return out;
 }
+
+/** Thông tin pháp nhân in trên báo giá (lấy từ form QUOTE-<PN> trong tests-shared/fixtures/forms). */
+export const ENTITY_INFO: Record<string, { name: string; addr: string; contact: string }> = {
+  APL: { name: "APOLLO HITECH VIETNAM CO., LTD", addr: "No. 2, Residential Group No. 6, Le Quang Dao St., Phu Do Ward, Nam Tu Liem Dist., Hanoi, Vietnam", contact: "Tel: (+84) 584 741 548 · Email: sale@apollo-techno.vn" },
+  CSG: { name: "CREATIVE SOLUTION GLOBAL CO.,LTD", addr: "No.19, 13 Cluster, Hoang Mai Street, Tuong Mai Ward, Hanoi City, Vietnam", contact: "Phone: (084) 971 783 791 · E-mail: csi.gm001@gmail.com" },
+  OLP: { name: "CÔNG TY TNHH PHÁT TRIỂN KỸ THUẬT OLYMPUS", addr: "Số 6 Đường Phú Mỹ, Phường Từ Liêm, Thành phố Hà Nội, Việt Nam", contact: "Hotline: 0365400090 · Email: olympus.otc@gmail.com" },
+};
