@@ -2459,7 +2459,7 @@ def prj_upload_files(code, files, sub=None):
 # =============================================================================
 DOC_TABLE, DOC_ROOT = "crm_documents", "CRM_CHUNG_TU"
 DOC_TYPES = {"Hóa đơn GTGT": "HD", "Biên bản nghiệm thu": "BBNT", "Biên bản giao hàng": "BBGH", "Biên bản giao hàng (bản in)": "BBGH-IN", "Phiếu xuất kho": "PXK",
-             "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Tờ khai hải quan": "TKHQ", "Chứng từ khác": "CT"}
+             "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Tờ khai hải quan": "TKHQ", "Ủy nhiệm chi (trả NCC)": "UNC", "Chứng từ khác": "CT"}
 DOC_MOVE_COLS = ("entity", "customer", "po_no", "doc_date")       # đổi các cột này -> chuyển file sang đúng thư mục mới
 
 def doc_folder(entity, customer, po_no, doc_date):
@@ -6361,7 +6361,7 @@ def render_alerts(al, key_prefix):
 
 def update_progress(kind,row,action,day,note="",proof=""):
     if kind=="tracking" and row.get("order_type")=="NCC" and action=="received" and shipment_order_managed(row.get("po_no")):
-        raise ValueError("PO đã chia kiện: nhận từng item tại Kiện hàng / Invoice(HQ) để giữ đúng số lượng.")
+        raise ValueError("PO đã chia kiện: nhận từng item tại Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ để giữ đúng số lượng.")
     if "Tracking" not in ROLE_PAGES.get((st.session_state.get("auth_user") or {}).get("role"),[]):raise ValueError("Không có quyền cập nhật tiến độ.")
     if not day:raise ValueError("Chọn ngày thực tế.")
     result=_raw_supabase.rpc("crm_update_progress",dict(p_kind=kind,p_id=int(row["id"]),p_action=action,p_date=day.isoformat(),
@@ -7265,7 +7265,9 @@ def _go_page(p):
     """Nút chuyển trang (menu trái / thao tác nhanh): đặt ô ☰ main_nav trước khi vẽ lại – không thêm lần chạy lại."""
     st.session_state["main_nav"] = p
 
-NAV_ORDER = ["Việc hôm nay", "Báo cáo quản trị", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Invoice(HQ)", "Giao nhận & sửa chữa",
+# 31/10 đơn giản hóa menu: "Báo cáo quản trị" nằm trong Dashboard, "Invoice(HQ)" thành tab của Giao nhận (quyền vẫn theo ROLE_PAGES)
+NAV_MERGED = {"Báo cáo quản trị": "Dashboard", "Invoice(HQ)": "Giao nhận & sửa chữa"}
+NAV_ORDER = ["Việc hôm nay", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Giao nhận & sửa chữa",
              "Hóa đơn & Chứng từ", "Kho hàng", "Master data", "Issue", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
@@ -7733,6 +7735,7 @@ def render_supplier_payments():
                  help="PO NCC đang chờ đặt / đã đặt / đang về mà chưa có lịch: tự chia đợt theo điều khoản thanh toán của NCC (Master data › NCC)."):
         n = supplier_pay_create(); st.session_state["_msg_suppay"] = f"Đã tạo lịch trả cho {n} PO NCC." if n else "Không còn PO NCC nào thiếu lịch trả."; st.rerun()
     if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
+    if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
     todo = sorted([r for r in rows if safe_str(r.get("status")) != SUP_PAY_DONE], key=lambda r: parse_date(r.get("due_date")) or today)
     if not todo: st.info("Không còn đợt nào chờ trả NCC.")
     else:
@@ -7748,8 +7751,9 @@ def render_supplier_payments():
                                            "Hạn trả": st.column_config.DateColumn(format="DD/MM/YYYY"),
                                            "Ngày trả": st.column_config.DateColumn(format="DD/MM/YYYY", help="Điền ngày đã chuyển tiền -> đợt này thành Đã trả")})
         st.caption("Trả xong: điền **Ngày trả + VND thực trả** (số trên UNC/sao kê) -> tỷ giá thực tự tính, dùng cho lãi thực tế. Đổi **Hạn trả** nếu NCC dời lịch.")
+        unc_files = st.file_uploader("📎 File UNC / sao kê (tuỳ chọn – lưu vào Chứng từ, gắn PO khách)", accept_multiple_files=True, key="suppay_unc")
         if st.button("💾 Lưu thanh toán NCC", key="suppay_save", type="primary"):
-            orig = {r["id"]: r for r in todo}; n_paid, n_due, errs = 0, 0, []
+            orig = {r["id"]: r for r in todo}; n_paid, n_due, errs, paid_rows = 0, 0, [], []
             for e in ed.to_dict("records"):
                 o = orig.get(e["id"]); pay = {}
                 if o is None: continue
@@ -7763,12 +7767,19 @@ def render_supplier_payments():
                     fc = to_float(o.get("amount_fc"))
                     pay.update(status=SUP_PAY_DONE, paid_date=pd.Timestamp(pdte).strftime("%d/%m/%Y"), amount_vnd_paid=v,
                                rate_paid=round(v / fc, 2) if fc else 0.0, ref_no=safe_str(e.get("Số UNC")),
-                               paid_by=CURRENT_USER.get("username", "")); n_paid += 1
+                               paid_by=CURRENT_USER.get("username", "")); n_paid += 1; paid_rows.append((o, safe_str(e.get("Số UNC")), v))
                 if pay: db_update(SUP_PAY_TABLE, pay, "id", e["id"])
             if errs: st.error("Chưa lưu: " + "; ".join(errs))
             if n_paid or n_due:
                 _bump(SUP_PAY_TABLE); audit("ghi trả NCC", SUP_PAY_TABLE, f"{n_paid} đợt đã trả, {n_due} đổi hạn")
                 if n_paid: tg_event(f"suppay:{vn_now():%Y%m%d%H%M}", f"🏦 Đã trả NCC {n_paid} đợt · {tg_esc(CURRENT_USER['full_name'])}", "po")
+                if paid_rows and unc_files:                     # UNC -> kho chứng từ, gắn PO khách của các đợt vừa trả
+                    _cpos = [safe_str(o.get("customer_po")) for o, *_ in paid_rows]
+                    _cus = next((safe_str(c.get("customer")) for c in fetch_all_rows("db_customer_orders") if po_key(c.get("po_number")) in {po_key(x) for x in _cpos}), "")
+                    _ok, _err = doc_link_po(_cpos, unc_files, "Ủy nhiệm chi (trả NCC)", _cus, doc_no=", ".join(dict.fromkeys(u for _, u, _v in paid_rows if u)),
+                                            amount=sum(v_ for *_, v_ in paid_rows),
+                                            note="PO NCC: " + ", ".join(dict.fromkeys(safe_str(o.get("supplier_po")) for o, *_ in paid_rows)))
+                    if _err: st.session_state["_msg_suppay_doc"] = f"⚠️ Đã ghi trả NCC nhưng {_err}."
                 st.session_state["_msg_suppay"] = f"Đã ghi {n_paid} đợt đã trả, {n_due} đợt đổi hạn."
                 st.session_state["editor_ver"] = st.session_state.get("editor_ver", 0) + 1; st.rerun()
     paid = [r for r in rows if safe_str(r.get("status")) == SUP_PAY_DONE]
@@ -8586,6 +8597,8 @@ with st.container(key="crm_header", horizontal=True, vertical_alignment="center"
                 'stroke-width="1.6"><rect x="7" y="7" width="14" height="14" rx="2"></rect><rect x="11" y="11" width="6" height="6"></rect>'
                 '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg></span><span class="crm-brand-txt">APL <b>CRM</b></span></div>',
                 unsafe_allow_html=True, width="content")
+    for _k in ("_pending_nav", "main_nav"):                          # trang cũ đã gộp -> trang mới chứa nó
+        if st.session_state.get(_k) in NAV_MERGED: st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
     if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
     # ô chọn có mũi tên ▾: bấm mới xổ danh sách trang, chọn xong TỰ ĐÓNG (popover không tự đóng được)
     _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {NAV_GROUPS.get(p, '')} › {p}", width=280)
@@ -8632,11 +8645,16 @@ t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
 t_docs = _nav == "Hóa đơn & Chứng từ"
 render_progress_update()
-if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
-if _nav == "Invoice(HQ)":
-    render_shipments(customs=True); st.divider(); render_customs_decl()
+_role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
+if _nav == "Giao nhận & sửa chữa":
+    if "Invoice(HQ)" in _role_pages:
+        _tg_rep, _tg_hq = st.tabs(["🔧 Giao nhận & sửa chữa", "🛃 Invoice & tờ khai HQ"])
+        with _tg_rep: render_repair_jobs()
+        with _tg_hq: render_shipments(customs=True); st.divider(); render_customs_decl()
+    else: render_repair_jobs()
 if _nav == "Việc hôm nay": render_today()
-if _nav == "Báo cáo quản trị": render_report()
+if _nav == "Dashboard" and "Báo cáo quản trị" in _role_pages:
+    with st.expander("📈 Báo cáo quản trị – tuần / tháng / quý / năm, lãi dự kiến vs thực tế", expanded=False): render_report()
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -12680,7 +12698,7 @@ if t5:
                 if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok):
                     has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                     if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
-                        st.error("PO đã chia kiện: cập nhật nhận item trong Kiện hàng / Invoice(HQ), không chốt toàn PO tại đây.")
+                        st.error("PO đã chia kiện: cập nhật nhận item trong Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ, không chốt toàn PO tại đây.")
                     elif otype == "KH" and new_st == "Delivered" and not has_proof:
                         st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
                     else:
