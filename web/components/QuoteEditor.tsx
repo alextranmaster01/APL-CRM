@@ -18,11 +18,12 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
   const [service, setService] = useState(false), [target, setTarget] = useState("15"), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [pending, start] = useTransition();
   const [paste, setPaste] = useState<string | null>(null);
   const [look, setLook] = useState<{ i: number; rows: any[] } | null>(null);
+  const [ver, setVer] = useState(0);   // đổi khi nạp báo giá cũ / nháp -> ô cấu hình hiện đúng số đã lưu
 
   // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
   useEffect(() => { if (init) { setCustomer(init.customer); setEntity(init.entity); setQuoteNo(init.quoteNo); setWarranty(init.warranty); setService(!!init.service);
-    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); return; }
-    try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (d?.lines?.length) { setCustomer(d.customer ?? ""); setEntity(d.entity ?? ""); setQuoteNo(d.quoteNo ?? ""); setParams({ ...DEFAULT_PARAMS, ...d.params }); setLines(d.lines); } } catch {} }, [init, defaultRate]);
+    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); setVer((v) => v + 1); return; }
+    try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (d?.lines?.length) { setCustomer(d.customer ?? ""); setEntity(d.entity ?? ""); setQuoteNo(d.quoteNo ?? ""); setParams({ ...DEFAULT_PARAMS, ...d.params }); setLines(d.lines); setVer((v) => v + 1); } } catch {} }, [init, defaultRate]);
   useEffect(() => { try { localStorage.setItem(DRAFT, JSON.stringify({ customer, entity, quoteNo, params, lines })); } catch {} }, [customer, entity, quoteNo, params, lines]);
 
   const calc = useMemo(() => lines.map((l) => calcLine(l, params)), [lines, params]);
@@ -60,7 +61,7 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
       </div>
       <details className="glass p-4" open>
         <summary className="cursor-pointer font-semibold">⚙️ Cấu hình chi phí (áp cho dòng để trống)</summary>
-        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-5 xl:grid-cols-10">
+        <div key={ver} className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-5 xl:grid-cols-10">
           {([["end", "End user %"], ["buy", "Buyer %"], ["pay", "Payback %"], ["mgmt", "Quản lý %"], ["tax", "Thuế NK %"], ["vat", "VAT chi phí %"], ["trans", "Vận chuyển/dòng"], ["rate", "Tỷ giá RMB"], ["round_step", "Làm tròn giá"]] as [keyof Params, string][]).map(([k, l]) => (
             <label key={k} className="text-xs text-sub">{l}{k === "vat" ? <select value={params.vat} onChange={(e) => P("vat", e.target.value)} className={`${inp} mt-1 text-ink`}>{[0, 8, 10].map((v) => <option key={v} value={v}>{v}%</option>)}</select>
               : k === "round_step" ? <select value={params.round_step} onChange={(e) => P("round_step", e.target.value)} className={`${inp} mt-1 text-ink`}>{[0, 100, 1000, 10000].map((v) => <option key={v} value={v}>{v ? `lên ${v.toLocaleString("vi-VN")}` : "không"}</option>)}</select>

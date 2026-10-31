@@ -23,7 +23,7 @@ export default async function Search({ searchParams }: { searchParams: { q?: str
   const [pos, trk, qs, kh] = await Promise.all([
     ok("Hồ sơ PO") ? poList(mine).then((l) => l.filter((x) => `${x.po} ${x.customer}`.toLowerCase().includes(ql))) : null,
     ok("Tracking") ? tracking({ q, open: false }, mine).then((r) => r.rows) : null,
-    ok("Báo giá") ? quotes({ q }, u.role, mine).then((r) => r.rows) : null,
+    ok("Báo giá") ? quotes({ q, old: "1" }, u.role, mine).then((r) => r.rows) : null,
     ok("Kho hàng") ? kho({ q }, u.role).then((r) => r.rows) : null,
   ]);
   return (
