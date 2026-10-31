@@ -22,28 +22,47 @@ export async function tracking(f: { q?: string; t?: string; st?: string; open?: 
   return { rows, statuses };
 }
 
-/** Lịch sử báo giá gộp theo (ngày, khách, số BG) – giống bảng tổng của tab Lịch sử báo giá. */
-export async function quotes(f: { q?: string; old?: string; m?: string; r?: string }, role: string, mine: string[]) {
-  const [logs, outs] = await Promise.all([fetchAll("crm_quotations_log"), fetchAll("crm_quote_outcomes").catch(() => [] as Row[])]);
+/** Lịch sử báo giá = bảng tổng tab Lịch sử báo giá Streamlit: bỏ giá cũ nhập (IMP-), lọc Khách/Năm/Tháng, tìm trong báo giá
+ *  (quote_history_search: không dấu, nhiều từ cùng lúc, cả nội dung chi tiết config_data + HEV/IMV code Kho), gộp (ngày, khách, số BG). */
+export const QH_ALL = "all";
+const qfold = (v: any) => s(v).toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const qvals = (v: any, out: string[]) => {
+  if (typeof v === "string" && /^[\[{]/.test(v.trim())) { try { v = JSON.parse(v); } catch {} }
+  if (v && typeof v === "object") Object.values(v).forEach((x) => qvals(x, out)); else out.push(qfold(v));
+};
+export async function quotes(f: { q?: string; old?: string; m?: string; r?: string; c?: string; y?: string }, role: string, mine: string[]) {
+  const [all, outs] = await Promise.all([fetchAll("crm_quotations_log"), fetchAll("crm_quote_outcomes").catch(() => [] as Row[])]);
+  const logs = all.filter((h) => !s(h.history_id).startsWith("IMP-") && (!mine.length || mine.some((c) => customerMatch(c, h.customer))));
   const base = (q: any) => s(q).replace(/-R\d+$/i, ""), key = (c: any, q: any) => s(c).toLowerCase() + "|" + base(q);
   const res = new Map<string, string>();
   for (const o of outs) { const k = key(o.customer, o.quote_no), v = s(o.status); if (v === "won" || !res.has(k)) res.set(k, v); }
-  const price = can("see_price", role), profit = price && can("see_cost", role), q = s(f.q).toLowerCase();
-  const g = new Map<string, { date: Date | null; d: string; customer: string; no: string; n: number; total: number; profit: number; by: string; txt: string }>();
-  for (const h of logs) {
-    if (mine.length && !mine.some((c) => customerMatch(c, h.customer))) continue;
-    const k = `${s(h.date)}|${s(h.customer)}|${s(h.quote_no)}`;
-    const e = g.get(k) ?? { date: parseDate(h.date), d: fmtDate(h.date), customer: s(h.customer), no: s(h.quote_no), n: 0, total: 0, profit: 0, by: s(h.created_by), txt: "" };
-    e.txt += ` ${s(h.item_code)} ${s(h.item_name)} ${s(h.specs)}`; e.n++; e.total += Number(h.total_price_vnd) || 0; e.profit += Number(h.profit_vnd) || 0; g.set(k, e);
+  const price = can("see_price", role), profit = price && can("see_cost", role);
+  const now = new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric" });
+  const yr = (h: Row) => { const d = parseDate(h.date); return d ? String(d.getFullYear()) : s(h.date).slice(0, 4); };
+  const customers = [...new Set(logs.map((h) => s(h.customer)).filter(Boolean))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  const years = [...new Set(logs.map(yr).filter((y) => /^\d{4}$/.test(y)))].sort().reverse();
+  const year = f.old ? QH_ALL : s(f.y) || now;   // mặc định năm nay; "(Tất cả năm)" = xem cả năm trước
+  const terms = qfold(f.q).split(/\s+/).filter(Boolean);
+  let kho = new Map<string, string>();
+  if (terms.length) for (const r of await fetchAll("crm_purchases").catch(() => [] as Row[])) {
+    const k = s(r.item_code).toLowerCase(); if (k) kho.set(k, (kho.get(k) ?? "") + " " + qfold(["hev_code", "imv_code", "item_name", "specs"].map((c) => s(r[c])).join(" ")));
   }
-  const year = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric" }));
+  const g = new Map<string, { date: Date | null; d: string; customer: string; no: string; n: number; total: number; profit: number; by: string; txt: string[] }>();
+  for (const h of logs) {
+    if (f.c && s(h.customer) !== f.c) continue;
+    if (year !== QH_ALL && yr(h) !== year) continue;
+    if (f.m && (parseDate(h.date)?.getMonth() ?? -1) + 1 !== Number(f.m)) continue;
+    const k = `${s(h.date)}|${s(h.customer)}|${s(h.quote_no)}`;
+    const e = g.get(k) ?? { date: parseDate(h.date), d: fmtDate(h.date), customer: s(h.customer), no: s(h.quote_no), n: 0, total: 0, profit: 0, by: s(h.created_by), txt: [] };
+    if (terms.length) { qvals(h, e.txt); e.txt.push(kho.get(s(h.item_code).toLowerCase()) ?? ""); }
+    e.n++; e.total += Number(h.total_price_vnd) || 0; e.profit += Number(h.profit_vnd) || 0; g.set(k, e);
+  }
   const OUT: Record<string, string> = { won: "Trúng", lost: "Trượt" };
-  const rows = [...g.values()].map((e) => ({ ...e, result: OUT[res.get(key(e.customer, e.no)) ?? ""] ?? (res.get(key(e.customer, e.no)) || "Chờ phản hồi") }))
-    .filter((r) => !q || `${r.no} ${r.customer} ${r.by} ${r.txt}`.toLowerCase().includes(q))   // tìm cả mã hàng / tên / specs
-    .filter((r) => (!f.m || (r.date && r.date.getMonth() + 1 === Number(f.m))) && (!f.r || r.result === f.r))
-    .filter((r) => f.old || !r.date || r.date.getFullYear() >= year)   // mặc định chỉ năm nay; tick "Hiện các năm trước" để xem hết
+  const rows = [...g.values()].filter((e) => { if (!terms.length) return true; const t = e.txt.join("\n"); return terms.every((w) => t.includes(w)); })
+    .map(({ txt, ...e }) => ({ ...e, result: OUT[res.get(key(e.customer, e.no)) ?? ""] ?? (res.get(key(e.customer, e.no)) || "Chờ phản hồi") }))
+    .filter((r) => !f.r || r.result === f.r)
     .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
-  return { rows, price, profit };
+  return { rows, price, profit, customers, years: years.includes(now) ? years : [now, ...years], year };
 }
 
 /** Kho hàng: tra mã / tên / specs / HEV / NCC; ẩn giá mua (see_cost) và giá bán (see_price) theo quyền. */
@@ -96,4 +115,21 @@ export async function khoTable(f: { q?: string; all?: string }, role: string) {
   const rows = f.all ? hit : khoCompact(hit);
   const pairs = [...new Set(all.filter((r) => s(r.customer) && s(r.po_no)).map((r) => `${s(r.customer)}\t${s(r.po_no)}`))].sort();
   return { rows, hit: hit.length, total: all.length, pairs, cost: can("see_cost", role), price: can("see_price", role) };
+}
+
+/** Lịch sử PO = đơn hàng cũ anh Alex đã upload (crm_quotations_log, history_id IMP-…). Dữ liệu giữ nguyên chỗ cũ
+ *  (vẫn dùng cho "giá đã báo" khi làm báo giá); chỉ hiển thị ở đây thay vì Lịch sử báo giá. Lọc Khách / Năm / Tháng / Tìm. */
+export async function poHistory(f: { q?: string; c?: string; y?: string; m?: string }, role: string, mine: string[]) {
+  const all = (await fetchAll("crm_quotations_log")).filter((h) => s(h.history_id).startsWith("IMP-") && (!mine.length || mine.some((c) => customerMatch(c, h.customer))));
+  const yr = (h: Row) => { const d = parseDate(h.date); return d ? String(d.getFullYear()) : s(h.date).slice(0, 4); };
+  const customers = [...new Set(all.map((h) => s(h.customer)).filter(Boolean))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  const years = [...new Set(all.map(yr).filter((y) => /^\d{4}$/.test(y)))].sort().reverse();
+  const year = s(f.y) || years[0] || QH_ALL, terms = qfold(f.q).split(/\s+/).filter(Boolean);
+  const rows = all.filter((h) => (!f.c || s(h.customer) === f.c) && (year === QH_ALL || yr(h) === year)
+      && (!f.m || (parseDate(h.date)?.getMonth() ?? -1) + 1 === Number(f.m))
+      && (!terms.length || ((t) => terms.every((w) => t.includes(w)))(qfold(["quote_no", "customer", "item_code", "item_name", "specs"].map((c) => s(h[c])).join(" ")))))
+    .map((h) => ({ date: parseDate(h.date), d: fmtDate(h.date), customer: s(h.customer), no: s(h.quote_no), code: s(h.item_code), name: s(h.item_name), specs: s(h.specs),
+      qty: Number(h.qty) || 0, unit: Number(h.unit_price) || 0, total: Number(h.total_price_vnd) || (Number(h.unit_price) || 0) * (Number(h.qty) || 0) }))
+    .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
+  return { rows, customers, years, year, price: can("see_price", role) };
 }
