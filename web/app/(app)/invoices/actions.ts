@@ -2,7 +2,10 @@
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { canPage } from "@/lib/roles";
-import { markPaid } from "@/lib/invoices";
+import { markPaid, issueInvoice } from "@/lib/invoices";
+import { filesFrom } from "@/lib/docs";
+import { driveReady } from "@/lib/drive";
+import { MOCK } from "@/lib/db";
 
 export async function paidAction(fd: FormData) {
   const u = getUser(); if (!u) redirect("/login");
@@ -10,4 +13,15 @@ export async function paidAction(fd: FormData) {
   try { if (!canPage(u.role, "Hóa đơn & Chứng từ")) throw new Error("Không có quyền."); await markPaid(u, Number(fd.get("id")), String(fd.get("day") ?? "")); }
   catch (e: any) { err = e?.message ?? String(e); }
   redirect(`/invoices?t=pay&${err ? `err=${encodeURIComponent(err)}` : "ok=1"}`);
+}
+
+export async function invAction(fd: FormData) {
+  const u = getUser(); if (!u) redirect("/login");
+  let err = "", msg = "1";
+  try { if (!canPage(u.role, "Hóa đơn & Chứng từ")) throw new Error("Không có quyền.");
+    if (!MOCK && !driveReady()) throw new Error("Chưa nối Google Drive (thiếu GOOGLE_* trên Vercel).");
+    const r = await issueInvoice(u, fd.getAll("id").map(Number), String(fd.get("no") ?? ""), String(fd.get("day") ?? ""), await filesFrom(fd));
+    msg = `HĐ ${fd.get("no")} · hạn TT ${r.load.eta_payment}${r.dups.length ? ` · file trùng: ${r.dups.join("; ")}` : ""}`; }
+  catch (e: any) { err = e?.message ?? String(e); }
+  redirect(`/invoices?t=inv&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
 }

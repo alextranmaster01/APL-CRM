@@ -4,7 +4,7 @@ import { toFloat } from "./num";
 import { parseDate, daysLeft } from "./today";
 import type { User } from "./auth";
 
-// Port trang Hóa đơn & Chứng từ: tab "Theo PO" (po_doc_missing) + "Thanh toán" (render_payments, receivable_aging). Xuất HĐ cần file -> app cũ.
+// Port trang Hóa đơn & Chứng từ: Theo PO (po_doc_missing), Thanh toán (render_payments, receivable_aging), Xuất HĐ gộp (invoice_batch_payload).
 const s = (v: any) => (v == null ? "" : String(v).trim());
 const yes = (v: any) => ["true", "1", "y", "yes", "x"].includes(s(v).toLowerCase());
 export const PAID = "Đã nhận thanh toán";
@@ -41,4 +41,38 @@ export async function markPaid(u: User, id: number, day: string) {
   if (MOCK) return;
   const { error } = await writeDb().from("crm_payments").update({ payment_status: PAID, payment_date: day.split("-").reverse().join("/") }).eq("id", id); if (error) throw new Error(error.message);
   await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Ghi nhận thanh toán (web)", tbl: "crm_payments", detail: `${p.po_no} · ${p.partner} · ${p.amount}` });
+}
+
+export const INVOICE_WAIT = "Đợi xuất hóa đơn";
+const dmy = (d: Date) => `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
+/** Port payment_due_date: 'NET 45' -> +45 ngày; 'ngày 30 tháng sau' -> ngày 30 tháng kế. */
+export async function dueDate(cus: string, inv: Date, def = 30) {
+  const c = (await fetchAll("crm_customers")).find((r) => s(r.short_name).toLowerCase() === cus.toLowerCase());
+  const t = s(c?.payment_term).toLowerCase(), n = (t.match(/\d+/g) ?? []).map(Number);
+  if (n.length && /next month|tháng sau|thang sau|following month/.test(t)) {
+    const y = inv.getUTCFullYear() + (inv.getUTCMonth() === 11 ? 1 : 0), mo = (inv.getUTCMonth() + 1) % 12, last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, mo, Math.min(n[0], last)));
+  }
+  return new Date(inv.getTime() + (n.length ? n[0] : def) * 864e5);
+}
+/** Đơn chờ xuất HĐ gom theo khách (port invoice_waiting). */
+export async function waiting() {
+  const g = new Map<string, Row[]>();
+  for (const p of await fetchAll("crm_payments")) if (s(p.payment_status) === INVOICE_WAIT) { const k = s(p.partner) || "(chưa rõ khách)"; g.set(k, [...(g.get(k) ?? []), p]); }
+  return [...g.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+}
+/** 1 HĐ cho nhiều PO của 1 khách (port invoice_batch_payload): bắt buộc file HĐ -> Drive + crm_documents rồi mới ghi crm_payments. */
+export async function issueInvoice(u: User, ids: number[], no: string, day: string, files: { name: string; data: Buffer; type: string }[]) {
+  const { saveDocs } = await import("./docs");
+  const ps = (await fetchAll("crm_payments")).filter((p) => ids.includes(Number(p.id)));
+  if (!ps.length) throw new Error("Chọn ít nhất 1 PO."); if (!s(no)) throw new Error("Nhập số hoá đơn."); if (!day) throw new Error("Chọn ngày hoá đơn.");
+  if (!files.length) throw new Error("Đính kèm file hoá đơn.");
+  const cus = s(ps[0].partner); if (ps.some((p) => s(p.partner) !== cus)) throw new Error("1 hoá đơn chỉ cho 1 khách.");
+  const d = new Date(day + "T00:00:00Z"), load = { invoice_no: s(no), payment_status: "Đợi thanh toán", invoice_date: dmy(d), eta_payment: dmy(await dueDate(cus, d)), payment_date: "" };
+  const amount = ps.reduce((a, p) => a + toFloat(p.amount), 0);
+  const r = await saveDocs(u, files, { doc_type: "Hóa đơn GTGT", doc_no: s(no), doc_date: load.invoice_date, customer: cus, po_no: ps.map((p) => s(p.po_no)).join(";"), amount });
+  if (MOCK) return { ...r, load };
+  const { error } = await writeDb().from("crm_payments").update(load).in("id", ps.map((p) => p.id)); if (error) throw new Error(error.message);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Xuất hoá đơn (web)", tbl: "crm_payments", detail: `${no} · ${cus} · ${ps.map((p) => p.po_no).join(", ")}` });
+  return { ...r, load };
 }
