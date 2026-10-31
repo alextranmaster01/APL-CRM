@@ -13,7 +13,8 @@ export type Calc = { qty: number; rmb: number; rate: number; buy: number; ap: nu
   rates: { end: number; buy: number; tax: number; vat: number; mgmt: number; pay: number }; warn: string[] };
 
 const lp = (v: string, d: number) => (String(v ?? "").trim() === "" ? d : toFloat(v));
-export function calcLine(l: Line, p: Params): Calc {
+export function calcLine(l0: Line, p: Params): Calc {
+  const l = resolveLine(l0, p);
   const qty = String(l.qty ?? "").trim() === "" ? 1 : toFloat(l.qty), rmb = toFloat(l.rmb);
   let rate = toFloat(l.rate); if (p.rate > 0 && rate <= 0) rate = p.rate;
   let buy = toFloat(l.buyVnd); const warn: string[] = [];
@@ -61,4 +62,47 @@ export function entityQuoteNo(entity: string, typed: string, today = new Date())
   if (m) return `${entity}-${m[1]}`;
   const ymd = today.toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).replace(/-/g, "");
   return `${entity}-${t}-${ymd}`;
+}
+
+// Port eval_cell_formula: "=BUY*1.2", "=RMB*RATE", "= unit price + 50.000" -> số; lỗi/thiếu biến -> null.
+const CF: Record<string, string> = { "BUYING PRICE RMB": "RMB", "BUYING PRICE VND": "BUY", "BUYING PRICE": "BUY", "AP PRICE": "AP", "UNIT PRICE": "UNIT",
+  "EXCHANGE RATE": "RATE", EXCHANGE: "RATE", "TY GIA": "RATE", PRICE: "UNIT", "GIA BAN": "UNIT", "GIA MUA": "BUY", "Q'TY": "QTY", QUANTITY: "QTY",
+  "SO LUONG": "QTY", SL: "QTY", VND: "BUY", TAX: "TAX", VAT: "VAT", BUY: "BUY", RMB: "RMB", RATE: "RATE", AP: "AP", UNIT: "UNIT", QTY: "QTY",
+  "END USER": "END", END: "END", BUYER: "BUYER", "QUAN LY": "MGMT", MGMT: "MGMT", PAYBACK: "PAY", PAY: "PAY", SHIP: "SHIP" };
+const CF_NAMES = Object.keys(CF).sort((a, b) => b.length - a.length);
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\']/g, "\\$&");
+export const isFormula = (v: unknown) => typeof v === "string" && v.trim().startsWith("=");
+function arith(s: string): number | null {
+  let i = 0;
+  const num = (): number => { const m = /^\d*\.?\d+(e[+-]?\d+)?|^\d+\./i.exec(s.slice(i)); if (!m) throw 0; i += m[0].length; return parseFloat(m[0]); };
+  const fac = (): number => { if (s[i] === "+") { i++; return fac(); } if (s[i] === "-") { i++; return -fac(); }
+    if (s[i] === "(") { i++; const v = add(); if (s[i++] !== ")") throw 0; return v; } return num(); };
+  const mul = (): number => { let v = fac(); while (s[i] === "*" || s[i] === "/") { const o = s[i++]; if (s[i] === "*" || s[i] === "/") throw 0; const r = fac(); v = o === "*" ? v * r : (r === 0 ? NaN : v / r); } return v; };
+  const add = (): number => { let v = mul(); while (s[i] === "+" || s[i] === "-") { const o = s[i++]; const r = mul(); v = o === "+" ? v + r : v - r; } return v; };
+  try { const v = add(); if (i !== s.length) return null; return Number.isNaN(v) ? 0 : v; } catch { return null; }
+}
+export function evalFormula(text: string, vars: Record<string, number>): number | null {
+  if (!isFormula(text) || text.length > 220) return null;
+  let s = " " + text.trim().slice(1).replace(/đ/g, "d").replace(/Đ/g, "D").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase() + " ";
+  s = s.replace(/(?<![\d.])(\d{1,3}(?:\.\d{3}){2,}|\d{2,3}\.\d{3})(?![\d.])/g, (m) => m.replace(/\./g, ""));
+  for (const n of CF_NAMES) {
+    const re = new RegExp(`(?<![A-Z0-9_])${esc(n)}(?![A-Z0-9_])`, "g");
+    if (re.test(s)) { const k = CF[n]; if (!(k in vars)) return null; s = s.replace(re, `(${vars[k]})`); }
+  }
+  s = s.replace(/,/g, ".").replace(/%/g, "/100").replace(/×/g, "*").replace(/X/g, "*").replace(/:/g, "/");
+  if (/[A-Z]/.test(s.replace(/e[+-]?\d/gi, ""))) return null;
+  s = s.replace(/[^0-9.+\-*/() e]/g, "").replace(/ /g, "");
+  return s ? arith(s) : null;
+}
+const FX: [keyof Line, string][] = [["qty", "QTY"], ["rmb", "RMB"], ["rate", "RATE"], ["buyVnd", "BUY"], ["ap", "AP"], ["price", "UNIT"]];
+/** Thay ô công thức bằng số theo thứ tự phụ thuộc (lặp tối đa 6 vòng; vòng lặp/không tính được -> 0). */
+export function resolveLine(l: Line, p: Params): Line {
+  if (!FX.some(([k]) => isFormula(l[k]))) return l;
+  const out = { ...l }, vars: Record<string, number> = { TAX: lp(l.tax, p.tax), VAT: lp(l.vatPct, p.vat), END: lp(l.end, p.end), BUYER: lp(l.buyer, p.buy), MGMT: lp(l.mgmt, p.mgmt), PAY: lp(l.pay, p.pay), SHIP: p.trans };
+  const todo = new Set(FX.filter(([k]) => isFormula(l[k])).map(([k]) => k));
+  for (const [k, v] of FX) if (!todo.has(k)) vars[v] = k === "rate" && p.rate > 0 && toFloat(l.rate) <= 0 ? p.rate : k === "qty" && !String(l.qty).trim() ? 1 : toFloat(l[k]);
+  if (!todo.has("buyVnd") && vars.RMB > 0 && vars.RATE > 0) vars.BUY = vars.RMB * vars.RATE;
+  for (let n = 0; n < 6 && todo.size; n++) for (const [k, v] of FX) if (todo.has(k)) { const r = evalFormula(l[k], vars); if (r !== null) { vars[v] = r; out[k] = String(r); todo.delete(k); } }
+  for (const k of todo) out[k] = "0";
+  return out;
 }
