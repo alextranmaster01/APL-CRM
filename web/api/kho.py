@@ -12,6 +12,10 @@ class handler(BaseHTTPRequestHandler):
             self.send_response(401); self.end_headers(); return
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+            if d.get("op") in ("find", "fetch", "count"):   # 🖼 Tự tìm ảnh (gộp vào đây cho đỡ 1 hàm)
+                from _khoimg import run
+                out = json.dumps(run(d), ensure_ascii=False, default=str).encode()
+                self.send_response(200); self.send_header("content-type", "application/json"); self.end_headers(); self.wfile.write(out); return
             recs, kinfo = read_kho_file(base64.b64decode(d["file"]), float(d.get("rate") or 0))
             sig = lambda r: json.dumps(kho_sig(r), ensure_ascii=False, default=str)
             old = {}

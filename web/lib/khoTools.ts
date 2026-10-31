@@ -124,10 +124,10 @@ export async function findImages(n: number) {
   const rows = await fetchAll("crm_purchases"), noImg = rows.filter((r) => !isUrl(r.image_path));
   const codes = [...new Set(rows.flatMap((r) => [s(r.hev_code), s(r.imv_code)]).filter(Boolean))];
   if (MOCK) return { todo: 0, other: noImg.length, prov: "free", hits: [] as any[], err: "" };
-  const { std, prov } = await (await pyPost("kho_img", { op: "count", rows: noImg.map(slim) })).json();
+  const { std, prov } = await (await pyPost("kho", { op: "count", rows: noImg.map(slim) })).json();
   const stdSet = new Set(std), todo = noImg.filter((r) => stdSet.has(r.id));
   if (!n || !todo.length) return { todo: todo.length, other: noImg.length - todo.length, prov, hits: [] as any[], err: "" };
-  const { hits, err } = await (await pyPost("kho_img", { op: "find", rows: todo.slice(0, n).map(slim), codes, budget: 45 })).json();
+  const { hits, err } = await (await pyPost("kho", { op: "find", rows: todo.slice(0, n).map(slim), codes, budget: 45 })).json();
   const byId = new Map(todo.map((r) => [r.id, r]));
   return { todo: todo.length, other: noImg.length - todo.length, prov, err, hits: (hits as any[]).map((h) => ({ ...h, row: byId.get(h.id) })) };
 }
@@ -140,7 +140,7 @@ export async function saveImages(u: User, picks: { id: number; urls: string[]; p
   for (const p of picks) {
     const row = rows.get(p.id); if (!row) continue;
     try {
-      const j = await (await pyPost("kho_img", { op: "fetch", urls: p.urls, row: slim(row), pn: p.pn })).json();
+      const j = await (await pyPost("kho", { op: "fetch", urls: p.urls, row: slim(row), pn: p.pn })).json();
       if (!j.jpeg) { bad.push(p.pn); continue; }
       const { id } = await upload(Buffer.from(j.jpeg, "base64"), ["CRM_PRODUCT_IMAGES"], j.name, "image/jpeg"), link = await shareLink(id);
       await updImg({ image_path: link, ...(p.page ? { image_source: p.page } : {}), image_auto: "ok" }, "id", p.id); ok++;
