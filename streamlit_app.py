@@ -4305,21 +4305,24 @@ WARRANTY_DEFAULT = "12 tháng"
 
 def put_warranty(ws, warranty, skip=(0, -1)):
     """Ghi bảo hành vào file báo giá: có ô 'Warranty: …' / 'Bảo hành: …' (hoặc nhãn riêng 1 ô) -> thay giá trị; không có -> thêm 1 dòng cuối."""
-    m = re.match(r"\d+", safe_str(warranty))
-    na = safe_str(warranty).strip().upper() == "N/A"
-    if not m and not na: return
+    w = safe_str(warranty).strip(); m = re.match(r"\d+", w)
+    na = w.upper() == "N/A"
+    raw = w if w and not na and not re.fullmatch(r"\d+\s*(tháng|thang|months?)?", w, re.I) else ""   # bảo hành "Khác" tự điền -> ghi nguyên văn
+    if not m and not na and not raw: return
     n = int(m.group()) if m else 0
     for row in ws.iter_rows():
         for cell in row:
             if not isinstance(cell.value, str) or skip[0] <= cell.row <= skip[1]: continue      # bỏ vùng dòng hàng (hạng mục 'Bảo hành máy…')
-            mt = re.match(r"^\s*(warranty(?:\s*period)?|bảo\s*hành|bao\s*hanh|thời\s*gian\s*bảo\s*hành)\s*[:：]?\s*(.*)$", cell.value, re.I | re.S)
+            mt = re.match(r"^\s*(?:\d+\s*[.)]\s*)?(warranty(?:\s*period)?|bảo\s*hành|bao\s*hanh|thời\s*gian\s*bảo\s*hành)\s*[:：]?\s*(.*)$", cell.value, re.I | re.S)   # cho phép "4. Warranty: …"
             if not mt: continue
             vi = not mt.group(1).lower().startswith("warranty")
-            val = "N/A" if na else (f"{n} tháng" if vi else f"{n} months")
-            if ":" in cell.value or "：" in cell.value or mt.group(2).strip(): cell.value = f"{mt.group(1).strip()}: {val}"
+            val = "N/A" if na else raw or (f"{n} tháng" if vi else f"{n} months")
+            if ":" in cell.value or "：" in cell.value or mt.group(2).strip(): cell.value = f"{cell.value[:mt.start(1)].lstrip()}{mt.group(1).strip()}: {val}"
             else:
-                try: ws.cell(cell.row, cell.column + 1).value = val
-                except Exception: cell.value = f"{mt.group(1).strip()}: {val}"
+                from openpyxl.cell.cell import MergedCell   # nhãn gộp nhiều ô (A:B) -> ghi vào ô thường đầu tiên bên phải
+                nxt = next((ws.cell(cell.row, c) for c in range(cell.column + 1, cell.column + 8) if not isinstance(ws.cell(cell.row, c), MergedCell)), None)
+                if nxt is not None: nxt.value = val
+                else: cell.value = f"{mt.group(1).strip()}: {val}"
             return
     ws.cell(ws.max_row + 2, 1).value = "Bảo hành / Warranty: N/A" if na else f"Bảo hành / Warranty: {n} tháng ({n} months)"
 

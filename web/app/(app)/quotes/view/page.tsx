@@ -7,6 +7,7 @@ import { itemKey, loadQuote, outcomesFor, LOST_REASONS } from "@/lib/quoteSave";
 import NoAccess from "@/components/NoAccess";
 import PrintButton from "@/components/PrintButton";
 import { resultAction } from "./actions";
+import { quoteForm } from "@/lib/quoteForm";
 import { ENTITY_INFO } from "@/lib/quoteCalc";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,9 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
   const cu = custs.find((c) => String(c.short_name ?? "").trim() === q.customer);
   const rows = q.lines.map((l) => ({ l, c: calcLine(l, q.params), o: outs[itemKey(l.code, l.name, l.specs)] }));
   const total = rows.reduce((a, r) => a + r.c.total, 0), today = new Date().toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+  // Tờ báo giá = đúng form Excel của pháp nhân (Master data > Template), cùng bộ điền với 📊 Xuất Excel
+  let form = "", formErr = "";
+  try { form = await (await quoteForm(q, u.full_name, "html")).text(); } catch (e: any) { formErr = e?.message ?? String(e); }
   const enc = (v: string) => encodeURIComponent(v), po = canPage(u.role, "Quản lý PO");
   return (
     <div className="space-y-[1vw]">
@@ -33,6 +37,8 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
       {f.ok && <div className="glass p-3 text-ok print:hidden">✅ {f.ok}</div>}
       {f.err && <div className="glass p-3 text-bad print:hidden">⚠️ {f.err}</div>}
       {/* Bản gửi khách: nền trắng, không có giá vốn / lãi */}
+      {form ? <article id="quote-sheet" className="overflow-x-auto rounded-2xl bg-white p-6 font-[Arial] text-[13px] text-black shadow-xl print:overflow-visible print:rounded-none print:p-0 print:shadow-none" dangerouslySetInnerHTML={{ __html: form }} />
+      : <>{formErr && <div className="glass p-3 text-sm text-warn print:hidden">⚠️ Chưa tạo được tờ theo form pháp nhân ({formErr}). Đang hiện bản tạm.</div>}
       <article id="quote-sheet" className="rounded-2xl bg-white p-8 text-[13px] text-slate-900 shadow-xl print:rounded-none print:p-0 print:shadow-none">
         <header className="flex items-start justify-between border-b-2 border-slate-800 pb-3">
           {(() => { const e = ENTITY_INFO[q.entity || "APL"] ?? ENTITY_INFO.APL; return <div className="max-w-[60%]"><div className="text-lg font-extrabold">{e.name}</div><div className="text-slate-600">{e.addr}</div><div className="text-slate-600">{e.contact}</div></div>; })()}
@@ -45,7 +51,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
         <table className="w-full border-collapse">
           <thead><tr className="bg-slate-800 text-white">{["No", "Mã hàng / Code", "Tên hàng / Description", "Specs", "ĐVT", "SL", "Đơn giá (VND)", "Thành tiền (VND)", "Leadtime"].map((h) => <th key={h} className="border border-slate-700 px-2 py-1.5 text-left">{h}</th>)}</tr></thead>
           <tbody>{rows.map(({ l, c }, i) => <tr key={i} className="align-top odd:bg-slate-50">
-            <td className="border px-2 py-1">{i + 1}</td><td className="border px-2 py-1 font-mono">{l.code}{l.code2 && <div className="text-slate-500">{l.code2}</div>}</td><td className="border px-2 py-1">{l.name}</td><td className="border px-2 py-1">{l.specs}</td>
+            <td className="border px-2 py-1">{i + 1}</td><td className="border px-2 py-1 font-mono">{l.code}</td><td className="border px-2 py-1">{l.name}</td><td className="border px-2 py-1">{l.specs}</td>
             <td className="border px-2 py-1">{l.unit}</td><td className="border px-2 py-1 text-right">{c.qty.toLocaleString("vi-VN")}</td><td className="border px-2 py-1 text-right">{n0(c.unit)}</td>
             <td className="border px-2 py-1 text-right">{n0(c.total)}</td><td className="border px-2 py-1">{l.leadtime}</td></tr>)}</tbody>
           <tfoot><tr className="font-bold"><td colSpan={7} className="border px-2 py-1.5 text-right">Tổng cộng (chưa VAT) / Total (excl. VAT)</td><td className="border px-2 py-1.5 text-right">{n0(total)}</td><td className="border" /></tr></tfoot>
@@ -55,7 +61,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
           {q.warranty && <li>Bảo hành / Warranty: {q.warranty}</li>}
           <li>Hiệu lực báo giá: 30 ngày. / Validity: 30 days.</li>
         </ul>
-      </article>
+      </article></>}
       <form key={`${f.ok ?? ""}${f.err ?? ""}`} action={resultAction} className="glass space-y-3 p-4 print:hidden">
         <div className="font-semibold">Kết quả báo giá <span className="text-sm font-normal text-sub">– tick item khách đặt / trượt</span></div>
         <input type="hidden" name="no" value={q.quoteNo} /><input type="hidden" name="c" value={q.customer} />

@@ -4,7 +4,7 @@ import { toFloat } from "./num";
 
 export type Params = { end: number; buy: number; tax: number; vat: number; pay: number; mgmt: number; trans: number; rate: number; cit: number; round_step: number };
 export const DEFAULT_PARAMS: Params = { end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 };
-export type Line = { code: string; code2?: string; name: string; specs: string; unit: string; supplier: string; leadtime: string; category: string;
+export type Line = { code: string; code2?: string; note?: string; name: string; specs: string; unit: string; supplier: string; leadtime: string; category: string;
   qty: string; rmb: string; rate: string; buyVnd: string; ap: string; price: string; tax: string; vatPct: string; end: string; buyer: string; mgmt: string; pay: string };
 export const emptyLine = (): Line => ({ code: "", name: "", specs: "", unit: "", supplier: "", leadtime: "2-4WKS", category: "", qty: "1", rmb: "", rate: "", buyVnd: "", ap: "", price: "", tax: "", vatPct: "", end: "", buyer: "", mgmt: "", pay: "" });
 
@@ -105,6 +105,14 @@ export function resolveLine(l: Line, p: Params): Line {
   for (let n = 0; n < 6 && todo.size; n++) for (const [k, v] of FX) if (todo.has(k)) { const r = evalFormula(l[k] ?? "", vars); if (r !== null) { vars[v] = r; out[k] = String(r); todo.delete(k); } }
   for (const k of todo) out[k] = "0";
   return out;
+}
+
+/** Tính 1 công thức (vd "=BUY*1.1") trên giá trị hiện tại của dòng – dùng cho nút Apply AP / Apply Unit. */
+export function evalOnLine(l: Line, p: Params, f: string): number | null {
+  const r = resolveLine(l, p), vars: Record<string, number> = { TAX: lp(l.tax, p.tax), VAT: lp(l.vatPct, p.vat), END: lp(l.end, p.end), BUYER: lp(l.buyer, p.buy), MGMT: lp(l.mgmt, p.mgmt), PAY: lp(l.pay, p.pay), SHIP: p.trans };
+  for (const [k, v] of FX) vars[v] = k === "rate" && p.rate > 0 && toFloat(r.rate) <= 0 ? p.rate : k === "qty" && !String(r.qty).trim() ? 1 : toFloat(r[k]);
+  if (!(toFloat(r.buyVnd) > 0) && vars.RMB > 0 && vars.RATE > 0) vars.BUY = vars.RMB * vars.RATE;
+  return evalFormula(f.trim().startsWith("=") ? f.trim() : "=" + f.trim(), vars);
 }
 
 /** Thông tin pháp nhân in trên báo giá (lấy từ form QUOTE-<PN> trong tests-shared/fixtures/forms). */
