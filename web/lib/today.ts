@@ -158,5 +158,6 @@ export async function poProfile(po: string, u: User, mine: string[] = []) {
     steps.splice(3, 0, !keys.size ? { name: "Trả NCC", text: "Không có PO NCC", lv: "na" } : !rs.length ? { name: "Trả NCC", text: "Chưa có lịch trả", lv: "todo" }
       : { name: "Trả NCC", text: `Đã trả ${paid}/${rs.length} đợt${late ? ` · ${late} quá hạn` : ""}`, lv: paid === rs.length ? "done" : paid ? "doing" : "todo" });
   }
-  return { ...g, steps, ncc: kids.map((k) => ({ po: s(k.po_no), who: s(k.partner), status: s(k.status), eta: fmtDate(k.eta) })) };
+  const files = await fetchAll("crm_po_files").catch(() => [] as Row[]);
+  return { ...g, steps, ncc: kids.map((k) => ({ po: s(k.po_no), who: s(k.partner), status: s(k.status), eta: fmtDate(k.eta), file: s(files.find((f) => U(f.supplier_po) === U(k.po_no))?.file_link) })) };
 }
