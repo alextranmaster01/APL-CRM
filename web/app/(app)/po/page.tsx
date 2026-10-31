@@ -1,9 +1,13 @@
+import Link from "next/link";
 import { poList, poProfile } from "@/lib/today";
 import { getUser } from "@/lib/auth";
 import { canPage, myCustomers, normRole } from "@/lib/roles";
 import NoAccess from "@/components/NoAccess";
 
 export const dynamic = "force-dynamic";
+// Bước còn thiếu -> trang xử lý (giống po_timeline: nút mở đúng trang)
+const NEXT: Record<string, [string, string]> = { "Đặt NCC": ["/pom?q=", "Quản lý PO"], "Trả NCC": ["/suppay?q=", "Hóa đơn & Chứng từ"], "Nhận hàng": ["/tracking?q=", "Tracking"],
+  "Giao khách": ["/delivery?q=", "Tracking"], "Biên bản": ["/invoices?t=docs&q=", "Hóa đơn & Chứng từ"], "Hóa đơn": ["/invoices?t=inv&q=", "Hóa đơn & Chứng từ"], "Thanh toán": ["/invoices?t=pay&q=", "Hóa đơn & Chứng từ"] };
 const C = { done: "border-ok text-ok", doing: "border-warn text-warn", todo: "border-bad text-bad", na: "border-sub/50 text-sub" };
 const I = { done: "✓", doing: "◐", todo: "○", na: "–" };
 
@@ -35,6 +39,8 @@ export default async function Po({ searchParams }: { searchParams: { q?: string;
               <div className={`font-semibold ${C[s.lv].split(" ")[1]}`}>{I[s.lv]} {s.text}</div>
             </div>))}
         </div>
+        {(() => { const n = p.steps.find((s) => s.lv === "todo" || s.lv === "doing"), h = n && NEXT[n.name];
+          return n && h ? <Link href={h[0] + encodeURIComponent(p.po)} className="inline-block rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">➡️ Xử lý bước tiếp theo: {n.name} (mở {h[1]})</Link> : null; })()}
         {p.ncc.length > 0 && <div className="glass p-4"><div className="mb-2 font-semibold">PO NCC</div>
           <table className="w-full text-sm"><tbody>{p.ncc.map((n) => <tr key={n.po} className="border-t border-white/5"><td className="py-1.5 font-mono">{n.po}</td><td>{n.who}</td><td className="text-sub">{n.status || "Chờ đặt hàng"}</td><td>ETA {n.eta}</td><td>{n.file && <a href={n.file} target="_blank" rel="noreferrer" className="text-electric">📂 File</a>}</td></tr>)}</tbody></table></div>}
       </>}

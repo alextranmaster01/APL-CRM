@@ -4,11 +4,12 @@ import { fetchAll } from "@/lib/db";
 import { decls } from "@/lib/customs";
 import NoAccess from "@/components/NoAccess";
 import { declAction } from "./actions";
+import Shipments from "../shipments/page";
 
 export const dynamic = "force-dynamic";
 const m = (v: any) => Math.round(Number(v) || 0).toLocaleString("vi-VN"), sm = "rounded-lg border border-white/10 bg-midnight/60 px-2 py-1 text-sm";
 
-export default async function Customs({ searchParams: f }: { searchParams: { ok?: string; err?: string } }) {
+export default async function Customs({ searchParams: f }: { searchParams: { ok?: string; err?: string; id?: string; pos?: string | string[] } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Invoice(HQ)")) return <NoAccess page="Tờ khai HQ" />;
   const [rows, sup, cus] = await Promise.all([decls(), fetchAll("db_supplier_orders"), fetchAll("db_customer_orders")]);
@@ -18,6 +19,8 @@ export default async function Customs({ searchParams: f }: { searchParams: { ok?
   const tile = (l: string, v: number) => <div className="glass p-3"><div className="text-xs text-sub">{l}</div><div className="text-xl font-semibold">{m(v)}</div></div>;
   return (
     <div className="space-y-[1vw]">
+      <Shipments searchParams={{ id: f.id, pos: f.pos }} /><hr className="border-white/10" />
+      <h2 className="font-semibold">📑 Tờ khai hải quan (ECUS)</h2>
       <div className="grid gap-3 sm:grid-cols-3">{tile(`Thuế NK T${now.getUTCMonth() + 1}`, sum("import_tax"))}{tile(`VAT nhập T${now.getUTCMonth() + 1}`, sum("vat"))}{tile(`Cước + phí T${now.getUTCMonth() + 1}`, sum("freight_vnd"))}</div>
       {f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}
       <form action={declAction} className="glass space-y-2 p-4 text-sm">

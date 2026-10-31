@@ -1,44 +1,94 @@
 import Link from "next/link";
 import { getUser } from "@/lib/auth";
-import { canPage, myCustomers, normRole } from "@/lib/roles";
-import { tracking } from "@/lib/lists";
+import { canPage, customerMatch, myCustomers, normRole } from "@/lib/roles";
+import { trackBoard, receiveLookup, statusOps, CARRIERS } from "@/lib/track";
+import { trackVi } from "@/lib/lists";
+import { fmtDate, parseDate, ORDER_WAIT } from "@/lib/today";
 import NoAccess from "@/components/NoAccess";
-import { FilterBar, Select, inputCls } from "@/components/Filter";
+import { FilterBar, inputCls } from "@/components/Filter";
+import { trackAction } from "./actions";
 
 export const dynamic = "force-dynamic";
-type SP = { q?: string; t?: string; st?: string; open?: string; all?: string };
-const tone = (n: number | null) => (n == null ? "text-sub" : n < 0 ? "text-bad" : n <= 7 ? "text-warn" : "text-ok");
+type SP = { q?: string; t?: string; all?: string; h?: string; po?: string; rcv?: string; ok?: string; err?: string };
+const sm = "rounded-lg border border-white/10 bg-midnight/60 px-2 py-1 text-sm", btn = "rounded-lg bg-electric/70 px-3 py-1.5 text-sm text-ink";
+const iso = (v: any) => { const d = parseDate(v); return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : ""; };
+const COLS: [string, string][] = [["due", "HẠN GIAO"], ["po_no", "Số PO"], ["order_type", "Loại"], ["partner", "Đối tác"], ["stVi", "Trạng thái"], ["eta", "ETA"], ["money", "Tiền"], ["awb", "Bill"], ["last_update", "Cập nhật"]];
 
 export default async function Tracking({ searchParams: f }: { searchParams: SP }) {
   const u = getUser()!;
   if (!canPage(u.role, "Tracking")) return <NoAccess page="Tracking" />;
   const sales = normRole(u.role) === "Sales", mine = sales && !f.all ? await myCustomers(u.username) : [];
-  const open = f.open !== "0";
-  const { rows, statuses } = await tracking({ ...f, open }, mine);
+  const { active, hist, payHist } = await trackBoard(), today = new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10);
+  const q = (f.q ?? "").toLowerCase();
+  const pick = (rs: any[]) => rs.filter((r) => (!f.t || r.order_type === f.t) && (!mine.length || r.order_type === "NCC" || mine.some((c) => customerMatch(c, r.partner)))
+    && (!q || `${r.po_no} ${r.partner} ${r.stVi} ${r.awb ?? ""}`.toLowerCase().includes(q)));
+  const msg = <>{f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}</>;
+  const filter = (h?: boolean) => <FilterBar>{h && <input type="hidden" name="h" value="1" />}<input name="q" defaultValue={f.q} placeholder="Số PO, đối tác, bill…" className={`${inputCls} min-w-[220px] flex-1`} />
+    <select name="t" defaultValue={f.t ?? ""} className={inputCls}><option value="">KH + NCC</option><option>KH</option><option>NCC</option></select>
+    {sales && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="all" value="1" defaultChecked={!!f.all} />Mọi khách</label>}</FilterBar>;
+  const table = (rs: any[], open: boolean) => <div className="glass overflow-x-auto p-4"><div className="mb-2 text-sm text-sub">{rs.length} dòng</div>
+    <table className="w-full text-sm"><thead className="text-left text-sub"><tr>{COLS.map(([, l]) => <th key={l} className="py-1.5 pr-3">{l}</th>)}<th>Bằng chứng</th></tr></thead>
+      <tbody>{rs.slice(0, 500).map((r, i) => <tr key={i} className={`border-t border-white/5 ${f.po === r.po_no ? "bg-electric/10" : ""}`}>{COLS.map(([k]) => <td key={k} className="py-1.5 pr-3">
+        {k === "po_no" ? (open ? <Link href={`/tracking?po=${encodeURIComponent(r.po_no)}`} className="font-mono text-cyan hover:underline">{r.po_no}</Link> : <span className="font-mono">{r.po_no}</span>) : k === "eta" ? fmtDate(r.eta) : String(r[k] ?? "")}</td>)}
+        <td>{String(r.proof_folder ?? "").startsWith("http") && <a href={r.proof_folder} target="_blank" rel="noreferrer" className="text-cyan">📂</a>}</td></tr>)}</tbody></table></div>;
+
+  if (f.h) return (
+    <div className="space-y-[1vw]">{msg}
+      <h2 className="font-semibold text-sub">ĐƠN HÀNG ĐÃ HOÀN TẤT</h2>{filter(true)}{hist.length ? table(pick(hist), false) : <p className="text-sm text-sub">Chưa có đơn hàng tracking trong lịch sử.</p>}
+      {hist.length > 0 && <details className="glass p-4"><summary className="cursor-pointer text-sm">🗑 Xóa tracking cũ…</summary>
+        <form action={trackAction} className="mt-2 flex flex-wrap gap-2"><input type="hidden" name="op" value="del" /><input type="hidden" name="back" value="/tracking?h=1" />
+          <select name="po" className={sm}>{[...new Set(hist.map((r) => r.po_no))].map((p) => <option key={p}>{p}</option>)}</select>
+          <input type="password" name="pw" required placeholder="Nhập mật khẩu của bạn để xác nhận" className={sm} /><button className="rounded-lg bg-rose-500/70 px-3 py-1.5 text-sm">Xác nhận xóa Tracking</button></form></details>}
+      <h2 className="font-semibold text-sub">THANH TOÁN ĐÃ HOÀN TẤT</h2>
+      {payHist.length ? <div className="glass overflow-x-auto p-4"><table className="w-full text-sm"><thead className="text-left text-sub"><tr><th className="py-1.5 pr-3">Số PO</th><th>Khách</th><th>Số HĐ</th><th>Ngày HĐ</th><th>Hạn TT</th><th>Ngày nhận tiền</th><th>Trạng thái</th></tr></thead>
+        <tbody>{payHist.map((p) => <tr key={p.id} className="border-t border-white/5"><td className="py-1.5 pr-3 font-mono">{p.po_no}</td><td>{p.partner}</td><td>{p.invoice_no}</td><td>{p.invoice_date}</td><td>{p.eta_payment}</td><td>{p.payment_date}</td><td>{p.payment_status}</td></tr>)}</tbody></table>
+        <details className="mt-3"><summary className="cursor-pointer text-sm">⋯ Sửa / xóa thanh toán…</summary><p className="text-xs text-sub">Chỉ dùng khi cần khôi phục lại trạng thái 'Chưa thanh toán' hoặc xóa vĩnh viễn.</p>
+          <form action={trackAction} className="mt-2 flex flex-wrap gap-2"><input type="hidden" name="back" value="/tracking?h=1" />
+            <select name="po" className={sm}>{[...new Set(payHist.map((p) => p.po_no))].map((p) => <option key={p}>{p}</option>)}</select>
+            <button name="op" value="pay_revert" className={btn}>Quay lại &apos;Đợi thanh toán&apos;</button>
+            <input type="password" name="pw" placeholder="Mật khẩu của bạn" className={sm} /><button name="op" value="pay_del" className="rounded-lg bg-rose-500/70 px-3 py-1.5 text-sm">Xóa vĩnh viễn Payment</button></form></details></div>
+        : <p className="text-sm text-sub">Chưa có đơn hàng nào đã hoàn tất thanh toán.</p>}
+    </div>);
+
+  const L = f.rcv ? await receiveLookup(f.rcv) : null;
+  const cur = f.po ? active.find((r) => r.po_no === f.po) : undefined, ot = cur ? String(cur.order_type ?? "") : "";
+  const stNow = cur ? (ot === "NCC" && ["", "Waiting"].includes(String(cur.status ?? "")) ? ORDER_WAIT : String(cur.status || "Ordered")) : "";
   return (
-    <div className="space-y-[1vw]">
-      <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Tracking</h1>
-      <FilterBar>
-        <input name="q" defaultValue={f.q} placeholder="Số PO, đối tác…" className={`${inputCls} min-w-[220px] flex-1`} />
-        <Select name="t" value={f.t} opts={["KH", "NCC"]} all="KH + NCC" />
-        <Select name="st" value={f.st} opts={statuses} all="Mọi trạng thái" />
-        <select name="open" defaultValue={open ? "1" : "0"} className={inputCls}><option value="1">Đang theo dõi</option><option value="0">Gồm cả đã xong</option></select>
-        {sales && <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="all" value="1" defaultChecked={!!f.all} />Mọi khách</label>}
-      </FilterBar>
-      <div className="glass overflow-x-auto p-4">
-        <div className="mb-2 text-sm text-sub">{rows.length} dòng{rows.length > 500 ? " · hiện 500 dòng gấp nhất" : ""} · sắp theo hạn gần nhất</div>
-        <table className="w-full text-sm">
-          <thead className="text-left text-sub"><tr><th className="py-1.5 pr-3">Số PO</th><th className="pr-3">Loại</th><th className="pr-3">Đối tác</th><th className="pr-3">Trạng thái</th><th className="pr-3">ETA</th><th className="pr-3">Hạn</th><th>Cập nhật</th></tr></thead>
-          <tbody>{rows.slice(0, 500).map((r, i) => (
-            <tr key={i} className="border-t border-white/5">
-              <td className="py-1.5 pr-3 font-mono"><Link href={`/po?q=${encodeURIComponent(r.po)}`} className="hover:text-cyan">{r.po}</Link></td>
-              <td className="pr-3"><span className={`pill ${r.ot === "NCC" ? "bg-royal/60" : "bg-electric/60"}`}>{r.ot}</span></td>
-              <td className="pr-3">{r.who}</td><td className="pr-3">{r.st}</td><td className="pr-3">{r.eta}</td>
-              <td className={`pr-3 ${tone(r.n)}`}>{r.due || (r.done ? "Xong" : "")}</td><td className="text-sub">{r.upd}</td>
-            </tr>))}</tbody>
-        </table>
-      </div>
-      <p className="text-xs text-sub">Cập nhật trạng thái vẫn làm ở app hiện tại.</p>
+    <div className="space-y-[1vw]">{msg}
+      <form className="glass flex flex-wrap items-center gap-2 p-4"><b className="text-sm">📦 Nhận hàng:</b>
+        <input name="rcv" defaultValue={f.rcv} placeholder="gõ số PO NCC ghi trên kiện / packing list (VD: SKM482-K7M3X-1-3)" className={`${inputCls} min-w-[320px] flex-1`} /><button className={btn}>Tìm</button></form>
+      {L && (L.managed ? <p className="glass p-3 text-sm text-cyan">PO này đã được chia kiện. Cập nhật nhận từng item trong tab 🚛 Kiện hàng để giữ đúng số lượng.</p>
+        : !L.items.length && !L.trk ? <p className="glass p-3 text-sm text-rose-400">❌ Không có PO NCC {L.pn} trong hệ thống (kiểm tra lại từng ký tự).</p>
+        : <form action={trackAction} className="glass space-y-2 p-4"><input type="hidden" name="pn" value={L.pn} /><input type="hidden" name="back" value={`/tracking?rcv=${encodeURIComponent(L.pn)}`} />
+          <p className="text-sm text-emerald-300">PO NCC <b>{L.pn}</b> · NCC <b>{L.items[0]?.supplier || L.trk?.partner}</b> · PO khách <b>{L.items[0]?.customer_po}</b> · Khách <b>{L.items[0]?.customer}</b> · Trạng thái <b>{L.trk ? trackVi(String(L.trk.status ?? ""), "NCC") : ""}</b>{L.trk?.awb ? ` · Bill ${L.trk.awb} (${L.trk.carrier ?? ""})` : ""}</p>
+          {L.items.length > 0 && <table className="w-full text-sm"><thead className="text-left text-sub"><tr><th>Mã</th><th>Tên</th><th>Specs</th><th className="text-right">SL đặt</th><th className="text-right">SL đã nhận (tổng)</th></tr></thead>
+            <tbody>{L.items.map((r) => <tr key={r.id} className="border-t border-white/5"><td>{r.item_code}</td><td>{r.item_name}</td><td className="max-w-[30ch] text-sub">{r.specs}</td><td className="text-right">{r.qty}</td>
+              <td className="text-right"><input name={`q_${r.id}`} type="number" min={0} step="any" defaultValue={r.qty_received ?? ""} className={`${sm} w-24 text-right`} /></td></tr>)}</tbody></table>}
+          <div className="flex flex-wrap gap-2">{L.items.length > 0 && <button name="op" value="rcv" className={btn}>💾 Lưu SL nhận (nhận thiếu / nhiều đợt)</button>}
+            {L.trk && !["Arrived", "Delivered"].includes(String(L.trk.status ?? "")) && <button name="op" value="rcv_all" className="rounded-lg bg-emerald-600/80 px-3 py-1.5 text-sm">📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết)</button>}</div></form>)}
+      <details className="glass p-4"><summary className="cursor-pointer text-sm font-semibold">🚚 Bill / vận đơn NCC (AWB)</summary>
+        <form action={trackAction} className="mt-2 flex flex-wrap gap-2"><input type="hidden" name="op" value="bill" />
+          <input name="pn" required list="ncc_open" placeholder="Số PO NCC" className={sm} /><datalist id="ncc_open">{active.filter((r) => r.order_type === "NCC").map((r) => <option key={r.po_no} value={r.po_no} />)}</datalist>
+          <input name="awb" required placeholder="Số bill / AWB" className={sm} /><select name="carrier" className={sm}>{CARRIERS.map((c) => <option key={c}>{c}</option>)}</select>
+          <button className={btn}>💾 Gán bill vào PO NCC</button></form><p className="mt-1 text-xs text-sub">Đọc bill từ ảnh/PDF và bill tự gán từ email DHL vẫn chạy ở app cũ.</p></details>
+      {cur && <form action={trackAction} className="glass space-y-2 p-4"><input type="hidden" name="po" value={cur.po_no} /><input type="hidden" name="back" value={`/tracking?po=${encodeURIComponent(cur.po_no)}`} />
+        <div className="flex flex-wrap items-center gap-3"><span className="text-xs uppercase text-sub">Cập nhật đơn hàng</span><b className="font-mono">{cur.po_no}</b>
+          <span className="text-sm text-sub">{cur.partner} · Loại <b>{ot}</b> · Hạn giao <b>{cur.due}</b> · Tiền {cur.money}</span><Link href="/tracking" className="ml-auto text-sm text-sub">Đóng ✕</Link></div>
+        {ot === "NCC" && stNow === ORDER_WAIT && <div className="flex items-center gap-3 text-sm text-amber-300">⏳ PO này CHƯA xác nhận đã đặt hàng với NCC. Đặt hàng xong bấm nút →
+          <button name="op" value="ordered" formNoValidate className="rounded-lg bg-emerald-600/80 px-3 py-1.5 text-ink">✅ Đã đặt hàng với NCC</button></div>}
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-xs text-sub">Trạng thái<select name="st" defaultValue={stNow} className={`${sm} block`}>{statusOps(ot).map((o) => <option key={o} value={o}>{trackVi(o, ot)}</option>)}</select></label>
+          <label className="text-xs text-sub">ETA (hạn giao)<input type="date" name="eta" defaultValue={iso(cur.eta) || today} className={`${sm} block`} /></label>
+          <label className="text-xs text-sub">Ngày nhận / giao thực tế<input type="date" name="day" defaultValue={iso(ot === "NCC" ? cur.received_on : cur.delivered_on) || today} max={today} className={`${sm} block`} /></label>
+          <label className="text-xs text-sub">📎 Bằng chứng giao hàng (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)<input type="file" name="files" multiple className="block text-sm" /></label>
+          {ot === "KH" && <label className="flex items-center gap-1 text-sm"><input type="checkbox" name="qc" value="1" /> Vẫn giao (đã kiểm QC)</label>}
+          {String(cur.proof_folder ?? "").startsWith("http") && <a href={cur.proof_folder} target="_blank" rel="noreferrer" className="text-sm text-cyan">📂 Bằng chứng đã lưu</a>}
+          <button name="op" value="status" className={btn}>💾 LƯU TRẠNG THÁI</button></div>
+        <details><summary className="cursor-pointer text-sm text-rose-300">🗑 Xóa đơn này</summary><div className="mt-2 flex gap-2"><input type="password" name="pw" placeholder="Nhập mật khẩu của bạn để xác nhận" className={sm} />
+          <button name="op" value="del" formNoValidate className="rounded-lg bg-rose-500/70 px-3 py-1.5 text-sm">Xác nhận xóa</button></div></details></form>}
+      {filter()}
+      {active.length ? table(pick(active), true) : <p className="glass p-4 text-emerald-400">🎉 Tất cả đơn hàng đã hoàn tất (Đã qua Lịch Sử).</p>}
+      <p className="text-xs text-sub">Bấm số PO để cập nhật trạng thái / ETA / bằng chứng. Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự chuyển sang Lịch sử.</p>
     </div>
   );
 }

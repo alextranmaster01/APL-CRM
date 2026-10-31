@@ -49,7 +49,7 @@ export default async function Invoices({ searchParams: f }: { searchParams: { q?
             <input name="files" type="file" required multiple className="text-xs" /><button className="rounded-lg bg-electric/70 px-3 py-1 text-ink">🧾 Xuất HĐ</button></div>
         </form>) : <p className="text-sm text-sub">👏 Không có đơn chờ xuất hoá đơn.</p>)
       : t === "po" ? <div className="glass overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-sub"><th className="px-3 py-2">PO</th><th>Khách</th><th>Ngày giao</th><th>Thanh toán</th><th>Số HĐ</th><th>🚚 BB</th><th>🧾 HĐ</th><th>Khác</th><th>Còn thiếu</th></tr></thead>
-        <tbody>{check.map((c, i) => <tr key={i} className="border-t border-white/5"><td className="px-3 py-1.5"><Link href={`/po?po=${encodeURIComponent(c.po)}`} className="text-electric">{c.po}</Link></td><td>{c.cus}</td><td>{c.delivered}</td><td>{c.status}</td><td>{c.inv}</td>
+        <tbody>{check.map((c, i) => <tr key={i} className="border-t border-white/5"><td className="px-3 py-1.5"><Link href={`/po?q=${encodeURIComponent(c.po)}`} className="text-electric">{c.po}</Link></td><td>{c.cus}</td><td>{c.delivered}</td><td>{c.status}</td><td>{c.inv}</td>
           <td>{c.bb}</td><td>{c.hd}</td><td>{c.other}</td><td className={c.miss ? "text-amber-300" : "text-emerald-400"}>{c.miss || "✅ Đủ"}</td></tr>)}</tbody></table></div>
       : <>
         {seePrice && aging.length > 0 && <div className="glass overflow-x-auto"><div className="p-3 font-semibold">📊 Tuổi nợ phải thu</div><table className="w-full text-sm"><thead><tr className="text-left text-sub"><th className="px-3">Khách</th>{BUCKET_NAMES.map((b) => <th key={b} className="text-right">{b}</th>)}<th className="px-3 text-right">Tổng nợ</th></tr></thead>
