@@ -6312,7 +6312,7 @@ def render_alerts(al, key_prefix):
 
 def update_progress(kind,row,action,day,note="",proof=""):
     if kind=="tracking" and row.get("order_type")=="NCC" and action=="received" and shipment_order_managed(row.get("po_no")):
-        raise ValueError("PO đã chia kiện: nhận từng item tại Kiện hàng / Invoice(HQ) để giữ đúng số lượng.")
+        raise ValueError("PO đã chia kiện: nhận từng item tại Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ để giữ đúng số lượng.")
     if "Tracking" not in ROLE_PAGES.get((st.session_state.get("auth_user") or {}).get("role"),[]):raise ValueError("Không có quyền cập nhật tiến độ.")
     if not day:raise ValueError("Chọn ngày thực tế.")
     result=_raw_supabase.rpc("crm_update_progress",dict(p_kind=kind,p_id=int(row["id"]),p_action=action,p_date=day.isoformat(),
@@ -7216,7 +7216,9 @@ def _go_page(p):
     """Nút chuyển trang (menu trái / thao tác nhanh): đặt ô ☰ main_nav trước khi vẽ lại – không thêm lần chạy lại."""
     st.session_state["main_nav"] = p
 
-NAV_ORDER = ["Việc hôm nay", "Báo cáo quản trị", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Invoice(HQ)", "Giao nhận & sửa chữa",
+# 31/10 đơn giản hóa menu: "Báo cáo quản trị" nằm trong Dashboard, "Invoice(HQ)" thành tab của Giao nhận (quyền vẫn theo ROLE_PAGES)
+NAV_MERGED = {"Báo cáo quản trị": "Dashboard", "Invoice(HQ)": "Giao nhận & sửa chữa"}
+NAV_ORDER = ["Việc hôm nay", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Giao nhận & sửa chữa",
              "Hóa đơn & Chứng từ", "Kho hàng", "Master data", "Issue", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
@@ -8536,6 +8538,8 @@ with st.container(key="crm_header", horizontal=True, vertical_alignment="center"
                 'stroke-width="1.6"><rect x="7" y="7" width="14" height="14" rx="2"></rect><rect x="11" y="11" width="6" height="6"></rect>'
                 '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg></span><span class="crm-brand-txt">APL <b>CRM</b></span></div>',
                 unsafe_allow_html=True, width="content")
+    for _k in ("_pending_nav", "main_nav"):                          # trang cũ đã gộp -> trang mới chứa nó
+        if st.session_state.get(_k) in NAV_MERGED: st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
     if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
     # ô chọn có mũi tên ▾: bấm mới xổ danh sách trang, chọn xong TỰ ĐÓNG (popover không tự đóng được)
     _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {NAV_GROUPS.get(p, '')} › {p}", width=280)
@@ -8582,11 +8586,16 @@ t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
 t_docs = _nav == "Hóa đơn & Chứng từ"
 render_progress_update()
-if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
-if _nav == "Invoice(HQ)":
-    render_shipments(customs=True); st.divider(); render_customs_decl()
+_role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
+if _nav == "Giao nhận & sửa chữa":
+    if "Invoice(HQ)" in _role_pages:
+        _tg_rep, _tg_hq = st.tabs(["🔧 Giao nhận & sửa chữa", "🛃 Invoice & tờ khai HQ"])
+        with _tg_rep: render_repair_jobs()
+        with _tg_hq: render_shipments(customs=True); st.divider(); render_customs_decl()
+    else: render_repair_jobs()
 if _nav == "Việc hôm nay": render_today()
-if _nav == "Báo cáo quản trị": render_report()
+if _nav == "Dashboard" and "Báo cáo quản trị" in _role_pages:
+    with st.expander("📈 Báo cáo quản trị – tuần / tháng / quý / năm, lãi dự kiến vs thực tế", expanded=False): render_report()
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -12599,7 +12608,7 @@ if t5:
                 if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok):
                     has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                     if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
-                        st.error("PO đã chia kiện: cập nhật nhận item trong Kiện hàng / Invoice(HQ), không chốt toàn PO tại đây.")
+                        st.error("PO đã chia kiện: cập nhật nhận item trong Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ, không chốt toàn PO tại đây.")
                     elif otype == "KH" and new_st == "Delivered" and not has_proof:
                         st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
                     else:
