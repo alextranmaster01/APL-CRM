@@ -74,7 +74,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
   const num = (i: number, k: keyof R, w = "w-24") => <input value={String(rows[i][k] ?? "")} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w} text-right`} />;
   const txt = (i: number, k: keyof R, w = "w-32") => <input value={String(rows[i][k] ?? "")} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w}`} />;
   const H = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", "Loại hàng", "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)", "Buying price(VND)", "Total buying price(VND)",
-    "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Chênh PO-BG(VND)", "Total price(VND)", "GAP",
+    "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", "Total price(VND)", "GAP",
     "End User (Tiền)", "Buyer (Tiền)", "Thuế NK", "VAT", "Quản lý (Tiền)", "Vận chuyển", "Payback(%)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"];
   const tp = sum((c) => c.total), tprof = sum((c) => c.profit);
 
@@ -113,7 +113,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
             <td className="px-1"><select value={r.category} onChange={(e) => set(i, "category", e.target.value)} className={inp}><option value="" />{CATS.map((x) => <option key={x}>{x}</option>)}</select></td>
             <td className="px-1">{num(i, "qty", "w-16")}</td><td className="px-1">{num(i, "rate", "w-20")}</td><td className="px-1">{num(i, "rmb")}</td><td className="px-1 text-right">{r2(c.rmb * c.qty)}</td>
             <td className="px-1">{num(i, "buy", "w-28")}</td><td className="px-1 text-right">{v0(c.btotal)}</td><td className="px-1">{num(i, "ap", "w-28")}</td><td className="px-1 text-right">{v0(c.aptotal)}</td>
-            <td className="px-1">{num(i, "price", "w-28")}</td><td className="px-1">{r.quote_no}</td><td className="px-1 text-right">{r.quote_price ? v0(r.quote_price) : ""}</td>
+            <td className="px-1">{num(i, "price", "w-28")}</td><td className="px-1">{r.quote_no}</td><td className="px-1 text-right">{r.quote_price ? v0(r.quote_price) : ""}</td><td className="px-1 text-right">{r.quote_total != null ? v0(r.quote_total) : ""}</td>
             <td className="px-1 text-right">{r.quote_no && r.quote_price ? v0(c.unit - r.quote_price) : ""}</td><td className="px-1 text-right">{v0(c.total)}</td><td className="px-1 text-right">{v0(c.gap)}</td>
             <td className="px-1">{num(i, "mEnd")}</td><td className="px-1">{num(i, "mBuyer")}</td><td className="px-1">{num(i, "mTax")}</td><td className="px-1">{num(i, "mVat")}</td>
             <td className="px-1">{num(i, "mMgmt")}</td><td className="px-1">{num(i, "mTrans")}</td><td className="px-1">{num(i, "mPay")}</td><td className="px-1 text-right">{v0(c.profit)}</td>
@@ -121,7 +121,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
             <tr className="border-t-2 border-white/20 font-semibold"><td /><td className="px-1">TOTAL</td><td colSpan={5} /><td className="px-1 text-right">{r2(sum((c) => c.qty))}</td><td />
               <td className="px-1 text-right">{r2(sum((c) => c.rmb))}</td><td className="px-1 text-right">{r2(sum((c) => c.rmb * c.qty))}</td><td className="px-1 text-right">{v0(sum((c) => c.buy))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.btotal))}</td><td className="px-1 text-right">{v0(sum((c) => c.ap))}</td><td className="px-1 text-right">{v0(sum((c) => c.aptotal))}</td>
-              <td className="px-1 text-right">{v0(sum((c) => c.unit))}</td><td colSpan={3} /><td className="px-1 text-right">{v0(tp)}</td><td className="px-1 text-right">{v0(sum((c) => c.gap))}</td>
+              <td className="px-1 text-right">{v0(sum((c) => c.unit))}</td><td /><td /><td className="px-1 text-right">{v0(rows.reduce((a, r) => a + (r.quote_total ?? 0), 0))}</td><td /><td className="px-1 text-right">{v0(tp)}</td><td className="px-1 text-right">{v0(sum((c) => c.gap))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.endV))}</td><td className="px-1 text-right">{v0(sum((c) => c.buyerV))}</td><td className="px-1 text-right">{v0(sum((c) => c.taxV))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.vatV))}</td><td /><td className="px-1 text-right">{v0(sum((c) => c.ship))}</td><td className="px-1 text-right">{v0(sum((c) => c.payV))}</td>
               <td className="px-1 text-right">{v0(tprof)}</td><td className="px-1 text-right">{tp > 0 ? ((tprof / tp) * 100).toFixed(1) : 0}%</td><td colSpan={2} /></tr></tbody></table></div>

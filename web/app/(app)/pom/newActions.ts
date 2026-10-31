@@ -9,7 +9,7 @@ import { DEFAULT_PARAMS, type Line } from "@/lib/quoteCalc";
 
 // ☰ Nhập PO mới (Quản lý PO): cấu hình chi phí mặc định theo khách, 🚀 Tải PO & Load lịch sử (Python = đúng code app cũ), lưu PO.
 export type Cfg = { tax: number; end: number; buy: number; vat: number; mgmt: number; pay: number };
-export type PoRow = { warn: string; code: string; name: string; specs: string; qty: number; sku: string; quote_no: string; quote_price: number | null; category: string;
+export type PoRow = { warn: string; code: string; name: string; specs: string; qty: number; sku: string; quote_no: string; quote_price: number | null; quote_total?: number | null; category: string;
   rmb: number; rate: number; buy: number; ap: number; price: number; tax: number; vat: number; end: number; buyer: number; mgmt: number; pay: number; trans: number;
   supplier: string; leadtime: string; src_quote: string };
 const need = () => { const u = getUser(); if (!u || !canPage(u.role, "Quản lý PO")) throw new Error("Không có quyền."); return u; };
@@ -28,7 +28,7 @@ export async function poLoadAction(fd: FormData): Promise<{ rows?: PoRow[]; msgs
     if (!fs.length) throw new Error("Chưa upload file PO!");
     const customer = String(fd.get("customer") ?? ""), params = JSON.parse(String(fd.get("params") ?? "{}"));
     if (MOCK) return { rows: [
-      { warn: "✓ Khớp báo giá Q-001", code: "KHD-01", name: "Valve", specs: "DN15", qty: 3, sku: "", quote_no: "Q-001", quote_price: 1200000, category: "Spare part", rmb: 200, rate: 3600, buy: 720000, ap: 1100000, price: 1200000, tax: 5, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "SKM", leadtime: "2-4WKS", src_quote: "Q-001" },
+      { warn: "✓ Khớp báo giá Q-001", code: "KHD-01", name: "Valve", specs: "DN15", qty: 3, sku: "", quote_no: "Q-001", quote_price: 1200000, quote_total: 3600000, category: "Spare part", rmb: 200, rate: 3600, buy: 720000, ap: 1100000, price: 1200000, tax: 5, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "SKM", leadtime: "2-4WKS", src_quote: "Q-001" },
       { warn: "⚠️ New Item | ⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng", code: "XYZ-9", name: "Pump", specs: "", qty: 1, sku: "", quote_no: "", quote_price: null, category: "", rmb: 0, rate: 0, buy: 0, ap: 5000000, price: 5000000, tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "", leadtime: "", src_quote: "" }],
       msgs: [], po_no: "", po_date: "", customer: customer || "Samsung Electronics" };
     const files = await Promise.all(fs.map(async (f) => ({ name: f.name, b64: Buffer.from(await f.arrayBuffer()).toString("base64") })));
@@ -72,7 +72,8 @@ export async function poOpenAction(customer: string, number: string): Promise<{ 
     const n = (v: any) => Number(String(v ?? "").replace(/,/g, "")) || 0, t = (v: any) => String(v ?? "").trim();
     if (saved.length) return { poNo: number, customer, poDate, msgs: [], rows: saved.filter((x) => x && typeof x === "object").map((x) => ({
       warn: t(x["Cảnh báo"]), code: t(x["Item code"]), name: t(x["Item name"]), specs: t(x.SPECS ?? x.Specs), qty: n(x["Q'ty"]) || 1, sku: t(x.SKU), quote_no: t(x["Báo giá nguồn"]),
-      quote_price: x["Giá báo giá(VND)"] == null || x["Giá báo giá(VND)"] === "" ? null : n(x["Giá báo giá(VND)"]), category: t(x["Loại hàng"]),
+      quote_price: x["Giá báo giá(VND)"] == null || x["Giá báo giá(VND)"] === "" ? null : n(x["Giá báo giá(VND)"]),
+      quote_total: x["Total báo giá(VND)"] == null || x["Total báo giá(VND)"] === "" ? null : n(x["Total báo giá(VND)"]), category: t(x["Loại hàng"]),
       rmb: n(x["Buying price(RMB)"]), rate: n(x["Exchange rate"]), buy: n(x["Buying price(VND)"]), ap: n(x["AP price(VND)"]), price: n(x["Unit price(VND)"]),
       tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: t(x.Supplier), leadtime: t(x.Leadtime), src_quote: t(x._quote_no ?? x["Báo giá nguồn"]),
       mEnd: n(x["End user(%)"]), mBuyer: n(x["Buyer(%)"]), mTax: n(x["Import tax(%)"]), mVat: n(x.VAT), mMgmt: n(x["Management fee(%)"]), mTrans: n(x.Transportation), mPay: n(x["Payback(%)"]) })) };
