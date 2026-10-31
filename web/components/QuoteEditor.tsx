@@ -9,7 +9,8 @@ const DRAFT = "apl_quote_draft";
 const COLS: [keyof Line, string, string][] = [["code", "Mã hàng", "w-36"], ["name", "Tên hàng", "w-40"], ["specs", "Specs", "w-52"], ["qty", "SL", "w-16"],
   ["rmb", "Mua RMB", "w-24"], ["buyVnd", "Mua VND", "w-28"], ["ap", "AP VND", "w-28"], ["price", "Giá bán VND", "w-28"], ["supplier", "NCC", "w-28"], ["leadtime", "Leadtime", "w-24"]];
 
-export default function QuoteEditor({ customers, defaultRate, seeCost }: { customers: string[]; defaultRate: number; seeCost: boolean }) {
+type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[] } | null;
+export default function QuoteEditor({ customers, defaultRate, seeCost, init }: { customers: string[]; defaultRate: number; seeCost: boolean; init: Init }) {
   const [customer, setCustomer] = useState(""), [entity, setEntity] = useState(""), [quoteNo, setQuoteNo] = useState(""), [warranty, setWarranty] = useState("");
   const [params, setParams] = useState<Params>({ ...DEFAULT_PARAMS, rate: defaultRate });
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
@@ -17,7 +18,9 @@ export default function QuoteEditor({ customers, defaultRate, seeCost }: { custo
   const [look, setLook] = useState<{ i: number; rows: any[] } | null>(null);
 
   // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
-  useEffect(() => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (d?.lines?.length) { setCustomer(d.customer ?? ""); setEntity(d.entity ?? ""); setQuoteNo(d.quoteNo ?? ""); setParams({ ...DEFAULT_PARAMS, ...d.params }); setLines(d.lines); } } catch {} }, []);
+  useEffect(() => { if (init) { setCustomer(init.customer); setEntity(init.entity); setQuoteNo(init.quoteNo); setWarranty(init.warranty);
+    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); return; }
+    try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (d?.lines?.length) { setCustomer(d.customer ?? ""); setEntity(d.entity ?? ""); setQuoteNo(d.quoteNo ?? ""); setParams({ ...DEFAULT_PARAMS, ...d.params }); setLines(d.lines); } } catch {} }, [init, defaultRate]);
   useEffect(() => { try { localStorage.setItem(DRAFT, JSON.stringify({ customer, entity, quoteNo, params, lines })); } catch {} }, [customer, entity, quoteNo, params, lines]);
 
   const calc = useMemo(() => lines.map((l) => calcLine(l, params)), [lines, params]);

@@ -33,12 +33,12 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
       <div className="glass overflow-x-auto p-4">
         <table className="w-full text-sm">
           <thead className="text-left text-sub"><tr><th className="py-1.5 pr-3">Ngày</th><th className="pr-3">Số BG</th><th className="pr-3">Khách</th><th className="pr-3 text-right">Số dòng</th>
-            {price && <th className="pr-3 text-right">Giá trị (VND)</th>}{profit && <th className="pr-3 text-right">Lãi (VND)</th>}<th className="pr-3">Kết quả</th><th>Người lập</th></tr></thead>
+            {price && <th className="pr-3 text-right">Giá trị (VND)</th>}{profit && <th className="pr-3 text-right">Lãi (VND)</th>}<th className="pr-3">Kết quả</th><th className="pr-3">Người lập</th><th></th></tr></thead>
           <tbody>{rows.slice(0, 500).map((r, i) => (
             <tr key={i} className="border-t border-white/5">
               <td className="py-1.5 pr-3">{r.d}</td><td className="pr-3 font-mono">{r.no}</td><td className="pr-3">{r.customer}</td><td className="pr-3 text-right">{r.n}</td>
               {price && <td className="pr-3 text-right">{r.total.toLocaleString("vi-VN")}</td>}{profit && <td className="pr-3 text-right">{r.profit.toLocaleString("vi-VN")}</td>}
-              <td className="pr-3"><span className={`pill ${TONE[r.result] ?? "bg-white/10"}`}>{r.result}</span></td><td className="text-sub">{r.by}</td>
+              <td className="pr-3"><span className={`pill ${TONE[r.result] ?? "bg-white/10"}`}>{r.result}</span></td><td className="pr-3 text-sub">{r.by}</td><td><Link href={`/quotes/new?open=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="whitespace-nowrap text-cyan hover:underline">✏️ Mở / sửa</Link></td>
             </tr>))}</tbody>
         </table>
       </div>
