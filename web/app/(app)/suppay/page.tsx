@@ -27,7 +27,7 @@ export default async function SupPay({ searchParams: f }: { searchParams: { ok?:
           <label className="text-xs text-sub">Hạn trả <input name="due" type="date" defaultValue={iso(x.due_date)} className={sm} /></label>
           <label className="text-xs text-sub">Ngày trả <input name="paid" type="date" defaultValue="" max={today} className={sm} /></label>
           <input name="vnd" defaultValue={x.amount_vnd_est || ""} placeholder="VND thực trả" className={`${sm} w-32`} />
-          <input name="unc" placeholder="Số UNC" className={`${sm} w-24`} />
+          <input name="unc" placeholder="Số UNC" className={`${sm} w-24`} /><input name="files" type="file" multiple title="File UNC (tuỳ chọn)" className="w-40 text-xs" />
           <button className="rounded-lg bg-electric/70 px-3 py-1 text-ink">Lưu</button>
         </form>)) : <p className="text-sm text-sub">Không còn đợt nào chờ trả NCC.</p>}
       {r.paid.length > 0 && <details className="glass p-3 text-sm"><summary className="cursor-pointer">📜 Đã trả gần đây ({r.paid.length})</summary>
