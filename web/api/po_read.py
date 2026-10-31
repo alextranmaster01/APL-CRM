@@ -94,7 +94,7 @@ def load(d):
             ap_vnd = to_float(match_hist.get('ap_price_vnd', 0)); unit_price = to_float(match_hist.get('unit_price', 0))
             qu, qt, qq = q_unit(match_hist), to_float(match_hist.get("total_price_vnd")), to_float(match_hist.get("qty"))
             if unit_price > 0 and qu > 0 and abs(unit_price - qu) > 0.5:
-                warning += f" | ⚠️ Báo giá lệch: đơn giá {fmt_num(unit_price)} × {fmt_num(qq)} ≠ Total {fmt_num(qt)}"
+                warning += f" | ⚠️ Báo giá lệch: đơn giá {fmt_num(unit_price)} × SL ≠ Total {fmt_num(qt)}"
             if unit_price <= 0 or (qu > 0 and po_px > 0 and abs(unit_price - po_px) > 0.5 and abs(qu - po_px) <= 0.5): unit_price = qu or unit_price
             if buy_rmb <= 0 and buy_vnd <= 0: warning += " | ⚠️ Báo giá chưa có giá mua"
             hidden_cfg = get_history_config(match_hist)
