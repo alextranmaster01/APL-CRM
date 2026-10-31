@@ -3,9 +3,11 @@ import { can } from "@/lib/roles";
 import { FilterBar, inputCls } from "@/components/Filter";
 import { xAction, mdAction } from "./actions";
 import { fetchAll } from "@/lib/db";
+import { skuSugg } from "@/lib/mdMore";
+import { ptAction } from "./actions";
 
 const btn = "rounded-lg bg-electric/70 px-3 py-1.5 text-sm text-ink";
-export default async function Extra({ k, q, role }: { k: XKey; q?: string; role: string }) {
+export default async function Extra({ k, q, role, sugg }: { k: XKey; q?: string; role: string; sugg?: boolean }) {
   const p = XTAB[k].perm; if (p && !can(p, role)) return <p className="glass p-4 text-sm">🔒 Vai trò của bạn không được xem tab này.</p>;
   const { cols, rows, total } = await xRows(k, q);
   const up = (op: string, label: string, hint = "") => <form action={mdAction} className="glass flex flex-wrap items-center gap-2 p-4"><input type="hidden" name="k" value={k} /><input type="hidden" name="op" value={op} />
@@ -27,6 +29,13 @@ export default async function Extra({ k, q, role }: { k: XKey; q?: string; role:
         <input name="sku" placeholder="Mã MISA (HH00196)" required className={`${inputCls} w-36`} /><select name="pt" className={inputCls}><option>KH</option><option>NCC</option></select>
         <input name="partner" placeholder="Khách / NCC" className={`${inputCls} w-32`} /><input name="ct" placeholder="Loại mã" className={`${inputCls} w-28`} /><input name="code" placeholder="Mã" required className={`${inputCls} w-32`} /><button className={btn}>Thêm</button>
         {als.length > 0 && <details className="w-full text-xs"><summary className="cursor-pointer text-sub">{als.length} mã bí danh</summary>{als.slice(0, 300).map((a: any) => <div key={a.id} className="flex gap-2 py-0.5"><span className="font-mono">{a.sku}</span><span>{a.partner_type} · {a.partner} · {a.code_type}</span><b>{a.alias_code}</b></div>)}</details>}</form>
+      <form action={ptAction} className="glass p-4 text-sm md:col-span-2"><input type="hidden" name="k" value={k} /><input type="hidden" name="op" value="link" />
+        <b>🔗 Gắn mã MISA cho bảng giá mua (Kho) – gợi ý tự động theo tên</b>
+        {!sugg ? <a href="/master?k=sku&sugg=1" className="ml-3 rounded-lg border border-white/15 px-3 py-1">🔍 Tạo gợi ý</a> : await (async () => { const sg = await skuSugg(); return sg.length ? <>
+          <table className="mt-2 w-full text-xs"><thead className="text-left text-sub"><tr><th>✓</th><th className="pr-2">Giá mua: mã/tên</th><th className="pr-2">Specs</th><th className="pr-2">SKU (sửa được)</th><th className="pr-2">Tên MISA</th><th>Giống</th></tr></thead>
+            <tbody>{sg.map((r) => <tr key={r.id} className="border-t border-white/5"><td><input type="checkbox" name="id" value={r.id} defaultChecked={r.ok} /></td><td className="pr-2">{r.buy}</td><td className="pr-2">{r.specs}</td>
+              <td className="pr-2"><input name={`sku_${r.id}`} defaultValue={r.sku} className={`${inputCls} w-28 py-0.5`} /></td><td className="pr-2 text-sub">{r.name}</td><td>{r.score}%</td></tr>)}</tbody></table>
+          <button className={`${btn} mt-2`}>💾 Gắn mã cho các dòng đã xác nhận</button></> : <p className="mt-2 text-sub">Không có dòng giá mua nào chưa có mã chuẩn (hoặc chưa có danh mục mã).</p>; })()}</form>
       {ns.length > 0 && <form action={mdAction} className="glass flex flex-wrap items-center gap-2 p-4 md:col-span-2"><input type="hidden" name="k" value={k} /><input type="hidden" name="op" value="sync" />
         <b className="w-full text-sm">{ns.length} mã tạo trong CRM, CHƯA có trong MISA</b>
         {ns.slice(0, 50).map((r) => <label key={r.id} className="flex items-center gap-1 text-xs"><input type="checkbox" name="id" value={r.id} />{r.sku}</label>)}

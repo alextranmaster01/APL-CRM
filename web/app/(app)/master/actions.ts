@@ -37,14 +37,15 @@ export async function mdAction(fd: FormData) {
   redirect(`/master?k=${k}&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
 }
 
-import { applyCodes, assignSales, importAssign, tgTest } from "@/lib/mdMore";
+import { applyCodes, assignSales, importAssign, tgTest, linkSku, tgDigestSend } from "@/lib/mdMore";
 export async function ptAction(fd: FormData) {
   const u = getUser(); if (!u) redirect("/login");
   const k = String(fd.get("k")), g = (n: string) => String(fd.get(n) ?? ""), f = fd.get("file") as File; let err = "", msg = "";
   try { if (!canPage(u.role, "Master data")) throw new Error("Không có quyền.");
     const op = g("op");
     msg = op === "codes" ? await applyCodes(u, f, k === "ncc" ? "NCC" : "KH", g("ow") === "1", g("cr") === "1") : op === "assign" ? await assignSales(u, fd.getAll("cust").map(String), g("who"), g("eff"))
-      : op === "aimp" ? await importAssign(u, f, g("eff")) : await tgTest(u); }
+      : op === "aimp" ? await importAssign(u, f, g("eff")) : op === "link" ? await linkSku(u, fd.getAll("id").map((v) => ({ id: Number(v), sku: g(`sku_${v}`) })))
+      : op === "digest" ? await tgDigestSend(u) : await tgTest(u); }
   catch (e: any) { err = e?.message ?? String(e); }
   redirect(`${k === "tg" ? "/users?t=tg" : `/master?k=${k}`}&${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
 }
