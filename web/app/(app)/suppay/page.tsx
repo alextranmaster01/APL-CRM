@@ -3,7 +3,7 @@ import { can } from "@/lib/roles";
 import { supPay } from "@/lib/supPay";
 import { badge, parseDate } from "@/lib/today";
 import NoAccess from "@/components/NoAccess";
-import { payAction } from "./actions";
+import { payAction, planAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const m = (v: number) => Math.round(v).toLocaleString("vi-VN"), sm = "rounded-lg border border-white/10 bg-midnight/60 px-2 py-1 text-sm";
@@ -17,7 +17,8 @@ export default async function SupPay({ searchParams: f }: { searchParams: { ok?:
   return (
     <div className="space-y-[1vw]">
       <div className="grid grid-cols-3 gap-2">{card("🔴 Quá hạn", `${r.late[0]} đợt`, `${m(r.late[1])} VND`)}{card("🟠 Đến hạn ≤ 7 ngày", `${r.near[0]} đợt`, `${m(r.near[1])} VND`)}{card("✅ Đã trả tháng này", `${m(r.month[1])} VND`, `${r.month[0]} đợt`)}</div>
-      {f.ok && <p className="text-sm text-emerald-400">Đã lưu.</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}
+      <form action={planAction}><button className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">🗓 Tạo lịch trả cho PO NCC chưa có lịch</button></form>
+      {f.ok && <p className="text-sm text-emerald-400">{f.ok === "1" ? "Đã lưu." : f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}
       <p className="text-xs text-sub">Trả xong: điền ngày trả + VND thực trả (số trên UNC) rồi bấm Lưu – tỷ giá thực tự tính. Muốn dời lịch: chỉ đổi Hạn trả rồi Lưu.</p>
       {r.todo.length ? r.todo.map((x) => (
         <form key={x.id} action={payAction} className="glass flex flex-wrap items-center gap-2 p-3 text-sm">
