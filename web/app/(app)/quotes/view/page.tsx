@@ -6,7 +6,7 @@ import { calcLine } from "@/lib/quoteCalc";
 import { itemKey, loadQuote, outcomesFor, LOST_REASONS } from "@/lib/quoteSave";
 import NoAccess from "@/components/NoAccess";
 import PrintButton from "@/components/PrintButton";
-import { outcomeAction, poAction } from "./actions";
+import { resultAction } from "./actions";
 import { ENTITY_INFO } from "@/lib/quoteCalc";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +21,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
   const cu = custs.find((c) => String(c.short_name ?? "").trim() === q.customer);
   const rows = q.lines.map((l) => ({ l, c: calcLine(l, q.params), o: outs[itemKey(l.code, l.name, l.specs)] }));
   const total = rows.reduce((a, r) => a + r.c.total, 0), today = new Date().toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  const enc = (v: string) => encodeURIComponent(v);
+  const enc = (v: string) => encodeURIComponent(v), po = canPage(u.role, "Quản lý PO");
   return (
     <div className="space-y-[1vw]">
       <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -44,7 +44,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
         <table className="w-full border-collapse">
           <thead><tr className="bg-slate-800 text-white">{["No", "Mã hàng / Code", "Tên hàng / Description", "Specs", "ĐVT", "SL", "Đơn giá (VND)", "Thành tiền (VND)", "Leadtime"].map((h) => <th key={h} className="border border-slate-700 px-2 py-1.5 text-left">{h}</th>)}</tr></thead>
           <tbody>{rows.map(({ l, c }, i) => <tr key={i} className="align-top odd:bg-slate-50">
-            <td className="border px-2 py-1">{i + 1}</td><td className="border px-2 py-1 font-mono">{l.code}</td><td className="border px-2 py-1">{l.name}</td><td className="border px-2 py-1">{l.specs}</td>
+            <td className="border px-2 py-1">{i + 1}</td><td className="border px-2 py-1 font-mono">{l.code}{l.code2 && <div className="text-slate-500">{l.code2}</div>}</td><td className="border px-2 py-1">{l.name}</td><td className="border px-2 py-1">{l.specs}</td>
             <td className="border px-2 py-1">{l.unit}</td><td className="border px-2 py-1 text-right">{c.qty.toLocaleString("vi-VN")}</td><td className="border px-2 py-1 text-right">{n0(c.unit)}</td>
             <td className="border px-2 py-1 text-right">{n0(c.total)}</td><td className="border px-2 py-1">{l.leadtime}</td></tr>)}</tbody>
           <tfoot><tr className="font-bold"><td colSpan={7} className="border px-2 py-1.5 text-right">Tổng cộng (chưa VAT) / Total (excl. VAT)</td><td className="border px-2 py-1.5 text-right">{n0(total)}</td><td className="border" /></tr></tfoot>
@@ -55,25 +55,25 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
           <li>Hiệu lực báo giá: 30 ngày. / Validity: 30 days.</li>
         </ul>
       </article>
-      {canPage(u.role, "Quản lý PO") && <form action={poAction} className="glass flex flex-wrap items-center gap-2 p-4 print:hidden">
+      <form key={`${f.ok ?? ""}${f.err ?? ""}`} action={resultAction} className="glass space-y-3 p-4 print:hidden">
+        <div className="font-semibold">Kết quả báo giá <span className="text-sm font-normal text-sub">– tick item khách đặt / trượt</span></div>
         <input type="hidden" name="no" value={q.quoteNo} /><input type="hidden" name="c" value={q.customer} />
-        <b>Khách đã ra PO?</b><input name="po" required placeholder="Số PO khách *" className="rounded-xl border border-white/10 bg-midnight/60 px-4 py-2" />
-        <input name="files" type="file" multiple title="File PO khách (tuỳ chọn) → kho chứng từ" className="w-48 text-xs" /><label className="text-sm"><input type="checkbox" name="sales" value="1" /> Chỉ lưu doanh số (PO cũ, không đặt NCC)</label><button className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">✅ Xác nhận PO</button>
-        <span className="text-xs text-sub">Lưu PO khách + tách PO từng NCC + chi phí + tracking + đánh dấu TRÚNG. Sửa SL/giá thì bấm ✏️ Sửa báo giá trước.</span></form>}
-      <form key={`${f.ok ?? ""}${f.err ?? ""}`} action={outcomeAction} className="glass space-y-3 p-4 print:hidden">
-        <div className="font-semibold">Ghi kết quả báo giá</div>
-        <input type="hidden" name="no" value={q.quoteNo} /><input type="hidden" name="c" value={q.customer} />
-        <div className="space-y-1 text-sm">{rows.map(({ l, c, o }, i) => <label key={i} className="flex items-center gap-2">
-          <input type="checkbox" name="it" value={JSON.stringify({ code: l.code, name: l.name, specs: l.specs, qty: c.qty })} />
+        <div className="space-y-1 text-sm">{rows.map(({ l, o }, i) => <label key={i} className="flex items-center gap-2">
+          <input type="checkbox" name="it" value={i} defaultChecked={!o?.status} />
           <span className="font-mono">{l.code}</span><span className="text-sub">{l.name}</span>
           <span className={`ml-auto text-xs ${o?.status === "won" ? "text-ok" : o?.status === "lost" ? "text-bad" : "text-sub"}`}>{o?.status === "won" ? `✅ Trúng · PO ${o.po_no}` : o?.status === "lost" ? `❌ Trượt · ${o.reason}` : "⏳ Chưa có PO"}</span></label>)}</div>
         <div className="flex flex-wrap items-end gap-2 text-sm">
           <label className="text-sub">Số PO khách<input name="po" className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-3 py-1.5 text-ink" /></label>
-          <button name="kind" value="won" className="rounded-lg bg-ok/80 px-4 py-1.5 font-semibold text-midnight">✅ Ghi TRÚNG</button>
-          <label className="ml-4 text-sub">Lý do trượt<select name="reason" className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-3 py-1.5 text-ink">{LOST_REASONS.map((r) => <option key={r}>{r}</option>)}</select></label>
-          <label className="text-sub">Ghi chú<input name="note" className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-3 py-1.5 text-ink" /></label>
-          <button name="kind" value="lost" className="rounded-lg bg-bad/80 px-4 py-1.5 font-semibold">❌ Ghi TRƯỢT</button>
+          {po && <><input name="files" type="file" multiple title="File PO khách (tuỳ chọn) → kho chứng từ" className="w-48 text-xs" />
+            <label className="text-sub"><input type="checkbox" name="sales" value="1" /> Chỉ lưu doanh số (không đặt NCC)</label></>}
+          <button name="kind" value="won" className="rounded-lg bg-ok/80 px-4 py-1.5 font-semibold text-midnight">✅ Trúng PO</button>
         </div>
+        <div className="flex flex-wrap items-end gap-2 text-sm">
+          <label className="text-sub">Lý do trượt<select name="reason" className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-3 py-1.5 text-ink">{LOST_REASONS.map((r) => <option key={r}>{r}</option>)}</select></label>
+          <label className="text-sub">Ghi chú<input name="note" className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-3 py-1.5 text-ink" /></label>
+          <button name="kind" value="lost" className="rounded-lg bg-bad/80 px-4 py-1.5 font-semibold">❌ Trượt</button>
+        </div>
+        <p className="text-xs text-sub">{po ? "Trúng PO = lưu PO khách + tách PO từng NCC + chi phí + tracking + đánh dấu TRÚNG cho item đã tick." : "Trúng PO = đánh dấu TRÚNG cho item đã tick."} Sửa SL/giá thì bấm ✏️ Sửa trước.</p>
       </form>
     </div>
   );

@@ -2,13 +2,13 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { calcLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget } from "@/lib/quoteCalc";
 import { parsePaste } from "@/lib/pasteRows";
-import { saveQuoteAction, suggestNoAction, lookupKho } from "@/app/(app)/quotes/new/actions";
+import { saveQuoteAction, suggestNoAction, lookupKho, linkCustAction } from "@/app/(app)/quotes/new/actions";
 
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
 const inp = "w-full rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 outline-none focus:border-cyan";
 const DRAFT = "apl_quote_draft";
 const WARRANTY_OPTS = ["N/A", "03 tháng", "06 tháng", "12 tháng", "24 tháng"], WARRANTY_DEFAULT = "12 tháng", OTHER = "Khác (tự điền)…";
-const COLS: [keyof Line, string, string][] = [["code", "Mã hàng", "w-36"], ["name", "Tên hàng", "w-40"], ["specs", "Specs", "w-52"], ["qty", "SL", "w-16"],
+const COLS: [keyof Line, string, string][] = [["code", "Mã hàng", "w-36"], ["code2", "Mã nội bộ KH", "w-32"], ["name", "Tên hàng", "w-40"], ["specs", "Specs", "w-52"], ["qty", "SL", "w-16"],
   ["rmb", "Mua RMB", "w-24"], ["buyVnd", "Mua VND", "w-28"], ["ap", "AP VND", "w-28"], ["price", "Giá bán VND", "w-28"], ["supplier", "NCC", "w-28"], ["leadtime", "Leadtime", "w-24"]];
 
 type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service?: boolean } | null;
@@ -46,6 +46,10 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
     const x = r as any; setQuoteNo(x.no);
     setMsg({ ok: true, t: x.status === "same" ? `Báo giá ${x.no} không đổi so với bản mới nhất – không lưu thêm.` : x.status === "rev" ? `Đã lưu bản sửa đổi ${x.no} (${x.n} dòng).` : `Đã lưu báo giá ${x.no} (${x.n} dòng).` });
   });
+  // Chọn khách / thêm dòng -> tự điền mã nội bộ KH + NCC từ Kho của khách (chỉ ô trống)
+  const link = (ls: Line[], cust = customer) => { if (!customers.includes(cust) || !ls.some((l) => l.code || l.code2)) return;
+    start(async () => { const r = await linkCustAction(ls, cust); if (r.n) { setLines((cur) => (cur.length === r.lines.length ? r.lines.map((l, i) => ({ ...cur[i], code: cur[i].code || l.code, code2: cur[i].code2 || l.code2, supplier: cur[i].supplier || l.supplier })) : cur));
+      setMsg({ ok: true, t: `Đã tự điền mã nội bộ KH / NCC cho ${r.n} dòng (từ Kho của ${cust}).` }); } }); };
   const lookup = (i: number) => start(async () => setLook({ i, rows: await lookupKho([lines[i].code, lines[i].name, lines[i].specs].filter(Boolean).join(" ").slice(0, 60)) }));
   const pick = (i: number, k: any) => { setLines((ls) => ls.map((l, j) => (j === i ? { ...l, code: l.code || k.code, name: l.name || k.name, specs: l.specs || k.specs, supplier: k.sup,
     rmb: k.rmb ? String(k.rmb) : l.rmb, buyVnd: !k.rmb && k.vnd ? String(k.vnd) : l.buyVnd, rate: k.rmb && k.vnd ? String(Math.round(k.vnd / k.rmb)) : l.rate } : l))); setLook(null); };
@@ -56,7 +60,7 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
         className={`rounded-lg px-3 py-1.5 text-sm ${service === !!i ? "bg-electric/70 text-ink" : "border border-white/15"}`}>{t}</button>)}
         {service && <span className="self-center text-xs text-sub">Thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn VND.</span>}</div>
       <div className="glass grid gap-3 p-4 md:grid-cols-5">
-        <label className="text-sm text-sub">Khách hàng *<input list="custs" value={customer} onChange={(e) => setCustomer(e.target.value)} className={`${inp} mt-1 text-ink`} /><datalist id="custs">{customers.map((c) => <option key={c} value={c} />)}</datalist></label>
+        <label className="text-sm text-sub">Khách hàng *<input list="custs" value={customer} onChange={(e) => { setCustomer(e.target.value); link(lines, e.target.value); }} className={`${inp} mt-1 text-ink`} /><datalist id="custs">{customers.map((c) => <option key={c} value={c} />)}</datalist></label>
         <label className="text-sm text-sub">Pháp nhân<select value={entity} onChange={(e) => setEntity(e.target.value)} className={`${inp} mt-1 text-ink`}><option value="">(không)</option>{ENTITIES.map((e) => <option key={e}>{e}</option>)}</select></label>
         <label className="text-sm text-sub md:col-span-2">Số báo giá<input value={quoteNo} onChange={(e) => setQuoteNo(e.target.value)} placeholder="Để trống = tự sinh số khi lưu" className={`${inp} mt-1 text-ink`} />
           {entity && quoteNo && <span className="text-xs">Sẽ lưu: {entityQuoteNo(entity, quoteNo)}</span>}</label>
@@ -80,7 +84,7 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
           <tbody>{lines.map((l, i) => { const c = calc[i]; return (
             <tr key={i} className="border-t border-white/5 align-top">
               <td className="px-1 py-1.5 text-sub">{i + 1}</td>
-              {COLS.map(([k, , w]) => (seeCost || !["rmb", "buyVnd"].includes(k)) && <td key={k} className={`px-1 py-1 ${w}`}><input value={l[k]} onChange={(e) => set(i, k, e.target.value)} className={inp}
+              {COLS.map(([k, , w]) => (seeCost || !["rmb", "buyVnd"].includes(k)) && <td key={k} className={`px-1 py-1 ${w}`}><input value={l[k] ?? ""} onChange={(e) => set(i, k, e.target.value)} className={inp}
                 placeholder={k === "buyVnd" && c.rmb > 0 ? n0(c.buy) : undefined} /></td>)}
               <td className="px-1 py-2 text-right">{n0(c.total)}</td>
               {seeCost && <><td className={`px-1 py-2 text-right ${c.profit < 0 ? "text-bad" : "text-ok"}`}>{n0(c.profit)}</td><td className="px-1 py-2 text-right">{c.pct.toFixed(1)}</td></>}
@@ -100,12 +104,12 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
             const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; const X = await import("xlsx");
             const wb = X.read(await f.arrayBuffer()); const add = parsePaste(X.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { FS: "\t", blankrows: false }));
             if (!add.length) return setMsg({ ok: false, t: "File không có dòng hợp lệ." });
-            setLines((ls) => [...ls.filter((l) => l.code || l.name || l.specs), ...add]); setMsg({ ok: true, t: `Đã nhập ${add.length} dòng từ ${f.name}.` }); }} /></label></div>
+            const nl = [...lines.filter((l) => l.code || l.name || l.specs), ...add]; setLines(nl); setMsg({ ok: true, t: `Đã nhập ${add.length} dòng từ ${f.name}.` }); link(nl); }} /></label></div>
         {paste != null && <div className="mt-2 space-y-2 rounded-xl border border-cyan/40 p-3 text-sm">
           <div className="text-sub">Copy các ô trong Excel (có hoặc không dòng tiêu đề) rồi dán vào đây. Không có tiêu đề thì thứ tự cột: Mã | Tên | Specs | SL | ĐVT.</div>
           <textarea value={paste} onChange={(e) => setPaste(e.target.value)} rows={6} className={`${inp} font-mono text-xs`} />
           <button type="button" onClick={() => { const add = parsePaste(paste); if (!add.length) return setMsg({ ok: false, t: "Không đọc được dòng nào." });
-            setLines((ls) => [...ls.filter((l) => l.code || l.name || l.specs), ...add]); setPaste(null); setMsg({ ok: true, t: `Đã thêm ${add.length} dòng.` }); }}
+            const nl = [...lines.filter((l) => l.code || l.name || l.specs), ...add]; setLines(nl); setPaste(null); setMsg({ ok: true, t: `Đã thêm ${add.length} dòng.` }); link(nl); }}
             className="rounded-lg bg-electric/70 px-3 py-1.5">Thêm vào bảng</button></div>}
       </div>
       <div className="glass flex flex-wrap items-center gap-6 p-4">

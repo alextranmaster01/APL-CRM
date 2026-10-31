@@ -1,11 +1,16 @@
 "use server";
 import { getUser } from "@/lib/auth";
 import { saveQuote, suggestNo, QuoteIn } from "@/lib/quoteSave";
+import type { Line } from "@/lib/quoteCalc";
 
 export async function saveQuoteAction(q: QuoteIn) {
   const u = getUser(); if (!u) return { ok: false, msg: "Hết phiên đăng nhập – đăng nhập lại." };
   try { const r = await saveQuote(u, q); return { ok: true, ...r }; }
   catch (e: any) { return { ok: false, msg: e?.message ?? String(e) }; }
+}
+export async function linkCustAction(lines: Line[], customer: string) {
+  if (!getUser()) return { lines, n: 0 };
+  const { linkCust } = await import("@/lib/linkCust"); return linkCust(lines, customer);
 }
 export async function suggestNoAction() { return suggestNo(); }
 
