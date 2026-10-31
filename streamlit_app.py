@@ -2410,7 +2410,7 @@ def prj_upload_files(code, files, sub=None):
 # =============================================================================
 DOC_TABLE, DOC_ROOT = "crm_documents", "CRM_CHUNG_TU"
 DOC_TYPES = {"Hóa đơn GTGT": "HD", "Biên bản nghiệm thu": "BBNT", "Biên bản giao hàng": "BBGH", "Biên bản giao hàng (bản in)": "BBGH-IN", "Phiếu xuất kho": "PXK",
-             "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Tờ khai hải quan": "TKHQ", "Chứng từ khác": "CT"}
+             "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Tờ khai hải quan": "TKHQ", "Ủy nhiệm chi (trả NCC)": "UNC", "Chứng từ khác": "CT"}
 DOC_MOVE_COLS = ("entity", "customer", "po_no", "doc_date")       # đổi các cột này -> chuyển file sang đúng thư mục mới
 
 def doc_folder(entity, customer, po_no, doc_date):
@@ -7686,6 +7686,7 @@ def render_supplier_payments():
                  help="PO NCC đang chờ đặt / đã đặt / đang về mà chưa có lịch: tự chia đợt theo điều khoản thanh toán của NCC (Master data › NCC)."):
         n = supplier_pay_create(); st.session_state["_msg_suppay"] = f"Đã tạo lịch trả cho {n} PO NCC." if n else "Không còn PO NCC nào thiếu lịch trả."; st.rerun()
     if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
+    if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
     todo = sorted([r for r in rows if safe_str(r.get("status")) != SUP_PAY_DONE], key=lambda r: parse_date(r.get("due_date")) or today)
     if not todo: st.info("Không còn đợt nào chờ trả NCC.")
     else:
@@ -7701,8 +7702,9 @@ def render_supplier_payments():
                                            "Hạn trả": st.column_config.DateColumn(format="DD/MM/YYYY"),
                                            "Ngày trả": st.column_config.DateColumn(format="DD/MM/YYYY", help="Điền ngày đã chuyển tiền -> đợt này thành Đã trả")})
         st.caption("Trả xong: điền **Ngày trả + VND thực trả** (số trên UNC/sao kê) -> tỷ giá thực tự tính, dùng cho lãi thực tế. Đổi **Hạn trả** nếu NCC dời lịch.")
+        unc_files = st.file_uploader("📎 File UNC / sao kê (tuỳ chọn – lưu vào Chứng từ, gắn PO khách)", accept_multiple_files=True, key="suppay_unc")
         if st.button("💾 Lưu thanh toán NCC", key="suppay_save", type="primary"):
-            orig = {r["id"]: r for r in todo}; n_paid, n_due, errs = 0, 0, []
+            orig = {r["id"]: r for r in todo}; n_paid, n_due, errs, paid_rows = 0, 0, [], []
             for e in ed.to_dict("records"):
                 o = orig.get(e["id"]); pay = {}
                 if o is None: continue
@@ -7716,12 +7718,19 @@ def render_supplier_payments():
                     fc = to_float(o.get("amount_fc"))
                     pay.update(status=SUP_PAY_DONE, paid_date=pd.Timestamp(pdte).strftime("%d/%m/%Y"), amount_vnd_paid=v,
                                rate_paid=round(v / fc, 2) if fc else 0.0, ref_no=safe_str(e.get("Số UNC")),
-                               paid_by=CURRENT_USER.get("username", "")); n_paid += 1
+                               paid_by=CURRENT_USER.get("username", "")); n_paid += 1; paid_rows.append((o, safe_str(e.get("Số UNC")), v))
                 if pay: db_update(SUP_PAY_TABLE, pay, "id", e["id"])
             if errs: st.error("Chưa lưu: " + "; ".join(errs))
             if n_paid or n_due:
                 _bump(SUP_PAY_TABLE); audit("ghi trả NCC", SUP_PAY_TABLE, f"{n_paid} đợt đã trả, {n_due} đổi hạn")
                 if n_paid: tg_event(f"suppay:{vn_now():%Y%m%d%H%M}", f"🏦 Đã trả NCC {n_paid} đợt · {tg_esc(CURRENT_USER['full_name'])}", "po")
+                if paid_rows and unc_files:                     # UNC -> kho chứng từ, gắn PO khách của các đợt vừa trả
+                    _cpos = [safe_str(o.get("customer_po")) for o, *_ in paid_rows]
+                    _cus = next((safe_str(c.get("customer")) for c in fetch_all_rows("db_customer_orders") if po_key(c.get("po_number")) in {po_key(x) for x in _cpos}), "")
+                    _ok, _err = doc_link_po(_cpos, unc_files, "Ủy nhiệm chi (trả NCC)", _cus, doc_no=", ".join(dict.fromkeys(u for _, u, _v in paid_rows if u)),
+                                            amount=sum(v_ for *_, v_ in paid_rows),
+                                            note="PO NCC: " + ", ".join(dict.fromkeys(safe_str(o.get("supplier_po")) for o, *_ in paid_rows)))
+                    if _err: st.session_state["_msg_suppay_doc"] = f"⚠️ Đã ghi trả NCC nhưng {_err}."
                 st.session_state["_msg_suppay"] = f"Đã ghi {n_paid} đợt đã trả, {n_due} đợt đổi hạn."
                 st.session_state["editor_ver"] = st.session_state.get("editor_ver", 0) + 1; st.rerun()
     paid = [r for r in rows if safe_str(r.get("status")) == SUP_PAY_DONE]
