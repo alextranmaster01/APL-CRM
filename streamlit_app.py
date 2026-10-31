@@ -2352,6 +2352,18 @@ def invoice_rows_needed(delivered, payments):
         r["delivered_date"] = max(r["delivered_date"], dd)
     return list(out.values())
 
+def invoice_rows_topup(delivered, payments):
+    """Giao nốt phần còn lại của PO đã có phiếu 'Đợi xuất hóa đơn' -> [(id, {amount cộng dồn, ngày giao mới nhất})]."""
+    wait = {po_key(p.get("po_no")): p for p in payments if safe_str(p.get("payment_status")) == INVOICE_WAIT and p.get("id") is not None}
+    add = {}
+    for po, _cus, dd, amt in delivered:
+        p = wait.get(po_key(po))
+        if not p: continue
+        a = add.setdefault(p["id"], {"amount": to_float(p.get("amount")), "delivered_date": safe_str(p.get("delivered_date"))})
+        a["amount"] += to_float(amt)
+        if parse_date(dd) and (not parse_date(a["delivered_date"]) or parse_date(dd) > parse_date(a["delivered_date"])): a["delivered_date"] = dd
+    return list(add.items())
+
 def invoice_waiting(payments, today=None):
     """Đơn đã giao CHỜ XUẤT HOÁ ĐƠN gom theo khách: {khách: [phiếu…]} (khách nhiều đơn lên trước)."""
     g = {}
@@ -12319,9 +12331,10 @@ def render_po_follow():
                                                 "delivered_by": CURRENT_USER["username"], "proof_folder": folder[safe_str(r.get("po_no"))],
                                                 "proof_files": ", ".join(names)}, "id", r.get("id"))
                 # Giao xong -> phiếu 'Đợi xuất hóa đơn' (cuối tháng xuất HĐ ở Hóa đơn & Chứng từ › Thanh toán)
-                new_inv = invoice_rows_needed([(r.get("po_no"), r.get("customer"), dd.strftime("%d/%m/%Y"), r.get("amount")) for r in targets],
-                                              fetch_all_rows("crm_payments"))
+                _dlv, _pays = [(r.get("po_no"), r.get("customer"), dd.strftime("%d/%m/%Y"), r.get("amount")) for r in targets], fetch_all_rows("crm_payments")
+                new_inv = invoice_rows_needed(_dlv, _pays)
                 if new_inv: db_insert("crm_payments", new_inv)
+                for pid, pay in invoice_rows_topup(_dlv, _pays): db_update("crm_payments", pay, "id", pid)   # giao 1 phần trước đó
                 for (po, cus) in dict.fromkeys((safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in targets):
                     n = sum(1 for r in targets if safe_str(r.get("po_no")) == po)
                     tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → chờ xuất HĐ", "po")
@@ -12335,8 +12348,15 @@ def render_po_follow():
             for r in sel:
                 db_update("crm_po_follow", {"status": "open", "delivered_date": "", "late_days": 0}, "id", r.get("id"))
             _undo = {po_key(r.get("po_no")) for r in sel}           # phiếu chờ HĐ tạo nhầm (chưa xuất HĐ) -> gỡ
-            _ids = [p.get("id") for p in fetch_all_rows("crm_payments")
-                    if po_key(p.get("po_no")) in _undo and safe_str(p.get("payment_status")) == INVOICE_WAIT]
+            _left = {}                                               # PO còn dòng khác đã giao -> giữ phiếu, trừ tiền
+            for r in fetch_all_rows("crm_po_follow"):
+                if po_key(r.get("po_no")) in _undo and safe_str(r.get("status")) == "delivered":
+                    _left[po_key(r.get("po_no"))] = _left.get(po_key(r.get("po_no")), 0.0) + to_float(r.get("amount"))
+            _ids = []
+            for p in fetch_all_rows("crm_payments"):
+                if po_key(p.get("po_no")) not in _undo or safe_str(p.get("payment_status")) != INVOICE_WAIT: continue
+                if po_key(p.get("po_no")) in _left: db_update("crm_payments", {"amount": _left[po_key(p.get("po_no"))]}, "id", p.get("id"))
+                else: _ids.append(p.get("id"))
             if _ids: supabase.table("crm_payments").delete().in_("id", _ids).execute()
             st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
     def _del():
@@ -12565,7 +12585,8 @@ if t5:
 
                         # KH Delivered -> tự tạo phiếu theo dõi xuất hóa đơn / thanh toán
                         if new_st == "Delivered" and otype == "KH":
-                            _ni = invoice_rows_needed([(sel_po, curr.get("partner", ""), actual_day.strftime("%d/%m/%Y"), 0)],
+                            _amt = sum(to_float(o.get("total_price")) for o in fetch_all_rows("db_customer_orders") if po_key(o.get("po_number")) == po_key(sel_po))
+                            _ni = invoice_rows_needed([(sel_po, curr.get("partner", ""), actual_day.strftime("%d/%m/%Y"), _amt)],
                                                       df_pay.to_dict("records") if not df_pay.empty else [])
                             if _ni: db_insert("crm_payments", _ni)
                         st.success("Đã lưu!")
