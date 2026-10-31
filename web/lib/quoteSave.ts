@@ -1,6 +1,7 @@
 import "server-only";
 import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { canPage } from "./roles";
+import { fmtDate } from "./today";
 import { normKey, toFloat } from "./num";
 import { calcLine, Line, Params } from "./quoteCalc";
 import type { User } from "./auth";
@@ -95,7 +96,7 @@ export async function loadQuote(no: string, customer: string) {
       price: st(r.unit_price), tax: s(r.import_tax_pct), vatPct: s(r.vat_pct), end: s(r.end_user_pct), buyer: s(r.buyer_pct), mgmt: s(r.management_fee_pct), pay: s(r.payback_pct) }));
   const p = cfg.params ?? {};
   const params = Object.fromEntries(Object.keys({ end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 }).map((k) => [k, toFloat(p[k], k === "cit" ? 20 : 0)])) as Params;
-  return { customer: s(mine[0].customer), quoteNo: s(no), entity: s(cfg.entity), warranty: s(cfg.warranty), params, lines, service: cfg.quote_type === "service" };
+  return { customer: s(mine[0].customer), date: fmtDate(mine[0].date), quoteNo: s(no), entity: s(cfg.entity), warranty: s(cfg.warranty), params, lines, service: cfg.quote_type === "service" };
 }
 
 export const LOST_REASONS = ["Giá cao", "Giao hàng chậm", "Khách hủy / đổi nhu cầu", "Đối thủ khác", "Hàng không đạt / không đúng", "Khác"];

@@ -35,7 +35,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
       <article id="quote-sheet" className="rounded-2xl bg-white p-8 text-[13px] text-slate-900 shadow-xl print:rounded-none print:p-0 print:shadow-none">
         <header className="flex items-start justify-between border-b-2 border-slate-800 pb-3">
           {(() => { const e = ENTITY_INFO[q.entity || "APL"] ?? ENTITY_INFO.APL; return <div className="max-w-[60%]"><div className="text-lg font-extrabold">{e.name}</div><div className="text-slate-600">{e.addr}</div><div className="text-slate-600">{e.contact}</div></div>; })()}
-          <div className="text-right"><div className="text-2xl font-extrabold tracking-wide">BÁO GIÁ / QUOTATION</div><div>Số: <b>{q.quoteNo}</b></div><div>Ngày: {today}</div></div>
+          <div className="text-right"><div className="text-2xl font-extrabold tracking-wide">BÁO GIÁ / QUOTATION</div><div>Số: <b>{q.quoteNo}</b></div><div>Ngày: {q.date || today}</div></div>
         </header>
         <section className="my-4 grid grid-cols-2 gap-4">
           <div><div className="text-slate-500">Kính gửi / To</div><div className="font-semibold">{cu?.eng_name || cu?.vn_name || q.customer}</div>{cu?.address && <div>{cu.address}</div>}</div>
