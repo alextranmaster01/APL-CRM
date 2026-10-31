@@ -3,6 +3,7 @@ import { getUser } from "@/lib/auth";
 import { canPage } from "@/lib/roles";
 import { shipments, PHASES, STATUS, CARRIERS, PROVIDERS } from "@/lib/shipments";
 import NoAccess from "@/components/NoAccess";
+import CustomsDecl from "@/components/CustomsDecl";
 import { createAction, updateAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +51,7 @@ export default async function Shipments({ searchParams: f }: { searchParams: { i
       <div className="glass overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-sub"><th className="px-3 py-2">Mã kiện / Bill</th><th>Kênh</th><th>PO khách</th><th>Khách</th><th>PO NCC</th><th>Gửi</th><th>Dự kiến</th><th>Tiến độ</th><th>HĐ HQ</th></tr></thead>
         <tbody>{list.map((p) => <tr key={p.id} className="border-t border-white/5"><td className="px-3 py-1.5"><Link href={`?id=${p.id}`} className="text-electric">{p.bill_no}</Link></td><td>{p.carrier}</td><td>{p.cpo}</td><td>{p.cust}</td><td>{p.npo}</td>
           <td>{p.dispatched_on}</td><td>{p.eta}</td><td>{STATUS[p.status] ?? p.status}</td><td>{p.invoice_no}</td></tr>)}</tbody></table>{!list.length && <p className="p-3 text-sm text-sub">Chưa có kiện hàng.</p>}</div>
+      <CustomsDecl />
     </div>
   );
 }

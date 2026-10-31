@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { logout } from "../login/actions";
 import Sidebar from "@/components/Sidebar";
-import { NAV_NAMES, SUBTABS } from "@/lib/nav";
+import { SUBTABS, menuPages } from "@/lib/nav";
 import SubTabs from "@/components/SubTabs";
 import { Suspense } from "react";
 import { can, canPage } from "@/lib/roles";
@@ -13,7 +13,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const legacy = process.env.STREAMLIT_URL || "#";
   return (
     <>
-      <Sidebar legacy={legacy} pages={NAV_NAMES.filter((n) => canPage(u.role, n))} />
+      <Sidebar legacy={legacy} pages={menuPages((n) => canPage(u.role, n))} />
       <div className="lg:pl-[max(220px,min(15.3vw,320px))]">
         <header className="print:hidden sticky top-0 z-10 flex items-center gap-3 px-[1.6vw] py-3 backdrop-blur-md">
           <a href={legacy} target="_blank" rel="noreferrer" className="glass lift flex items-center gap-2 !rounded-full px-4 py-2 text-sm text-sub">↗ Mở app hiện tại (đầy đủ chức năng)</a>
