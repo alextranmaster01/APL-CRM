@@ -4,6 +4,8 @@ import { canPage } from "@/lib/roles";
 import { pomData } from "@/lib/pom";
 import { poRegister, NCC_STATE_OPTS, SOURCES, STAGES, type F } from "@/lib/poReg";
 import NoAccess from "@/components/NoAccess";
+import PoNew from "@/components/PoNew";
+import { fetchAll } from "@/lib/db";
 import { inputCls } from "@/components/Filter";
 import { pomAction } from "./actions";
 
@@ -55,11 +57,13 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
   }
 
   const { visible, ncc, opts, detail, nccPick, nccList } = await poRegister(mode, fl, sel);
+  const custNames = [...new Set((await fetchAll("crm_customers").catch(() => [])).map((r) => String(r.short_name ?? "").trim()).filter(Boolean))].sort();
   const chosen = detail?.g;
   const ck = (name: string, list: string[], cur: string[]) => <div className="flex flex-wrap gap-x-4 gap-y-1">{list.map((x) => <label key={x} className="flex items-center gap-1"><input type="checkbox" name={name} value={x} defaultChecked={cur.includes(x)} />{x}</label>)}</div>;
   const yearNow = new Date().getFullYear();
   return (
     <div className="space-y-[1vw]">{head}{msg}
+      <PoNew customers={custNames} />
       <form className="glass flex flex-wrap items-center gap-2 p-3"><input type="hidden" name="m" value={mode} /><input type="hidden" name="fs" value="1" />
         <input name="q" defaultValue={fl.kw} placeholder="Tra cứu số PO, khách, NCC, mã hàng, specs, HEV code…" className={`${inputCls} min-w-[260px] flex-1`} />
         <select name="c" defaultValue={fl.cust} className={inputCls}><option value="">Khách: Tất cả</option>{opts.custs.map((x) => <option key={x}>{x}</option>)}</select>

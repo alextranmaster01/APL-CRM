@@ -1,0 +1,115 @@
+"use client";
+import { useMemo, useRef, useState, useTransition } from "react";
+import { calcLine, DEFAULT_PARAMS, type Line } from "@/lib/quoteCalc";
+import { poDefaultsAction, poLoadAction, poSaveAction, type Cfg, type PoRow } from "@/app/(app)/pom/newActions";
+
+// ☰ Nhập PO mới – giống Streamlit: Số PO (tạo số tạm) · Khách · Ngày PO · Upload PO · ⚙️ Cấu hình chi phí · 🚀 Tải PO & Load Lịch Sử
+// -> bảng PO (cột như cols_show) -> Ghi đè · ✅ XÁC NHẬN PO · 💰 Chỉ lưu doanh số · 🏭 Đặt hàng NCC.
+const CATS = ["Machine", "Spare part", "Service", "Solution", "Consumable", "Khác"];
+const inp = "rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 outline-none focus:border-cyan";
+const v0 = (n: number) => Math.round(n).toLocaleString("vi-VN"), r2 = (n: number) => n.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
+type R = PoRow & { tick: boolean };
+const toLine = (r: R): Line => ({ code: r.code, name: r.name, specs: r.specs, unit: "", supplier: r.supplier, leadtime: r.leadtime, category: r.category, qty: String(r.qty),
+  rmb: r.rmb ? String(r.rmb) : "", rate: r.rate ? String(r.rate) : "", buyVnd: r.buy ? String(r.buy) : "", ap: String(r.ap), price: String(r.price),
+  tax: String(r.tax), vatPct: String(r.vat), end: String(r.end), buyer: String(r.buyer), mgmt: String(r.mgmt), pay: String(r.pay) });
+const CFG: [keyof Cfg, string][] = [["tax", "Thuế NK (%)"], ["end", "End User (%)"], ["buy", "Buyer (%)"], ["vat", "VAT chi phí (%)"], ["mgmt", "Mgmt Fee (%)"], ["pay", "Payback (%)"]];
+
+export default function PoNew({ customers }: { customers: string[] }) {
+  const [poNo, setPoNo] = useState(""), [cust, setCust] = useState(""), [poDate, setPoDate] = useState(new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10));
+  const [cfg, setCfg] = useState<Cfg>({ tax: 0, end: 0, buy: 0, vat: 0, mgmt: 0, pay: 0 }), [rows, setRows] = useState<R[]>([]);
+  const [msgs, setMsgs] = useState<string[]>([]), [res, setRes] = useState<{ ok?: string; warn?: string; err?: string }>({}), [over, setOver] = useState(false);
+  const [busy, start] = useTransition(), fileRef = useRef<HTMLInputElement>(null), [open, setOpen] = useState(false);
+  const calc = useMemo(() => rows.map((r) => calcLine(toLine(r), DEFAULT_PARAMS)), [rows]);
+  const sum = (f: (c: (typeof calc)[0], r: R) => number) => calc.reduce((a, c, i) => a + f(c, rows[i]), 0);
+  const set = (i: number, k: keyof R, v: any) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+
+  const pickCust = (c: string) => { setCust(c); start(async () => setCfg(await poDefaultsAction(c))); };
+  const load = () => start(async () => {
+    const fd = new FormData(); for (const f of Array.from(fileRef.current?.files ?? [])) fd.append("files", f);
+    fd.set("customer", cust); fd.set("params", JSON.stringify(cfg));
+    const r = await poLoadAction(fd); setRes(r.err ? { err: r.err } : {});
+    if (r.err) return;
+    setMsgs(r.msgs ?? []); setRows((r.rows ?? []).map((x) => ({ ...x, tick: false })));
+    if (r.po_no) setPoNo(r.po_no); if (r.po_date) setPoDate(r.po_date);
+    if (r.customer && r.customer !== cust) { setCust(r.customer); setCfg(await poDefaultsAction(r.customer)); }
+    if (r.rows?.length) setOpen(false);
+  });
+  const save = (kind: "all" | "sales" | "ncc") => start(async () => {
+    if (!poNo.trim()) return setRes({ err: "Thiếu số PO Khách Hàng!" });
+    if (!cust) return setRes({ err: "Chưa chọn Khách hàng!" });
+    const fd = new FormData(); fd.set("kind", kind);
+    fd.set("payload", JSON.stringify({ poNo: poNo.trim(), customer: cust, poDate, overwrite: over, params: {}, lines: rows.map(toLine), srcQuotes: rows.map((r) => r.src_quote) }));
+    for (const f of Array.from(fileRef.current?.files ?? [])) fd.append("files", f);
+    setRes(await poSaveAction(fd));
+  });
+  const tmp = () => setPoNo(`TAM-${new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10).replace(/-/g, "")}-${Math.random().toString(16).slice(2, 8).toUpperCase()}`);
+  const ticked = rows.some((r) => r.tick);
+  const badAp = calc.map((c, i) => (c.ap > c.unit && c.unit > 0 ? i + 1 : 0)).filter(Boolean);
+  const num = (i: number, k: keyof R, w = "w-24") => <input value={String(rows[i][k] ?? "")} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w} text-right`} />;
+  const txt = (i: number, k: keyof R, w = "w-32") => <input value={String(rows[i][k] ?? "")} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w}`} />;
+  const H = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", "Loại hàng", "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)", "Buying price(VND)", "Total buying price(VND)",
+    "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Chênh PO-BG(VND)", "Total price(VND)", "GAP",
+    "End User (Tiền)", "Buyer (Tiền)", "Thuế NK", "VAT", "Quản lý (Tiền)", "Vận chuyển", "Payback(%)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"];
+  const tp = sum((c) => c.total), tprof = sum((c) => c.profit);
+
+  return (
+    <div className="space-y-3">
+      <div className="glass p-3">
+        <button type="button" onClick={() => setOpen(!open)} className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">☰ {[poNo, cust].filter(Boolean).join(" · ") || "Nhập PO mới"}</button>
+        {open && <div className="mt-3 space-y-3 text-sm">
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="space-y-1"><span className="text-sub">Số PO</span><input value={poNo} onChange={(e) => setPoNo(e.target.value)} className={`${inp} w-full`} />
+              <button type="button" onClick={tmp} className="text-xs text-cyan">Chưa có PO final · tạo số tạm</button></label>
+            <label className="space-y-1"><span className="text-sub">Khách Hàng</span><select value={cust} onChange={(e) => pickCust(e.target.value)} className={`${inp} w-full`}><option value="" />{customers.map((c) => <option key={c}>{c}</option>)}</select></label>
+            <label className="space-y-1"><span className="text-sub">Ngày PO</span><input type="date" value={poDate} onChange={(e) => setPoDate(e.target.value)} className={`${inp} w-full`} /></label>
+          </div>
+          <label className="block space-y-1"><span className="text-sub">Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)</span><input ref={fileRef} type="file" multiple className="block w-full text-sm" /></label>
+          <details><summary className="cursor-pointer">⚙️ Cấu hình chi phí mặc định (bấm để sửa)</summary>
+            <p className="my-1 text-xs text-sub">Tự nạp theo khách: {cust || "mặc định"}. Dòng đã báo giá dùng đúng cấu hình của báo giá đó.</p>
+            <div className="grid grid-cols-3 gap-2 md:grid-cols-6">{CFG.map(([k, l]) => <label key={k} className="space-y-1"><span className="text-xs text-sub">{l}</span>
+              <input type="number" step="1" value={cfg[k]} onChange={(e) => setCfg({ ...cfg, [k]: Number(e.target.value) || 0 })} className={`${inp} w-full`} /></label>)}</div></details>
+          <p className="text-xs text-sub">⚙️ Đang dùng ({cust || "mặc định"}): Thuế NK <b>{cfg.tax}%</b> · End user <b>{cfg.end}%</b> · Buyer <b>{cfg.buy}%</b> · VAT <b>{cfg.vat}%</b> · Quản lý <b>{cfg.mgmt}%</b> · Payback <b>{cfg.pay}%</b></p>
+          <button type="button" disabled={busy} onClick={load} className="w-full rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50">{busy ? "Đang đọc file…" : "🚀 Tải PO & Load Lịch Sử"}</button>
+        </div>}
+      </div>
+      {res.err && <p className="text-sm text-rose-400">{res.err}</p>}
+      {rows.length > 0 && <div className="glass space-y-3 p-4">
+        {msgs.map((m, i) => <p key={i} className={`text-sm ${m.startsWith("🔎") ? "text-cyan" : "text-warn"}`}>{m}</p>)}
+        {badAp.length > 0 && <p className="text-sm text-rose-400">🔴 Dòng {badAp.join(", ")}: AP price &gt; Unit price (GAP âm) → lãi đang bị tính cao hơn thực tế. Kiểm tra lại AP.</p>}
+        <div className="flex gap-2 text-sm">
+          <button type="button" disabled={!ticked} onClick={() => setRows(rows.filter((r) => !r.tick))} className="rounded-lg bg-rose-500/20 px-3 py-1.5 text-rose-300 disabled:opacity-40">🗑 Xóa dòng đã tick</button>
+          <button type="button" disabled={!ticked} onClick={() => setRows([...rows.map((r) => ({ ...r, tick: false })), ...rows.filter((r) => r.tick).map((r) => ({ ...r, tick: false }))])} className="rounded-lg bg-electric/20 px-3 py-1.5 text-cyan disabled:opacity-40">📋 Nhân bản dòng đã tick</button>
+        </div>
+        <div className="max-h-[560px] overflow-auto"><table className="text-sm"><thead className="sticky top-0 z-10 bg-midnight text-left text-sub"><tr>{H.map((h) => <th key={h} className="whitespace-nowrap px-1 py-1.5">{h}</th>)}</tr></thead>
+          <tbody>{rows.map((r, i) => { const c = calc[i]; return <tr key={i} className="border-t border-white/5 align-top">
+            <td className="px-1"><input type="checkbox" checked={r.tick} onChange={(e) => set(i, "tick", e.target.checked)} /></td><td className="px-1">{i + 1}</td>
+            <td className="min-w-[220px] px-1 text-xs text-warn">{r.warn}</td><td className="px-1">{txt(i, "code")}</td><td className="px-1">{txt(i, "name", "w-44")}</td><td className="px-1">{txt(i, "specs", "w-44")}</td>
+            <td className="px-1"><select value={r.category} onChange={(e) => set(i, "category", e.target.value)} className={inp}><option value="" />{CATS.map((x) => <option key={x}>{x}</option>)}</select></td>
+            <td className="px-1">{num(i, "qty", "w-16")}</td><td className="px-1">{num(i, "rate", "w-20")}</td><td className="px-1">{num(i, "rmb")}</td><td className="px-1 text-right">{r2(c.rmb * c.qty)}</td>
+            <td className="px-1">{num(i, "buy", "w-28")}</td><td className="px-1 text-right">{v0(c.btotal)}</td><td className="px-1">{num(i, "ap", "w-28")}</td><td className="px-1 text-right">{v0(c.aptotal)}</td>
+            <td className="px-1">{num(i, "price", "w-28")}</td><td className="px-1">{r.quote_no}</td><td className="px-1 text-right">{r.quote_price ? v0(r.quote_price) : ""}</td>
+            <td className="px-1 text-right">{r.quote_no && r.quote_price ? v0(c.unit - r.quote_price) : ""}</td><td className="px-1 text-right">{v0(c.total)}</td><td className="px-1 text-right">{v0(c.gap)}</td>
+            <td className="px-1 text-right">{v0(c.endV)}</td><td className="px-1 text-right">{v0(c.buyerV)}</td><td className="px-1 text-right">{v0(c.taxV)}</td><td className="px-1 text-right">{v0(c.vatV)}</td>
+            <td className="px-1 text-right">{v0(c.mgmtV)}</td><td className="px-1 text-right">{v0(c.ship)}</td><td className="px-1 text-right">{v0(c.payV)}</td><td className="px-1 text-right">{v0(c.profit)}</td>
+            <td className="px-1 text-right">{c.pct.toFixed(2)}%</td><td className="px-1">{txt(i, "supplier", "w-28")}</td><td className="px-1">{txt(i, "leadtime", "w-24")}</td></tr>; })}
+            <tr className="border-t-2 border-white/20 font-semibold"><td /><td className="px-1">TOTAL</td><td colSpan={5} /><td className="px-1 text-right">{r2(sum((c) => c.qty))}</td><td />
+              <td className="px-1 text-right">{r2(sum((c) => c.rmb))}</td><td className="px-1 text-right">{r2(sum((c) => c.rmb * c.qty))}</td><td className="px-1 text-right">{v0(sum((c) => c.buy))}</td>
+              <td className="px-1 text-right">{v0(sum((c) => c.btotal))}</td><td className="px-1 text-right">{v0(sum((c) => c.ap))}</td><td className="px-1 text-right">{v0(sum((c) => c.aptotal))}</td>
+              <td className="px-1 text-right">{v0(sum((c) => c.unit))}</td><td colSpan={3} /><td className="px-1 text-right">{v0(tp)}</td><td className="px-1 text-right">{v0(sum((c) => c.gap))}</td>
+              <td className="px-1 text-right">{v0(sum((c) => c.endV))}</td><td className="px-1 text-right">{v0(sum((c) => c.buyerV))}</td><td className="px-1 text-right">{v0(sum((c) => c.taxV))}</td>
+              <td className="px-1 text-right">{v0(sum((c) => c.vatV))}</td><td /><td className="px-1 text-right">{v0(sum((c) => c.ship))}</td><td className="px-1 text-right">{v0(sum((c) => c.payV))}</td>
+              <td className="px-1 text-right">{v0(tprof)}</td><td className="px-1 text-right">{tp > 0 ? ((tprof / tp) * 100).toFixed(1) : 0}%</td><td colSpan={2} /></tr></tbody></table></div>
+        <div className="space-y-2 border-t border-white/10 pt-3">
+          <b className="text-sm">XÁC NHẬN · Lưu PO</b>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={over} onChange={(e) => setOver(e.target.checked)} />Ghi đè nếu PO đã tồn tại</label>
+            <button type="button" disabled={busy} onClick={() => save("all")} title="Lưu PO khách + tách PO NCC + chi phí + tracking" className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50">✅ XÁC NHẬN PO (Lưu tất cả)</button>
+            <button type="button" disabled={busy} onClick={() => save("sales")} title="Chỉ lưu PO khách vào doanh số theo Ngày PO. Không tạo PO NCC, chi phí, tracking." className="rounded-xl bg-electric/20 px-4 py-2 text-cyan disabled:opacity-50">💰 Chỉ lưu doanh số (không đặt NCC)</button>
+            <button type="button" disabled={busy} onClick={() => save("ncc")} title="Chỉ tách & đặt PO cho từng NCC + lưu chi phí. Không lưu PO khách vào doanh số." className="rounded-xl bg-electric/20 px-4 py-2 text-cyan disabled:opacity-50">🏭 Đặt hàng NCC (link sang chi phí)</button>
+          </div>
+          {res.ok && <p className="text-sm text-emerald-400">{res.ok}</p>}{res.warn && <p className="text-sm text-warn">{res.warn}</p>}
+        </div>
+      </div>}
+    </div>
+  );
+}
