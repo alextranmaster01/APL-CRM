@@ -6451,6 +6451,7 @@ def quote_ap_missing(rows):
     return [i for i, r in enumerate(rows, 1) if AP_MISS_TAG in safe_str(r.get("Cảnh báo"))]
 TAX_PCT_COL = "Thuế NK %"                 # % thuế nhập khẩu TỪNG DÒNG (ô chung = áp cho tất cả, sửa tay từng dòng được)
 # Biến số TỪNG DÒNG như Excel: ô trống -> theo ô chung ở Cấu hình chi phí; sửa tay / gõ công thức / kéo xuống từng dòng được
+PO_CHECK_COL = "Đối chiếu BG"
 LINE_PARAM_COLS = {"end": "End user %", "buy": "Buyer %", "mgmt": "Quản lý %", "pay": "Payback %", "trans": "Ship/dòng"}
 LINE_PARAM_EDIT = {k: c for k, c in LINE_PARAM_COLS.items() if k != "trans"}   # cột sửa từng dòng; Ship/dòng bỏ khỏi bảng (user 26/10) – vận chuyển chỉ còn ô chung
 LP_FKEY = {"end": "END", "buy": "BUYER", "mgmt": "MGMT", "pay": "PAY", "trans": "SHIP"}   # tên dùng trong công thức ô (=BUYER*2)
@@ -11435,9 +11436,13 @@ if t4:
     # --- 2. LOGIC TÍNH TOÁN (CORE) ---
     def recalculate_po_logic_final(df):
         if df.empty: return df
+        if PO_CHECK_COL not in df.columns: df[PO_CHECK_COL] = ""
         for idx, row in df.iterrows():
             try:
                 if str(row.get("No")) == "TOTAL": continue
+                if safe_str(row.get("_hidden_cfg")):
+                    for k, v in po_line_calc(row.to_dict()).items(): df.at[idx, k] = v
+                    continue
                 qty = local_parse_money(row.get("Q'ty", 0))
                 buy_vnd = local_parse_money(row.get("Buying price(VND)", 0))
                 buy_rmb = local_parse_money(row.get("Buying price(RMB)", 0))
@@ -11475,6 +11480,49 @@ if t4:
                 df.at[idx, "Profit(%)"] = f"{pct_profit:.2f}%"
             except Exception: continue
         return df
+
+    def po_line_calc(row):
+        """1 dòng PO tính ĐÚNG công thức Báo giá (quote_calculate): công thức AP/Unit của dòng báo giá (__formulas),
+        % End user/Buyer/Quản lý/Payback, Thuế NK %, VAT % -> AP/Unit/Total/chi phí/lãi; rồi đối chiếu lịch sử báo giá."""
+        cfg = json.loads(safe_str(row.get("_hidden_cfg")) or "{}") or {}
+        forms = json.loads(safe_str(row.get("__formulas")) or "{}") or {}
+        manual = set(json.loads(safe_str(row.get("_manual")) or "[]") or [])
+        params = {k: to_float(cfg.get(k)) for k in ("end", "buy", "mgmt", "pay", "tax", "vat", "round_step")}
+        params.update(trans=0.0, rate=0.0)
+        q = {"Q'ty": local_parse_money(row.get("Q'ty")), "Buying price(RMB)": local_parse_money(row.get("Buying price(RMB)")),
+             "Exchange rate": local_parse_money(row.get("Exchange rate")), "Buying price(VND)": local_parse_money(row.get("Buying price(VND)")),
+             "AP price(VND)": local_parse_money(row.get("AP price(VND)")), "Unit price(VND)": local_parse_money(row.get("Unit price(VND)")),
+             LINE_PARAM_COLS["trans"]: local_parse_money(row.get("Transportation")),
+             TAX_PCT_COL: row.get(TAX_PCT_COL, ""), "VAT %": row.get("VAT %", ""), "__formulas": forms, "__explicit_unit_formula": True}
+        _b, _r, _x = q["Buying price(VND)"], q["Buying price(RMB)"], q["Exchange rate"]
+        if _b > 0 and not forms.get("Buying price(VND)") and abs(_b - _r * _x) > 0.5:
+            q["__formulas"] = dict(forms, **{"Buying price(VND)": f"={round(_b, 2)!r}"})   # giá mua VND gõ tay / từ báo giá: giữ nguyên như PO cũ
+        r = quote_calculate(pd.DataFrame([q]), params).iloc[0]
+        out = {c: float(r[c]) for c in ["Buying price(VND)", "AP price(VND)", "Unit price(VND)", "Total buying price(rmb)", "Total buying price(VND)",
+                                        "AP total price(VND)", "Total price(VND)", "GAP"]}
+        for c in ["End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Management fee(%)", "Payback(%)"]:
+            out[c] = local_parse_money(row.get(c)) if c in manual else float(r[c])
+        out["Transportation"] = float(r["Transportation"])
+        cost = out["Total buying price(VND)"] + out["GAP"] + sum(out[c] for c in ["End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Management fee(%)", "Transportation"])
+        out["Profit(VND)"] = out["Total price(VND)"] - cost + out["Payback(%)"]
+        out["Profit(%)"] = f"{out['Profit(VND)'] / out['Total price(VND)'] * 100 if out['Total price(VND)'] else 0:.2f}%"
+        if safe_str(row.get("Báo giá nguồn")) and local_parse_money(row.get("Giá báo giá(VND)")) > 0:
+            out["Chênh PO-BG(VND)"] = out["Unit price(VND)"] - local_parse_money(row.get("Giá báo giá(VND)"))
+        out[PO_CHECK_COL] = po_quote_check(row, out)
+        return out
+
+    def po_quote_check(row, v):
+        """So dòng PO (đã tính) với dòng lịch sử báo giá: khớp hết -> ✅; lệch -> số lệch cụ thể từng cột."""
+        if not safe_str(row.get("Báo giá nguồn")): return ""
+        bg_u, bg_ap, bg_q = (local_parse_money(row.get(k)) for k in ("Giá báo giá(VND)", "_bg_ap", "_bg_qty"))
+        qty = local_parse_money(row.get("Q'ty"))
+        sd = lambda x: f"{x:+,.0f}"
+        diffs = []
+        if bg_u > 0 and abs(v["Unit price(VND)"] - bg_u) > 0.5: diffs.append(f"Unit {sd(v['Unit price(VND)'] - bg_u)}")
+        if bg_ap > 0 and abs(v["AP price(VND)"] - bg_ap) > 0.5: diffs.append(f"AP {sd(v['AP price(VND)'] - bg_ap)}")
+        if bg_u > 0 and abs(v["Total price(VND)"] - bg_u * qty) > 0.5: diffs.append(f"Total {sd(v['Total price(VND)'] - bg_u * qty)}")
+        if bg_q > 0 and abs(qty - bg_q) > 1e-6: diffs.append(f"SL PO {fmt_num(qty)} / BG {fmt_num(bg_q)}")
+        return "✅ Khớp báo giá" if not diffs else "⚠️ Lệch " + ", ".join(diffs) + " – kiểm tra lại"
 
     def bump_po_editor():
         st.session_state.po_editor_ver = st.session_state.get("po_editor_ver", 0) + 1
@@ -11682,7 +11730,7 @@ if t4:
                         curr_gap = curr_sell_total - curr_ap_total
                         m_end = round(curr_ap_total * p_end_, 0); m_buy = round(curr_sell_total * p_buy_, 0)
                         m_mgmt = round(curr_sell_total * p_mgmt_, 0)
-                        vpct, tpct = None, None
+                        vpct, tpct, q_forms = None, None, {}
                         p_cat = safe_str((match_hist or {}).get("category"))
                         if match_hist:   # lấy % VAT / % thuế NK / loại hàng của đúng dòng đó trong báo giá (sửa tay từng dòng)
                             try:
@@ -11691,9 +11739,15 @@ if t4:
                                 if cfg_h.get("vat_mode") == "buy" and safe_str(it.get("VAT %")) != "": vpct = to_float(it.get("VAT %"))
                                 if safe_str(it.get(TAX_PCT_COL)) != "": tpct = to_float(it.get(TAX_PCT_COL))
                                 p_cat = p_cat or safe_str(it.get(CAT_COL))
+                                for _k in ("end", "buy", "mgmt", "pay"):   # % sửa riêng dòng trong báo giá
+                                    if safe_str(it.get(LINE_PARAM_COLS[_k])) != "": hidden_cfg[_k] = to_float(it.get(LINE_PARAM_COLS[_k]))
+                                if isinstance(it.get("__formulas"), dict): q_forms = dict(it["__formulas"])
+                                hidden_cfg["round_step"] = to_float(cfg_h.get("params", {}).get("round_step"))
                             except Exception: pass
                         if vpct is None: vpct = float(g_vat)
                         if tpct is None: tpct = p_tax_ * 100
+                        if po_price > 0: q_forms.pop("Unit price(VND)", None)   # giá bán = giá trên PO khách (doanh thu thật)
+                        if match_hist and ap_vnd < to_float(match_hist.get("ap_price_vnd")): q_forms.pop("AP price(VND)", None)   # AP đã hạ theo giá PO
                         m_tax = round(curr_buy_total * tpct / 100.0, 0)
                         m_vat = round(curr_buy_total * vpct / 100.0, 0)
                         if match_hist:
@@ -11721,6 +11775,8 @@ if t4:
                             "VAT": float(m_vat), "VAT %": float(vpct), TAX_PCT_COL: float(tpct), "Management fee(%)": float(m_mgmt), "Transportation": float(m_trans),
                             "Payback(%)": float(m_pay), "Profit(VND)": 0.0, "Profit(%)": "",
                             "Supplier": supplier, "Leadtime": leadtime, "_hidden_cfg": json.dumps(hidden_cfg),
+                            "__formulas": json.dumps(q_forms, ensure_ascii=False), "_manual": "[]",
+                            "_bg_ap": to_float(match_hist.get("ap_price_vnd")) if match_hist else 0.0, "_bg_qty": to_float(match_hist.get("qty")) if match_hist else 0.0,
                             # báo giá nguồn của dòng (để đánh dấu item TRÚNG khi lưu PO khách)
                             "_quote_no": (_fq["quote_no"] if _fq else safe_str(match_hist.get("quote_no"))
                                           if match_hist and not safe_str(match_hist.get("history_id")).startswith("IMP-") else "")
@@ -11754,7 +11810,7 @@ if t4:
         cols_show = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", CAT_COL,
                      "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)",
                      "Buying price(VND)", "Total buying price(VND)",
-                     "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", "Total price(VND)", "GAP",
+                     "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", PO_CHECK_COL, "Total price(VND)", "GAP",
                      "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Management fee(%)", "Transportation", "Payback(%)",
                      "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"]
         for c in cols_show:
@@ -11800,6 +11856,8 @@ if t4:
             "Giá báo giá(VND)": st.column_config.TextColumn("Giá báo giá(VND)", disabled=True),
             "Total báo giá(VND)": st.column_config.TextColumn("Total báo giá(VND)", disabled=True, help="Total selling price của dòng báo giá nguồn (SL báo giá × giá) – so với Total price(VND) của PO"),
             "Chênh PO-BG(VND)": st.column_config.TextColumn("Chênh PO-BG(VND)", disabled=True),
+            PO_CHECK_COL: st.column_config.TextColumn(PO_CHECK_COL, width="medium", disabled=True,
+                                                      help="Tự đối chiếu với lịch sử báo giá sau khi tính theo công thức Báo giá: ✅ khớp, hoặc số lệch Unit / AP / Total / SL"),
             "Supplier": st.column_config.TextColumn("Supplier", width="medium"),
             "Leadtime": st.column_config.TextColumn("Leadtime", width="small"),
             "Profit(%)": st.column_config.TextColumn("Profit(%)", disabled=True),
@@ -11858,6 +11916,10 @@ if t4:
                 if (abs(n_qty-o_qty)>0.001) or (abs(n_buy-o_buy)>10) or (abs(n_unit-o_unit)>10) or (abs(n_rmb-o_rmb)>0.1) or (abs(n_ap-o_ap)>10):
                     for col, v in [("Q'ty", n_qty), ("Buying price(VND)", n_buy), ("Unit price(VND)", n_unit), ("Buying price(RMB)", n_rmb), ("AP price(VND)", n_ap)]:
                         st.session_state.po_main_df.at[i, col] = v
+                    _fm = json.loads(safe_str(row_o.get("__formulas")) or "{}") or {}
+                    if abs(n_ap - o_ap) > 10: _fm.pop("AP price(VND)", None)        # gõ tay AP / Unit -> bỏ công thức cột đó
+                    if abs(n_unit - o_unit) > 10: _fm.pop("Unit price(VND)", None)
+                    if "__formulas" in st.session_state.po_main_df.columns: st.session_state.po_main_df.at[i, "__formulas"] = json.dumps(_fm, ensure_ascii=False)
                     try:
                         cfg = json.loads(row_o.get("_hidden_cfg", "{}") or "{}") or {'tax': g_tax, 'end': g_end, 'buy': g_buy, 'vat': g_vat, 'mgmt': g_mgmt, 'pay': g_pay}
                         if abs(n_qty-o_qty) > 0.001:
@@ -11875,6 +11937,9 @@ if t4:
                     val_n, val_o = local_parse_money(row_n[k]), local_parse_money(row_o.get(k, 0))
                     if abs(val_n - val_o) > 10:
                         st.session_state.po_main_df.at[i, k] = val_n; has_change = True
+                        if "_manual" in st.session_state.po_main_df.columns:
+                            _mn = set(json.loads(safe_str(row_o.get("_manual")) or "[]") or []) | {k}
+                            st.session_state.po_main_df.at[i, "_manual"] = json.dumps(sorted(_mn))
                 for k in ["Item code", "Item name", "SPECS", "Supplier", "Leadtime"]:
                     if safe_str(row_n[k]) != safe_str(row_o.get(k, "")):
                         st.session_state.po_main_df.at[i, k] = safe_str(row_n[k]); has_change = True
