@@ -22,7 +22,7 @@ export default async function Delivery({ searchParams: f }: { searchParams: { q?
         <div className="flex flex-wrap items-baseline gap-2"><Link href={`/po?po=${encodeURIComponent(r.po)}`} className="font-semibold text-electric">{r.po}</Link><span className="text-sub">{r.cus} · {r.lines.length} dòng</span>
           <span className={`ml-auto ${r.days == null ? "text-sub" : r.days < 0 ? "text-rose-400" : r.days <= 7 ? "text-amber-300" : "text-emerald-400"}`}>{r.days == null ? "Thiếu hạn giao" : r.days < 0 ? `Trễ ${-r.days} ngày` : r.days === 0 ? "Hạn hôm nay" : `Còn ${r.days} ngày`}</span></div>
         <div className="text-xs text-sub">{r.lines.slice(0, 6).map((l: any) => `${l.item_code || l.item_name} ×${l.qty}`).join(" · ")}{r.lines.length > 6 ? " …" : ""}</div>
-        {r.qc.length > 0 && <div className="mt-1 text-xs text-amber-300">🔍 {r.qc.slice(0, 4).join("; ")}{r.qc.length > 4 ? " …" : ""}</div>}
+        {r.qc.length > 0 && <div className="mt-1 text-xs text-amber-300"><a href="/qc" className="underline">🔍 QC</a> {r.qc.slice(0, 4).join("; ")}{r.qc.length > 4 ? " …" : ""}</div>}
         <details className="mt-2"><summary className="cursor-pointer text-electric">🚚 Chốt giao</summary>
           <form action={deliverAction} className="mt-2 space-y-2"><input type="hidden" name="cus" value={r.cus} /><input type="hidden" name="po" value={r.po} />
             <div className="flex flex-wrap gap-3 text-xs">{r.lines.map((l: any) => <label key={l.id} className="flex items-center gap-1"><input type="checkbox" name="id" value={l.id} defaultChecked />{l.item_code || l.item_name} ×{l.qty}</label>)}</div>
