@@ -31,7 +31,7 @@ export default async function Shipments({ searchParams: f }: { searchParams: { i
       </details>
       {P && <form action={updateAction} className="glass space-y-2 p-4">
         <input type="hidden" name="id" value={P.id} /><input type="hidden" name="version" value={P.version} />
-        <div className="flex items-baseline gap-2"><b className="text-lg">{P.bill_no}</b><span className="text-sm text-sub">{P.carrier} · {STATUS[P.status] ?? P.status}</span><Link href="/shipments" className="ml-auto text-sm text-sub">Đóng ✕</Link></div>
+        <div className="flex items-baseline gap-2"><b className="text-lg">{P.bill_no}</b><span className="text-sm text-sub">{P.carrier} · {STATUS[P.status] ?? P.status}</span><Link href="?" className="ml-auto text-sm text-sub">Đóng ✕</Link></div>
         <table className="w-full text-sm"><thead><tr className="text-left text-sub"><th>Nhận</th><th>PO khách</th><th>PO NCC</th><th>Mã</th><th>Tên</th><th className="text-right">SL</th><th className="text-right">Đã nhận</th><th className="text-right">Tổng nhận sau cập nhật</th></tr></thead>
           <tbody>{detail.map((l) => <tr key={l.id} className="border-t border-white/5"><td><input type="hidden" name="lid" value={l.id} /><input type="hidden" name={`w_${l.id}`} value={l.received_qty ?? 0} /><input type="hidden" name={`f_${l.id}`} value={l.qty} /><input type="checkbox" name={`r_${l.id}`} value="1" /></td>
             <td>{l.o.customer_po}</td><td>{l.o.po_number}</td><td>{l.o.item_code}</td><td>{l.o.item_name}</td><td className="text-right">{l.qty}</td><td className="text-right">{l.received_qty ?? 0}</td>
@@ -48,7 +48,7 @@ export default async function Shipments({ searchParams: f }: { searchParams: { i
           <label className="text-sm"><input type="checkbox" name="confirm" value="1" /> Xác nhận đúng</label><button className={btn}>💾 Lưu</button></div>
       </form>}
       <div className="glass overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-sub"><th className="px-3 py-2">Mã kiện / Bill</th><th>Kênh</th><th>PO khách</th><th>Khách</th><th>PO NCC</th><th>Gửi</th><th>Dự kiến</th><th>Tiến độ</th><th>HĐ HQ</th></tr></thead>
-        <tbody>{list.map((p) => <tr key={p.id} className="border-t border-white/5"><td className="px-3 py-1.5"><Link href={`/shipments?id=${p.id}`} className="text-electric">{p.bill_no}</Link></td><td>{p.carrier}</td><td>{p.cpo}</td><td>{p.cust}</td><td>{p.npo}</td>
+        <tbody>{list.map((p) => <tr key={p.id} className="border-t border-white/5"><td className="px-3 py-1.5"><Link href={`?id=${p.id}`} className="text-electric">{p.bill_no}</Link></td><td>{p.carrier}</td><td>{p.cpo}</td><td>{p.cust}</td><td>{p.npo}</td>
           <td>{p.dispatched_on}</td><td>{p.eta}</td><td>{STATUS[p.status] ?? p.status}</td><td>{p.invoice_no}</td></tr>)}</tbody></table>{!list.length && <p className="p-3 text-sm text-sub">Chưa có kiện hàng.</p>}</div>
     </div>
   );

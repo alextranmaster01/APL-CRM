@@ -9,7 +9,7 @@ import { parseDate, daysLeft } from "./today";
 
 // Đếm ngược giao hàng (crm_po_follow chưa giao) + cảnh báo QC (port qc_block) + 1 điểm chốt giao kèm bằng chứng.
 const s = (v: any) => (v == null ? "" : String(v).trim()), K = (v: any) => s(v).toUpperCase();
-export async function delivery(q = "") {
+export async function delivery(q = "", view: "open" | "done" | "all" = "open") {
   const [fol, orders] = await Promise.all([fetchAll("crm_po_follow").catch(() => [] as Row[]), fetchAll("db_supplier_orders")]);
   const qc = (po: string) => orders.filter((o) => K(o.customer_po) === K(po) && toFloat(o.qty_received) > 0).flatMap((o) => {
     const n = s(o.item_code) || s(o.item_name);
@@ -17,12 +17,13 @@ export async function delivery(q = "") {
   });
   const groups = new Map<string, Row>();
   for (const r of fol) {
-    if (s(r.status) === "delivered") continue;
+    const dv = s(r.status) === "delivered"; if (view === "open" ? dv : view === "done" ? !dv : false) continue;
     if (q && !`${r.po_no} ${r.customer} ${r.item_code} ${r.item_name}`.toLowerCase().includes(q.toLowerCase())) continue;
-    const k = `${s(r.customer)}\u0000${s(r.po_no)}`, g = groups.get(k) ?? { po: s(r.po_no), cus: s(r.customer), lines: [] as Row[], deadline: null as Date | null };
+    const k = `${s(r.customer)}\u0000${s(r.po_no)}`, g = groups.get(k) ?? { po: s(r.po_no), cus: s(r.customer), lines: [] as Row[], done: [] as Row[], deadline: null as Date | null };
+    if (dv) { g.done.push(r); groups.set(k, g); continue; }
     g.lines.push(r); const d = parseDate(r.deadline); if (d && (!g.deadline || d < g.deadline)) g.deadline = d; groups.set(k, g);
   }
-  return [...groups.values()].map((g): Row => ({ ...g, days: g.deadline ? daysLeft(g.deadline.toISOString().slice(0, 10)) : null, qc: qc(g.po) }))
+  return [...groups.values()].filter((g) => view !== "open" || g.lines.length).map((g): Row => ({ ...g, days: g.deadline ? daysLeft(g.deadline.toISOString().slice(0, 10)) : null, qc: qc(g.po) }))
     .sort((a, b) => (a.days ?? 1e9) - (b.days ?? 1e9));
 }
 
@@ -56,4 +57,19 @@ export async function deliver(u: User, cus: string, po: string, ids: number[], d
   }
   const nLate = loads.filter((l) => l.late > 0).length;
   return `Đã chốt giao ${t.length} dòng${nLate ? ` – ${nLate} dòng TRỄ` : " – đúng hạn"} · ${files.length} file bằng chứng${!has ? " · tạo phiếu chờ xuất HĐ" : ""}${docErr ? ` · ⚠️ ${docErr}` : ""}`;
+}
+
+/** ↩️ Bỏ đã giao (Streamlit btn_pf_undo, sau PR #82): dòng về 'open'; phiếu chờ HĐ của PO còn dòng đã giao -> giữ, amount = tổng còn lại; hết -> xoá. */
+export async function undeliver(u: User, cus: string, po: string) {
+  const fol = await fetchAll("crm_po_follow"), sel = fol.filter((r) => s(r.customer) === cus && s(r.po_no) === po && s(r.status) === "delivered");
+  if (!sel.length) throw new Error("PO không có dòng đã giao.");
+  if (MOCK) return `Đã bỏ đã giao ${sel.length} dòng.`;
+  const db = writeDb(), ids = new Set(sel.map((r) => r.id));
+  for (const r of sel) await db.from("crm_po_follow").update({ status: "open", delivered_date: "", late_days: 0 }).eq("id", r.id);
+  const left = fol.filter((r) => K(r.po_no) === K(po) && s(r.status) === "delivered" && !ids.has(r.id)).reduce((a, r) => a + toFloat(r.amount), 0);
+  const hasLeft = fol.some((r) => K(r.po_no) === K(po) && s(r.status) === "delivered" && !ids.has(r.id));
+  for (const p of (await fetchAll("crm_payments")).filter((p) => K(p.po_no) === K(po) && s(p.payment_status) === INVOICE_WAIT))
+    hasLeft ? await db.from("crm_payments").update({ amount: left }).eq("id", p.id) : await db.from("crm_payments").delete().eq("id", p.id);
+  await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Bỏ đã giao (web)", tbl: "crm_po_follow", detail: `${po} · ${cus} · ${sel.length} dòng` });
+  return `Đã bỏ đã giao ${sel.length} dòng – PO trở lại chờ giao.`;
 }

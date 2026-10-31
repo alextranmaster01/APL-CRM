@@ -18,8 +18,8 @@ export default function Sidebar({ legacy, pages }: { legacy: string; pages: stri
         {NAV.map(({ g, items: all }) => ({ g, items: all.filter(([n]) => pages.includes(n)) })).filter((x) => x.items.length).map(({ g, items }) => (
           <div key={g}>
             <div className="px-3 pb-1 font-mono text-[10.5px] uppercase tracking-[1.2px] text-sub/60">{g}</div>
-            {items.map(([name, ico, href]) => {
-              const on = !!href && (href === "/" ? path === "/" : path.startsWith(href));
+            {items.map(([name, ico, href, sub]) => {
+              const on = !!href && ((href === "/" ? path === "/" : path.startsWith(href)) || !!sub?.some((x) => path.startsWith(x)));
               const cls = `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition ${on
                 ? "border border-cyan/50 bg-gradient-to-b from-electric to-royal font-semibold shadow-[0_8px_22px_-6px_rgba(20,121,255,.85),0_0_18px_rgba(88,213,255,.25),inset_0_1px_0_rgba(255,255,255,.35)]"
                 : "text-sub hover:translate-x-0.5 hover:bg-electric/10"}`;

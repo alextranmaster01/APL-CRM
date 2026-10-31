@@ -20,8 +20,10 @@ export async function saveIssue(u: User, id: number | null, d: Row) {
   const rec: Row = id
     ? { status: ISSUE_STATUS.includes(d.status) ? d.status : "Open", progress_pct: Math.max(0, Math.min(100, Number(d.progress_pct) || 0)), assignee: String(d.assignee ?? ""), resolution_note: String(d.resolution_note ?? ""), last_updated: now }
     : { description: desc, customer_name: String(d.customer_name ?? "").trim(), assignee: String(d.assignee ?? ""), status: "Open", progress_pct: 0, date_reported: now.slice(0, 10), last_updated: now };
+  rec.watch = d.watch === "1";
   if (MOCK) return;
-  const { error } = id ? await writeDb().from("crm_issues").update(rec).eq("id", id) : await writeDb().from("crm_issues").insert(rec);
+  let { error } = id ? await writeDb().from("crm_issues").update(rec).eq("id", id) : await writeDb().from("crm_issues").insert(rec);
+  if (error && /watch/.test(error.message)) { delete rec.watch; ({ error } = id ? await writeDb().from("crm_issues").update(rec).eq("id", id) : await writeDb().from("crm_issues").insert(rec)); }
   if (error) throw new Error(error.message);
   await writeDb().from("crm_audit").insert({ ts: now, username: u.username, role: u.role, action: `${id ? "Cập nhật" : "Tạo"} issue (web)`, tbl: "crm_issues", detail: id ? `#${id} ${rec.status} ${rec.progress_pct}%` : desc.slice(0, 80) });
 }
