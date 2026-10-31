@@ -28,6 +28,12 @@ export async function saveKhoRow(u: User, id: number, fd: FormData) {
   const row: any = {}; for (const k of EDIT) { const v = String(fd.get(k) ?? "").trim(); row[k] = /qty|price/.test(k) ? Number(v.replace(/,/g, "")) || 0 : v; }
   if (!row.item_code && !row.item_name) throw new Error("Cần Mã hoặc Tên.");
   if (MOCK) return id ? "MOCK: đã sửa." : "MOCK: đã thêm.";
+  const img = fd.get("img") as File | null;
+  if (img?.size) {   // 🖼 Ảnh upload tay -> Drive CRM_PRODUCT_IMAGES, bảng giữ link thumbnail (như save_item_image)
+    const { upload, shareLink } = await import("./drive"), name = `${[row.item_code, row.specs || row.item_name].filter(Boolean).join(" - ") || `ITEM ${id}`}`.replace(/[\\/*?:"<>|\r\n\t]+/g, " ").slice(0, 120);
+    const { id: fid } = await upload(Buffer.from(await img.arrayBuffer()), ["CRM_PRODUCT_IMAGES"], `${name}${img.name.match(/\.\w+$/)?.[0] ?? ".jpg"}`, img.type || "image/jpeg");
+    row.image_path = await shareLink(fid); row.image_source = "";
+  }
   const { error } = id ? await writeDb().from("crm_purchases").update(row).eq("id", id) : await writeDb().from("crm_purchases").insert(row);
   if (error) throw new Error(error.message);
   await audit(u, id ? "Sửa Kho (web)" : "Thêm Kho (web)", `${id || ""} ${row.item_code || row.item_name}`);

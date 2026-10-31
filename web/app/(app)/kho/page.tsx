@@ -48,7 +48,7 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
           </div></details>
         <details className="glass p-3" open={!!edit}><summary className="cursor-pointer text-sm">{edit ? `✏️ Sửa dòng #${edit.id}` : "➕ Thêm dòng"}</summary>
           <form action={khoAction} className="mt-2 flex flex-wrap gap-2"><input type="hidden" name="op" value="save" /><input type="hidden" name="id" value={edit?.id ?? 0} /><input type="hidden" name="back" value={back} />
-            {EF.map(([k, l]) => <input key={`${edit?.id}${k}`} name={k} placeholder={l} defaultValue={edit ? String(edit[k] ?? "") : ""} className={`${inputCls} w-32`} />)}<button className={btn}>Lưu</button>{edit && <a href={qs({})} className="self-center text-sm text-sub">huỷ</a>}</form></details>
+            {EF.map(([k, l]) => <input key={`${edit?.id}${k}`} name={k} placeholder={l} defaultValue={edit ? String(edit[k] ?? "") : ""} className={`${inputCls} w-32`} />)}<label className="text-xs text-sub">🖼 Ảnh <input type="file" name="img" accept="image/*" className="text-xs" /></label><button className={btn}>Lưu</button>{edit && <a href={qs({})} className="self-center text-sm text-sub">huỷ</a>}</form></details>
       </div>}
       <FilterBar>{f.cols && <input type="hidden" name="cols" value={f.cols} />}{f.all && <input type="hidden" name="all" value={f.all} />}
         <input name="q" defaultValue={f.q} autoFocus placeholder="Tìm theo tên, mã, quy cách… (nhiều từ = phải có đủ, không cần dấu)" className={`${inputCls} min-w-[260px] flex-1`} /></FilterBar>
