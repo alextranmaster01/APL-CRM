@@ -7,9 +7,24 @@ from _img import find_item_image, fetch_image_jpeg, item_image_name, is_standard
 
 KEY = hashlib.sha256(os.environ.get("GOOGLE_CLIENT_SECRET", "").encode()).hexdigest()
 
+def _bing(q, n=15):
+    """Tìm ảnh miễn phí qua Bing (như backend 'bing' của ddgs) – không cài ddgs vì vượt giới hạn 250 MB hàm Python của Vercel."""
+    import html, re, httpx
+    r = httpx.get("https://www.bing.com/images/async", params={"q": q, "first": 0, "count": 35, "mmasync": 1, "adlt": "strict"}, timeout=20,
+                  headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"})
+    r.raise_for_status()
+    out = []
+    for m in re.findall(r'\bm="([^"]+)"', r.text):
+        try: j = json.loads(html.unescape(m))
+        except Exception: continue
+        if j.get("murl"): out.append({"img": j["murl"], "title": j.get("t") or "", "page": j.get("purl") or "", "w": 0, "h": 0})
+        if len(out) >= n: break
+    return out
+
 def _search(q):
+    free = image_search_cfg()[0] == "free"
     for attempt in range(3):          # máy tìm kiếm miễn phí giới hạn tốc độ -> chờ rồi thử lại
-        try: return image_search(q)
+        try: return _bing(q) if free else image_search(q)
         except Exception:
             if attempt == 2: raise
             time.sleep(3 * (attempt + 1))
