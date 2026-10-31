@@ -5,6 +5,8 @@ import { masterRows, MASTER, MKey, PARTNER_COLS } from "@/lib/master";
 import NoAccess from "@/components/NoAccess";
 import { FilterBar, inputCls } from "@/components/Filter";
 import { saveMasterAction } from "./actions";
+import Extra from "./extra";
+import { XTAB, XKey } from "@/lib/master2";
 
 export const dynamic = "force-dynamic";
 const SHOW = ["short_name", "eng_name", "contact_person", "phone", "tax_code", "payment_term"];
@@ -12,11 +14,14 @@ const SHOW = ["short_name", "eng_name", "contact_person", "phone", "tax_code", "
 export default async function Master({ searchParams: f }: { searchParams: { k?: string; q?: string; edit?: string; ok?: string; err?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Master data")) return <NoAccess page="Master data" />;
+  const tabs = [...(Object.keys(MASTER) as string[]).map((x) => [x, MASTER[x as MKey].label]), ...(Object.keys(XTAB) as XKey[]).map((x) => [x, XTAB[x].label])];
+  const nav = <div className="flex flex-wrap gap-2">{tabs.map(([x, l]) => <Link key={x} href={`/master?k=${x}`} className={`rounded-lg px-3 py-1.5 text-sm ${x === (f.k ?? "kh") ? "bg-electric/70 text-ink" : "border border-white/15"}`}>{l}</Link>)}</div>;
+  if (f.k && f.k in XTAB) return <div className="space-y-[1vw]">{nav}{f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}<Extra k={f.k as XKey} q={f.q} role={u.role} /></div>;
   const k = (f.k && f.k in MASTER ? f.k : "kh") as MKey, rows = await masterRows(k, f.q);
   const cur = f.edit ? rows.find((r) => String(r.id) === f.edit) ?? {} : null;
   return (
     <div className="space-y-[1vw]">
-      <div className="flex gap-2">{(Object.keys(MASTER) as MKey[]).map((x) => <Link key={x} href={`/master?k=${x}`} className={`rounded-lg px-3 py-1.5 text-sm ${x === k ? "bg-electric/70 text-ink" : "border border-white/15"}`}>{MASTER[x].label}</Link>)}
+      <div className="flex gap-2">{nav}
         <Link href={`/master?k=${k}&edit=new`} className="ml-auto rounded-lg bg-electric/70 px-3 py-1.5 text-sm text-ink">＋ Thêm</Link></div>
       {f.ok && <p className="text-sm text-emerald-400">Đã lưu.</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}
       {cur && <form action={saveMasterAction} className="glass grid gap-2 p-4 md:grid-cols-4">
