@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { calcLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget } from "@/lib/quoteCalc";
+import { parsePaste } from "@/lib/pasteRows";
 import { saveQuoteAction, suggestNoAction, lookupKho } from "@/app/(app)/quotes/new/actions";
 
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
@@ -15,6 +16,7 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
   const [params, setParams] = useState<Params>({ ...DEFAULT_PARAMS, rate: defaultRate });
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const [target, setTarget] = useState("15"), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [pending, start] = useTransition();
+  const [paste, setPaste] = useState<string | null>(null);
   const [look, setLook] = useState<{ i: number; rows: any[] } | null>(null);
 
   // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
@@ -84,7 +86,14 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
           {look.rows.length ? look.rows.map((k, j) => <button key={j} onClick={() => pick(look.i, k)} className="flex w-full gap-3 rounded px-2 py-1 text-left hover:bg-white/5">
             <span className="font-mono">{k.code}</span><span className="truncate text-sub">{k.name} {k.specs}</span><span className="ml-auto whitespace-nowrap">{k.sup} · {k.rmb ? `${k.rmb} RMB` : `${n0(k.vnd)} VND`} · {k.d}</span></button>)
             : <div className="text-sub">Không thấy trong Kho.</div>}</div>}
-        <button type="button" onClick={() => setLines((ls) => [...ls, emptyLine()])} className="mt-2 rounded-lg border border-white/15 px-3 py-1.5 text-sm">＋ Thêm dòng</button>
+        <div className="mt-2 flex gap-2"><button type="button" onClick={() => setLines((ls) => [...ls, emptyLine()])} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">＋ Thêm dòng</button>
+          <button type="button" onClick={() => setPaste(paste == null ? "" : null)} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">📋 Dán từ Excel / RFQ</button></div>
+        {paste != null && <div className="mt-2 space-y-2 rounded-xl border border-cyan/40 p-3 text-sm">
+          <div className="text-sub">Copy các ô trong Excel (có hoặc không dòng tiêu đề) rồi dán vào đây. Không có tiêu đề thì thứ tự cột: Mã | Tên | Specs | SL | ĐVT.</div>
+          <textarea value={paste} onChange={(e) => setPaste(e.target.value)} rows={6} className={`${inp} font-mono text-xs`} />
+          <button type="button" onClick={() => { const add = parsePaste(paste); if (!add.length) return setMsg({ ok: false, t: "Không đọc được dòng nào." });
+            setLines((ls) => [...ls.filter((l) => l.code || l.name || l.specs), ...add]); setPaste(null); setMsg({ ok: true, t: `Đã thêm ${add.length} dòng.` }); }}
+            className="rounded-lg bg-electric/70 px-3 py-1.5">Thêm vào bảng</button></div>}
       </div>
       <div className="glass flex flex-wrap items-center gap-6 p-4">
         <div><div className="text-xs text-sub">Tổng giá bán</div><div className="font-display text-2xl font-extrabold">{n0(tot.total)} ₫</div></div>
@@ -93,8 +102,8 @@ export default function QuoteEditor({ customers, defaultRate, seeCost, init }: {
         <div className="ml-auto flex gap-2">
           <button type="button" onClick={() => { if (confirm("Xóa bảng đang làm?")) { setLines([emptyLine()]); setQuoteNo(""); setMsg(null); } }} className="rounded-xl border border-white/15 px-4 py-2">↺ Làm mới</button>
           <button type="button" disabled={pending} onClick={save} className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50">{pending ? "Đang lưu…" : "💾 Lưu lịch sử"}</button></div>
-        {msg && <div className={`w-full ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.ok ? "✅ " : "⚠️ "}{msg.t}</div>}
-        <p className="w-full text-xs text-sub">Xuất PDF theo mẫu pháp nhân và import RFQ Excel: dùng app hiện tại (báo giá lưu ở đây mở được bên đó).</p>
+        {msg && <div className={`w-full ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.ok ? "✅ " : "⚠️ "}{msg.t}{msg.ok && /lưu|không đổi/.test(msg.t) && <a href={`/quotes/view?no=${encodeURIComponent(quoteNo)}&c=${encodeURIComponent(customer)}`} className="ml-3 text-cyan underline">👁 Xem / in PDF</a>}</div>}
+        <p className="w-full text-xs text-sub">Bản in theo mẫu riêng từng pháp nhân (Excel/PDF đóng dấu) vẫn dùng app hiện tại; báo giá lưu ở đây mở được bên đó.</p>
       </div>
     </div>
   );

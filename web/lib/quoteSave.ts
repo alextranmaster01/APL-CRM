@@ -96,3 +96,37 @@ export async function loadQuote(no: string, customer: string) {
   const params = Object.fromEntries(Object.keys({ end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 }).map((k) => [k, toFloat(p[k], k === "cit" ? 20 : 0)])) as Params;
   return { customer: s(mine[0].customer), quoteNo: s(no), entity: s(cfg.entity), warranty: s(cfg.warranty), params, lines };
 }
+
+export const LOST_REASONS = ["Giá cao", "Giao hàng chậm", "Khách hủy / đổi nhu cầu", "Đối thủ khác", "Hàng không đạt / không đúng", "Khác"];
+const itemKey = (code: any, name: any, specs: any) => normKey(code) || normKey(name) + "|" + normKey(specs);
+
+/** Kết quả từng item của 1 báo giá (crm_quote_outcomes, khóa = khách + số BG gốc + item_key). */
+export async function outcomesFor(no: string, customer: string) {
+  const rows = await fetchAll("crm_quote_outcomes").catch(() => [] as Row[]);
+  return Object.fromEntries(rows.filter((o) => s(o.customer).toLowerCase() === customer.toLowerCase() && base(o.quote_no) === base(no)).map((o) => [s(o.item_key), o]));
+}
+export { itemKey };
+
+/** Ghi TRÚNG (record_quote_wins: cộng dồn số PO + SL khi khách ra PO nhiều đợt) hoặc TRƯỢT (lý do) cho các item đã chọn. */
+export async function recordOutcome(u: User, no: string, customer: string, items: { code: string; name: string; specs: string; qty: number }[], won: boolean, poNo: string, reason: string, note: string) {
+  if (!canPage(u.role, "Báo giá")) throw new Error("Không có quyền.");
+  if (!items.length) throw new Error("Chọn item.");
+  if (won && !poNo.trim()) throw new Error("Nhập số PO khách.");
+  if (!won && !LOST_REASONS.includes(reason)) throw new Error("Chọn lý do trượt.");
+  const have = await outcomesFor(no, customer), now = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).slice(0, 16);
+  for (const it of items) {
+    const key = itemKey(it.code, it.name, it.specs), old = have[key];
+    const rec: Row = { quote_no: base(no), quote_rev: no, customer, item_key: key, item_code: it.code, item_name: it.name, status: won ? "won" : "lost",
+      reason: won ? "" : reason, updated_by: u.username, updated_at: now };
+    if (won) {
+      const po = poNo.trim(), pos = s(old?.po_no).split(/\s*,\s*/).filter(Boolean), wasWon = s(old?.status) === "won", same = pos.includes(po);
+      rec.po_no = old ? (wasWon ? (same ? pos : [...pos, po]).join(", ") : po) : po;
+      rec.qty = old && wasWon && !same ? toFloat(old.qty) + it.qty : it.qty;
+    } else Object.assign(rec, { note: note.trim(), po_no: "", qty: 0 });
+    if (MOCK) continue;
+    const q = old ? sb().from("crm_quote_outcomes").update(rec).eq("id", old.id) : sb().from("crm_quote_outcomes").insert(rec);
+    const { error } = await q; if (error) throw new Error(error.message);
+  }
+  if (!MOCK) await sb().from("crm_audit").insert({ ts: now + ":00", username: u.username, role: u.role, action: `Ghi ${won ? "TRÚNG" : "TRƯỢT"} ${items.length} item BG ${no} (web)`, tbl: "crm_quote_outcomes", detail: won ? `PO ${poNo}` : reason });
+  return items.length;
+}
