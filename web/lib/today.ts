@@ -20,7 +20,8 @@ export const daysLeft = (v: any) => { const d = parseDate(v); return d ? Math.ro
 export const badge = (v: any) => { const n = daysLeft(v); return n == null ? "" : n < 0 ? `Trễ ${-n} ngày` : n === 0 ? "Hôm nay" : `Còn ${n} ngày`; };
 export const fmtDate = (v: any) => { const d = parseDate(v); return d ? d.toLocaleDateString("vi-VN") : s(v); };
 
-export type Item = { po: string; who: string; status: string; date: string; note: string; level: "bad" | "warn" | "info" };
+export type Item = { po: string; who: string; status: string; date: string; note: string; level: "bad" | "warn" | "info"; edit?: string };
+const ed = (kind: string, r: Row) => (r.id != null ? `/progress?kind=${kind}&id=${r.id}` : undefined);
 export type Group = { key: string; title: string; level: Item["level"]; items: Item[] };
 
 const ncc_links = (sup: Row[]) => Object.fromEntries(sup.filter((r) => s(r.po_number)).map((r) => [U(r.po_number), U(r.customer_po)]));
@@ -47,7 +48,7 @@ export async function today(u: User) {
   for (const r of trk) {
     if (s(r.order_type) !== "NCC" || s(r.status) !== ORDER_WAIT) continue;
     const t0 = Date.parse(s(r.created_ts || r.created_at).replace(" ", "T").slice(0, 19) + "Z"), h = isNaN(t0) ? 0 : (now - t0) / 36e5;
-    const it = { po: s(r.po_no), who: s(r.partner), status: ORDER_WAIT, date: fmtDate(r.eta) };
+    const it = { po: s(r.po_no), who: s(r.partner), status: ORDER_WAIT, date: fmtDate(r.eta), edit: ed("tracking", r) };
     if (h >= ORDER_CONFIRM_HOURS) G.not_ordered.push({ ...it, note: `Chưa đặt hàng ${Math.floor(h)} giờ`, level: "bad" });
     else if (h >= ORDER_CONFIRM_HOURS - ORDER_SOON_HOURS) G.order_soon.push({ ...it, note: `Còn ${Math.ceil(ORDER_CONFIRM_HOURS - h)} giờ để xác nhận`, level: "warn" });
   }
@@ -55,7 +56,7 @@ export async function today(u: User) {
     const ot = s(r.order_type), st = s(r.status);
     if ((ot === "NCC" && (st === "Arrived" || st === "Delivered")) || (ot === "KH" && st === "Delivered")) continue;
     const n = daysLeft(r.eta); if (n == null) continue;
-    const it = { po: s(r.po_no), who: s(r.partner), status: st, date: fmtDate(r.eta), note: badge(r.eta) };
+    const it = { po: s(r.po_no), who: s(r.partner), status: st, date: fmtDate(r.eta), note: badge(r.eta), edit: ed("tracking", r) };
     if (n < 0) G[ot === "NCC" ? "late_ncc" : "overdue"].push({ ...it, level: "bad" });
     else if (n <= WARN_DAYS) G.due_soon.push({ ...it, level: "warn" });
   }
@@ -64,11 +65,11 @@ export async function today(u: User) {
     if (s(r.order_type) !== "KH" || s(r.status) === "Delivered") continue;
     const k = kids[U(r.po_no)] ?? [];
     if ((k.length && k.every((x) => ["Arrived", "Delivered"].includes(s(x.status)))) || s(r.status) === "Arrived")
-      G.ready.push({ po: s(r.po_no), who: s(r.partner), status: "Hàng đã về kho", date: fmtDate(r.eta), note: "Chụp ảnh & giao hàng", level: "warn" });
+      G.ready.push({ po: s(r.po_no), who: s(r.partner), status: "Hàng đã về kho", date: fmtDate(r.eta), note: "Chụp ảnh & giao hàng", level: "warn", edit: ed("tracking", r) });
   }
   for (const p of pays) {
     if (isPaid(p)) continue;
-    const it = { po: s(p.po_no), who: s(p.partner), status: s(p.payment_status), date: fmtDate(p.eta_payment), note: badge(p.eta_payment) || (p.invoice_no ? `HĐ ${p.invoice_no}` : "") };
+    const it = { po: s(p.po_no), who: s(p.partner), status: s(p.payment_status), date: fmtDate(p.eta_payment), note: badge(p.eta_payment) || (p.invoice_no ? `HĐ ${p.invoice_no}` : ""), edit: ed("payment", p) };
     if (s(p.payment_status) === "Đợi xuất hóa đơn") G.need_invoice.push({ ...it, level: "info" });
     const n = daysLeft(p.eta_payment);
     if (n != null && n < 0) G.pay_overdue.push({ ...it, level: "bad" });
