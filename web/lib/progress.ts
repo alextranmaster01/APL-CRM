@@ -25,7 +25,7 @@ export async function events(kind: Kind, id: number): Promise<Row[]> {
   return data ?? [];
 }
 
-export async function updateProgress(u: User, kind: Kind, id: number, action: string, day: string, note: string) {
+export async function updateProgress(u: User, kind: Kind, id: number, action: string, day: string, note: string, files: { name: string; data: Buffer; type: string }[] = []) {
   if (!canPage(u.role, "Tracking")) throw new Error("Không có quyền cập nhật tiến độ.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Chọn ngày thực tế.");
   const row = await loadTarget(kind, id);
@@ -37,7 +37,10 @@ export async function updateProgress(u: User, kind: Kind, id: number, action: st
       throw new Error("PO đã chia kiện: nhận từng item tại Kiện hàng / Invoice(HQ) ở app hiện tại.");
   }
   if (MOCK) return;
+  let proof = "";
+  if (files.length) { const { upload, safeName, driveReady } = await import("./drive"); if (!driveReady()) throw new Error("Chưa nối Google Drive – bỏ file hoặc thêm GOOGLE_* trên Vercel.");
+    for (const f of files) proof = `https://drive.google.com/drive/folders/${(await upload(f.data, ["CRM_PROOF", safeName(String(row.po_no ?? id).toUpperCase())], f.name, f.type || "application/octet-stream")).folderId}`; }
   const { error } = await sb().rpc("crm_update_progress", { p_kind: kind, p_id: id, p_action: action, p_date: day, p_note: note.trim(),
-    p_actor: u.username, p_proof: "", p_expected: String((kind === "payment" ? row.payment_status : row.status) ?? "") });
+    p_actor: u.username, p_proof: proof, p_expected: String((kind === "payment" ? row.payment_status : row.status) ?? "") });
   if (error) throw new Error(error.message);
 }

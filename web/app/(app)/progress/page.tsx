@@ -33,6 +33,7 @@ export default async function Progress({ searchParams: f }: { searchParams: { ki
         <label className="block text-sm text-sub">Tiến độ mới<select name="action" className={`${inputCls} mt-1 block w-full text-ink`}>{Object.entries(acts).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="block text-sm text-sub">Ngày thực tế / hạn mới<input type="date" name="day" defaultValue={today} required className={`${inputCls} mt-1 block text-ink [color-scheme:dark]`} /></label>
         <label className="block text-sm text-sub">Ghi chú / lý do hẹn lại<textarea name="note" rows={2} className={`${inputCls} mt-1 block w-full text-ink`} /></label>
+        <label className="block text-sm text-sub">📎 Ảnh / file bằng chứng (tuỳ chọn)<input type="file" name="files" multiple className="mt-1 block text-xs" /></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm" value="1" />Xác nhận tiến độ và ngày đã nhập chính xác</label>
         <button className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">💾 Lưu tiến độ mới</button>
         <p className="text-xs text-sub">Ghi qua cùng hàm và nhật ký với app hiện tại. Đính kèm ảnh bằng chứng giao/nhận vẫn làm ở app hiện tại.</p>
