@@ -25,7 +25,7 @@ async function formPo(no: string, sup: string, recs: Row[]) {
   const tpl = Buffer.from(await (await download(String(t.file_id))).arrayBuffer()).toString("base64");
   const sr = (await fetchAll("crm_suppliers")).find((r) => String(r.short_name ?? "") === sup) ?? {}, rmb = recs.some((r) => Number(r.buying_price_rmb) > 0);
   const lts = recs.map((r) => String(r.leadtime ?? "")).filter(Boolean), ltd = (v: string) => Number(v.match(/\d+/)?.[0] ?? 0);
-  const r = await fetch(`https://${host}/api/po_form`, { method: "POST", headers: { "content-type": "application/json", "x-key": createHash("sha256").update(process.env.GOOGLE_CLIENT_SECRET ?? "").digest("hex") },
+  const r = await fetch(`https://${host}/api/py?f=po_form`, { method: "POST", headers: { "content-type": "application/json", "x-key": createHash("sha256").update(process.env.GOOGLE_CLIENT_SECRET ?? "").digest("hex") },
     body: JSON.stringify({ template: tpl, entity: "APL", po_no: no, currency: rmb ? "CNY" : "VND", leadtime: lts.sort((a, b) => ltd(b) - ltd(a))[0] ?? "",
       supplier: { short: sup, name: sr.eng_name || sr.vn_name || sup, address: sr.address_1 ?? "", contact: sr.contact_person ?? "", phone: sr.phone ?? "" },
       lines: recs.map((x) => ({ name: x.item_name, code: x.item_code, specs: x.specs, qty: Number(x.qty) || 0, unit: "EA", price: Number(rmb ? x.buying_price_rmb : x.buying_price_vnd) || 0 })) }) });

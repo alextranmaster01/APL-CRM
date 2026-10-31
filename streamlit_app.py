@@ -10,6 +10,7 @@ _boot = st.empty()
 if not st.session_state.get("_crm_initialized"):
     _boot.info("⏳ Đang khởi động CRM & kết nối dữ liệu… Lần đầu sau khi bật app có thể mất 20–30 giây, vui lòng chờ.")
 
+import contextlib
 import pandas as pd
 import datetime
 from datetime import datetime, timedelta
@@ -7270,7 +7271,8 @@ def _go_page(p):
     st.session_state["main_nav"] = p
 
 # 31/10 đơn giản hóa menu: "Báo cáo quản trị" nằm trong Dashboard, "Invoice(HQ)" thành tab của Giao nhận (quyền vẫn theo ROLE_PAGES)
-NAV_MERGED = {"Báo cáo quản trị": "Dashboard", "Invoice(HQ)": "Giao nhận & sửa chữa"}
+# 31/10 v2: Kiện hàng + Invoice HQ về 1 tab ở Tracking; Issue thành tab của Việc hôm nay (Admin không có Việc hôm nay -> vẫn có trang Issue)
+NAV_MERGED = {"Báo cáo quản trị": "Dashboard", "Invoice(HQ)": "Tracking", "Issue": "Việc hôm nay"}
 NAV_ORDER = ["Việc hôm nay", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Giao nhận & sửa chữa",
              "Hóa đơn & Chứng từ", "Kho hàng", "Master data", "Issue", "Người dùng"]
 ROLE_PAGES = {
@@ -8542,7 +8544,7 @@ def render_po_manager():
 CURRENT_USER = st.session_state.get("auth_user") or require_login()
 ensure_auto_image_worker()        # tự tìm ảnh đúng mã cho dòng kho chưa có ảnh (chạy nền, 1 luồng / server)
 ensure_telegram_worker()          # Telegram: gộp tin, chống trùng, tổng hợp mỗi sáng (chạy nền, 1 luồng / server)
-NAV_PAGES = [p for p in NAV_ORDER if p in ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])]
+NAV_PAGES = [p for p in NAV_ORDER if p in ROLE_PAGES.get(st.session_state["auth_user"]["role"], []) and NAV_MERGED.get(p) not in ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])]
 _boot.empty()
 st.session_state["_crm_initialized"] = True
 _drive_err = drive_health()
@@ -8602,7 +8604,7 @@ with st.container(key="crm_header", horizontal=True, vertical_alignment="center"
                 '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg></span><span class="crm-brand-txt">APL <b>CRM</b></span></div>',
                 unsafe_allow_html=True, width="content")
     for _k in ("_pending_nav", "main_nav"):                          # trang cũ đã gộp -> trang mới chứa nó
-        if st.session_state.get(_k) in NAV_MERGED: st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
+        if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES: st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
     if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
     # ô chọn có mũi tên ▾: bấm mới xổ danh sách trang, chọn xong TỰ ĐÓNG (popover không tự đóng được)
     _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {NAV_GROUPS.get(p, '')} › {p}", width=280)
@@ -8650,13 +8652,14 @@ t_users = _nav == "Người dùng"
 t_docs = _nav == "Hóa đơn & Chứng từ"
 render_progress_update()
 _role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
-if _nav == "Giao nhận & sửa chữa":
-    if "Invoice(HQ)" in _role_pages:
-        _tg_rep, _tg_hq = st.tabs(["🔧 Giao nhận & sửa chữa", "🛃 Invoice & tờ khai HQ"])
-        with _tg_rep: render_repair_jobs()
-        with _tg_hq: render_shipments(customs=True); st.divider(); render_customs_decl()
-    else: render_repair_jobs()
-if _nav == "Việc hôm nay": render_today()
+if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
+_iss_tab = contextlib.nullcontext()
+if _nav == "Việc hôm nay":
+    if "Issue" in _role_pages:
+        _td_tab, _iss_tab = st.tabs(["☀️ Việc hôm nay", "🐞 Issue"])
+        with _td_tab: render_today()
+        t_issue = True
+    else: render_today()
 if _nav == "Dashboard" and "Báo cáo quản trị" in _role_pages:
     with st.expander("📈 Báo cáo quản trị – tuần / tháng / quý / năm, lãi dự kiến vs thực tế", expanded=False): render_report()
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
@@ -12613,8 +12616,11 @@ if t5:
     with tk_r, toolbar():
         if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): _RUN_CACHE.clear(); st.cache_data.clear(); st.rerun()
     render_alerts(cached_alerts(), "trk")
-    t5_0, t5_1, t5_ship, t5_3 = st.tabs(["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG", "📜 LỊCH SỬ"])
-    with t5_ship: render_shipments(); render_qc()
+    t5_0, t5_1, t5_ship, t5_3 = st.tabs(["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"])
+    with t5_ship:   # 1 chỗ cho kiện hàng: nhận hàng + số HĐ HQ + tờ khai ECUS (quyền Invoice(HQ)) + QC
+        render_shipments()
+        if "Invoice(HQ)" in _role_pages: st.divider(); render_customs_decl()
+        render_qc()
     with t5_0: render_po_follow()
 
     def sv_fetch_data(table_name):
@@ -14047,86 +14053,87 @@ def issue_changes(old, new):
     return pay, line
 
 if t_issue:
-    _iss_bar = page_head("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
-    _iss = fetch_all_rows("crm_issues")
-    _has_watch = not _iss or "watch" in _iss[0]
-    _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])} - {""})
-    _custs = load_data("crm_customers")
-    _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
-    if st.session_state.get("_iss_msg"): st.success(st.session_state.pop("_iss_msg"))
-    _today = vn_now().date()
-    _open = [i for i in _iss if safe_str(i.get("status")) not in ("Resolved", "Closed")]
-    _stale = [i for i in _open if (parse_date(safe_str(i.get("last_updated"))[:10]) or _today) <= _today - timedelta(days=2)]
-    with _iss_bar:
-        st.markdown(f'<div class="crm-chips"><span class="crm-chip warn">Đang mở: {len(_open)}</span>'
-                    f'<span class="crm-chip {"bad" if _stale else "ok"}">≥ 2 ngày chưa cập nhật: {len(_stale)}</span></div>', unsafe_allow_html=True, width="content")
-        _show_all = st.toggle("Hiện cả issue đã xong", key="iss_all")
-        with st.popover("➕ Issue mới"):
-            with st.form("f_new_issue", clear_on_submit=True):
-                n_desc = st.text_area("Mô tả vấn đề *")
-                n_cust = st.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
-                n_pic = st.selectbox("Người phụ trách (PIC)", _people, accept_new_options=True)
-                n_watch = st.checkbox("📌 Cả team cùng theo dõi", disabled=not _has_watch,
-                                      help=None if _has_watch else "Chạy SUPABASE_MIGRATION.sql để bật cột 📌")
-                if st.form_submit_button("💾 Tạo issue", type="primary"):
-                    if not n_desc.strip(): st.error("Chưa nhập mô tả.")
-                    else:
-                        rec = {"description": n_desc.strip(), "customer_name": safe_str(n_cust), "assignee": safe_str(n_pic), "status": "Open",
-                               "progress_pct": 0, "date_reported": _today.isoformat(), "last_updated": datetime.utcnow().isoformat()}
-                        if _has_watch: rec["watch"] = bool(n_watch)
-                        db_insert("crm_issues", [rec])
-                        tg_event(f"issue:new:{n_desc.strip()[:60]}", f"🆕 Issue mới <b>{tg_esc(n_desc.strip()[:100])}</b> · KH {tg_esc(n_cust) or '-'} · "
-                                 f"PIC {tg_esc(n_pic) or 'chưa giao'}" + (" · 📌" if n_watch else ""), "issue")
-                        st.session_state["_iss_msg"] = "Đã tạo issue."; st.rerun()
-    _view = _iss if _show_all else _open
-    if not _view: st.caption("Không có issue đang mở. Bấm ➕ Issue mới để thêm.")
-    else:
-        _cols = ["id"] + [c for c in ISSUE_EDIT if c != "watch" or _has_watch] + ["date_reported", "last_updated"]
-        df_iss = pd.DataFrame([{c: r.get(c) for c in _cols} for r in _view])
-        df_iss["progress_pct"] = df_iss["progress_pct"].apply(lambda v: int(to_float(v)))
-        if _has_watch: df_iss["watch"] = df_iss["watch"].apply(lambda v: bool(v) if v == v and v is not None else False)
-        def _vn_ts(v):      # last_updated lưu giờ UTC dạng ISO (…T…) -> hiện giờ VN cho khớp 'Ngày báo'
-            v = safe_str(v)
-            try: return (datetime.fromisoformat(v[:19]) + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M") if "T" in v else v[:16]
-            except ValueError: return v[:16].replace("T", " ")
-        df_iss["last_updated"] = df_iss["last_updated"].apply(_vn_ts)
-        for c in ("description", "customer_name", "assignee", "resolution_note", "status", "date_reported"):
-            df_iss[c] = df_iss[c].apply(safe_str)
-        df_iss.insert(0, DEL_COL, False)
-        ed_iss = st.data_editor(df_iss, hide_index=True, width="stretch", key="ed_issues", disabled=["id", "date_reported", "last_updated"],
-                                column_order=[DEL_COL] + [c for c in _cols if c != "id"],
-                                column_config={DEL_COL: st.column_config.CheckboxColumn("🗑 Xoá", help="Tick rồi bấm Lưu để xoá issue", width="small"),
-                                               "watch": st.column_config.CheckboxColumn("📌", help="Cả team cùng theo dõi", width="small"),
-                                               "description": st.column_config.TextColumn("Vấn đề", width="large"),
-                                               "customer_name": st.column_config.TextColumn("Khách hàng"),
-                                               "assignee": st.column_config.SelectboxColumn("PIC", options=_people),
-                                               "status": st.column_config.SelectboxColumn("Trạng thái", options=ISSUE_STATUS, required=True),
-                                               "progress_pct": st.column_config.NumberColumn("Tiến độ %", min_value=0, max_value=100, step=10),
-                                               "resolution_note": st.column_config.TextColumn("Cách xử lý / ghi chú", width="medium"),
-                                               "date_reported": st.column_config.TextColumn("Ngày báo"),
-                                               "last_updated": st.column_config.TextColumn("Cập nhật lúc")})
-        _ok_iss = del_ok("iss", sum(is_true(r.get(DEL_COL)) for r in ed_iss.to_dict("records")) + cleared("ed_issues", df_iss), "dòng / ô dữ liệu")
-        if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary") and del_pass(_ok_iss):
-            old_by = {r.get("id"): r for r in _view}
-            n_ch = 0
-            _del = [r for r in ed_iss.to_dict("records") if is_true(r.get(DEL_COL))]
-            if _del:
-                supabase.table("crm_issues").delete().in_("id", [r["id"] for r in _del]).execute()
-                audit("xoá issue", "crm_issues", ", ".join(safe_str(r.get("description"))[:40] for r in _del))
-            for r in ed_iss.to_dict("records"):
-                if is_true(r.get(DEL_COL)): continue
-                pay, line = issue_changes(old_by.get(r["id"], {}), r)
-                if not pay: continue
-                pay["last_updated"] = datetime.utcnow().isoformat()
-                if pay.get("status") in ("Resolved", "Closed") and not old_by[r["id"]].get("date_resolved"): pay["date_resolved"] = _today.isoformat()
-                db_update("crm_issues", pay, "id", r["id"]); n_ch += 1
-                if line: tg_event(f"issue:{r['id']}", line, "issue")
-            st.session_state["_iss_msg"] = (" · ".join(x for x in (f"Đã lưu {n_ch} issue" if n_ch else "", f"đã xoá {len(_del)} issue" if _del else "") if x).capitalize() + "."
-                                            if (n_ch or _del) else "Không có thay đổi."); st.rerun()
+    with _iss_tab:
+        _iss_bar = page_head("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
+        _iss = fetch_all_rows("crm_issues")
+        _has_watch = not _iss or "watch" in _iss[0]
+        _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])} - {""})
+        _custs = load_data("crm_customers")
+        _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
+        if st.session_state.get("_iss_msg"): st.success(st.session_state.pop("_iss_msg"))
+        _today = vn_now().date()
+        _open = [i for i in _iss if safe_str(i.get("status")) not in ("Resolved", "Closed")]
+        _stale = [i for i in _open if (parse_date(safe_str(i.get("last_updated"))[:10]) or _today) <= _today - timedelta(days=2)]
+        with _iss_bar:
+            st.markdown(f'<div class="crm-chips"><span class="crm-chip warn">Đang mở: {len(_open)}</span>'
+                        f'<span class="crm-chip {"bad" if _stale else "ok"}">≥ 2 ngày chưa cập nhật: {len(_stale)}</span></div>', unsafe_allow_html=True, width="content")
+            _show_all = st.toggle("Hiện cả issue đã xong", key="iss_all")
+            with st.popover("➕ Issue mới"):
+                with st.form("f_new_issue", clear_on_submit=True):
+                    n_desc = st.text_area("Mô tả vấn đề *")
+                    n_cust = st.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
+                    n_pic = st.selectbox("Người phụ trách (PIC)", _people, accept_new_options=True)
+                    n_watch = st.checkbox("📌 Cả team cùng theo dõi", disabled=not _has_watch,
+                                          help=None if _has_watch else "Chạy SUPABASE_MIGRATION.sql để bật cột 📌")
+                    if st.form_submit_button("💾 Tạo issue", type="primary"):
+                        if not n_desc.strip(): st.error("Chưa nhập mô tả.")
+                        else:
+                            rec = {"description": n_desc.strip(), "customer_name": safe_str(n_cust), "assignee": safe_str(n_pic), "status": "Open",
+                                   "progress_pct": 0, "date_reported": _today.isoformat(), "last_updated": datetime.utcnow().isoformat()}
+                            if _has_watch: rec["watch"] = bool(n_watch)
+                            db_insert("crm_issues", [rec])
+                            tg_event(f"issue:new:{n_desc.strip()[:60]}", f"🆕 Issue mới <b>{tg_esc(n_desc.strip()[:100])}</b> · KH {tg_esc(n_cust) or '-'} · "
+                                     f"PIC {tg_esc(n_pic) or 'chưa giao'}" + (" · 📌" if n_watch else ""), "issue")
+                            st.session_state["_iss_msg"] = "Đã tạo issue."; st.rerun()
+        _view = _iss if _show_all else _open
+        if not _view: st.caption("Không có issue đang mở. Bấm ➕ Issue mới để thêm.")
+        else:
+            _cols = ["id"] + [c for c in ISSUE_EDIT if c != "watch" or _has_watch] + ["date_reported", "last_updated"]
+            df_iss = pd.DataFrame([{c: r.get(c) for c in _cols} for r in _view])
+            df_iss["progress_pct"] = df_iss["progress_pct"].apply(lambda v: int(to_float(v)))
+            if _has_watch: df_iss["watch"] = df_iss["watch"].apply(lambda v: bool(v) if v == v and v is not None else False)
+            def _vn_ts(v):      # last_updated lưu giờ UTC dạng ISO (…T…) -> hiện giờ VN cho khớp 'Ngày báo'
+                v = safe_str(v)
+                try: return (datetime.fromisoformat(v[:19]) + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M") if "T" in v else v[:16]
+                except ValueError: return v[:16].replace("T", " ")
+            df_iss["last_updated"] = df_iss["last_updated"].apply(_vn_ts)
+            for c in ("description", "customer_name", "assignee", "resolution_note", "status", "date_reported"):
+                df_iss[c] = df_iss[c].apply(safe_str)
+            df_iss.insert(0, DEL_COL, False)
+            ed_iss = st.data_editor(df_iss, hide_index=True, width="stretch", key="ed_issues", disabled=["id", "date_reported", "last_updated"],
+                                    column_order=[DEL_COL] + [c for c in _cols if c != "id"],
+                                    column_config={DEL_COL: st.column_config.CheckboxColumn("🗑 Xoá", help="Tick rồi bấm Lưu để xoá issue", width="small"),
+                                                   "watch": st.column_config.CheckboxColumn("📌", help="Cả team cùng theo dõi", width="small"),
+                                                   "description": st.column_config.TextColumn("Vấn đề", width="large"),
+                                                   "customer_name": st.column_config.TextColumn("Khách hàng"),
+                                                   "assignee": st.column_config.SelectboxColumn("PIC", options=_people),
+                                                   "status": st.column_config.SelectboxColumn("Trạng thái", options=ISSUE_STATUS, required=True),
+                                                   "progress_pct": st.column_config.NumberColumn("Tiến độ %", min_value=0, max_value=100, step=10),
+                                                   "resolution_note": st.column_config.TextColumn("Cách xử lý / ghi chú", width="medium"),
+                                                   "date_reported": st.column_config.TextColumn("Ngày báo"),
+                                                   "last_updated": st.column_config.TextColumn("Cập nhật lúc")})
+            _ok_iss = del_ok("iss", sum(is_true(r.get(DEL_COL)) for r in ed_iss.to_dict("records")) + cleared("ed_issues", df_iss), "dòng / ô dữ liệu")
+            if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary") and del_pass(_ok_iss):
+                old_by = {r.get("id"): r for r in _view}
+                n_ch = 0
+                _del = [r for r in ed_iss.to_dict("records") if is_true(r.get(DEL_COL))]
+                if _del:
+                    supabase.table("crm_issues").delete().in_("id", [r["id"] for r in _del]).execute()
+                    audit("xoá issue", "crm_issues", ", ".join(safe_str(r.get("description"))[:40] for r in _del))
+                for r in ed_iss.to_dict("records"):
+                    if is_true(r.get(DEL_COL)): continue
+                    pay, line = issue_changes(old_by.get(r["id"], {}), r)
+                    if not pay: continue
+                    pay["last_updated"] = datetime.utcnow().isoformat()
+                    if pay.get("status") in ("Resolved", "Closed") and not old_by[r["id"]].get("date_resolved"): pay["date_resolved"] = _today.isoformat()
+                    db_update("crm_issues", pay, "id", r["id"]); n_ch += 1
+                    if line: tg_event(f"issue:{r['id']}", line, "issue")
+                st.session_state["_iss_msg"] = (" · ".join(x for x in (f"Đã lưu {n_ch} issue" if n_ch else "", f"đã xoá {len(_del)} issue" if _del else "") if x).capitalize() + "."
+                                                if (n_ch or _del) else "Không có thay đổi."); st.rerun()
 
-# =============================================================================
-# TRANG HOÁ ĐƠN & CHỨNG TỪ: thêm (gắn PN / khách / PO) · tra cứu, sửa, tải về · 🗑 thùng rác · 📦 sao lưu ZIP
-# =============================================================================
+    # =============================================================================
+    # TRANG HOÁ ĐƠN & CHỨNG TỪ: thêm (gắn PN / khách / PO) · tra cứu, sửa, tải về · 🗑 thùng rác · 📦 sao lưu ZIP
+    # =============================================================================
 if t_docs:
     sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
         f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",

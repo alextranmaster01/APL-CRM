@@ -12,5 +12,5 @@ export async function declAction(fd: FormData) {
     const [f] = await filesFrom(fd); if (!f) throw new Error("Chọn file tờ khai ECUS (.xls / .xlsx).");
     msg = await saveDecl(u, f, fd.getAll("pos").map(String).filter(Boolean), Number(fd.get("freight") || 0)); }
   catch (e: any) { err = e?.message ?? String(e); }
-  redirect(`/customs?${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
+  redirect(`/shipments?${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(msg)}`}`);
 }

@@ -1,12 +1,11 @@
 "use server";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { saveShipment } from "@/lib/shipments";
 import { toFloat } from "@/lib/num";
 
 const g = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
-const base = () => (headers().get("referer") ?? "").includes("/customs") ? "/customs" : "/shipments";
+const base = () => "/shipments";
 const back = (q: string, err: string, ok: string) => redirect(`${base()}?${q}${err ? `err=${encodeURIComponent(err)}` : `ok=${encodeURIComponent(ok)}`}`);
 
 export async function createAction(fd: FormData) {
