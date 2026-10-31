@@ -27,7 +27,7 @@ const eta = (lt: any) => ddmmyyyy(addDays(vnNow(), leadtimeDays(lt)));
 const maxEta = (lts: any[]) => ddmmyyyy(addDays(vnNow(), Math.max(0, ...lts.map(leadtimeDays))));
 const followKey = (r: Row, n: number) => createHash("sha1").update([normKey(r.po_no), normKey(r.customer), s(r.po_date), normKey(r.item_code), normKey(r.item_name), String(n)].join("|")).digest("hex").slice(0, 20);
 
-export type PoIn = { poNo: string; customer: string; quoteNo: string; params: Params; lines: Line[] };
+export type PoIn = { poNo: string; customer: string; quoteNo: string; params: Params; lines: Line[]; salesOnly?: boolean };
 
 async function upsertTracking(po: string, partner: string, type: "KH" | "NCC", status: string, e: string) {
   const ex = (await fetchAll("crm_tracking")).find((r) => s(r.po_no).toUpperCase() === po.toUpperCase());
@@ -41,7 +41,7 @@ export async function confirmPo(u: User, q: PoIn) {
   if (!cust) throw new Error("Chưa chọn khách hàng.");
   if (!lines.length) throw new Error("PO chưa có dòng hàng.");
   const miss = lines.map((l, i) => (s(l.supplier) ? 0 : i + 1)).filter(Boolean);
-  if (miss.length) throw new Error(`Thiếu nhà cung cấp tại dòng ${miss.join(", ")}.`);
+  if (miss.length && !q.salesOnly) throw new Error(`Thiếu nhà cung cấp tại dòng ${miss.join(", ")}.`);
   const calc = lines.map((l) => calcLine(l, q.params)), today = ddmmyyyy(vnNow()), iso = vnNow().toISOString().slice(0, 10);
   const same = (r: Row, f: string) => s(r[f]).toUpperCase() === po.toUpperCase() && s(r.customer).toLowerCase() === cust.toLowerCase();
   const asg = (await fetchAll("crm_sales_assignments").catch(() => [])).filter((a) => normKey(a.customer) === normKey(cust) && s(a.from_date) <= iso && (!s(a.to_date) || iso <= s(a.to_date)));
@@ -59,7 +59,7 @@ export async function confirmPo(u: User, q: PoIn) {
     const code = s(sups.get(sup)?.supp_code).toUpperCase() || sup.replace(/[^A-Z0-9]/g, "").slice(0, 6) || "NCC", old = keep.get(sup) ?? "";
     return { sup, old, no: old && !PN_SEQ_RE.test(old.toUpperCase()) ? old : `${code}-${core}-${i + 1}-${names.length}`, idx: groups.get(sup)! };
   });
-  if (MOCK) return { po, ncc: plan.map((p) => `${p.sup}: ${p.no}`) };
+  if (MOCK) return { po, ncc: q.salesOnly ? [] : plan.map((p) => `${p.sup}: ${p.no}`) };
   const db = writeDb(), chk = (r: { error: any }) => { if (r.error) throw new Error(r.error.message); };
   // 1. PO khách (ghi đè)
   const oldC = (await fetchAll("db_customer_orders")).filter((r) => same(r, "po_number")).map((r) => r.id).filter((x) => x != null);
@@ -67,6 +67,7 @@ export async function confirmPo(u: User, q: PoIn) {
   chk(await db.from("db_customer_orders").insert(lines.map((l, i) => ({ po_number: po, customer: cust, order_date: today, item_code: l.code, item_name: l.name, specs: l.specs,
     qty: calc[i].qty, unit_price: calc[i].unit, total_price: calc[i].total, eta: eta(l.leadtime), category: l.category, created_by: u.username, quote_ref: s(q.quoteNo), sales_owner: owner }))));
   if (q.quoteNo) await recordOutcome(u, q.quoteNo, cust, lines.map((l, i) => ({ code: l.code, name: l.name, specs: l.specs, qty: calc[i].qty })), true, po, "", "").catch(() => {});
+  if (q.salesOnly) { await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: `Lưu PO ${po} chỉ doanh số (web)`, tbl: "db_customer_orders", detail: `${cust} · ${lines.length} dòng` }); return { po, ncc: [] }; }
   await upsertTracking(po, cust, "KH", "Waiting", maxEta(lines.map((l) => l.leadtime)));
   // đếm ngược giao hàng (follow_from_crm_po + follow_sync: chỉ thêm dòng mới, giữ trạng thái dòng cũ)
   const have = new Set((await fetchAll("crm_po_follow").catch(() => [])).map((r) => s(r.follow_key))), seen = new Map<string, number>();

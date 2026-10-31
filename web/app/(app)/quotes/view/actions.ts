@@ -23,8 +23,8 @@ export async function poAction(fd: FormData) {
   try {
     if (!canPage(u.role, "Quản lý PO")) throw new Error("Không có quyền tạo PO.");
     const q = await loadQuote(no, c); if (!q) throw new Error("Không tìm thấy báo giá.");
-    const r = await confirmPo(u, { poNo: String(fd.get("po") ?? ""), customer: q.customer, quoteNo: q.quoteNo, params: q.params, lines: q.lines });
-    m = `ok=${encodeURIComponent(`Đã lưu PO ${r.po} + ${r.ncc.length} PO NCC (${r.ncc.join(", ")}) + chi phí + tracking.`)}`;
+    const r = await confirmPo(u, { poNo: String(fd.get("po") ?? ""), customer: q.customer, quoteNo: q.quoteNo, params: q.params, lines: q.lines, salesOnly: fd.get("sales") === "1" });
+    m = `ok=${encodeURIComponent(r.ncc.length ? `Đã lưu PO ${r.po} + ${r.ncc.length} PO NCC (${r.ncc.join(", ")}) + chi phí + tracking.` : `Đã lưu PO ${r.po} vào doanh số (không đặt NCC).`)}`;
   } catch (e: any) { m = `err=${encodeURIComponent(e?.message ?? String(e))}`; }
   redirect(`${back}&${m}`);
 }
