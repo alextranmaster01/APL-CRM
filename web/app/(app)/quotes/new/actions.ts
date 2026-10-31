@@ -5,9 +5,11 @@ import type { Line, Params } from "@/lib/quoteCalc";
 import { matchQuote, newBuyRows, saveNewBuy } from "@/lib/quoteMatch";
 import { can } from "@/lib/roles";
 
-export async function saveQuoteAction(q: QuoteIn) {
+export async function saveQuoteAction(q: QuoteIn & { project?: { code: string; ids: unknown[] } }) {
   const u = getUser(); if (!u) return { ok: false, msg: "Hết phiên đăng nhập – đăng nhập lại." };
-  try { const r = await saveQuote(u, q); return { ok: true, ...r }; }
+  try { const r = await saveQuote(u, q);
+    if (q.project && r.status !== "same") await (await import("@/lib/projectQuote")).linkProjectQuote(u, q.project.code, q.project.ids, r.no).catch(() => {});   // gắn số BG vào dự án như Streamlit
+    return { ok: true, ...r }; }
   catch (e: any) { return { ok: false, msg: e?.message ?? String(e) }; }
 }
 export async function linkCustAction(lines: Line[], customer: string) {
