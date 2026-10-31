@@ -27,6 +27,13 @@ export function planSave(quoteNo: string, customer: string, recs: Row[], logs: R
 }
 
 export type QuoteIn = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service: boolean };
+export const fullData = (lines: Line[], p: Params) => lines.map((l, i) => { const c = calcLine(l, p); return { No: i + 1, "Item code": l.code, "Item name": l.name, Specs: l.specs, "ĐVT": l.unit, Supplier: l.supplier,
+    Leadtime: l.leadtime, "Loại hàng": l.category, "Q'ty": c.qty, "Buying price(RMB)": c.rmb, "Exchange rate": c.rate, "Buying price(VND)": c.buy, "AP price(VND)": c.ap,
+    "Unit price(VND)": c.unit, "Thuế NK %": c.rates.tax, "VAT %": c.rates.vat, "End user %": l.end, "Buyer %": l.buyer, "Quản lý %": l.mgmt, "Payback %": l.pay,
+    "Total buying price(rmb)": c.rmb * c.qty, "Total buying price(VND)": c.btotal, "AP total price(VND)": c.aptotal, "Total price(VND)": c.total, GAP: c.gap,
+    "End user(%)": c.endV, "Buyer(%)": c.buyerV, "Import tax(%)": c.taxV, VAT: c.vatV, "Management fee(%)": c.mgmtV, Transportation: c.ship, "Payback(%)": c.payV,
+    "Profit(VND)": c.profit, "Profit(%)": `${c.pct.toFixed(2)}%`, "Cảnh báo": c.warn.join(" | "), __formulas: {} }; });
+
 export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; status: "new" | "rev" | "same"; n: number }> {
   if (!canPage(u.role, "Báo giá")) throw new Error("Không có quyền báo giá.");
   const customer = s(q.customer), quoteNo = s(q.quoteNo);
@@ -40,12 +47,7 @@ export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; stat
   const taken = [...new Set(logs.filter((h) => s(h.quote_no) === quoteNo && s(h.customer) !== customer && !s(h.history_id).startsWith("IMP-")).map((h) => s(h.customer)))];
   if (taken.length) throw new Error(`Số báo giá ${quoteNo} đã dùng cho khách ${taken.join(", ")} – đổi số khác.`);
   // full_data giữ tên cột như bảng Streamlit để mở lại được ở app cũ
-  const full = lines.map((l, i) => { const c = calcLine(l, q.params); return { No: i + 1, "Item code": l.code, "Item name": l.name, Specs: l.specs, "ĐVT": l.unit, Supplier: l.supplier,
-    Leadtime: l.leadtime, "Loại hàng": l.category, "Q'ty": c.qty, "Buying price(RMB)": c.rmb, "Exchange rate": c.rate, "Buying price(VND)": c.buy, "AP price(VND)": c.ap,
-    "Unit price(VND)": c.unit, "Thuế NK %": c.rates.tax, "VAT %": c.rates.vat, "End user %": l.end, "Buyer %": l.buyer, "Quản lý %": l.mgmt, "Payback %": l.pay,
-    "Total buying price(rmb)": c.rmb * c.qty, "Total buying price(VND)": c.btotal, "AP total price(VND)": c.aptotal, "Total price(VND)": c.total, GAP: c.gap,
-    "End user(%)": c.endV, "Buyer(%)": c.buyerV, "Import tax(%)": c.taxV, VAT: c.vatV, "Management fee(%)": c.mgmtV, Transportation: c.ship, "Payback(%)": c.payV,
-    "Profit(VND)": c.profit, "Profit(%)": `${c.pct.toFixed(2)}%`, "Cảnh báo": c.warn.join(" | "), __formulas: {} }; });
+  const full = fullData(lines, q.params);
   const config = JSON.stringify({ params: q.params, quote_type: q.service ? "service" : "new", vat_mode: "buy", entity: q.entity, warranty: q.warranty,
     code_labels: [], nondeduct: ["GAP", "End user", "Buyer"], input_source: "web", full_data: full });
   const hid = `${customer}_${Math.floor(Date.now() / 1000)}_${Math.random().toString(16).slice(2, 8)}`;
