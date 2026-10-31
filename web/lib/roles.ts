@@ -19,6 +19,7 @@ export function canPage(role: string, page: string) {
   return p === "all" || !!p?.includes(ALIAS[page] ?? page);
 }
 const PERMS: Record<string, string[]> = { see_cost: ["Giám đốc", "Sales", "Admin"], see_price: ["Giám đốc", "Sales", "Kế toán"], pay_supplier: ["Giám đốc", "Kế toán"] };
+export const pagesOf = (r: string) => { const p = ROLE_PAGES[r]; return p === "all" ? "Tất cả" : (p ?? []).join(", "); };
 export const can = (perm: string, role: string) => !!PERMS[perm]?.includes(normRole(role));
 
 export function customerMatch(short: any, text: any) {

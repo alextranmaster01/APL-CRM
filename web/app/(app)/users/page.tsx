@@ -1,4 +1,5 @@
 import Link from "next/link";
+import UserTabs from "./tabs";
 import { getUser } from "@/lib/auth";
 import { canPage } from "@/lib/roles";
 import { users, ROLES } from "@/lib/users";
@@ -8,12 +9,14 @@ import { saveUserAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function Users({ searchParams: f }: { searchParams: { edit?: string; ok?: string; err?: string } }) {
+export default async function Users({ searchParams: f }: { searchParams: { edit?: string; ok?: string; err?: string; t?: string; fu?: string; q?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Người dùng")) return <NoAccess page="Người dùng" />;
+  const tabs = <div className="flex gap-2 text-sm">{[["", "Tài khoản"], ["perm", "Phân quyền"], ["log", "Nhật ký"], ["bk", "Sao lưu"]].map(([k, l]) => <Link key={k} href={`/users${k ? `?t=${k}` : ""}`} className={`rounded-lg px-3 py-1.5 ${(f.t ?? "") === k ? "bg-electric/70 text-ink" : "glass"}`}>{l}</Link>)}</div>;
+  if (f.t) return <div className="space-y-[1vw]">{tabs}<UserTabs f={f} /></div>;
   const rows = await users(), isNew = f.edit === "new", cur = isNew ? {} : f.edit ? rows.find((r) => r.username === f.edit) : null;
   return (
-    <div className="space-y-[1vw]">
+    <div className="space-y-[1vw]">{tabs}
       <div className="flex"><Link href="/users?edit=new" className="ml-auto rounded-lg bg-electric/70 px-3 py-1.5 text-sm text-ink">＋ Thêm tài khoản</Link></div>
       {f.ok && <p className="text-sm text-emerald-400">Đã lưu.</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}
       {cur && <form action={saveUserAction} className="glass grid gap-2 p-4 md:grid-cols-5">
