@@ -11,7 +11,7 @@ export type KRow = { id?: any; item_code?: string; item_name?: string; specs?: s
 export type MatchRes = { warning: string; match: KRow | null; opts: KRow[]; pn: { pn: string; kind: string; row: KRow; sub: string }[]; sims: { score: number; row: KRow }[]; old: { price: number; ap: number; date: string; quote_no: string } | null };
 
 const toPy = (lines: Line[], p: Params) => lines.map((l) => { const c = calcLine(l, p); return { code: l.code, code2: l.code2 ?? "", name: l.name, specs: l.specs, supplier: l.supplier, leadtime: l.leadtime,
-  rmb: c.rmb, rate: c.rmb > 0 ? c.rate : 0, buy: c.buy, manual: c.buy > 0 || c.rmb > 0 }; });
+  rmb: c.rmb, rate: c.rate, buy: c.buy, manual: c.buy > 0 || c.rmb > 0 }; });
 
 export async function matchQuote(lines: Line[], p: Params, customer: string, quoteNo: string): Promise<MatchRes[]> {
   if (MOCK) {
