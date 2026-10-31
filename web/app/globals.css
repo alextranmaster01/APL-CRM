@@ -37,3 +37,13 @@ body {
   .pill { @apply inline-flex items-center rounded-full px-3 py-0.5 text-xs font-medium text-white; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
 }
 @media (prefers-reduced-motion: reduce) { .lift, .lift:hover { transition: none; transform: none; } }
+
+/* In báo giá: chỉ in tờ báo giá, nền trắng, ẩn menu / header */
+@media print {
+  html, body { background: #fff !important; }
+  aside, .print\:hidden { display: none !important; }
+  main { padding: 0 !important; }
+  body * { visibility: hidden; }
+  #quote-sheet, #quote-sheet * { visibility: visible; }
+  #quote-sheet { position: absolute; inset: 0 auto auto 0; width: 100%; }
+}

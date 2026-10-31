@@ -38,7 +38,7 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
             <tr key={i} className="border-t border-white/5">
               <td className="py-1.5 pr-3">{r.d}</td><td className="pr-3 font-mono">{r.no}</td><td className="pr-3">{r.customer}</td><td className="pr-3 text-right">{r.n}</td>
               {price && <td className="pr-3 text-right">{r.total.toLocaleString("vi-VN")}</td>}{profit && <td className="pr-3 text-right">{r.profit.toLocaleString("vi-VN")}</td>}
-              <td className="pr-3"><span className={`pill ${TONE[r.result] ?? "bg-white/10"}`}>{r.result}</span></td><td className="pr-3 text-sub">{r.by}</td><td><Link href={`/quotes/new?open=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="whitespace-nowrap text-cyan hover:underline">✏️ Mở / sửa</Link></td>
+              <td className="pr-3"><span className={`pill ${TONE[r.result] ?? "bg-white/10"}`}>{r.result}</span></td><td className="pr-3 text-sub">{r.by}</td><td><Link href={`/quotes/view?no=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="mr-3 whitespace-nowrap text-cyan hover:underline">👁 Xem / in</Link><Link href={`/quotes/new?open=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="whitespace-nowrap text-cyan hover:underline">✏️ Sửa</Link></td>
             </tr>))}</tbody>
         </table>
       </div>
