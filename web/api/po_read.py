@@ -92,7 +92,7 @@ def load(d):
             buy_vnd = to_float(match_hist.get('buying_price_vnd', 0))
             if buy_vnd == 0 and buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
             ap_vnd = to_float(match_hist.get('ap_price_vnd', 0)); unit_price = to_float(match_hist.get('unit_price', 0))
-            qu, qt, qq = q_unit(match_hist), to_float(match_hist.get("total_price_vnd")), to_float(match_hist.get("qty"))
+            qu, qt = q_unit(match_hist), to_float(match_hist.get("total_price_vnd"))
             if unit_price > 0 and qu > 0 and abs(unit_price - qu) > 0.5:
                 warning += f" | ⚠️ Báo giá lệch: đơn giá {fmt_num(unit_price)} × SL ≠ Total {fmt_num(qt)}"
             if unit_price <= 0 or (qu > 0 and po_px > 0 and abs(unit_price - po_px) > 0.5 and abs(qu - po_px) <= 0.5): unit_price = qu or unit_price
@@ -126,14 +126,24 @@ def load(d):
             ap_vnd = min(ap_vnd, po_price) if (match_hist and ap_vnd > 0) else po_price
         if ap_vnd == 0: ap_vnd = unit_price
         if is_true(r.get("ocr")): warning = "🔎 OCR – kiểm tra lại" + (" | " + warning if warning else "")
-        vpct, tpct, p_cat = None, None, safe_str((match_hist or {}).get("category"))
+        vpct, tpct, p_cat, q_forms, step = None, None, safe_str((match_hist or {}).get("category")), {}, 0.0
+        LP = {"end": "End user %", "buy": "Buyer %", "mgmt": "Quản lý %", "pay": "Payback %"}
         if match_hist:
             try:
                 cfg_h = get_history_payload(match_hist); it = get_history_line(match_hist, match_hist.get("item_code"))
                 if cfg_h.get("vat_mode") == "buy" and safe_str(it.get("VAT %")) != "": vpct = to_float(it.get("VAT %"))
                 if safe_str(it.get(TAX_PCT_COL)) != "": tpct = to_float(it.get(TAX_PCT_COL))
                 p_cat = p_cat or safe_str(it.get(CAT_COL))
+                # PR #138 Streamlit: % sửa riêng dòng trong báo giá + công thức AP/Unit (__formulas) + round_step -> tính PO đúng công thức Báo giá
+                if safe_str(it.get(LP["end"])) != "": p_end_ = to_float(it.get(LP["end"]))
+                if safe_str(it.get(LP["buy"])) != "": p_buy_ = to_float(it.get(LP["buy"]))
+                if safe_str(it.get(LP["mgmt"])) != "": p_mgmt_ = to_float(it.get(LP["mgmt"]))
+                if safe_str(it.get(LP["pay"])) != "": p_pay_ = to_float(it.get(LP["pay"]))
+                if isinstance(it.get("__formulas"), dict): q_forms = {k: safe_str(v) for k, v in it["__formulas"].items() if safe_str(v)}
+                step = to_float(cfg_h.get("params", {}).get("round_step"))
             except Exception: pass
+        if po_price > 0: q_forms.pop("Unit price(VND)", None)   # giá bán = giá trên PO khách
+        if match_hist and ap_vnd < to_float(match_hist.get("ap_price_vnd")): q_forms.pop("AP price(VND)", None)   # AP đã hạ theo giá PO
         if vpct is None: vpct = float(g_vat)
         if tpct is None: tpct = p_tax_
         trans = 0.0
@@ -146,7 +156,8 @@ def load(d):
             "category": p_cat if p_cat in PRODUCT_CATS else guess_category({"SKU": safe_str((match_hist or match_master or {}).get("sku"))}),
             "rmb": float(buy_rmb), "rate": float(ex_rate), "buy": float(buy_vnd), "ap": float(ap_vnd), "price": float(unit_price),
             "tax": float(tpct), "vat": float(vpct), "end": float(p_end_), "buyer": float(p_buy_), "mgmt": float(p_mgmt_), "pay": float(p_pay_), "trans": float(trans),
-            "supplier": safe_str(supplier), "leadtime": safe_str(leadtime),
+            "supplier": safe_str(supplier), "leadtime": safe_str(leadtime), "forms": q_forms, "round_step": step, "auto": True,
+            "bg_ap": to_float(match_hist.get("ap_price_vnd")) if match_hist else 0.0, "bg_qty": to_float(match_hist.get("qty")) if match_hist else 0.0,
             "src_quote": safe_str(match_hist.get("quote_no")) if match_hist and not safe_str(match_hist.get("history_id")).startswith("IMP-") else ""})
     file_po = next((safe_str(p) for p in df_po["po_no"] if p), "") if "po_no" in df_po.columns else ""
     fd = po_file_date(df_po["po_date"]) if "po_date" in df_po.columns else None

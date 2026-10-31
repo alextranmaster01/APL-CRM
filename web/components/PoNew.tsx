@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import type { Line } from "@/lib/quoteCalc";
+import { calcLine, DEFAULT_PARAMS, type Line } from "@/lib/quoteCalc";
 import { poDefaultsAction, poLoadAction, poOpenAction, poSaveAction, type Cfg, type Money, type PoRow } from "@/app/(app)/pom/newActions";
 
 // ☰ Nhập PO mới – giống Streamlit: Số PO (tạo số tạm) · Khách · Ngày PO · Upload PO · ⚙️ Cấu hình chi phí · 🚀 Tải PO & Load Lịch Sử
@@ -8,10 +8,36 @@ import { poDefaultsAction, poLoadAction, poOpenAction, poSaveAction, type Cfg, t
 const CATS = ["Machine", "Spare part", "Service", "Solution", "Consumable", "Khác"];
 const inp = "rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 outline-none focus:border-cyan";
 const v0 = (n: number) => Math.round(n).toLocaleString("vi-VN"), r2 = (n: number) => n.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
-type R = PoRow & Money & { tick: boolean };
+type R = PoRow & Money & { tick: boolean; manual?: string[] };
 const f = (v: any) => Number(String(v ?? "").replace(/,/g, "")) || 0;
-/** recalculate_po_logic_final (Streamlit): chi phí là TIỀN từng dòng (sửa trực tiếp được); Payback = 0 khi GAP ≤ 0. */
+const MK: Record<string, keyof Money> = { endV: "mEnd", buyerV: "mBuyer", taxV: "mTax", vatV: "mVat", mgmtV: "mMgmt", payV: "mPay" };
+/** po_line_calc (Streamlit #138): dòng có cấu hình báo giá -> tính đúng công thức Báo giá (quote_calculate): công thức AP/Unit của dòng báo giá,
+ *  % End user/Buyer/Quản lý/Payback (cả % riêng dòng), Thuế NK %, VAT %, round_step; tiền chi phí gõ tay (manual) giữ nguyên. */
+function calcAuto(r: R) {
+  const F = r.forms ?? {}, b = f(r.buy), rm = f(r.rmb), rt = f(r.rate);
+  const buyF = F["Buying price(VND)"] || (b > 0 && Math.abs(b - rm * rt) > 0.5 ? `=${b}` : "");   // giá mua VND gõ tay / từ báo giá: giữ nguyên
+  const l: Line = { code: r.code, name: r.name, specs: r.specs, unit: "", supplier: r.supplier, leadtime: r.leadtime, category: r.category, qty: String(r.qty ?? ""),
+    rmb: String(r.rmb ?? ""), rate: String(r.rate ?? ""), buyVnd: buyF || String(r.buy ?? ""), ap: F["AP price(VND)"] || String(r.ap ?? ""), price: F["Unit price(VND)"] || String(r.price ?? ""),
+    tax: String(r.tax), vatPct: String(r.vat), end: String(r.end), buyer: String(r.buyer), mgmt: String(r.mgmt), pay: String(r.pay), ship: String(f(r.mTrans)) };
+  const c = calcLine(l, { ...DEFAULT_PARAMS, round_step: F["Unit price(VND)"] ? f(r.round_step) : 0 }), man = new Set(r.manual ?? []);
+  const m = Object.fromEntries(Object.entries(MK).map(([k, mk]) => [k, man.has(mk) ? f(r[mk]) : (c as any)[k]])) as { endV: number; buyerV: number; taxV: number; vatV: number; mgmtV: number; payV: number };
+  const profit = c.total - (c.btotal + c.gap + m.endV + m.buyerV + m.taxV + m.vatV + c.ship + m.mgmtV) + m.payV;
+  return { qty: c.qty, rmb: c.rmb, rate: c.rate, buy: c.buy, btotal: c.btotal, ap: c.ap, aptotal: c.aptotal, unit: c.unit, total: c.total, gap: c.gap, ...m, ship: c.ship, profit, pct: c.total ? (profit / c.total) * 100 : 0 };
+}
+/** po_quote_check: so dòng PO (đã tính) với dòng lịch sử báo giá -> "✅ Khớp báo giá" hoặc số lệch cụ thể. */
+const sd = (x: number) => (x >= 0 ? "+" : "-") + Math.round(Math.abs(x)).toLocaleString("en-US"), fn = (x: number) => (Number.isInteger(x) ? x.toLocaleString("en-US") : String(+x.toFixed(2)));
+function quoteCheck(r: R, v: ReturnType<typeof calc>) {
+  if (!r.quote_no) return "";
+  const u = f(r.quote_price), ap = f(r.bg_ap), q = f(r.bg_qty), d: string[] = [];
+  if (u > 0 && Math.abs(v.unit - u) > 0.5) d.push(`Unit ${sd(v.unit - u)}`);
+  if (ap > 0 && Math.abs(v.ap - ap) > 0.5) d.push(`AP ${sd(v.ap - ap)}`);
+  if (u > 0 && Math.abs(v.total - u * v.qty) > 0.5) d.push(`Total ${sd(v.total - u * v.qty)}`);
+  if (q > 0 && Math.abs(v.qty - q) > 1e-6) d.push(`SL PO ${fn(v.qty)} / BG ${fn(q)}`);
+  return d.length ? `⚠️ Lệch ${d.join(", ")} – kiểm tra lại` : "✅ Khớp báo giá";
+}
+/** recalculate_po_logic_final (Streamlit): dòng cũ (không có cấu hình báo giá) – chi phí là TIỀN từng dòng; Payback = 0 khi GAP ≤ 0. */
 function calc(r: R) {
+  if (r.auto) return calcAuto(r);
   const qty = f(r.qty), rmb = f(r.rmb), rate = f(r.rate); let buy = f(r.buy);
   if (buy === 0 && rmb > 0 && rate > 0) buy = Math.round(rmb * rate);
   const btotal = Math.round(buy * qty), ap = f(r.ap), aptotal = Math.round(ap * qty), unit = f(r.price), total = Math.round(unit * qty), gap = total - aptotal;
@@ -22,6 +48,7 @@ function calc(r: R) {
 /** Lúc Tải PO: % (theo báo giá / cấu hình) -> tiền, như vòng load của Streamlit. */
 function money(x: PoRow & Partial<Money>): R {
   if (x.mEnd != null) return { ...(x as R), tick: false };
+  if (x.auto) return { ...x, tick: false, manual: [], mEnd: 0, mBuyer: 0, mTax: 0, mVat: 0, mMgmt: 0, mTrans: x.trans, mPay: 0 };
   const c = calc({ ...x, mEnd: 0, mBuyer: 0, mTax: 0, mVat: 0, mMgmt: 0, mTrans: 0, mPay: 0, tick: false } as R), rd = Math.round;
   return { ...x, tick: false, mEnd: rd(c.aptotal * x.end / 100), mBuyer: rd(c.total * x.buyer / 100), mTax: rd(c.btotal * x.tax / 100), mVat: rd(c.btotal * x.vat / 100),
     mMgmt: rd(c.total * x.mgmt / 100), mTrans: x.trans, mPay: c.gap > 0 ? rd(c.gap * x.pay / 100) : 0 };
@@ -46,7 +73,12 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
     const r = await poOpenAction(edit.customer, edit.number); if (r.err) return setRes({ err: r.err });
     setPoNo(r.poNo ?? ""); setCust(r.customer ?? ""); if (r.poDate) setPoDate(r.poDate); setMsgs(r.msgs ?? []); setRows((r.rows ?? []).map(money)); setEditId(r.poNo ?? ""); setOver(true); setRes({});
   }); }, [edit?.customer, edit?.number]);
-  const set = (i: number, k: keyof R, v: any) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const set = (i: number, k: keyof R, v: any) => setRows((rs) => rs.map((r, j) => {
+    if (j !== i) return r;
+    const n: R = { ...r, [k]: v };
+    if (r.auto && (k === "ap" || k === "price")) { const F = { ...(r.forms ?? {}) }; delete F[k === "ap" ? "AP price(VND)" : "Unit price(VND)"]; n.forms = F; }   // gõ tay AP/Unit -> bỏ công thức cột đó
+    if (r.auto && Object.values(MK).includes(k as keyof Money)) n.manual = [...new Set([...(r.manual ?? []), String(k)])];   // gõ tay tiền chi phí -> giữ số
+    return n; }));
 
   const pickCust = (c: string) => { setCust(c); start(async () => setCfg(await poDefaultsAction(c))); };
   const load = () => start(async () => {
@@ -71,10 +103,17 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
   const tmp = () => setPoNo(`TAM-${new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10).replace(/-/g, "")}-${Math.random().toString(16).slice(2, 8).toUpperCase()}`);
   const ticked = rows.some((r) => r.tick);
   const badAp = cs.map((c, i) => (c.ap > c.unit && c.unit > 0 ? i + 1 : 0)).filter(Boolean);
-  const num = (i: number, k: keyof R, w = "w-24") => <input value={String(rows[i][k] ?? "")} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w} text-right`} />;
+  // Dòng tính theo công thức: ô AP/Unit có công thức và ô tiền chi phí chưa gõ tay hiện số đã tính (gõ vào là thành số tay)
+  const shown = (i: number, k: keyof R) => { const r = rows[i], c = cs[i] as any, F = r.forms ?? {};
+    if (!r.auto) return String(r[k] ?? "");
+    if (k === "ap" && F["AP price(VND)"]) return String(Math.round(c.ap));
+    if (k === "price" && F["Unit price(VND)"]) return String(Math.round(c.unit));
+    const ck = Object.keys(MK).find((x) => MK[x] === k);
+    return ck && !(r.manual ?? []).includes(String(k)) ? String(Math.round(c[ck])) : String(r[k] ?? ""); };
+  const num = (i: number, k: keyof R, w = "w-24") => <input value={shown(i, k)} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w} text-right`} />;
   const txt = (i: number, k: keyof R, w = "w-32") => <input value={String(rows[i][k] ?? "")} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w}`} />;
   const H = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", "Loại hàng", "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)", "Buying price(VND)", "Total buying price(VND)",
-    "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", "Total price(VND)", "GAP",
+    "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", "Đối chiếu BG", "Total price(VND)", "GAP",
     "End User (Tiền)", "Buyer (Tiền)", "Thuế NK", "VAT", "Quản lý (Tiền)", "Vận chuyển", "Payback(%)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"];
   const tp = sum((c) => c.total), tprof = sum((c) => c.profit);
 
@@ -114,14 +153,14 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
             <td className="px-1">{num(i, "qty", "w-16")}</td><td className="px-1">{num(i, "rate", "w-20")}</td><td className="px-1">{num(i, "rmb")}</td><td className="px-1 text-right">{r2(c.rmb * c.qty)}</td>
             <td className="px-1">{num(i, "buy", "w-28")}</td><td className="px-1 text-right">{v0(c.btotal)}</td><td className="px-1">{num(i, "ap", "w-28")}</td><td className="px-1 text-right">{v0(c.aptotal)}</td>
             <td className="px-1">{num(i, "price", "w-28")}</td><td className="px-1">{r.quote_no}</td><td className="px-1 text-right">{r.quote_price ? v0(r.quote_price) : ""}</td><td className="px-1 text-right">{r.quote_total != null ? v0(r.quote_total) : ""}</td>
-            <td className="px-1 text-right">{r.quote_no && r.quote_price ? v0(c.unit - r.quote_price) : ""}</td><td className="px-1 text-right">{v0(c.total)}</td><td className="px-1 text-right">{v0(c.gap)}</td>
+            <td className="px-1 text-right">{r.quote_no && r.quote_price ? v0(c.unit - r.quote_price) : ""}</td><td className={`min-w-[200px] px-1 text-xs ${quoteCheck(r, c).startsWith("✅") ? "text-emerald-400" : "text-warn"}`}>{quoteCheck(r, c)}</td><td className="px-1 text-right">{v0(c.total)}</td><td className="px-1 text-right">{v0(c.gap)}</td>
             <td className="px-1">{num(i, "mEnd")}</td><td className="px-1">{num(i, "mBuyer")}</td><td className="px-1">{num(i, "mTax")}</td><td className="px-1">{num(i, "mVat")}</td>
             <td className="px-1">{num(i, "mMgmt")}</td><td className="px-1">{num(i, "mTrans")}</td><td className="px-1">{num(i, "mPay")}</td><td className="px-1 text-right">{v0(c.profit)}</td>
             <td className="px-1 text-right">{c.pct.toFixed(2)}%</td><td className="px-1">{txt(i, "supplier", "w-28")}</td><td className="px-1">{txt(i, "leadtime", "w-24")}</td></tr>; })}
             <tr className="border-t-2 border-white/20 font-semibold"><td /><td className="px-1">TOTAL</td><td colSpan={5} /><td className="px-1 text-right">{r2(sum((c) => c.qty))}</td><td />
               <td className="px-1 text-right">{r2(sum((c) => c.rmb))}</td><td className="px-1 text-right">{r2(sum((c) => c.rmb * c.qty))}</td><td className="px-1 text-right">{v0(sum((c) => c.buy))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.btotal))}</td><td className="px-1 text-right">{v0(sum((c) => c.ap))}</td><td className="px-1 text-right">{v0(sum((c) => c.aptotal))}</td>
-              <td className="px-1 text-right">{v0(sum((c) => c.unit))}</td><td /><td /><td className="px-1 text-right">{v0(rows.reduce((a, r) => a + (r.quote_total ?? 0), 0))}</td><td /><td className="px-1 text-right">{v0(tp)}</td><td className="px-1 text-right">{v0(sum((c) => c.gap))}</td>
+              <td className="px-1 text-right">{v0(sum((c) => c.unit))}</td><td /><td /><td className="px-1 text-right">{v0(rows.reduce((a, r) => a + (r.quote_total ?? 0), 0))}</td><td /><td /><td className="px-1 text-right">{v0(tp)}</td><td className="px-1 text-right">{v0(sum((c) => c.gap))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.endV))}</td><td className="px-1 text-right">{v0(sum((c) => c.buyerV))}</td><td className="px-1 text-right">{v0(sum((c) => c.taxV))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.vatV))}</td><td /><td className="px-1 text-right">{v0(sum((c) => c.ship))}</td><td className="px-1 text-right">{v0(sum((c) => c.payV))}</td>
               <td className="px-1 text-right">{v0(tprof)}</td><td className="px-1 text-right">{tp > 0 ? ((tprof / tp) * 100).toFixed(1) : 0}%</td><td colSpan={2} /></tr></tbody></table></div>

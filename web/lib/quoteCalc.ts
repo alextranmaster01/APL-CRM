@@ -18,7 +18,7 @@ export function calcLine(l0: Line, p: Params): Calc {
   const qty = String(l.qty ?? "").trim() === "" ? 1 : toFloat(l.qty), rmb = toFloat(l.rmb);
   let rate = toFloat(l.rate); if (p.rate > 0 && rate <= 0) rate = p.rate;
   let buy = toFloat(l.buyVnd); const warn: string[] = [];
-  if (rmb > 0 && rate > 0) buy = rmb * rate; else if (rmb > 0) { buy = 0; warn.push("⚠️ Thiếu tỷ giá RMB"); }
+  if (isFormula(l0.buyVnd)) { /* công thức giá mua thắng RMB×tỷ giá như quote_calculate */ } else if (rmb > 0 && rate > 0) buy = rmb * rate; else if (rmb > 0) { buy = 0; warn.push("⚠️ Thiếu tỷ giá RMB"); }
   const ap = toFloat(l.ap); let unit = toFloat(l.price);
   if (p.round_step > 0 && unit > 0) unit = Math.ceil(unit / p.round_step - 1e-9) * p.round_step;
   const r = { end: lp(l.end, p.end), buy: lp(l.buyer, p.buy), tax: lp(l.tax, p.tax), vat: lp(l.vatPct, p.vat), mgmt: lp(l.mgmt, p.mgmt), pay: lp(l.pay, p.pay) };

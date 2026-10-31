@@ -37,7 +37,7 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
   const href = (o: Record<string, string>) => { const p = new URLSearchParams(base); for (const [k, v] of Object.entries(o)) v ? p.set(k, v) : p.delete(k); return `/pom?${p}`; };
   const back = href({ sel, p: "" });
   const msg = <>{f.ok && <p className="text-sm text-emerald-400">✅ {one(f.ok)}</p>}{f.err && <p className="text-sm text-rose-400">{one(f.err)}</p>}</>;
-  const tabs = <div className="flex flex-wrap gap-2">{MODES.map((m) => <Link key={m} href={`/pom?m=${encodeURIComponent(m)}`} className={`rounded-full border px-4 py-1.5 text-sm ${m === mode ? "border-cyan/60 bg-electric/30 font-semibold" : "border-white/10 text-sub hover:bg-electric/10"}`}>{m}</Link>)}</div>;
+  const tabs = <div className="flex flex-wrap gap-2">{MODES.map((m) => <Link key={m} href={`/pom?m=${encodeURIComponent(m)}`} className={`rounded-full border px-4 py-1.5 text-sm ${m === mode ? "border-cyan/60 bg-electric/30 font-semibold" : "border-white/10 text-sub hover:bg-electric/10"}`}>{m}</Link>)}<Link href="/pom/history" className="rounded-full border border-white/10 px-4 py-1.5 text-sm text-sub hover:bg-electric/10">Lịch sử PO</Link></div>;
   const head = <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Quản lý PO</h1>;
 
   if (mode === "Lưu trữ") {
