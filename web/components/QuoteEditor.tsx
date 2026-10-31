@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget } from "@/lib/quoteCalc";
 import { parsePaste } from "@/lib/pasteRows";
-import { saveQuoteAction, suggestNoAction, lookupKho, linkCustAction } from "@/app/(app)/quotes/new/actions";
+import { saveQuoteAction, suggestNoAction, lookupKho, linkCustAction, matchAction, newBuyAction, newBuySaveAction } from "@/app/(app)/quotes/new/actions";
 
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
 const inp = "w-full rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 outline-none focus:border-cyan";
@@ -34,6 +34,8 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
   const [service, setService] = useState(false), [target, setTarget] = useState("15"), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [pending, start] = useTransition();
   const [paste, setPaste] = useState<string | null>(null);
   const [look, setLook] = useState<{ i: number; rows: any[] } | null>(null);
+  const [cand, setCand] = useState<{ i: number; opts: { kind: string; k: any }[]; pick: number; old: any; useOld: boolean }[] | null>(null);
+  const [nb, setNb] = useState<{ i: number; why: string; buy: number; rmb: number; rate: number; supplier: string; rec: any; on: boolean }[] | null>(null);
   const [foc, setFoc] = useState(""), [fAp, setFAp] = useState(""), [fUnit, setFUnit] = useState("");
   const [full, setFull] = useState(false), [ver, setVer] = useState(0), [wOther, setWOther] = useState(false);   // bảo hành "Khác" -> ô tự điền   // đổi khi nạp báo giá cũ / nháp -> ô cấu hình hiện đúng số đã lưu
 
@@ -53,6 +55,38 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
   // Ô có công thức (=BUY*1.2): đang sửa thì hiện công thức, Enter / rời ô thì hiện kết quả (như Excel)
   const showCell = (l: Line, rl: Line, i: number, k: string) => { const raw = (l as any)[k] ?? ""; if (foc === `${i}:${k}` || !isFormula(raw)) return raw;
     const v = Number((rl as any)[k]); return Number.isFinite(v) ? (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("vi-VN") : String(+v.toFixed(4))) : raw; };
+  // 🔗 Matching & tính giá tại bảng này (logic app cũ): khớp kho -> điền tên/specs/NCC còn trống; giá kho chỉ áp sau khi người dùng xác nhận
+  const runMatch = () => { const act = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.code || l.name || l.specs);
+    if (!act.length) return setMsg({ ok: false, t: "Nhập ít nhất một hạng mục trong bảng." });
+    start(async () => { const r = await matchAction(act.map((x) => x.l), params, customer, quoteNo); if (!r.ok) return setMsg({ ok: false, t: r.msg });
+      const cs: NonNullable<typeof cand> = [], upd = new Map<number, Partial<Line>>(); let hits = 0;
+      r.res.forEach((m, j) => { const i = act[j].i, src = act[j].l, l: Partial<Line> = { note: m.warning };
+        if (m.match) { hits++; if (!src.name) l.name = m.match.item_name || ""; if (!src.specs) l.specs = m.match.specs || ""; if (!src.supplier) l.supplier = m.match.supplier_name || ""; }
+        upd.set(i, l);
+        const opts = [...(m.opts.length ? m.opts.map((k, n) => ({ kind: n === 0 ? "⚖️ Giá kho · 🆕 mới nhất" : "⚖️ Giá kho", k })) : m.match ? [{ kind: "✔️ Khớp kho", k: m.match }] : []),
+          ...m.pn.map((o) => ({ kind: `❓ ${o.kind === "specs" ? "Cùng quy cách" : "Mã chính"} ${o.pn}${o.sub === "diff" ? " · ⚠️ khác loại" : o.sub === "same" ? " · ✅ cùng loại" : ""}`, k: o.row })),
+          ...m.sims.map((o) => ({ kind: `🔎 Giống kho ${Math.round(o.score * 100)}%`, k: o.row }))];
+        const def = m.opts.length || m.match ? 0 : m.pn.length && m.pn[0].kind === "exact" && m.pn[0].sub !== "diff" ? 0 : -1;
+        const noPrice = !(Number(String(src.price).replace(/[^\d.]/g, "")) > 0);
+        if (opts.length || (m.old && noPrice)) cs.push({ i, opts, pick: def, old: m.old, useOld: !!m.old && noPrice && def < 0 }); });
+      setLines((ls) => ls.map((l, i) => (upd.has(i) ? { ...l, ...upd.get(i) } : l)));
+      setCand(cs.length ? cs : null);
+      setMsg({ ok: true, t: `Đã cập nhật tại bảng này: ${act.length} dòng, khớp kho ${hits}/${act.length}.${cs.length ? " Xác nhận data kho bên dưới." : ""}` }); }); };
+  const applyCand = (use: boolean) => { if (!cand) return;
+    const n = use ? cand.filter((c) => c.pick >= 0 && c.opts[c.pick]).length : 0;
+    if (use) setLines((ls) => { const out = [...ls]; for (const c of cand) { const k = c.pick >= 0 ? c.opts[c.pick]?.k : null, l = { ...out[c.i] };
+      if (k) { const rmb = Number(k.buying_price_rmb) || 0, rate = Number(k.exchange_rate) || 0, ok = rmb > 0 && rate > 0;
+        Object.assign(l, { rmb: ok ? String(rmb) : "", rate: ok ? String(rate) : "", buyVnd: ok ? "" : String(Math.round(k.buy || 0)), supplier: k.supplier_name || l.supplier, leadtime: l.leadtime || k.leadtime || "2-4WKS",
+          name: l.name || k.item_name || "", specs: l.specs || k.specs || "", note: `✔️ Data kho ${k.date ? k.date.split("-").reverse().join("/") : ""}${k.buy > 0 ? "" : " – chưa có giá mua"}` }); }
+      if (c.useOld && c.old && !(Number(l.price) > 0)) { l.price = String(c.old.price); l.ap = String(c.old.ap > 0 && c.old.ap <= c.old.price ? c.old.ap : c.old.price); l.note = [l.note, `📜 Giá cũ ${c.old.date.split("-").reverse().join("/")} (${c.old.quote_no})`].filter(Boolean).join(" | "); }
+      out[c.i] = l; } return out; });
+    else setLines((ls) => ls.map((l, i) => (cand.some((c) => c.i === i) ? { ...l, note: "🆕 Hàng mới – bỏ qua data kho theo xác nhận" } : l)));
+    setCand(null); setMsg({ ok: true, t: use ? `Đã lấy data kho cho ${n}/${cand.length} mặt hàng.` : "Giữ giá đang nhập, không dùng data kho." }); };
+  // 💲 Lưu giá mua mới vào kho (giá cũ giữ làm lịch sử)
+  const openNewBuy = () => { if (nb) return setNb(null); start(async () => { const r = await newBuyAction(lines.filter((l) => l.code || l.name || l.specs), params, customer);
+    if (!r.ok) return setMsg({ ok: false, t: r.msg }); if (!r.rows.length) return setMsg({ ok: true, t: "Giá mua đã có trong kho – không có giá mới để lưu." }); setNb(r.rows.map((x) => ({ ...x, on: true }))); }); };
+  const saveNewBuy = () => start(async () => { const r = await newBuySaveAction((nb ?? []).filter((x) => x.on).map((x) => ({ rec: x.rec, supplier: x.supplier })), quoteNo);
+    if (!r.ok) return setMsg({ ok: false, t: r.msg }); setNb(null); setMsg({ ok: true, t: `💲 Đã thêm ${r.n} giá mua mới vào kho.` }); });
   const applyF = (k: "ap" | "price", f: string) => { const t = f.trim(); if (!t) return setMsg({ ok: false, t: `Chưa nhập công thức ${k === "ap" ? "AP" : "Unit"}.` });
     const fx = t.startsWith("=") ? t : "=" + t, self = new RegExp(`(?<![A-Z0-9_])${k === "ap" ? "AP" : "UNIT"}(?![A-Z0-9_])`, "i").test(fx.slice(1));
     let bad = 0, n = 0;
@@ -133,17 +167,40 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const nx = document.querySelector<HTMLInputElement>(`[data-cell="${i + 1}:${x.k}"]`); nx ? nx.focus() : e.currentTarget.blur(); } }}
                   onChange={(e) => set(i, x.k as keyof Line, e.target.value)} onPaste={(e) => pasteGrid(e, i, x.k)} className={`${inp} ${isFormula((l as any)[x.k]) ? "text-cyan" : ""}`} title={isFormula((l as any)[x.k]) ? `Công thức: ${(l as any)[x.k]}` : undefined}
                   placeholder={x.k === "buyVnd" && c.rmb > 0 ? n0(c.buy) : undefined} /></td>)}
-              {full && <td className="max-w-[16ch] px-1 py-2 text-xs text-warn">{c.warn.join(" · ")}</td>}
+              {full && <td className="max-w-[22ch] px-1 py-2 text-xs text-warn">{[l.note, ...c.warn].filter(Boolean).join(" · ")}</td>}
               <td className="whitespace-nowrap px-1 py-1">
                 {seeCost && <button type="button" title="Tra giá mua trong Kho" onClick={() => lookup(i)} className="px-1">🔎</button>}
                 <button type="button" title="Xóa dòng" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [emptyLine()]))} className="px-1 text-bad">✕</button></td>
             </tr>); })}</tbody>
         </table>
+        {cand && <div className="mt-3 space-y-2 rounded-xl border border-warn/50 p-3 text-sm">
+          <div><b>⚖️ Xác nhận data kho cho {cand.length} mặt hàng.</b> <span className="text-sub">Chọn 1 dòng kho đúng cho mỗi mặt hàng (giá chỉ áp sau khi bạn đồng ý). Chọn "Hàng mới" nếu không phải hàng trong kho.</span></div>
+          <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-left text-sub"><tr><th className="pr-2">No</th><th className="pr-2">Hàng báo giá</th><th className="pr-2">Chọn</th><th className="pr-2">Loại</th><th className="pr-2">Hàng trong kho</th><th className="pr-2">NCC</th><th className="pr-2">Ngày giá</th>{seeCost && <><th className="pr-2 text-right">Giá mua (VND)</th><th className="pr-2 text-right">RMB</th></>}</tr></thead>
+            <tbody>{cand.map((c, ci) => [...c.opts.map((o, j) => <tr key={`${ci}-${j}`} className={j === 0 ? "border-t border-white/10" : ""}>
+              <td className="pr-2">{j === 0 ? c.i + 1 : ""}</td><td className="pr-2">{j === 0 ? [lines[c.i]?.code, lines[c.i]?.name, lines[c.i]?.specs].filter(Boolean).join(" · ") : ""}</td>
+              <td className="pr-2"><input type="radio" name={`cand${ci}`} checked={c.pick === j} onChange={() => setCand((cs) => cs!.map((x, n) => (n === ci ? { ...x, pick: j } : x)))} /></td>
+              <td className="pr-2">{o.kind}</td><td className="pr-2">{[o.k.item_code, o.k.item_name, o.k.specs].filter(Boolean).join(" · ")}</td><td className="pr-2">{o.k.supplier_name}</td>
+              <td className="pr-2">{o.k.date ? o.k.date.split("-").reverse().join("/") : ""}</td>{seeCost && <><td className="pr-2 text-right">{o.k.buy > 0 ? n0(o.k.buy) : "chưa có"}</td><td className="pr-2 text-right">{Number(o.k.buying_price_rmb) > 0 ? o.k.buying_price_rmb : ""}</td></>}</tr>),
+              <tr key={`${ci}-x`} className={c.opts.length ? "" : "border-t border-white/10"}><td className="pr-2">{c.opts.length ? "" : c.i + 1}</td><td className="pr-2">{c.opts.length ? "" : [lines[c.i]?.code, lines[c.i]?.name].filter(Boolean).join(" · ")}</td>
+                <td className="pr-2">{c.opts.length > 0 && <input type="radio" name={`cand${ci}`} checked={c.pick < 0} onChange={() => setCand((cs) => cs!.map((x, n) => (n === ci ? { ...x, pick: -1 } : x)))} />}</td>
+                <td className="pr-2" colSpan={6}>{c.opts.length > 0 && "🆕 Hàng mới (không dùng kho)"}{c.old && <label className="ml-4"><input type="checkbox" checked={c.useOld} onChange={(e) => setCand((cs) => cs!.map((x, n) => (n === ci ? { ...x, useOld: e.target.checked } : x)))} /> 📜 Dùng giá đã báo {n0(c.old.price)} ({c.old.date.split("-").reverse().join("/")} · BG {c.old.quote_no})</label>}</td></tr>])}</tbody></table></div>
+          <div className="flex gap-2"><button type="button" onClick={() => applyCand(true)} className="rounded-lg bg-ok/80 px-3 py-1.5 font-semibold text-midnight">✅ Dùng data kho cho dòng đã chọn</button>
+            <button type="button" onClick={() => applyCand(false)} className="rounded-lg border border-white/15 px-3 py-1.5">✖ Không dùng – giữ giá đang nhập</button></div></div>}
+        {nb && <div className="mt-3 space-y-2 rounded-xl border border-cyan/40 p-3 text-sm">
+          <div><b>💲 {nb.length} dòng có giá mua mới cần lưu</b> <span className="text-sub">– tick dòng muốn lưu (thêm giá mới ngày hôm nay, giá cũ giữ làm lịch sử). Điền NCC nếu còn trống.</span></div>
+          <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-left text-sub"><tr><th className="pr-2">Lưu</th><th className="pr-2">No</th><th className="pr-2">Hàng</th><th className="pr-2 text-right">Giá mua mới (VND)</th><th className="pr-2 text-right">Giá mua mới (RMB)</th><th className="pr-2 text-right">Tỷ giá</th><th className="pr-2">So với kho</th><th className="pr-2">NCC</th></tr></thead>
+            <tbody>{nb.map((x, j) => <tr key={j} className="border-t border-white/5"><td className="pr-2"><input type="checkbox" checked={x.on} onChange={(e) => setNb((a) => a!.map((y, n) => (n === j ? { ...y, on: e.target.checked } : y)))} /></td>
+              <td className="pr-2">{x.i + 1}</td><td className="pr-2">{[x.rec.item_code, x.rec.item_name, x.rec.specs].filter(Boolean).join(" · ")}</td><td className="pr-2 text-right">{n0(x.buy)}</td>
+              <td className="pr-2 text-right">{x.rmb > 0 ? +x.rmb.toFixed(2) : ""}</td><td className="pr-2 text-right">{x.rate || ""}</td><td className="pr-2">{x.why}</td>
+              <td className="pr-2"><input value={x.supplier} onChange={(e) => setNb((a) => a!.map((y, n) => (n === j ? { ...y, supplier: e.target.value } : y)))} className={`${inp} py-1`} /></td></tr>)}</tbody></table></div>
+          <div className="flex gap-2"><button type="button" disabled={pending} onClick={saveNewBuy} className="rounded-lg bg-electric/70 px-3 py-1.5 font-semibold disabled:opacity-50">💾 Thêm giá mới vào kho</button>
+            <button type="button" onClick={() => setNb(null)} className="rounded-lg border border-white/15 px-3 py-1.5">Không lưu giá mua vào kho</button></div></div>}
         {look && <div className="mt-2 rounded-xl border border-cyan/40 p-2 text-sm"><div className="mb-1 flex"><b>Kho cho dòng {look.i + 1}</b><button onClick={() => setLook(null)} className="ml-auto text-sub">Đóng</button></div>
           {look.rows.length ? look.rows.map((k, j) => <button key={j} onClick={() => pick(look.i, k)} className="flex w-full gap-3 rounded px-2 py-1 text-left hover:bg-white/5">
             <span className="font-mono">{k.code}</span><span className="truncate text-sub">{k.name} {k.specs}</span><span className="ml-auto whitespace-nowrap">{k.sup} · {k.rmb ? `${k.rmb} RMB` : `${n0(k.vnd)} VND`} · {k.d}</span></button>)
             : <div className="text-sub">Không thấy trong Kho.</div>}</div>}
-        <div className="mt-2 flex gap-2"><button type="button" onClick={() => setLines((ls) => [...ls, emptyLine()])} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">＋ Thêm dòng</button>
+        <div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={pending} onClick={runMatch} className="rounded-lg bg-gradient-to-b from-electric to-royal px-3 py-1.5 text-sm font-semibold disabled:opacity-50">🔗 Matching & tính giá tại bảng này</button>
+          <button type="button" onClick={() => setLines((ls) => [...ls, emptyLine()])} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">＋ Thêm dòng</button>
           <button type="button" onClick={() => setPaste(paste == null ? "" : null)} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm">📋 Dán từ Excel / RFQ</button>
           <label className="cursor-pointer rounded-lg border border-white/15 px-3 py-1.5 text-sm">📂 Nhập file .xlsx<input type="file" accept=".xlsx,.xls,.csv" hidden onChange={async (e) => {
             const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; const X = await import("xlsx");
@@ -162,10 +219,11 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
         {seeCost && <><div><div className="text-xs text-sub">Lãi</div><div className={`font-display text-2xl font-extrabold ${tot.profit < 0 ? "text-bad" : "text-ok"}`}>{n0(tot.profit)} ₫</div></div>
           <div><div className="text-xs text-sub">% lãi</div><div className="font-display text-2xl font-extrabold">{tot.total ? ((tot.profit / tot.total) * 100).toFixed(1) : "0"}%</div></div></>}
         <div className="ml-auto flex gap-2">
+          {seeCost && <button type="button" disabled={!customer || pending} onClick={openNewBuy} title="So giá mua trong bảng với kho: hàng mới / rẻ hơn / đắt hơn -> tick để thêm giá mới (ngày hôm nay) vào kho" className="rounded-xl border border-white/15 px-4 py-2 disabled:opacity-50">💲 Lưu giá mua mới vào kho</button>}
           <button type="button" onClick={() => { if (confirm("Xóa bảng đang làm?")) { setLines([emptyLine()]); setQuoteNo(""); setCustomer(""); setEntity(""); setWarranty(WARRANTY_DEFAULT); setWOther(false); setService(false); setMsg(null); } }} className="rounded-xl border border-white/15 px-4 py-2">↺ Làm mới</button>
           <button type="button" disabled={pending} onClick={save} className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50">{pending ? "Đang lưu…" : "💾 Lưu lịch sử"}</button></div>
         {msg && <div className={`w-full ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.ok ? "✅ " : "⚠️ "}{msg.t}{msg.ok && /lưu|không đổi/.test(msg.t) && <a href={`/quotes/view?no=${encodeURIComponent(quoteNo)}&c=${encodeURIComponent(customer)}`} className="ml-3 text-cyan underline">👁 Xem / in PDF</a>}</div>}
-        <p className="w-full text-xs text-sub">Bản in theo mẫu riêng từng pháp nhân (Excel/PDF đóng dấu) vẫn dùng app hiện tại; báo giá lưu ở đây mở được bên đó.</p>
+        <p className="w-full text-xs text-sub">👁 Xem / in và 📊 Xuất Excel đều theo đúng form báo giá của pháp nhân đã chọn.</p>
       </div>
     </div>
   );
