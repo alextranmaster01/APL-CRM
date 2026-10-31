@@ -44,6 +44,8 @@ export async function markPaid(u: User, id: number, day: string) {
 }
 
 export const INVOICE_WAIT = "Đợi xuất hóa đơn";
+/** Giao gấp trước, bù HĐ sau: source "giao gấp" khoá xuất HĐ; "giao gấp · NK đã về" xuất bình thường. */
+export const rushLocked = (p: Row) => s(p.source) === "giao gấp";
 const dmy = (d: Date) => `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
 /** Port payment_due_date: 'NET 45' -> +45 ngày; 'ngày 30 tháng sau' -> ngày 30 tháng kế. */
 export async function dueDate(cus: string, inv: Date, def = 30) {
@@ -67,6 +69,7 @@ export async function issueInvoice(u: User, ids: number[], no: string, day: stri
   const ps = (await fetchAll("crm_payments")).filter((p) => ids.includes(Number(p.id)));
   if (!ps.length) throw new Error("Chọn ít nhất 1 PO."); if (!s(no)) throw new Error("Nhập số hoá đơn."); if (!day) throw new Error("Chọn ngày hoá đơn.");
   if (!files.length) throw new Error("Đính kèm file hoá đơn.");
+  const rush = ps.filter(rushLocked); if (rush.length) throw new Error(`PO giao gấp chưa có NK về – khoá xuất HĐ: ${rush.map((p) => p.po_no).join(", ")}`);
   const cus = s(ps[0].partner); if (ps.some((p) => s(p.partner) !== cus)) throw new Error("1 hoá đơn chỉ cho 1 khách.");
   const d = new Date(day + "T00:00:00Z"), load = { invoice_no: s(no), payment_status: "Đợi thanh toán", invoice_date: dmy(d), eta_payment: dmy(await dueDate(cus, d)), payment_date: "" };
   const amount = ps.reduce((a, p) => a + toFloat(p.amount), 0);
