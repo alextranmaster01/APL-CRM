@@ -7,6 +7,7 @@ import { itemKey, loadQuote, outcomesFor, LOST_REASONS } from "@/lib/quoteSave";
 import NoAccess from "@/components/NoAccess";
 import PrintButton from "@/components/PrintButton";
 import { outcomeAction, poAction } from "./actions";
+import { ENTITY_INFO } from "@/lib/quoteCalc";
 
 export const dynamic = "force-dynamic";
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
@@ -33,7 +34,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
       {/* Bản gửi khách: nền trắng, không có giá vốn / lãi */}
       <article id="quote-sheet" className="rounded-2xl bg-white p-8 text-[13px] text-slate-900 shadow-xl print:rounded-none print:p-0 print:shadow-none">
         <header className="flex items-start justify-between border-b-2 border-slate-800 pb-3">
-          <div><div className="text-xl font-extrabold">{q.entity || "APL"}</div><div className="text-slate-500">Automation · Semiconductor equipment & parts</div></div>
+          {(() => { const e = ENTITY_INFO[q.entity || "APL"] ?? ENTITY_INFO.APL; return <div className="max-w-[60%]"><div className="text-lg font-extrabold">{e.name}</div><div className="text-slate-600">{e.addr}</div><div className="text-slate-600">{e.contact}</div></div>; })()}
           <div className="text-right"><div className="text-2xl font-extrabold tracking-wide">BÁO GIÁ / QUOTATION</div><div>Số: <b>{q.quoteNo}</b></div><div>Ngày: {today}</div></div>
         </header>
         <section className="my-4 grid grid-cols-2 gap-4">
