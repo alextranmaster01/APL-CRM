@@ -15,7 +15,7 @@ export function mockRows(t: string): Record<string, any>[] {
     if (i < 12) r.push({ id: 100 + i, po_no: `PO-2026-${100 + i}-SKM`, partner: ["SMC", "Keyence", "Omron"][i % 3], order_type: "NCC", eta: f(i - 4),
       status: i % 4 === 0 ? "Chờ đặt hàng" : ["Ordered", "Shipping", "Arrived"][i % 3], created_ts: new Date(now.getTime() - (i * 7 + 2) * 36e5).toISOString().slice(0, 19) });
   }
-  if (t === "crm_supplier_payments") for (let i = 0; i < 6; i++) r.push({ supplier_po: `PO-2026-${100 + i}-SKM`, supplier: ["SMC", "Keyence", "Omron"][i % 3],
+  if (t === "crm_supplier_payments") for (let i = 0; i < 6; i++) r.push({ id: i + 1, supplier_po: `PO-2026-${100 + i}-SKM`, supplier: ["SMC", "Keyence", "Omron"][i % 3],
     stage: i % 2 ? "Còn lại 70%" : "Cọc 30%", due_date: f(i * 3 - 5), amount_vnd_est: 40e6 + i * 5e6, status: i === 4 ? "Đã trả" : "Chưa trả" });
   if (t === "crm_quote_outcomes") r.push({ quote_no: "Q-26-0811", customer: "Amphenol VN", po_no: "PO-2026-101", status: "won" }, { quote_no: "Q-26-905", customer: "Nexga", status: "won" }, { quote_no: "Q-26-906", customer: "OLP DRT", status: "lost" });
   if (t === "crm_documents") r.push({ po_no: "PO-2026-101", doc_type: "Biên bản giao hàng" }, { po_no: "PO-2026-101", doc_type: "Hóa đơn GTGT" });
