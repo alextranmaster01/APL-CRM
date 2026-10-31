@@ -2364,6 +2364,23 @@ def invoice_rows_topup(delivered, payments):
         if parse_date(dd) and (not parse_date(a["delivered_date"]) or parse_date(dd) > parse_date(a["delivered_date"])): a["delivered_date"] = dd
     return list(add.items())
 
+def follow_mark_delivered(po, dd, folder="", names=""):
+    """Tracking › PO khách → Delivered: dòng đếm ngược của PO cũng chốt giao (khỏi cảnh báo 2 nơi)."""
+    for r in fetch_all_rows("crm_po_follow"):
+        if po_key(r.get("po_no")) != po_key(po) or safe_str(r.get("status")) == "delivered": continue
+        dl = parse_po_date(r.get("deadline"))
+        db_update("crm_po_follow", {"status": "delivered", "delivered_date": dd.isoformat(), "late_days": max(0, (dd - dl).days) if dl else 0,
+                                    "delivered_by": CURRENT_USER["username"], "proof_folder": folder, "proof_files": names}, "id", r.get("id"))
+
+def tracking_mark_delivered(po, dd, folder=""):
+    """🚚 Giao hàng (đếm ngược) giao đủ mọi dòng của PO -> Tracking PO khách cũng Delivered."""
+    if any(po_key(r.get("po_no")) == po_key(po) and safe_str(r.get("status")) != "delivered" for r in fetch_all_rows("crm_po_follow")): return
+    for t in fetch_all_rows("crm_tracking"):
+        if po_key(t.get("po_no")) == po_key(po) and safe_str(t.get("order_type")) == "KH" and safe_str(t.get("status")) != "Delivered":
+            load = {"status": "Delivered", "delivered_on": dd.isoformat(), "last_update": dd.strftime("%d/%m/%Y")}
+            if folder and not safe_str(t.get("proof_folder")).startswith("http"): load["proof_folder"] = folder
+            db_update("crm_tracking", load, "po_no", t.get("po_no"))
+
 def invoice_waiting(payments, today=None):
     """Đơn đã giao CHỜ XUẤT HOÁ ĐƠN gom theo khách: {khách: [phiếu…]} (khách nhiều đơn lên trước)."""
     g = {}
@@ -6970,6 +6987,14 @@ def qc_block(customer_po, orders):
         if safe_str(o.get("qc_status")) == QC_FAIL: out.append(f"{name}: QC LỖI ({to_float(o.get('qc_fail_qty')):g}) – {safe_str(o.get('qc_note'))}")
         elif safe_str(o.get("qc_status")) != QC_OK: out.append(f"{name}: chưa QC")
     return out
+
+def qc_confirm(pos, key):
+    """Trước khi chốt giao: hàng chưa QC / QC lỗi -> cảnh báo + phải tick 'vẫn giao'. Trả True nếu được giao."""
+    orders = fetch_all_rows("db_supplier_orders")
+    w = [x for po in dict.fromkeys(safe_str(p) for p in pos if safe_str(p)) for x in qc_block(po, orders)]
+    if not w: return True
+    st.warning("🔍 Hàng chưa QC đạt: " + "; ".join(w[:6]) + (" …" if len(w) > 6 else "") + " (Tracking › Kiện hàng › QC).")
+    return st.checkbox("Tôi đã kiểm tra, vẫn giao", key=key)
 
 def render_qc():
     """Tracking › Kiện hàng: hàng về kho -> QC Đạt / Lỗi (SL lỗi, ghi chú). Chỉ hàng Đạt mới giao khách không cần xác nhận thêm."""
@@ -12335,6 +12360,7 @@ def render_po_follow():
                 new_inv = invoice_rows_needed(_dlv, _pays)
                 if new_inv: db_insert("crm_payments", new_inv)
                 for pid, pay in invoice_rows_topup(_dlv, _pays): db_update("crm_payments", pay, "id", pid)   # giao 1 phần trước đó
+                for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets): tracking_mark_delivered(po, dd, folder.get(po, ""))
                 for (po, cus) in dict.fromkeys((safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in targets):
                     n = sum(1 for r in targets if safe_str(r.get("po_no")) == po)
                     tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → chờ xuất HĐ", "po")
@@ -12342,7 +12368,8 @@ def render_po_follow():
                 st.session_state["_pf_msg"] = (f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
                                                + f" · lưu {len(names)} file bằng chứng" + (f" · tạo {len(new_inv)} phiếu chờ xuất hoá đơn" if new_inv else ""))
                 st.rerun()
-            if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary"): _confirm()
+            _qc_ok = qc_confirm([r.get("po_no") for r in sel], "pf_qc_override")
+            if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary", disabled=not _qc_ok): _confirm()
         if can("danger") and any(safe_str(r.get("status")) == "delivered" for r in sel) and st.button("↩️ Bỏ đã giao", key="btn_pf_undo",
                                                                                      help="Đánh dấu nhầm -> trở lại đang chờ giao"):
             for r in sel:
@@ -12551,7 +12578,8 @@ if t5:
                 if has_link(curr.get("proof_folder")): st.link_button("📂 Bằng chứng đã lưu", curr.get("proof_folder"))
                 if otype == "KH": st.caption(f"📎 Chứng từ PO (trang Hóa đơn & Chứng từ): {doc_po_summary(_docs_po.get(po_key(sel_po), []))}")
 
-                if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act"):
+                _qc_ok = qc_confirm([sel_po], f"trk_qc_override_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else True
+                if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok):
                     has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                     if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
                         st.error("PO đã chia kiện: cập nhật nhận item trong Kiện hàng / Invoice(HQ), không chốt toàn PO tại đây.")
@@ -12589,6 +12617,7 @@ if t5:
                             _ni = invoice_rows_needed([(sel_po, curr.get("partner", ""), actual_day.strftime("%d/%m/%Y"), _amt)],
                                                       df_pay.to_dict("records") if not df_pay.empty else [])
                             if _ni: db_insert("crm_payments", _ni)
+                            follow_mark_delivered(sel_po, actual_day, load.get("proof_folder", ""), load.get("proof_files", ""))
                         st.success("Đã lưu!")
                         time.sleep(0.5)
                         st.rerun()
@@ -13991,11 +14020,7 @@ if t_docs:
                                key=f"ed_bbgh_{st.session_state.get('bb_ver', 0)}",
                                column_config={"SL": st.column_config.NumberColumn("SL", min_value=0.0, format="%.2f"),
                                               "Tên hàng": st.column_config.TextColumn("Tên hàng", width="large")})
-        _qcw = qc_block(bb_po, fetch_all_rows("db_supplier_orders")) if bb_po else []
-        if _qcw:
-            st.warning("🔍 Hàng của PO này chưa QC đạt: " + "; ".join(_qcw[:6]) + (" …" if len(_qcw) > 6 else "") + " (Tracking › Kiện hàng › QC).")
-            _qc_ok = st.checkbox("Tôi đã kiểm tra, vẫn giao", key=f"bb_qc_override_{bb_po}")
-        else: _qc_ok = True
+        _qc_ok = qc_confirm([bb_po], f"bb_qc_override_{bb_po}") if bb_po else True
         if st.button("🚚 Tạo biên bản giao hàng", key="btn_bbgh", type="primary", disabled=not _docs_ok or not _qc_ok):
             lines = [r for r in ed_bb.to_dict("records") if (safe_str(r.get("Tên hàng")) or safe_str(r.get("Mã hàng"))) and to_float(r.get("SL")) > 0]
             miss = [x for x, v in (("pháp nhân", bb_ent), ("khách hàng", bb_cus), ("dòng hàng có SL > 0", lines)) if not v]
