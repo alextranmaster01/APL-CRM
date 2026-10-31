@@ -68,7 +68,12 @@ def load(d):
     for i, r in enumerate(df_po.to_dict('records')):
         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
         p_qty = r["qty"] or 1.0
-        match_hist = match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", has_price)
+        # Ưu tiên dòng báo giá có giá = giá PO (±0.5) theo unit_price hoặc total_price_vnd/qty; không có mới khớp như cũ
+        po_px = to_float(r.get("unit_price", 0.0))
+        q_unit = lambda h: to_float(h.get("total_price_vnd")) / to_float(h.get("qty")) if to_float(h.get("qty")) > 0 and to_float(h.get("total_price_vnd")) > 0 else 0.0
+        same_px = lambda h: po_px > 0 and (abs(to_float(h.get("unit_price")) - po_px) <= 0.5 or abs(q_unit(h) - po_px) <= 0.5)
+        match_hist = match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", lambda h: has_price(h) and same_px(h)) if po_px > 0 else None
+        match_hist = match_hist or match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", has_price)
         if not match_hist:
             pkey = norm_key(p_code); psku = lookup_sku(alias_idx, [p_code], eff_cust)
             match_hist = next((h for h in hist_recs if has_price(h) and ((pkey and pkey == norm_key(h.get("cust_item_code"))) or (psku and safe_str(h.get("sku")).upper() == psku.upper()))), None)
@@ -87,6 +92,10 @@ def load(d):
             buy_vnd = to_float(match_hist.get('buying_price_vnd', 0))
             if buy_vnd == 0 and buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
             ap_vnd = to_float(match_hist.get('ap_price_vnd', 0)); unit_price = to_float(match_hist.get('unit_price', 0))
+            qu, qt, qq = q_unit(match_hist), to_float(match_hist.get("total_price_vnd")), to_float(match_hist.get("qty"))
+            if unit_price > 0 and qu > 0 and abs(unit_price - qu) > 0.5:
+                warning += f" | ⚠️ Báo giá lệch: đơn giá {fmt_num(unit_price)} × {fmt_num(qq)} ≠ Total {fmt_num(qt)}"
+            if unit_price <= 0 or (qu > 0 and po_px > 0 and abs(unit_price - po_px) > 0.5 and abs(qu - po_px) <= 0.5): unit_price = qu or unit_price
             if buy_rmb <= 0 and buy_vnd <= 0: warning += " | ⚠️ Báo giá chưa có giá mua"
             hidden_cfg = get_history_config(match_hist)
             p_tax_ = to_float(hidden_cfg.get('tax', g_tax)); p_end_ = to_float(hidden_cfg.get('end', g_end)); p_buy_ = to_float(hidden_cfg.get('buy', g_buy))
@@ -132,7 +141,8 @@ def load(d):
             trans = round(to_float(match_hist["transportation"]) / (to_float(match_hist.get('qty', 1)) or 1) * p_qty, 0)
         res_po.append({"warn": warning, "code": safe_str(p_code), "name": safe_str(p_name), "specs": safe_str(p_specs), "qty": float(p_qty),
             "sku": lookup_sku(alias_idx, [p_code] + list((r.get("codes") or {}).values()), eff_cust) or safe_str((match_hist or match_master or {}).get("sku")).upper(),
-            "quote_no": safe_str((match_hist or {}).get("quote_no")), "quote_price": to_float((match_hist or {}).get("unit_price")) if match_hist else None,
+            "quote_no": safe_str((match_hist or {}).get("quote_no")), "quote_price": (to_float(match_hist.get("unit_price")) if to_float(match_hist.get("unit_price")) > 0 and not (q_unit(match_hist) > 0 and po_px > 0 and abs(to_float(match_hist.get("unit_price")) - po_px) > 0.5 and abs(q_unit(match_hist) - po_px) <= 0.5) else q_unit(match_hist)) if match_hist else None,
+            "quote_total": to_float(match_hist.get("total_price_vnd")) if match_hist and safe_str(match_hist.get("total_price_vnd")) != "" else None,
             "category": p_cat if p_cat in PRODUCT_CATS else guess_category({"SKU": safe_str((match_hist or match_master or {}).get("sku"))}),
             "rmb": float(buy_rmb), "rate": float(ex_rate), "buy": float(buy_vnd), "ap": float(ap_vnd), "price": float(unit_price),
             "tax": float(tpct), "vat": float(vpct), "end": float(p_end_), "buyer": float(p_buy_), "mgmt": float(p_mgmt_), "pay": float(p_pay_), "trans": float(trans),
