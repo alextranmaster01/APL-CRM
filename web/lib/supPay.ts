@@ -18,7 +18,7 @@ export async function supPay() {
 }
 
 /** Ghi 1 đợt: đã trả (ngày + VND thực + UNC -> tỷ giá thực) hoặc chỉ đổi hạn. */
-export async function savePay(u: User, id: number, d: Row) {
+export async function savePay(u: User, id: number, d: Row, files: { name: string; data: Buffer; type: string }[] = []) {
   const o = (await fetchAll(SUP_PAY)).find((r) => Number(r.id) === id); if (!o) throw new Error("Không tìm thấy đợt trả.");
   const pay: Row = {};
   if (s(d.due) && dmy(s(d.due)) !== s(o.due_date)) pay.due_date = dmy(s(d.due));
@@ -31,6 +31,12 @@ export async function savePay(u: User, id: number, d: Row) {
   if (MOCK) return;
   const { error } = await writeDb().from(SUP_PAY).update(pay).eq("id", id); if (error) throw new Error(error.message);
   await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "ghi trả NCC (web)", tbl: SUP_PAY, detail: `${o.supplier_po} · ${o.stage} · ${pay.status ? "đã trả" : "đổi hạn"}` });
+  if (pay.status && files.length) { // UNC -> kho chứng từ, gắn PO khách
+    const { saveDocs } = await import("./docs"), cpo = s(o.customer_po);
+    const cus = s((await fetchAll("db_customer_orders")).find((c) => s(c.po_number).toUpperCase() === cpo.toUpperCase())?.customer);
+    try { await saveDocs(u, files, { doc_type: "Ủy nhiệm chi (trả NCC)", doc_no: s(d.unc), customer: cus, po_no: cpo, amount: pay.amount_vnd_paid, note: `PO NCC: ${s(o.supplier_po)}` }); }
+    catch (e: any) { return `⚠️ Đã ghi trả NCC nhưng chưa lưu file UNC (${e?.message}).`; }
+  }
 }
 
 // Port supplier_pay_plan / supplier_po_totals / supplier_pay_create: tự chia đợt trả theo điều khoản NCC.
