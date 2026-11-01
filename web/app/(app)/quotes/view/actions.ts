@@ -14,7 +14,8 @@ export async function resultAction(fd: FormData) {
   let m = "";
   try {
     const q = await loadQuote(no, c); if (!q) throw new Error("Không tìm thấy báo giá.");
-    const idx = new Set(fd.getAll("it").map(Number)), lines = q.lines.filter((_, i) => idx.has(i));
+    const idx = new Set(fd.getAll("it").map(Number)), ld = { logo: String(fd.get("logo") ?? ""), customs: String(fd.get("customs") ?? "") };
+    const lines = q.lines.filter((_, i) => idx.has(i)).map((l) => ({ ...l, ...ld }));   // PO khách: Logo + Khai báo áp cả PO
     if (!lines.length) throw new Error("Tick ít nhất 1 item.");
     if (won && !po) throw new Error("Nhập số PO khách.");
     if (won && canPage(u.role, "Quản lý PO")) {

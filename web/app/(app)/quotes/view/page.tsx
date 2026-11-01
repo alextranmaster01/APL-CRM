@@ -7,6 +7,7 @@ import { itemKey, loadQuote, outcomesFor, LOST_REASONS } from "@/lib/quoteSave";
 import NoAccess from "@/components/NoAccess";
 import PrintButton from "@/components/PrintButton";
 import { resultAction } from "./actions";
+import { CUSTOMS_PROVIDERS, LOGO_OPTS } from "@/lib/poLogo";
 import { quoteForm } from "@/lib/quoteForm";
 import { ENTITY_INFO } from "@/lib/quoteCalc";
 
@@ -72,6 +73,8 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
         <div className="flex flex-wrap items-end gap-2 text-sm">
           <label className="text-sub">Số PO khách<input name="po" className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-3 py-1.5 text-ink" /></label>
           {po && <><input name="files" type="file" multiple title="File PO khách (tuỳ chọn) → kho chứng từ" className="w-48 text-xs" />
+            {([["logo", "Logo", LOGO_OPTS], ["customs", "Khai báo", CUSTOMS_PROVIDERS]] as const).map(([n, l, o]) => <label key={n} className="text-sub">{l}
+              <select name={n} className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 text-ink"><option value="" />{o.map((x) => <option key={x}>{x}</option>)}</select></label>)}
             <label className="text-sub"><input type="checkbox" name="sales" value="1" /> Chỉ lưu doanh số (không đặt NCC)</label></>}
           <button name="kind" value="won" className="rounded-lg bg-ok/80 px-4 py-1.5 font-semibold text-midnight">✅ Trúng PO</button>
         </div>

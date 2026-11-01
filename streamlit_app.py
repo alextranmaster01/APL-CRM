@@ -3350,6 +3350,16 @@ def fetch_google_sheet_xlsx(url):
 # ============================== LOẠI HÀNG & KHU VỰC (phân tích doanh số) ==============================
 PRODUCT_CATS = ["Machine", "Spare part", "Service", "Solution", "Consumable", "Khác"]
 CAT_COL = "Loại hàng"
+# PO khách (user 01/11): mỗi dòng phải ghi hàng CÓ LOGO không + KHAI BÁO HQ bằng phương án nào. Lưu db_customer_orders/db_supplier_orders
+# (has_logo, customs_method) -> Kiện hàng / Invoice(HQ) lấy làm mặc định "Đơn vị khai báo" (cùng 1 danh sách).
+LOGO_COL, DECL_COL = "Logo", "Khai báo"
+LOGO_OPTS = ["Có logo", "Không logo"]
+CUSTOMS_PROVIDERS = ["DHL", "OZ", "SH", "HABA", "HANKYU", "Other"]
+def po_missing_logo_decl(rows):
+    """Số dòng PO chưa chọn Logo / Khai báo (rows = list dict hoặc DataFrame)."""
+    rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+    return [str(r.get("No") or i + 1) for i, r in enumerate(rows)
+            if safe_str(r.get(LOGO_COL)) not in LOGO_OPTS or safe_str(r.get(DECL_COL)) not in CUSTOMS_PROVIDERS]
 
 def guess_category(row, is_service=False):
     """Đoán loại hàng khi chưa chọn: báo giá Sửa chữa & Dịch vụ hoặc mã MISA DV... -> Service; còn lại để trống (người bán chọn)."""
@@ -6981,7 +6991,7 @@ def render_shipments(customs=False):
     for package in packages:
         related=[by_order[l['supplier_order_id']] for l in lines if l.get('shipment_id')==package['id'] and l.get('supplier_order_id') in by_order]
         join=lambda key:'\n'.join(sorted({safe_str(r.get(key)) for r in related if safe_str(r.get(key))}))
-        summary.append({'Mã kiện / Bill':package['bill_no'],'Kênh vận chuyển':package['carrier'],'PO khách':join('customer_po'),'Khách':join('customer'),'PO NCC':join('po_number'),'NCC':join('supplier'),
+        summary.append({'Mã kiện / Bill':package['bill_no'],'Logo':join('has_logo'),'Khai báo (PO)':join('customs_method'),'Kênh vận chuyển':package['carrier'],'PO khách':join('customer_po'),'Khách':join('customer'),'PO NCC':join('po_number'),'NCC':join('supplier'),
                         'Ngày gửi':package.get('dispatched_on'),'Dự kiến nhận':package.get('eta'),'Tiến độ':SHIPMENT_STATUS.get(package.get('status'),package.get('status')),
                         'Phần chưa nhận':SHIPMENT_PHASES.get(package.get('phase'),''),'Đơn vị khai báo':package.get('customs_provider'),'Số hóa đơn HQ':package.get('invoice_no'),'Ngày hóa đơn':package.get('invoice_date')})
     if summary:st.dataframe(pd.DataFrame(summary),hide_index=True,width='stretch')
@@ -7002,7 +7012,7 @@ def render_shipments(customs=False):
             available=shipment_available(orders,lines)
             candidates=[o for o in orders if safe_str(o.get('po_number')) in selected and available.get(o['id'],0)>0]
             if candidates:
-                create_df=pd.DataFrame([{'Chọn':True,'id':o['id'],'PO NCC':o['po_number'],'PO khách':o.get('customer_po'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),'Còn chưa chia kiện':available[o['id']],'SL trong kiện':available[o['id']]} for o in candidates])
+                create_df=pd.DataFrame([{'Chọn':True,'id':o['id'],'PO NCC':o['po_number'],'PO khách':o.get('customer_po'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),'Logo':o.get('has_logo'),'Khai báo (PO)':o.get('customs_method'),'Còn chưa chia kiện':available[o['id']],'SL trong kiện':available[o['id']]} for o in candidates])
                 edited=st.data_editor(create_df,hide_index=True,width='stretch',disabled=[c for c in create_df if c not in ('Chọn','SL trong kiện')],column_config={'id':None},key='ship_create_items')
                 carrier=shipment_party('Kênh vận chuyển',['DHL','TT/AA','OZ','SH','Barom','Other'],'ship_new_carrier','DHL')
                 with st.form('ship_create_form'):
@@ -7026,14 +7036,16 @@ def render_shipments(customs=False):
     detail=[]
     for line in current:
         o=by_order.get(line['supplier_order_id'],{})
-        detail.append({'Chọn nhận':False,'id':line['id'],'PO khách':o.get('customer_po'),'PO NCC':o.get('po_number'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),"Q'ty":line['qty'],'Đã nhận':line['received_qty'],'Tổng nhận sau cập nhật':line['received_qty'],'Ngày nhận gần nhất':line.get('received_on')})
+        detail.append({'Chọn nhận':False,'id':line['id'],'PO khách':o.get('customer_po'),'PO NCC':o.get('po_number'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),'Logo':o.get('has_logo'),'Khai báo (PO)':o.get('customs_method'),"Q'ty":line['qty'],'Đã nhận':line['received_qty'],'Tổng nhận sau cập nhật':line['received_qty'],'Ngày nhận gần nhất':line.get('received_on')})
     all_received=st.checkbox('Nhận đủ tất cả item trong kiện',key=prefix+'_all_received')
     df=pd.DataFrame(detail)
     if all_received:
         df['Chọn nhận']=True;df['Tổng nhận sau cập nhật']=df["Q'ty"]
     updated=st.data_editor(df,hide_index=True,width='stretch',disabled=[c for c in df if c not in ('Chọn nhận','Tổng nhận sau cập nhật')],column_config={'id':None},key=f'{prefix}_receive_{selected_id}_{package["version"]}_{all_received}')
     st.caption('Tick item để nhận đủ item đó; nếu nhận một phần, nhập tổng SL đã nhận sau cập nhật. Không tick thì giữ pending. Không giảm lịch sử đã nhận.')
-    provider=shipment_party('Đơn vị khai báo',['','DHL','OZ','SH','HABA','HANKYU','Other'],f'{prefix}_customs_{selected_id}',safe_str(package.get('customs_provider')))
+    _decl=[safe_str(by_order.get(l['supplier_order_id'],{}).get('customs_method')) for l in current]   # chưa chọn -> lấy theo PO khách
+    _decl=safe_str(package.get('customs_provider')) or max(set(d for d in _decl if d) or {''},key=_decl.count)
+    provider=shipment_party('Đơn vị khai báo',['']+CUSTOMS_PROVIDERS,f'{prefix}_customs_{selected_id}',_decl)
     with st.form(f'{prefix}_update_{selected_id}_{package["version"]}'):
         phase=st.selectbox('Tiến độ phần chưa nhận',list(SHIPMENT_PHASES),index=list(SHIPMENT_PHASES).index(package.get('phase')) if package.get('phase') in SHIPMENT_PHASES else 0,format_func=SHIPMENT_PHASES.get)
         received_on=st.date_input('Ngày nhận thực tế',max_value=vn_now().date())
@@ -8404,7 +8416,8 @@ def po_open_saved(customer, number):
                             _pending_po_date=parse_date(chosen[0].get("order_date")) or vn_now().date())
     st.session_state["_po_from_quote"] = dict(customer=customer, po_no=number, quote_no="", saved_full=saved,
         lines=[dict(code=r.get("item_code"), name=r.get("item_name"), specs=r.get("specs"), qty=r.get("qty"),
-                    unit_price=r.get("unit_price"), leadtime="", po_no=number, po_date=r.get("order_date"), customer=customer) for r in chosen])
+                    unit_price=r.get("unit_price"), leadtime="", po_no=number, po_date=r.get("order_date"), customer=customer,
+                    logo=r.get("has_logo"), customs=r.get("customs_method")) for r in chosen])
     st.rerun()
 
 
@@ -8499,7 +8512,7 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
         st.markdown(f"**PO {_esc(chosen['number'])} · {_esc(chosen['customer'])}**")
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
         if chosen["rows"]:
-            st.dataframe(pd.DataFrame(chosen["rows"]).reindex(columns=["item_code", "item_name", "specs", "qty", "unit_price", "total_price", "eta"]), hide_index=True, width="stretch")
+            st.dataframe(pd.DataFrame(chosen["rows"]).reindex(columns=["item_code", "item_name", "specs", "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), hide_index=True, width="stretch")
         linked = chosen["suppliers"]
         if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
         if linked:
@@ -11797,6 +11810,7 @@ if t4:
                             "VAT": float(m_vat), "VAT %": float(vpct), TAX_PCT_COL: float(tpct), "Management fee(%)": float(m_mgmt), "Transportation": float(m_trans),
                             "Payback(%)": float(m_pay), "Profit(VND)": 0.0, "Profit(%)": "",
                             "Supplier": supplier, "Leadtime": leadtime, "_hidden_cfg": json.dumps(hidden_cfg),
+                            LOGO_COL: safe_str(r.get("logo")), DECL_COL: safe_str(r.get("customs")),
                             "__formulas": json.dumps(q_forms, ensure_ascii=False), "_manual": "[]",
                             "_bg_ap": to_float(match_hist.get("ap_price_vnd")) if match_hist else 0.0, "_bg_qty": to_float(match_hist.get("qty")) if match_hist else 0.0,
                             # báo giá nguồn của dòng (để đánh dấu item TRÚNG khi lưu PO khách)
@@ -11829,7 +11843,7 @@ if t4:
     # --- 4. HIỂN THỊ & EDIT ---
     if not st.session_state.po_main_df.empty:
         for m in st.session_state.get("_po_load_msgs", []): (st.info if m.startswith("🔎") else st.warning)(m)
-        cols_show = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", CAT_COL,
+        cols_show = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", CAT_COL, LOGO_COL, DECL_COL,
                      "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)",
                      "Buying price(VND)", "Total buying price(VND)",
                      "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", PO_CHECK_COL, "Total price(VND)", "GAP",
@@ -11890,6 +11904,8 @@ if t4:
             "Import tax(%)": st.column_config.TextColumn("Thuế NK", width="small"),
             "Q'ty": st.column_config.TextColumn("Q'ty", width="small"),
             CAT_COL: st.column_config.SelectboxColumn(CAT_COL, options=PRODUCT_CATS, width="small", help="Loại hàng – để xem doanh số theo loại ở Dashboard"),
+            LOGO_COL: st.column_config.SelectboxColumn(LOGO_COL, options=LOGO_OPTS, width="small", help="Hàng có logo không – bắt buộc trước khi XÁC NHẬN PO / Đặt NCC"),
+            DECL_COL: st.column_config.SelectboxColumn(DECL_COL, options=CUSTOMS_PROVIDERS, width="small", help="Khai báo hải quan bằng phương án nào – thành 'Đơn vị khai báo' mặc định ở Kiện hàng / Invoice(HQ)"),
         }
         for c in cols_fmt_vnd + cols_fmt_rmb:
             if c not in col_cfg:
@@ -11897,6 +11913,13 @@ if t4:
                     col_cfg[c] = st.column_config.TextColumn(c, width="small", disabled=True)
                 else: col_cfg[c] = st.column_config.TextColumn(c, width="small")
 
+        _ap = st.container(horizontal=True, vertical_alignment="bottom")   # chọn 1 lần cho cả PO thay vì từng dòng
+        for _c, _opts, _k in ((LOGO_COL, LOGO_OPTS, "po_all_logo"), (DECL_COL, CUSTOMS_PROVIDERS, "po_all_decl")):
+            def _set_all(_c=_c, _k=_k):
+                if st.session_state.get(_k): st.session_state.po_main_df[_c] = st.session_state[_k]; bump_po_editor()
+            _ap.selectbox(f"{_c} – áp cho cả PO", _opts, index=None, placeholder="Chọn…", key=_k, on_change=_set_all, width=220)
+        _miss_ld = po_missing_logo_decl(st.session_state.po_main_df)
+        if _miss_ld: _ap.caption(f"⚠️ {len(_miss_ld)} dòng chưa ghi Logo / Khai báo")
         _slot_po = sel_slot("po")
         edited_po = st.data_editor(df_show, column_config=col_cfg, width="stretch", height=min(600, 35 * (len(df_show) + 1) + 40), hide_index=True,   # co theo số dòng (user 26/10)
                                    _crm_edit_costs=True,
@@ -11924,6 +11947,8 @@ if t4:
                 st.session_state.po_main_df["✅"] = [is_true(v) for v in df_new["✅"].tolist()]
             if CAT_COL in df_new.columns:   # loại hàng sửa tay (chữ, không cần tính lại)
                 st.session_state.po_main_df[CAT_COL] = [safe_str(v) for v in df_new[CAT_COL].tolist()]
+            for _c in (LOGO_COL, DECL_COL):
+                if _c in df_new.columns: st.session_state.po_main_df[_c] = [safe_str(v) for v in df_new[_c].tolist()]
             for i, row_n in df_new.iterrows():
                 row_o = st.session_state.po_main_df.iloc[i]
                 n_qty, n_buy, n_unit = local_parse_money(row_n["Q'ty"]), local_parse_money(row_n["Buying price(VND)"]), local_parse_money(row_n["Unit price(VND)"])
@@ -12022,7 +12047,8 @@ if t4:
                                 "qty": to_float(r.get("Q'ty", 0)), "unit_price": to_float(r.get("Unit price(VND)", 0)),
                                 "total_price": to_float(r.get("Total price(VND)", 0)), "eta": calc_eta(now, r.get("Leadtime", 0)),
                                 "category": safe_str(r.get(CAT_COL)), "created_by": CURRENT_USER["username"],
-                                "quote_ref": safe_str(r.get("_quote_no")), "sales_owner": _owner})
+                                "quote_ref": safe_str(r.get("_quote_no")), "sales_owner": _owner,
+                                "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))})
             db_insert("db_customer_orders", db_recs)
             if db_recs:   # Telegram: KHÔNG ghi giá trị tiền (nhóm có thể có người không được xem giá bán)
                 _etas = sorted(d for d in (parse_date(x["eta"]) for x in db_recs) if d)
@@ -12094,7 +12120,8 @@ if t4:
                          "qty": to_float(r.get("Q'ty")), "buying_price_rmb": to_float(r.get("Buying price(RMB)")),
                          "total_rmb": to_float(r.get("Total buying price(rmb)")), "exchange_rate": to_float(r.get("Exchange rate")),
                          "buying_price_vnd": to_float(r.get("Buying price(VND)")), "total_vnd": to_float(r.get("Total buying price(VND)")),
-                         "leadtime": safe_str(r.get("Leadtime")), "eta": calc_eta(now, r.get("Leadtime", 0))} for r in group.to_dict('records')]
+                         "leadtime": safe_str(r.get("Leadtime")), "eta": calc_eta(now, r.get("Leadtime", 0)),
+                         "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))} for r in group.to_dict('records')]
                 db_insert("db_supplier_orders", recs)
                 rmb = group["Buying price(RMB)"].apply(to_float).sum() > 0
                 data = None
@@ -12148,6 +12175,9 @@ if t4:
             return lnk
 
         def check_ready(need_cust=True, need_supplier=False):
+            if need_supplier:   # đặt NCC / XÁC NHẬN PO: bắt buộc Logo + Khai báo (Chỉ lưu doanh số – PO cũ – không bắt)
+                _m = po_missing_logo_decl(st.session_state.po_main_df)
+                if _m: st.error("Dòng " + ", ".join(_m) + " chưa ghi Logo / Khai báo. Chọn ở cột Logo, Khai báo hoặc ô 'áp cho cả PO'."); return False
             editing=st.session_state.get("_po_edit_identity")
             if editing and editing != (cust_name,st.session_state.get("po_no_input")):
                 st.error("Đang sửa PO đã lưu. Dùng Cập nhật số PO khách (mật khẩu + xác nhận) để đổi số đồng bộ; không tạo bản PO trùng."); return False
