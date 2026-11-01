@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { toFloat } from "@/lib/num";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget, roundPrice, pctStr } from "@/lib/quoteCalc";
 import { headKey, isTotalRow, parsePaste, parseTSV } from "@/lib/pasteRows";
 import { saveQuoteAction, suggestNoAction, lookupKho, linkCustAction, matchAction, newBuyAction, newBuySaveAction } from "@/app/(app)/quotes/new/actions";
@@ -14,6 +15,10 @@ type Col = { k: string; l: string; w: string; cost?: boolean; out?: (c: Calc) =>
 const pct = (c: Calc) => `${pctStr(c.pct)}`;
 const COMPACT: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "qty", l: "Q'ty", w: "w-16" },
   { k: "rmb", l: "Giá mua (RMB)", w: "w-24", cost: true }, { k: "buyVnd", l: "Giá vốn (VND)", w: "w-28", cost: true }, { k: "ap", l: "AP", w: "w-28" }, { k: "price", l: "Giá bán", w: "w-28" }, { k: "supplier", l: "Nhà cung cấp", w: "w-36" }, { k: "total", l: "Thành tiền", w: "w-28", out: (c) => n0(c.total) },
+  { k: "endV", l: "End user", w: "w-24", cost: true, out: (c) => n0(c.endV) }, { k: "buyerV", l: "Buyer", w: "w-24", cost: true, out: (c) => n0(c.buyerV) },
+  { k: "taxV", l: "Thuế NK", w: "w-24", cost: true, out: (c) => n0(c.taxV) }, { k: "vatV", l: "VAT", w: "w-24", cost: true, out: (c) => n0(c.vatV) },
+  { k: "ship", l: "Vận chuyển", w: "w-24", cost: true, out: (c) => n0(c.ship) }, { k: "mgmtV", l: "Quản lý", w: "w-24", cost: true, out: (c) => n0(c.mgmtV) },
+  { k: "payV", l: "Payback", w: "w-24", cost: true, out: (c) => n0(c.payV) },
   { k: "profit", l: "Lãi", w: "w-28", cost: true, out: (c) => n0(c.profit) }, { k: "pct", l: "Lãi (%)", w: "w-20", cost: true, out: pct }];
 const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "custCode", l: "Mã khách hàng", w: "w-24", out: () => "" }, { k: "category", l: "Loại hàng", w: "w-28" },
   { k: "qty", l: "Q'ty", w: "w-16" }, { k: "unit", l: "ĐVT", w: "w-16" }, { k: "rate", l: "Exchange rate", w: "w-24", cost: true }, { k: "rmb", l: "Buying price (RMB)", w: "w-24", cost: true },
@@ -51,6 +56,11 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const summary = ([["rate", "Tỷ giá", ""], ["tax", "Thuế NK", "%"], ["vat", "VAT", "%"], ["end", "End user", "%"], ["buy", "Buyer", "%"], ["pay", "Payback", "%"], ["mgmt", "Quản lý", "%"], ["trans", "Vận chuyển", ""]] as [keyof Params, string, string][])
     .filter(([k]) => params[k]).map(([k, l, u]) => `${l} ${params[k].toLocaleString("vi-VN")}${u}`).join(" · ");
   const set = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  // Apply cấu hình chi phí (như Streamlit): ghi % / vận chuyển / tỷ giá xuống TẤT CẢ dòng (đè giá trị riêng từng dòng) -> bảng tính lại ngay
+  const applyCosts = () => { const v = (n: number) => String(n || 0);
+    setLines((ls) => ls.map((l) => ({ ...l, end: v(params.end), buyer: v(params.buy), tax: v(params.tax), vatPct: v(params.vat), mgmt: v(params.mgmt), pay: v(params.pay), ship: v(params.trans),
+      ...(params.rate > 0 && toFloat(l.rmb) > 0 ? { rate: String(params.rate) } : {}) })));
+    setMsg({ ok: true, t: `Đã áp cấu hình chi phí cho ${lines.length} dòng${summary ? ` (${summary})` : ""}.` }); };
   const P = (k: keyof Params, v: string) => setParams((p) => ({ ...p, [k]: Number(v.replace(/[^\d.]/g, "")) || 0 }));
   // Apply AP / Apply Unit (giống Streamlit): công thức không tự tham chiếu -> giữ công thức trong ô (liên kết như Excel); tự tham chiếu -> ghi số
   // Ô có công thức (=BUY*1.2): đang sửa thì hiện công thức, Enter / rời ô thì hiện kết quả (như Excel)
@@ -116,20 +126,54 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const cols = (full ? FULL : COMPACT).filter((x) => seeCost || !x.cost), editKeys = cols.filter((x) => !x.out).map((x) => x.k);
   // Dán như Excel: vùng nhiều dòng × nhiều cột từ ô đang đứng -> điền xuống & sang phải theo đúng thứ tự cột đang hiện, thiếu dòng thì thêm.
   // Linh hoạt: có dòng tiêu đề -> ghép theo TÊN cột; cột đầu là STT 1,2,3… mà dán vào ô Part number -> bỏ cột STT; bỏ dòng Total/Tổng cộng.
-  const pasteGrid = (e: React.ClipboardEvent<HTMLInputElement>, i: number, k: string) => {
-    let grid = parseTSV(e.clipboardData.getData("text/plain")); if (!grid.length || (grid.length === 1 && grid[0].length === 1)) return;
-    e.preventDefault(); grid = grid.filter((r) => !isTotalRow(r)); if (!grid.length) return;
+  const pasteGrid = (e: React.ClipboardEvent<HTMLInputElement>, i: number, k: string) => { if (applyPaste(e.clipboardData.getData("text/plain"), i, k)) e.preventDefault(); };
+  const applyPaste = (text: string, i: number, k: string, one = false) => {
+    let grid = parseTSV(text); if (!grid.length || (!one && grid.length === 1 && grid[0].length === 1)) return false;
+    grid = grid.filter((r) => !isTotalRow(r)); if (!grid.length) return true;
     const ok = new Set(editKeys), head = grid[0].map(headKey), byName = head.filter((h) => h && ok.has(h)).length >= 2;
     let keys: string[];
     if (byName) { keys = head.map((h) => (h && ok.has(h) ? h : "")); grid = grid.slice(1); }
     else { const all = cols.map((x) => (x.out ? "" : x.k)), c0 = all.indexOf(k);
       if (k === all[0] && grid[0].length > 1 && grid.every((r, j) => r[0] === String(Number(grid[0][0]) + j))) grid = grid.map((r) => r.slice(1));
       keys = all.slice(c0); }
-    if (!grid.length) return;
+    if (!grid.length) return true;
     const out = [...lines]; grid.forEach((row, r) => { const j = i + r; out[j] = { ...(out[j] ?? emptyLine()) };
       row.forEach((v, c) => { const key = keys[c]; if (key) (out[j] as any)[key] = v; }); });
     setLines(out); link(out);
-    setMsg({ ok: true, t: `Đã dán ${grid.length} dòng × ${Math.max(...grid.map((r) => r.length))} cột${byName ? " (ghép theo tên cột)" : ""}.` }); };
+    setMsg({ ok: true, t: `Đã dán ${grid.length} dòng × ${Math.max(...grid.map((r) => r.length))} cột${byName ? " (ghép theo tên cột)" : ""}.` }); return true; };
+  // Chọn vùng như Excel: kéo chuột qua các ô / Shift+click / bấm tiêu đề cột (cả cột) / bấm số No (cả dòng) -> Ctrl+C chép, Ctrl+V dán, Delete xóa
+  type Sel = { a: [number, number]; b: [number, number] };
+  const [sel, setSel] = useState<Sel | null>(null), drag = useRef(false), tbl = useRef<HTMLTableElement>(null);
+  const rng = sel && { r0: Math.min(sel.a[0], sel.b[0]), r1: Math.max(sel.a[0], sel.b[0]), c0: Math.min(sel.a[1], sel.b[1]), c1: Math.max(sel.a[1], sel.b[1]) };
+  const multi = !!rng && (rng.r0 !== rng.r1 || rng.c0 !== rng.c1 || (sel as any).hard);
+  const inSel = (i: number, ci: number) => multi && i >= rng!.r0 && i <= rng!.r1 && ci >= rng!.c0 && ci <= rng!.c1;
+  const offInputs = () => { (document.activeElement as HTMLElement | null)?.blur?.(); window.getSelection()?.removeAllRanges(); };
+  const cellTxt = (i: number, ci: number) => { const x = cols[ci], l = lines[i], c = calc[i]; if (!x || !l) return "";
+    return x.k === "custCode" ? codes[customer] ?? "" : x.out ? x.out(c) : autoBuy(l, c, x.k) ? n0(c.buy) : String(showCell(l, resolveLine(l, params), i, x.k) ?? ""); };
+  const cellEv = (i: number, ci: number) => ({
+    onMouseDown: (e: React.MouseEvent) => { if (e.button) return; if (e.shiftKey && sel) { e.preventDefault(); offInputs(); setSel({ a: sel.a, b: [i, ci], hard: true } as Sel); return; }
+      drag.current = true; setSel({ a: [i, ci], b: [i, ci] }); },
+    onMouseEnter: () => { if (!drag.current || !sel) return; offInputs(); setSel({ a: sel.a, b: [i, ci] }); } });
+  const colSel = (ci: number, shift: boolean) => { offInputs(); const last = Math.max(lines.length - 1, 0);
+    setSel({ a: [0, shift && sel ? sel.a[1] : ci], b: [last, ci], hard: true } as Sel); };
+  const rowSel = (i: number, shift: boolean) => { offInputs(); setSel({ a: [shift && sel ? sel.a[0] : i, 0], b: [i, cols.length - 1], hard: true } as Sel); };
+  useEffect(() => {
+    const up = () => { drag.current = false; };
+    const down = (e: MouseEvent) => { if (!tbl.current?.contains(e.target as Node)) setSel(null); };
+    const busy = () => { const a = document.activeElement as HTMLInputElement | null; return !!a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && !tbl.current?.contains(a); };
+    const copy = (e: ClipboardEvent) => { if (!multi || !rng || busy() || (document.activeElement as HTMLElement)?.tagName === "INPUT") return;
+      const t = Array.from({ length: rng.r1 - rng.r0 + 1 }, (_, r) => Array.from({ length: rng.c1 - rng.c0 + 1 }, (_, c) => { const v = cellTxt(rng.r0 + r, rng.c0 + c); return /[\t\n"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join("\t")).join("\r\n");
+      e.clipboardData?.setData("text/plain", t); e.preventDefault(); setMsg({ ok: true, t: `Đã chép ${rng.r1 - rng.r0 + 1} dòng × ${rng.c1 - rng.c0 + 1} cột – dán (Ctrl+V) vào Excel hoặc ô bất kỳ.` }); };
+    const paste = (e: ClipboardEvent) => { if (!multi || !rng || (document.activeElement as HTMLElement)?.tagName === "INPUT" || busy()) return;
+      const all = cols.map((x) => x.k), k = all.slice(rng.c0).find((kk, j) => !cols[rng.c0 + j].out) ?? ""; if (!k) return;
+      if (applyPaste(e.clipboardData?.getData("text/plain") ?? "", rng.r0, k, true)) e.preventDefault(); };
+    const key = (e: KeyboardEvent) => { if (!multi || !rng || (document.activeElement as HTMLElement)?.tagName === "INPUT" || busy()) return;
+      if (e.key === "Escape") setSel(null);
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); const ks = cols.slice(rng.c0, rng.c1 + 1).filter((x) => !x.out).map((x) => x.k);
+        setLines((ls) => ls.map((l, i) => (i < rng.r0 || i > rng.r1 ? l : { ...l, ...Object.fromEntries(ks.map((kk) => [kk, kk === "qty" ? "1" : ""])) }))); } };
+    window.addEventListener("mouseup", up); document.addEventListener("mousedown", down); document.addEventListener("copy", copy); document.addEventListener("paste", paste); document.addEventListener("keydown", key);
+    return () => { window.removeEventListener("mouseup", up); document.removeEventListener("mousedown", down); document.removeEventListener("copy", copy); document.removeEventListener("paste", paste); document.removeEventListener("keydown", key); };
+  });
   const lookup = (i: number) => start(async () => setLook({ i, rows: await lookupKho([lines[i].code, lines[i].name, lines[i].specs].filter(Boolean).join(" ").slice(0, 60)) }));
   const pick = (i: number, k: any) => { setLines((ls) => ls.map((l, j) => (j === i ? { ...l, code: l.code || k.code, name: l.name || k.name, specs: l.specs || k.specs, supplier: k.sup,
     rmb: k.rmb ? String(k.rmb) : l.rmb, buyVnd: !k.rmb && k.vnd ? String(k.vnd) : l.buyVnd, rate: k.rmb && k.vnd ? String(Math.round(k.vnd / k.rmb)) : l.rate } : l))); setLook(null); };
@@ -149,7 +193,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
         <label className="text-sm text-sub">🛡 Bảo hành<select value={wOther || !WARRANTY_OPTS.includes(warranty) ? OTHER : warranty} onChange={(e) => { const v = e.target.value, o = v === OTHER; setWOther(o); setWarranty(o ? "" : v); }} className={`${inp} mt-1 text-ink`}>{[...WARRANTY_OPTS, OTHER].map((w) => <option key={w}>{w}</option>)}</select>
           {(wOther || !WARRANTY_OPTS.includes(warranty)) && <input autoFocus value={warranty} onChange={(e) => setWarranty(e.target.value)} placeholder="Nhập nội dung bảo hành" className={`${inp} mt-1 text-ink`} />}</label>
       </div>
-      <details className="glass p-4">
+      <details open className="glass p-4">
         <summary className="cursor-pointer font-semibold">⚙️ Cấu hình chi phí <span className="ml-2 text-sm font-normal text-sub">{summary || "chưa đặt (bấm để mở)"}</span></summary>
         <div key={ver} className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-5 xl:grid-cols-10">
           {([["end", "End user %"], ["buy", "Buyer %"], ["pay", "Payback %"], ["mgmt", "Quản lý %"], ["tax", "Thuế NK %"], ["vat", "VAT chi phí %"], ["trans", "Vận chuyển/dòng"], ["rate", "Tỷ giá RMB"], ["round_step", "Làm tròn giá"]] as [keyof Params, string][]).map(([k, l]) => (
@@ -157,6 +201,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
               : k === "round_step" ? <select value={params.round_step} onChange={(e) => P("round_step", e.target.value)} className={`${inp} mt-1 text-ink`}>{[0, 100, 1000, 10000].map((v) => <option key={v} value={v}>{v ? `lên ${v.toLocaleString("vi-VN")}` : "không"}</option>)}</select>
               : <input defaultValue={params[k] || ""} onChange={(e) => P(k, e.target.value)} className={`${inp} mt-1 text-ink`} />}</label>))}
         </div>
+        <button type="button" onClick={applyCosts} className="mt-3 rounded-lg bg-electric/70 px-4 py-1.5 text-sm font-semibold text-ink" title="Ghi cấu hình này xuống tất cả dòng và tính lại tiền End user, Buyer, thuế, VAT, vận chuyển, lãi">✅ Apply cấu hình chi phí</button>
       </details>
       <details className="glass p-4">
         <summary className="cursor-pointer font-semibold">🧮 Công thức giá <span className="ml-2 text-sm font-normal text-sub">AP / giá bán, tính giá theo % lãi mục tiêu – áp cho tất cả dòng</span></summary>
@@ -167,20 +212,21 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
         </div>
       </details>
       <div className="glass overflow-x-auto p-3">
-        <div className="mb-2 flex items-center gap-3 text-xs text-sub"><span>{lines.length} hạng mục · Nhập hoặc dán (Ctrl+V) cả cột / cả vùng từ Excel vào ô bất kỳ. Công thức: =BUY*1.2, =AP*1.25, =RMB*RATE.</span>
+        <div className="mb-2 flex items-center gap-3 text-xs text-sub"><span>{lines.length} hạng mục · Nhập hoặc dán (Ctrl+V) cả cột / cả vùng từ Excel vào ô bất kỳ. Chép: kéo chuột chọn vùng hoặc bấm tiêu đề cột → Ctrl+C. Công thức: =BUY*1.2, =AP*1.25, =RMB*RATE.</span>
           <label className="ml-auto flex items-center gap-1 whitespace-nowrap"><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />Đủ cột</label></div>
         <datalist id="sups">{suppliers.map((v) => <option key={v} value={v} />)}</datalist>
-        <table className="text-sm">
-          <thead className="text-left text-sub"><tr><th className="px-1">No</th>{cols.map((x) => <th key={x.k} className={`px-1 ${x.w} ${x.out ? "text-right" : ""}`}>{x.l}</th>)}
+        <table ref={tbl} className={`text-sm ${multi ? "select-none" : ""}`}>
+          <thead className="text-left text-sub"><tr><th className="px-1">No</th>{cols.map((x, ci) => <th key={x.k} onMouseDown={(e) => { e.preventDefault(); colSel(ci, e.shiftKey); }} title="Bấm để chọn cả cột (Shift = nhiều cột), Ctrl+C để chép"
+              className={`cursor-pointer select-none px-1 hover:text-ink ${x.w} ${x.out ? "text-right" : ""} ${multi && ci >= rng!.c0 && ci <= rng!.c1 ? "text-cyan" : ""}`}>{x.l}</th>)}
             {full && <th className="px-1">Cảnh báo</th>}<th></th></tr></thead>
           <tbody>{lines.map((l, i) => { const c = calc[i], rl = resolveLine(l, params); return (
             <tr key={i} className="border-t border-white/5 align-top">
-              <td className="px-1 py-1.5 text-sub">{i + 1}</td>
-              {cols.map((x) => x.k === "custCode" ? <td key={x.k} className="px-1 py-2 text-sub">{codes[customer] ?? ""}</td> : x.out ? <td key={x.k} className={`whitespace-nowrap px-1 py-2 text-right ${x.k === "profit" || x.k === "pct" ? (c.profit < 0 ? "text-bad" : "text-ok") : ""}`}>{x.out(c)}</td>
-                : <td key={x.k} className={`px-1 py-1 ${x.w}`}><input value={autoBuy(l, c, x.k) ? n0(c.buy) : showCell(l, rl, i, x.k)} readOnly={autoBuy(l, c, x.k)} data-cell={`${i}:${x.k}`} list={x.k === "supplier" ? "sups" : undefined} onFocus={() => setFoc(`${i}:${x.k}`)} onBlur={() => setFoc("")}
+              <td onMouseDown={(e) => { e.preventDefault(); rowSel(i, e.shiftKey); }} title="Bấm để chọn cả dòng" className="cursor-pointer select-none px-1 py-1.5 text-sub hover:text-ink">{i + 1}</td>
+              {cols.map((x, ci) => { const hl = inSel(i, ci) ? "bg-electric/25" : ""; return x.k === "custCode" ? <td key={x.k} {...cellEv(i, ci)} className={`px-1 py-2 text-sub ${hl}`}>{codes[customer] ?? ""}</td> : x.out ? <td key={x.k} {...cellEv(i, ci)} className={`whitespace-nowrap px-1 py-2 text-right ${hl} ${x.k === "profit" || x.k === "pct" ? (c.profit < 0 ? "text-bad" : "text-ok") : ""}`}>{x.out(c)}</td>
+                : <td key={x.k} {...cellEv(i, ci)} className={`px-1 py-1 ${x.w} ${hl}`}><input value={autoBuy(l, c, x.k) ? n0(c.buy) : showCell(l, rl, i, x.k)} readOnly={autoBuy(l, c, x.k)} data-cell={`${i}:${x.k}`} list={x.k === "supplier" ? "sups" : undefined} onFocus={() => setFoc(`${i}:${x.k}`)} onBlur={() => setFoc("")}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const nx = document.querySelector<HTMLInputElement>(`[data-cell="${i + 1}:${x.k}"]`); nx ? nx.focus() : e.currentTarget.blur(); } }}
                   onChange={(e) => set(i, x.k as keyof Line, e.target.value)} onPaste={(e) => pasteGrid(e, i, x.k)} className={`${inp} ${isFormula((l as any)[x.k]) ? "text-cyan" : autoBuy(l, c, x.k) ? "opacity-70" : ""}`} title={autoBuy(l, c, x.k) ? "Tự tính = Giá mua (RMB) × tỷ giá" : isFormula((l as any)[x.k]) ? `Công thức: ${(l as any)[x.k]}` : undefined}
-                  placeholder={x.k === "buyVnd" && c.rmb > 0 ? n0(c.buy) : undefined} /></td>)}
+                  placeholder={x.k === "buyVnd" && c.rmb > 0 ? n0(c.buy) : undefined} /></td>; })}
               {full && <td className="max-w-[22ch] px-1 py-2 text-xs text-warn">{[l.note, ...c.warn].filter(Boolean).join(" · ")}</td>}
               <td className="whitespace-nowrap px-1 py-1">
                 {seeCost && <button type="button" title="Tra giá mua trong Kho" onClick={() => lookup(i)} className="px-1">🔎</button>}
