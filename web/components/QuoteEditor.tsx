@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget, roundPrice, pctStr } from "@/lib/quoteCalc";
-import { parsePaste } from "@/lib/pasteRows";
+import { headKey, isTotalRow, parsePaste, parseTSV } from "@/lib/pasteRows";
 import { saveQuoteAction, suggestNoAction, lookupKho, linkCustAction, matchAction, newBuyAction, newBuySaveAction } from "@/app/(app)/quotes/new/actions";
 
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
@@ -13,7 +13,7 @@ const WARRANTY_OPTS = ["N/A", "03 tháng", "06 tháng", "12 tháng", "24 tháng"
 type Col = { k: string; l: string; w: string; cost?: boolean; out?: (c: Calc) => string };
 const pct = (c: Calc) => `${pctStr(c.pct)}`;
 const COMPACT: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "qty", l: "Q'ty", w: "w-16" },
-  { k: "buyVnd", l: "Giá vốn", w: "w-28", cost: true }, { k: "ap", l: "AP", w: "w-28" }, { k: "price", l: "Giá bán", w: "w-28" }, { k: "total", l: "Thành tiền", w: "w-28", out: (c) => n0(c.total) },
+  { k: "rmb", l: "Giá mua (RMB)", w: "w-24", cost: true }, { k: "buyVnd", l: "Giá vốn (VND)", w: "w-28", cost: true }, { k: "ap", l: "AP", w: "w-28" }, { k: "price", l: "Giá bán", w: "w-28" }, { k: "total", l: "Thành tiền", w: "w-28", out: (c) => n0(c.total) },
   { k: "profit", l: "Lãi", w: "w-28", cost: true, out: (c) => n0(c.profit) }, { k: "pct", l: "Lãi (%)", w: "w-20", cost: true, out: pct }];
 const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "custCode", l: "Mã khách hàng", w: "w-24", out: () => "" }, { k: "category", l: "Loại hàng", w: "w-28" },
   { k: "qty", l: "Q'ty", w: "w-16" }, { k: "unit", l: "ĐVT", w: "w-16" }, { k: "rate", l: "Exchange rate", w: "w-24", cost: true }, { k: "rmb", l: "Buying price (RMB)", w: "w-24", cost: true },
@@ -56,6 +56,8 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
   // Ô có công thức (=BUY*1.2): đang sửa thì hiện công thức, Enter / rời ô thì hiện kết quả (như Excel)
   const showCell = (l: Line, rl: Line, i: number, k: string) => { const raw = (l as any)[k] ?? ""; if (foc === `${i}:${k}` || !isFormula(raw)) return raw;
     const v = Number((rl as any)[k]); return Number.isFinite(v) ? (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("vi-VN") : String(+v.toFixed(4))) : raw; };
+  // Giá vốn VND tự tính = RMB × tỷ giá (dòng / Cấu hình) khi có giá mua RMB – khóa ô để không gõ đè
+  const autoBuy = (l: Line, c: { rmb: number; rate: number }, k: string) => k === "buyVnd" && c.rmb > 0 && c.rate > 0 && !isFormula(l.buyVnd);
   // 🔗 Matching & tính giá tại bảng này (logic app cũ): khớp kho -> điền tên/specs/NCC còn trống; giá kho chỉ áp sau khi người dùng xác nhận
   const runMatch = () => { const act = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.code || l.name || l.specs);
     if (!act.length) return setMsg({ ok: false, t: "Nhập ít nhất một hạng mục trong bảng." });
@@ -112,13 +114,22 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
     start(async () => { const r = await linkCustAction(ls, cust); if (r.n) { setLines((cur) => (cur.length === r.lines.length ? r.lines.map((l, i) => ({ ...cur[i], code: cur[i].code || l.code, code2: cur[i].code2 || l.code2, supplier: cur[i].supplier || l.supplier })) : cur));
       setMsg({ ok: true, t: `Đã tự điền mã nội bộ KH / NCC cho ${r.n} dòng (từ Kho của ${cust}).` }); } }); };
   const cols = (full ? FULL : COMPACT).filter((x) => seeCost || !x.cost), editKeys = cols.filter((x) => !x.out).map((x) => x.k);
-  // Dán như Excel: nhiều dòng / nhiều cột -> điền xuống dưới & sang phải từ ô đang đứng, thiếu dòng thì thêm dòng
+  // Dán như Excel: vùng nhiều dòng × nhiều cột từ ô đang đứng -> điền xuống & sang phải theo đúng thứ tự cột đang hiện, thiếu dòng thì thêm.
+  // Linh hoạt: có dòng tiêu đề -> ghép theo TÊN cột; cột đầu là STT 1,2,3… mà dán vào ô Part number -> bỏ cột STT; bỏ dòng Total/Tổng cộng.
   const pasteGrid = (e: React.ClipboardEvent<HTMLInputElement>, i: number, k: string) => {
-    const t = e.clipboardData.getData("text/plain").replace(/\r/g, ""); if (!/[\n\t]/.test(t.replace(/\n$/, ""))) return;
-    e.preventDefault(); const grid = t.replace(/\n$/, "").split("\n").map((r) => r.split("\t")), c0 = editKeys.indexOf(k);
-    setLines((ls) => { const out = [...ls]; grid.forEach((row, r) => { const j = i + r; out[j] = { ...(out[j] ?? emptyLine()) };
-      row.forEach((v, c) => { const key = editKeys[c0 + c]; if (key) (out[j] as any)[key] = v.trim(); }); }); return out; });
-    setMsg({ ok: true, t: `Đã dán ${grid.length} dòng × ${Math.max(...grid.map((r) => r.length))} cột.` }); };
+    let grid = parseTSV(e.clipboardData.getData("text/plain")); if (!grid.length || (grid.length === 1 && grid[0].length === 1)) return;
+    e.preventDefault(); grid = grid.filter((r) => !isTotalRow(r)); if (!grid.length) return;
+    const ok = new Set(editKeys), head = grid[0].map(headKey), byName = head.filter((h) => h && ok.has(h)).length >= 2;
+    let keys: string[];
+    if (byName) { keys = head.map((h) => (h && ok.has(h) ? h : "")); grid = grid.slice(1); }
+    else { const all = cols.map((x) => (x.out ? "" : x.k)), c0 = all.indexOf(k);
+      if (k === all[0] && grid[0].length > 1 && grid.every((r, j) => r[0] === String(Number(grid[0][0]) + j))) grid = grid.map((r) => r.slice(1));
+      keys = all.slice(c0); }
+    if (!grid.length) return;
+    const out = [...lines]; grid.forEach((row, r) => { const j = i + r; out[j] = { ...(out[j] ?? emptyLine()) };
+      row.forEach((v, c) => { const key = keys[c]; if (key) (out[j] as any)[key] = v; }); });
+    setLines(out); link(out);
+    setMsg({ ok: true, t: `Đã dán ${grid.length} dòng × ${Math.max(...grid.map((r) => r.length))} cột${byName ? " (ghép theo tên cột)" : ""}.` }); };
   const lookup = (i: number) => start(async () => setLook({ i, rows: await lookupKho([lines[i].code, lines[i].name, lines[i].specs].filter(Boolean).join(" ").slice(0, 60)) }));
   const pick = (i: number, k: any) => { setLines((ls) => ls.map((l, j) => (j === i ? { ...l, code: l.code || k.code, name: l.name || k.name, specs: l.specs || k.specs, supplier: k.sup,
     rmb: k.rmb ? String(k.rmb) : l.rmb, buyVnd: !k.rmb && k.vnd ? String(k.vnd) : l.buyVnd, rate: k.rmb && k.vnd ? String(Math.round(k.vnd / k.rmb)) : l.rate } : l))); setLook(null); };
@@ -165,9 +176,9 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
             <tr key={i} className="border-t border-white/5 align-top">
               <td className="px-1 py-1.5 text-sub">{i + 1}</td>
               {cols.map((x) => x.k === "custCode" ? <td key={x.k} className="px-1 py-2 text-sub">{codes[customer] ?? ""}</td> : x.out ? <td key={x.k} className={`whitespace-nowrap px-1 py-2 text-right ${x.k === "profit" || x.k === "pct" ? (c.profit < 0 ? "text-bad" : "text-ok") : ""}`}>{x.out(c)}</td>
-                : <td key={x.k} className={`px-1 py-1 ${x.w}`}><input value={showCell(l, rl, i, x.k)} data-cell={`${i}:${x.k}`} onFocus={() => setFoc(`${i}:${x.k}`)} onBlur={() => setFoc("")}
+                : <td key={x.k} className={`px-1 py-1 ${x.w}`}><input value={autoBuy(l, c, x.k) ? n0(c.buy) : showCell(l, rl, i, x.k)} readOnly={autoBuy(l, c, x.k)} data-cell={`${i}:${x.k}`} onFocus={() => setFoc(`${i}:${x.k}`)} onBlur={() => setFoc("")}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const nx = document.querySelector<HTMLInputElement>(`[data-cell="${i + 1}:${x.k}"]`); nx ? nx.focus() : e.currentTarget.blur(); } }}
-                  onChange={(e) => set(i, x.k as keyof Line, e.target.value)} onPaste={(e) => pasteGrid(e, i, x.k)} className={`${inp} ${isFormula((l as any)[x.k]) ? "text-cyan" : ""}`} title={isFormula((l as any)[x.k]) ? `Công thức: ${(l as any)[x.k]}` : undefined}
+                  onChange={(e) => set(i, x.k as keyof Line, e.target.value)} onPaste={(e) => pasteGrid(e, i, x.k)} className={`${inp} ${isFormula((l as any)[x.k]) ? "text-cyan" : autoBuy(l, c, x.k) ? "opacity-70" : ""}`} title={autoBuy(l, c, x.k) ? "Tự tính = Giá mua (RMB) × tỷ giá" : isFormula((l as any)[x.k]) ? `Công thức: ${(l as any)[x.k]}` : undefined}
                   placeholder={x.k === "buyVnd" && c.rmb > 0 ? n0(c.buy) : undefined} /></td>)}
               {full && <td className="max-w-[22ch] px-1 py-2 text-xs text-warn">{[l.note, ...c.warn].filter(Boolean).join(" · ")}</td>}
               <td className="whitespace-nowrap px-1 py-1">
