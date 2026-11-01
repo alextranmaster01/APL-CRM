@@ -4,15 +4,40 @@ import { writeDb, Row, fetchAll } from "./db";
 import { driveReady, upload, safeName, download } from "./drive";
 import { createHash } from "crypto";
 
-/** Port supplier_po_text: bảng chữ căn cột để dán chat/email NCC. */
+/** Same TXT-only layout as Streamlit supplier_po_text; never alter the XLSX form. */
 export function poText(recs: Row[]) {
-  const rmb = recs.some((r) => Number(r.buying_price_rmb) > 0), pk = rmb ? "buying_price_rmb" : "buying_price_vnd";
-  const num = (v: number) => (Math.round(v * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
-  const sp = (v: any) => String(v ?? "").split(/\s+/).filter(Boolean).join(" ");
-  const cells = recs.map((r, i) => [String(i + 1), sp(r.item_name), sp(r.specs || r.item_code), num(Number(r.qty) || 0), num(Number(r[pk]) || 0), num((Number(r.qty) || 0) * (Number(r[pk]) || 0))]);
-  const heads = ["No", "Item Name", "Specs/Part Number", "Q'ty", "Unit Price", "Amount"], w = heads.map((h, i) => Math.max(h.length, ...cells.map((c) => c[i].length)));
-  const lines = [heads.map((h, i) => h.padEnd(w[i])).join(" | "), ...cells.map((c) => c.map((v, i) => (i < 3 ? v.padEnd(w[i]) : v.padStart(w[i]))).join(" | "))];
-  lines.push("-".repeat(lines[0].length), "Total Amount: " + num(recs.reduce((a, r) => a + (Number(r.qty) || 0) * (Number(r[pk]) || 0), 0)));
+  const rmb = recs.some((r) => Number(r.buying_price_rmb) > 0);
+  const priceKey = rmb ? "buying_price_rmb" : "buying_price_vnd";
+  const clean = (v: unknown) => String(v ?? "").replace(/\|/g, "¦").trim().replace(/\s+/g, " ");
+  const amount = (v: unknown) => Number(v) || 0;
+  const num = (v: number) => Number(v.toFixed(2)).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const nameWithCode = (r: Row) => {
+    const name = clean(r.item_name), code = clean(r.item_code);
+    if (!name) return code; // Fall back only to the actual item code; no inferred value.
+    if (!code) return name;
+    const safe = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^A-Za-z0-9])${safe}(?=$|[^A-Za-z0-9])`, "i").test(name) ? name : `${name} ${code}`;
+  };
+  // Unicode full-/wide-width glyphs must take two monospace columns.
+  const isWide = (cp: number) => (cp >= 0x1100 && (cp <= 0x115f || cp === 0x2329 || cp === 0x232a ||
+    (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x20000 && cp <= 0x3fffd)));
+  const width = (v: string) => [...v].reduce((n, c) => n + (isWide(c.codePointAt(0) || 0) ? 2 : 1), 0);
+  const pad = (v: string, w: number, right = false) => {
+    const spaces = " ".repeat(Math.max(0, w - width(v)));
+    return right ? spaces + v : v + spaces;
+  };
+  const headers = ["No", "Item Name", "Specs / Part Number", "Q'ty", "Unit Price", "Amount"];
+  const cells = recs.map((r, i) => {
+    const qty = amount(r.qty), unit = amount(r[priceKey]);
+    return [String(i + 1), nameWithCode(r), clean(r.specs || r.item_code), num(qty), num(unit), num(qty * unit)];
+  });
+  const widths = headers.map((h, i) => Math.max(width(h), ...cells.map((c) => width(c[i]))));
+  const lines = [headers.map((h, i) => pad(h, widths[i])).join(" | "),
+    ...cells.map((c) => c.map((v, i) => pad(v, widths[i], i >= 3)).join(" | "))];
+  lines.push("-".repeat(width(lines[0])), "TOTAL AMOUNT: " + num(recs.reduce((sum, r) => sum + amount(r.qty) * amount(r[priceKey]), 0)));
   return lines.join("\n") + "\n";
 }
 
