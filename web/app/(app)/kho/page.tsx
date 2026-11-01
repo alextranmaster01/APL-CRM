@@ -1,5 +1,6 @@
 import PoSearchSelect from "@/components/PoSearchSelect";
 import { getUser } from "@/lib/auth";
+import { fetchAll } from "@/lib/db";
 import { can, canPage } from "@/lib/roles";
 import { khoTable, KHO_COLS, KHO_FIT, KHO_PRICE, KHO_COST } from "@/lib/lists";
 import { fmtDate } from "@/lib/today";
@@ -19,6 +20,8 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
   const u = getUser()!;
   if (!canPage(u.role, "Kho hàng")) return <NoAccess page="Kho hàng" />;
   const { rows, hit, total, pairs, pairSearch, pairSamples, cost, price } = await khoTable(f, u.role), danger = can("danger", u.role);
+  const missingPairs = pairs.filter(x => !x.split("\t")[0]);
+  const knownCustomers = [...new Set((await fetchAll("crm_customers")).map(r => String(r.short_name ?? "").trim()).filter(Boolean))].sort();
   const edit = f.edit ? rows.find((r) => Number(r.id) === Number(f.edit)) : undefined;
   const qs = (o: Partial<SP>) => { const p = new URLSearchParams(); const m = { q: f.q, cols: f.cols, all: f.all, pair: f.pair, ...o }; for (const [k, v] of Object.entries(m)) if (v) p.set(k, v); return `/kho?${p}`; };
   const back = new URLSearchParams(Object.entries({ q: f.q, cols: f.cols, all: f.all }).filter(([, v]) => v) as [string, string][]).toString();
@@ -29,16 +32,28 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
       <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Kho hàng · giá mua <span className="text-base font-normal text-sub">{total.toLocaleString("vi-VN")} mặt hàng</span></h1>
       {f.ok && <p className="text-sm text-emerald-400">✅ {f.ok}</p>}{f.err && <p className="text-sm text-rose-400">{f.err}</p>}
       {cost && <div className="flex flex-wrap items-start gap-2">
+        <details className="glass p-3" open={!!(f.pair && !f.pair.split("\t")[0])}>
+          <summary className="cursor-pointer text-sm">👤 Bổ sung Customer cho PO đang trống ({missingPairs.length} PO)</summary>
+          <p className="mt-2 text-xs text-amber-300">Chỉ bổ sung Customer cho item cùng PO chưa có khách. Không gán theo Supplier và không sửa Customer đã có; nếu có xung đột PO/Tracking/Hóa đơn, hệ thống dừng.</p>
+          {missingPairs.length && knownCustomers.length ? <form action={khoAction} className="mt-2 flex flex-wrap items-center gap-2">
+            <input type="hidden" name="op" value="assign_customer" /><input type="hidden" name="back" value={back} />
+            <PoSearchSelect name="missing_pair" pairs={missingPairs} searchIndex={pairSearch} samples={pairSamples} initial={f.pair} className={inputCls} />
+            <select name="customer" required className={inputCls} defaultValue=""><option value="" disabled>Chọn khách hàng chính xác</option>{knownCustomers.map(c => <option key={c} value={c}>{c}</option>)}</select>
+            <input name="pw" type="password" required placeholder="Mật khẩu xác nhận" className={`${inputCls} w-40`} />
+            <label className="text-sm"><input type="checkbox" name="confirm" value="1" required /> Xác nhận gán cả PO</label>
+            <button className={btn}>Gán khách hàng cho PO</button>
+          </form> : <p className="mt-2 text-xs text-sub">Không có PO thiếu Customer hoặc chưa có danh mục khách hàng.</p>}
+        </details>
         <details className="glass p-3" open={!!edit || !!f.pair}><summary className="cursor-pointer text-sm">✏️ Đổi số PO đồng bộ · áp dụng tất cả item</summary>
-          {pairs.length ? <form action={khoAction} className="mt-2 flex flex-wrap items-center gap-2"><input type="hidden" name="op" value="rename" /><input type="hidden" name="back" value={back} />
-            <PoSearchSelect name="pair" pairs={pairs} searchIndex={pairSearch} samples={pairSamples} initial={f.pair || (edit ? `${String(edit.customer ?? "").trim()}\t${String(edit.po_no ?? "").trim()}` : undefined)} className={inputCls} />
+          {pairs.some(x => !!x.split("\t")[0]) ? <form action={khoAction} className="mt-2 flex flex-wrap items-center gap-2"><input type="hidden" name="op" value="rename" /><input type="hidden" name="back" value={back} />
+            <PoSearchSelect name="pair" pairs={pairs.filter(x => !!x.split("\t")[0])} searchIndex={pairSearch} samples={pairSamples} initial={f.pair || (edit ? `${String(edit.customer ?? "").trim()}\t${String(edit.po_no ?? "").trim()}` : undefined)} className={inputCls} />
             <input name="new" required placeholder="Số PO mới" className={`${inputCls} w-36`} /><input name="pw" type="password" required placeholder="Mật khẩu xác nhận" className={`${inputCls} w-40`} />
             <label className="text-sm"><input type="checkbox" name="confirm" value="1" /> Xác nhận đồng bộ số PO</label><button className={btn}>Lưu số PO đồng bộ</button>
             <p className="w-full text-xs text-sub">Đổi số PO ở kho và tất cả bảng liên quan (PO khách, PO NCC, Tracking, Thanh toán, Chứng từ, Dự án…).</p></form>
           : <p className="mt-2 text-xs text-sub">Chưa có PO khách liên kết với kho.</p>}</details>
         <details className="glass p-3" open={!!f.pair}><summary className="cursor-pointer text-sm">📤 Tạo báo giá từ PO trong Kho</summary>
-          {pairs.length ? <form action="/quotes/new" method="get" className="mt-2 flex flex-wrap items-center gap-2">
-            <PoSearchSelect name="kpo" pairs={pairs} searchIndex={pairSearch} samples={pairSamples} initial={f.pair || (edit ? `${String(edit.customer ?? "").trim()}\t${String(edit.po_no ?? "").trim()}` : undefined)} className={inputCls} />
+          {pairs.some(x => !!x.split("\t")[0]) ? <form action="/quotes/new" method="get" className="mt-2 flex flex-wrap items-center gap-2">
+            <PoSearchSelect name="kpo" pairs={pairs.filter(x => !!x.split("\t")[0])} searchIndex={pairSearch} samples={pairSamples} initial={f.pair || (edit ? `${String(edit.customer ?? "").trim()}\t${String(edit.po_no ?? "").trim()}` : undefined)} className={inputCls} />
             <select name="kmode" className={inputCls}><option value="po">Lấy giá bán đang có trong PO</option><option value="history">Ưu tiên giá báo gần nhất khớp item, nếu thiếu lấy giá PO</option></select>
             <button className={btn}>Tạo bản nháp báo giá →</button>
             <p className="w-full text-xs text-sub">Không sửa dữ liệu Kho, không tự ghi lịch sử. Kiểm tra giá, số lượng và thông số trên form Báo giá trước khi lưu.</p>
@@ -75,7 +90,7 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
                   : NUM.has(k) ? n2(r[k]) : k === "po_date" ? fmtDate(r[k]) : String(r[k] ?? "")}
                 {k === "qty" && r._n > 1 && <div className="text-xs text-sub">×{r._n} lần</div>}
                 {k === "item_name" && r._hidden > 0 && <div className="text-xs text-sub">· ẩn {r._hidden} giá</div>}</td>)}
-              {cost && <td className="whitespace-nowrap pl-2">{(!r._n || r._n === 1) && <><a href={qs({ edit: String(r.id) })} title="Sửa tên, specs, giá của item">✏️</a>{String(r.customer ?? "").trim() && String(r.po_no ?? "").trim() && <><a className="ml-2 text-cyan" href={qs({ edit: undefined, pair: `${String(r.customer).trim()}\t${String(r.po_no).trim()}` })} title="Đổi số PO của toàn bộ item cùng PO">🔁 PO</a><a className="ml-2 text-emerald-300" href={`/quotes/new?kpo=${encodeURIComponent(`${String(r.customer).trim()}\t${String(r.po_no).trim()}`)}&kmode=history`} title="Tạo báo giá từ toàn bộ item của PO này">📄 BG</a></>}<form action={khoAction} className="inline"><input type="hidden" name="op" value="del" /><input type="hidden" name="id" value={r.id} /><input type="hidden" name="back" value={back} /><button title="Xoá" className="ml-2">🗑</button></form></>}</td>}
+              {cost && <td className="whitespace-nowrap pl-2">{(!r._n || r._n === 1) && <><a href={qs({ edit: String(r.id) })} title="Sửa tên, specs, giá của item">✏️</a>{String(r.po_no ?? "").trim() && !String(r.customer ?? "").trim() && <a className="ml-2 text-amber-300" href={qs({ edit: undefined, pair: `\t${String(r.po_no).trim()}` })} title="Bổ sung Customer cho toàn bộ PO">👤 Khách</a>}{String(r.customer ?? "").trim() && String(r.po_no ?? "").trim() && <><a className="ml-2 text-cyan" href={qs({ edit: undefined, pair: `${String(r.customer).trim()}\t${String(r.po_no).trim()}` })} title="Đổi số PO của toàn bộ item cùng PO">🔁 PO</a><a className="ml-2 text-emerald-300" href={`/quotes/new?kpo=${encodeURIComponent(`${String(r.customer).trim()}\t${String(r.po_no).trim()}`)}&kmode=history`} title="Tạo báo giá từ toàn bộ item của PO này">📄 BG</a></>}<form action={khoAction} className="inline"><input type="hidden" name="op" value="del" /><input type="hidden" name="id" value={r.id} /><input type="hidden" name="back" value={back} /><button title="Xoá" className="ml-2">🗑</button></form></>}</td>}
             </tr>))}</tbody>
         </table>
       </div>
