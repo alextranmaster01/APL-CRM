@@ -22,3 +22,9 @@
 - Web `COMPACT` thêm cột `supplier` "Nhà cung cấp" (sau Giá bán), gợi ý từ NCC trong Kho (`suppliers` prop từ crm_purchases ở quotes/new/page.tsx, datalist `sups`). Streamlit bảng gọn thêm "Supplier" nhãn "Nhà cung cấp".
 - Lưu: đã có sẵn – web quoteRecs `supplier_name` / Streamlit `supplier_name` vào crm_quotations_log; Nhập PO mới lấy Supplier từ báo giá khớp. Không đổi logic → parity N=200 KHỚP 100%.
 - Dán Excel có cột "Supplier/NCC/Nhà cung cấp" → ghép đúng cột.
+
+## Bổ sung: chọn vùng + Ctrl+C như Excel (PR #152)
+- Anh Alex: ô là input riêng nên không kéo chọn cả cột để copy được.
+- `QuoteEditor.tsx`: state `sel` + `cellEv` (kéo chuột / Shift+click), bấm tiêu đề cột = chọn cả cột (Shift = nhiều cột), bấm số No = cả dòng; vùng tô xanh. Listener document: `copy` → TSV giá trị đang hiện (kể cả cột tính); `paste` khi đang chọn vùng → `applyPaste` từ ô trên-trái; Delete xóa vùng; Esc / click ngoài bỏ chọn. `pasteGrid` tách lõi thành `applyPaste(text,i,k)`.
+- Streamlit: data_editor sẵn kéo chọn vùng + Ctrl+C, không đổi.
+- Test Playwright MOCK: kéo 0:code→2:name chép 3×2; tiêu đề Q'ty chép cả cột; Shift tiêu đề nhiều cột; Delete + Ctrl+V vào cột NCC; click 1 ô vẫn gõ được.
