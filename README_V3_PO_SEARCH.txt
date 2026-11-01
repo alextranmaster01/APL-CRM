@@ -1,0 +1,1 @@
+V3: Thay dropdown PO dài bằng tìm kiếm nhập tay tại hai mục Kho: Đổi PO đồng bộ và Tạo báo giá từ PO. Giữ tất cả file trong V2. Upload thay V2, không upload cả hai. Kết quả phải được chọn trước khi gửi form. Chưa test build production.

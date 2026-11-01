@@ -1,0 +1,1 @@
+V2: Khi sua item, khong submit customer/po_no; server luon giu hai truong tu database. Them lien ket ngay tai dong: PO dong bo / BG tu PO. SQL/RPC crm_rename_customer_po can ton tai. Chua test build hoac Supabase live.

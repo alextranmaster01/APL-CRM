@@ -125,7 +125,19 @@ export async function khoTable(f: { q?: string; all?: string }, role: string) {
   const hit = sorted.filter((r) => { const t = fold(KHO_COLS.map(([c]) => r[c]).join(" ")); return words.every((w) => t.includes(w)); }).map(calc);
   const rows = f.all ? hit : khoCompact(hit);
   const pairs = [...new Set(all.filter((r) => s(r.customer) && s(r.po_no)).map((r) => `${s(r.customer)}\t${s(r.po_no)}`))].sort();
-  return { rows, hit: hit.length, total: all.length, pairs, cost: can("see_cost", role), price: can("see_price", role) };
+  // Index tìm PO theo tên/mã/specs của mọi item, kể cả item bị gộp ở chế độ xem gọn.
+  // Chỉ đưa từ khóa mô tả; không đưa giá mua hay dữ liệu nhạy cảm vào client.
+  const pairSearch: Record<string, string> = {};
+  const pairSamples: Record<string, string> = {};
+  for (const r of all) {
+    const customer = s(r.customer), po = s(r.po_no);
+    if (!customer || !po) continue;
+    const key = `${customer}\t${po}`;
+    const info = [s(r.item_code), s(r.item_name), s(r.specs)].filter(Boolean).join(" ");
+    pairSearch[key] = `${pairSearch[key] || ""} ${info}`.trim();
+    if (!pairSamples[key] && info) pairSamples[key] = info.slice(0, 110);
+  }
+  return { rows, hit: hit.length, total: all.length, pairs, pairSearch, pairSamples, cost: can("see_cost", role), price: can("see_price", role) };
 }
 
 /** Lịch sử PO = đơn hàng cũ anh Alex đã upload (crm_quotations_log, history_id IMP-…). Dữ liệu giữ nguyên chỗ cũ

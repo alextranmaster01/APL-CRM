@@ -30,13 +30,16 @@ export async function saveKhoRow(u: User, id: number, fd: FormData) {
   if (!row.item_code && !row.item_name) throw new Error("Cần Mã hoặc Tên.");
   // Đổi PO là nghiệp vụ độc lập. Không bao giờ đổi PO trước rồi lưu item sau.
   // Tránh partial success và tránh việc một item bị tách khỏi nhóm PO.
-  if (id && !MOCK) {
-    const { data: old, error: oldErr } = await writeDb().from("crm_purchases").select("customer,po_no").eq("id", id).single();
-    if (oldErr || !old) throw new Error("Không tìm thấy item Kho cần sửa.");
-    if (String(old.customer ?? "").trim() !== row.customer) throw new Error("Không thể đổi khách hàng từ form item.");
-    if (String(old.po_no ?? "").trim() !== row.po_no) throw new Error("Để đổi PO cho TẤT CẢ item, sử dụng nút ‘Đổi PO đồng bộ’ riêng. Chưa ghi bất kỳ thay đổi nào.");
+  if (id) {
+    // Customer and PO are immutable in the item editor. Read them from DB and NEVER
+    // accept values from the HTML form, even if a browser submits stale values.
+    // Renaming a PO must go through the dedicated transactional RPC.
     delete row.customer;
     delete row.po_no;
+    if (!MOCK) {
+      const { data: old, error: oldErr } = await writeDb().from("crm_purchases").select("id").eq("id", id).single();
+      if (oldErr || !old) throw new Error("Không tìm thấy item Kho cần sửa.");
+    }
   }
   if (MOCK) return id ? "MOCK: đã sửa." : "MOCK: đã thêm.";
   const img = fd.get("img") as File | null;
