@@ -26,14 +26,14 @@ export function quoteSig(recs: Row[]) {
       const p = cfg.params ?? {};
       const forms = (Array.isArray(cfg.full_data) ? cfg.full_data : []).map((x: Row) => [normKey(x["Item code"]), x.__formulas ?? {}]);
       cache.set(raw, [p, JSON.stringify({ params: Object.fromEntries(PKEYS.map((k) => [k, toFloat(p[k], k === "cit" ? 20 : 0)])),
-        nondeduct: [...(cfg.nondeduct ?? NONDEDUCT_DEFAULT)].sort(), formulas: forms })]);
+        nondeduct: [...(cfg.nondeduct ?? NONDEDUCT_DEFAULT)].sort(), entity: cfg.entity, warranty: cfg.warranty, quote_type: cfg.quote_type, full_data: cfg.full_data, formulas: forms })]);
     }
     const [p, sg] = cache.get(raw)!;
     const rates = [["end_user_pct", "end"], ["buyer_pct", "buy"], ["import_tax_pct", "tax"], ["vat_in_pct", "vat"], ["management_fee_pct", "mgmt"], ["payback_pct", "pay"]]
       .map(([f, k]) => toFloat(r[f], toFloat(p[k])));
     return [sg, ...rates, toFloat(r.transportation, toFloat(p.trans))].join(",");
   };
-  return recs.map((r) => [normKey(r.item_code), normKey(r.item_name), normKey(r.specs), r8(r.qty), r8(r.unit_price), r8(r.ap_price_vnd), r8(r.buying_price_vnd), costs(r)].join("|")).sort().join("\n");
+  return recs.map((r) => [normKey(r.item_code), normKey(r.item_name), normKey(r.specs), r8(r.qty), r8(r.unit_price), r8(r.ap_price_vnd), r8(r.buying_price_vnd), s(r.supplier_name), s(r.leadtime), s(r.category), costs(r)].join("|")).sort().join("\n");
 }
 
 /** plan_quote_save -> [số sẽ lưu | null nếu giống hệt bản mới nhất, "new" | số bản trước]. */

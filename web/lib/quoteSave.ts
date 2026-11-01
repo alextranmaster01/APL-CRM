@@ -4,7 +4,7 @@ import { canPage } from "./roles";
 import { fmtDate, parseDate } from "./today";
 import { normKey, toFloat } from "./num";
 import { Line, Params } from "./quoteCalc";
-import { fullData, planSave, qBase, quoteRecords, FORMULA_COLS, type RecIn } from "./quoteRecs";
+import { fullData, planSave, qBase, qRev, quoteRecords, FORMULA_COLS, type RecIn } from "./quoteRecs";
 import type { User } from "./auth";
 
 // Lưu báo giá = cùng bảng / cột / luật số -R như nút "LƯU LỊCH SỬ" của Streamlit (phần tính ở quoteRecs.ts, có test so khớp Python).
@@ -51,9 +51,11 @@ export async function suggestNo() {
 
 /** Mở lại 1 báo giá đã lưu (bản đúng số đó) -> dữ liệu cho form. Ưu tiên config_data.full_data (giữ % từng dòng), thiếu thì dựng từ cột log. */
 export async function loadQuote(no: string, customer: string) {
-  const rows = (await fetchAll("crm_quotations_log")).filter((h) => s(h.quote_no) === s(no) && (!customer || s(h.customer) === s(customer)));
+  const rows = (await fetchAll("crm_quotations_log")).filter((h) => qBase(h.quote_no) === qBase(no) && (!customer || s(h.customer) === s(customer)) && !s(h.history_id).startsWith("IMP-"));
   if (!rows.length) return null;
-  const hid = rows.map((r) => s(r.history_id)).sort().pop()!, mine = rows.filter((r) => s(r.history_id) === hid);
+  const latest = [...new Set(rows.map((r) => s(r.quote_no)))].sort((a, b) => qRev(b) - qRev(a))[0];
+  const candidates = rows.filter((r) => s(r.quote_no) === latest);
+  const hid = candidates.map((r) => s(r.history_id)).sort().pop()!, mine = candidates.filter((r) => s(r.history_id) === hid);
   let cfg: any = {}; try { cfg = JSON.parse(s(mine[0].config_data) || "{}"); } catch {}
   const st = (v: any) => (v == null || v === 0 || v === "0" ? "" : String(v));
   const full: Row[] = Array.isArray(cfg.full_data) && cfg.full_data.length ? cfg.full_data : [];
@@ -66,7 +68,7 @@ export async function loadQuote(no: string, customer: string) {
       price: st(r.unit_price), tax: s(r.import_tax_pct), vatPct: s(r.vat_pct), end: s(r.end_user_pct), buyer: s(r.buyer_pct), mgmt: s(r.management_fee_pct), pay: s(r.payback_pct) }));
   const p = cfg.params ?? {};
   const params = Object.fromEntries(Object.keys({ end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 }).map((k) => [k, toFloat(p[k], k === "cit" ? 20 : 0)])) as Params;
-  return { customer: s(mine[0].customer), date: fmtDate(mine[0].date), iso: (() => { const d = parseDate(mine[0].date); return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : ""; })(), quoteNo: s(no), entity: s(cfg.entity), warranty: s(cfg.warranty), params, lines, service: cfg.quote_type === "service" };
+  return { customer: s(mine[0].customer), date: fmtDate(mine[0].date), iso: (() => { const d = parseDate(mine[0].date); return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : ""; })(), quoteNo: latest, entity: s(cfg.entity), warranty: s(cfg.warranty), params, lines, service: cfg.quote_type === "service" };
 }
 
 /** Công thức ô đã lưu (__formulas, chung với Streamlit) -> đưa lại vào ô để mở báo giá cũ vẫn còn liên kết như Excel. */

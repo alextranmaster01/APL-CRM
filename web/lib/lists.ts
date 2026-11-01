@@ -52,8 +52,13 @@ export async function quotes(f: { q?: string; old?: string; m?: string; r?: stri
   if (terms.length) for (const r of await fetchAll("crm_purchases").catch(() => [] as Row[])) {
     const k = s(r.item_code).toLowerCase(); if (k) kho.set(k, (kho.get(k) ?? "") + " " + qfold(["hev_code", "imv_code", "item_name", "specs"].map((c) => s(r[c])).join(" ")));
   }
+  // Keep historical rows in DB, but present exactly the newest revision to users.
+  const newest = new Map<string, number>();
+  for (const h of logs) { const k = key(h.customer, h.quote_no), rev = +(s(h.quote_no).match(/-R(\d+)$/i)?.[1] ?? 0);
+    newest.set(k, Math.max(newest.get(k) ?? -1, rev)); }
   const g = new Map<string, { date: Date | null; d: string; customer: string; no: string; n: number; total: number; profit: number; by: string; txt: string[]; keys: string[] }>();
   for (const h of logs) {
+    if ((+(s(h.quote_no).match(/-R(\d+)$/i)?.[1] ?? 0)) !== newest.get(key(h.customer, h.quote_no))) continue;
     if (f.c && s(h.customer) !== f.c) continue;
     if (year !== QH_ALL && yr(h) !== year) continue;
     if (f.m && (parseDate(h.date)?.getMonth() ?? -1) + 1 !== Number(f.m)) continue;
