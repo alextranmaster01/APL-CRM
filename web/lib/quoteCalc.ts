@@ -10,46 +10,54 @@ export const emptyLine = (): Line => ({ code: "", name: "", specs: "", unit: "",
 
 export type Calc = { qty: number; rmb: number; rate: number; buy: number; ap: number; unit: number; btotal: number; aptotal: number; total: number; gap: number;
   endV: number; buyerV: number; taxV: number; vatV: number; mgmtV: number; ship: number; payV: number; profit: number; pct: number;
-  rates: { end: number; buy: number; tax: number; vat: number; mgmt: number; pay: number }; warn: string[] };
+  rates: { end: number; buy: number; tax: number; vat: number; mgmt: number; pay: number }; warn: string[]; bad: boolean };
 
 const lp = (v: string, d: number) => (String(v ?? "").trim() === "" ? d : toFloat(v));
+/** round() của Python (làm tròn số chẵn khi đúng .5) – để số khớp Streamlit. */
+export const pyRound = (v: number) => { const r = Math.round(v); return Math.abs(v % 1) === 0.5 && r % 2 ? r - 1 : r; };
+/** f"{x:.2f}%" của Python (đúng .xx5 tuyệt đối -> làm tròn số chẵn như Python, JS toFixed làm tròn lên). */
+export const pctStr = (x: number) => { const e = x.toFixed(20), i = e.indexOf("."), tie = i > 0 && e[i + 3] === "5" && /^0*$/.test(e.slice(i + 4));
+  if (!tie) return x.toFixed(2) + "%"; const lo = e.slice(0, i + 3); return (+lo.slice(-1) % 2 ? x.toFixed(2) : lo) + "%"; };
+export const roundPrice = (v: number, step: number) => (step > 0 && v > 0 ? Math.ceil(v / step - 1e-9) * step : v);
+export const AP_OVER_TAG = "🔴 AP > GIÁ BÁN", AP_MISS_TAG = "⚠ Chưa nhập AP, chưa tính được GAP";   // đúng chữ Streamlit (Streamlit lọc cảnh báo cũ theo chữ này)
+const FCOL: Record<string, string> = { qty: "Q'ty", rmb: "Buying price(RMB)", rate: "Exchange rate", buyVnd: "Buying price(VND)", ap: "AP price(VND)", price: "Unit price(VND)" };
 export function calcLine(l0: Line, p: Params): Calc {
-  const l = resolveLine(l0, p);
+  const [l, bad] = resolveFx(l0, p);
   const qty = String(l.qty ?? "").trim() === "" ? 1 : toFloat(l.qty), rmb = toFloat(l.rmb);
   let rate = toFloat(l.rate); if (p.rate > 0 && rate <= 0) rate = p.rate;
-  let buy = toFloat(l.buyVnd); const warn: string[] = [];
-  if (isFormula(l0.buyVnd)) { /* công thức giá mua thắng RMB×tỷ giá như quote_calculate */ } else if (rmb > 0 && rate > 0) buy = rmb * rate; else if (rmb > 0) { buy = 0; warn.push("⚠️ Thiếu tỷ giá RMB"); }
+  let buy = toFloat(l.buyVnd), noRate = false; const warn: string[] = [];
+  if (isFormula(l0.buyVnd)) { /* công thức giá mua thắng RMB×tỷ giá như quote_calculate */ } else if (rmb > 0 && rate > 0) buy = rmb * rate; else if (rmb > 0) { buy = 0; noRate = true; warn.push("⚠️ Thiếu tỷ giá RMB"); }
+  for (const k of bad) warn.push("⚠️ Công thức không hợp lệ: " + FCOL[k]);
   const ap = toFloat(l.ap); let unit = toFloat(l.price);
-  if (p.round_step > 0 && unit > 0) unit = Math.ceil(unit / p.round_step - 1e-9) * p.round_step;
+  if (isFormula(l0.price)) unit = roundPrice(unit, p.round_step);   // quote_calculate: chỉ làm tròn giá bán tính bằng công thức
   const r = { end: lp(l.end, p.end), buy: lp(l.buyer, p.buy), tax: lp(l.tax, p.tax), vat: lp(l.vatPct, p.vat), mgmt: lp(l.mgmt, p.mgmt), pay: lp(l.pay, p.pay) };
   const btotal = buy * qty, aptotal = ap * qty, total = unit * qty, gap = total - aptotal;
   const endV = aptotal * r.end / 100, buyerV = total * r.buy / 100, taxV = btotal * r.tax / 100, vatV = btotal * r.vat / 100, mgmtV = total * r.mgmt / 100, ship = String(l.ship ?? "").trim() !== "" ? toFloat(l.ship) : p.trans, payV = gap * r.pay / 100;
   const profit = total - (btotal + gap + endV + buyerV + taxV + vatV + ship + mgmtV) + payV;
   if (qty <= 0) warn.push("⚠️ Số lượng phải lớn hơn 0");
   else if (total <= 0) warn.push("⚠️ Chưa có giá bán");
-  else if (gap < 0) warn.push("⚠️ AP > giá bán");
+  else if (gap < 0) warn.push(AP_OVER_TAG);
   else if (profit < 0) warn.push("🔴 LỖ");
   else if (profit / total < 0.1) warn.push("⚠️ (<10%)");
-  if (unit > 0 && ap === 0) warn.push("⚠️ Chưa có AP");
-  return { qty, rmb, rate, buy, ap, unit, btotal, aptotal, total, gap, endV, buyerV, taxV, vatV, mgmtV, ship, payV, profit, pct: total ? (profit / total) * 100 : 0, rates: r, warn };
+  if (unit > 0 && ap === 0 && !isFormula(l0.ap)) warn.push(AP_MISS_TAG);
+  return { qty, rmb, rate, buy, ap, unit, btotal, aptotal, total, gap, endV, buyerV, taxV, vatV, mgmtV, ship, payV, profit, pct: total ? (profit / total) * 100 : 0, rates: r, warn, bad: bad.length > 0 || noRate };   // bad = __formula_error (khóa Lưu như Streamlit)
 }
 
 /** "🎯 Tính giá theo % LN" của Streamlit: dòng đã có giá bán -> giữ giá, tính AP; chưa có -> AP = Unit tính từ giá vốn. null = không đạt. */
-export function applyTarget(l: Line, p: Params, target: number): { ap: number; price?: number } | null {
-  const t = target / 100, pc = (v: string, d: number) => lp(v, d) / 100;
+export function applyTarget(l0: Line, p: Params, target: number): { ap: number; price?: number } | null {
+  const l = resolveLine(l0, p), t = target / 100, pc = (v: string, d: number) => lp(v, d) / 100;
   const pe = pc(l.end, p.end), pb = pc(l.buyer, p.buy), pm = pc(l.mgmt, p.mgmt), pp = pc(l.pay, p.pay), trans = p.trans;
   const qty = toFloat(l.qty) || 1, rmb = toFloat(l.rmb); let rate = toFloat(l.rate); if (p.rate > 0 && rmb > 0) rate = p.rate;
-  const buyUnit = rmb > 0 && rate > 0 ? Math.round(rmb * rate) : toFloat(l.buyVnd), buyTot = buyUnit * qty;
+  const buyUnit = rmb > 0 && rate > 0 ? pyRound(rmb * rate) : toFloat(l.buyVnd), buyTot = buyUnit * qty;
   const tax = buyTot * pc(l.tax, p.tax), vCost = buyTot * pc(l.vatPct, p.vat), unitNow = toFloat(l.price);
   if (unitNow > 0) {
     const uTot = unitNow * qty, den = 1 - pe - pp;
     const apTot = den > 0 ? (t * uTot + buyTot + tax + trans + vCost + uTot * (pb + pm) - pp * uTot) / den : 0;
-    return apTot > 0 && apTot <= uTot ? { ap: Math.round(apTot / qty) } : null;
+    return apTot > 0 && apTot <= uTot ? { ap: pyRound(apTot / qty) } : null;
   }
   const den = 1 - pe - pb - pm - t;
   if (!(den > 0 && buyTot > 0)) return null;
-  let u = Math.round((buyTot + tax + trans + vCost) / den / qty);
-  if (p.round_step > 0) u = Math.ceil(u / p.round_step - 1e-9) * p.round_step;
+  const u = roundPrice(pyRound((buyTot + tax + trans + vCost) / den / qty), p.round_step);
   return { ap: u, price: u };
 }
 
@@ -96,16 +104,19 @@ export function evalFormula(text: string, vars: Record<string, number>): number 
 }
 const FX: [keyof Line, string][] = [["qty", "QTY"], ["rmb", "RMB"], ["rate", "RATE"], ["buyVnd", "BUY"], ["ap", "AP"], ["price", "UNIT"]];
 /** Thay ô công thức bằng số theo thứ tự phụ thuộc (lặp tối đa 6 vòng; vòng lặp/không tính được -> 0). */
-export function resolveLine(l: Line, p: Params): Line {
-  if (!FX.some(([k]) => isFormula(l[k]))) return l;
+export function resolveLine(l: Line, p: Params): Line { return resolveFx(l, p)[0]; }
+function resolveFx(l: Line, p: Params): [Line, (keyof Line)[]] {
+  if (!FX.some(([k]) => isFormula(l[k]))) return [l, []];
   const out = { ...l }, vars: Record<string, number> = { TAX: lp(l.tax, p.tax), VAT: lp(l.vatPct, p.vat), END: lp(l.end, p.end), BUYER: lp(l.buyer, p.buy), MGMT: lp(l.mgmt, p.mgmt), PAY: lp(l.pay, p.pay), SHIP: p.trans };
   const todo = new Set(FX.filter(([k]) => isFormula(l[k])).map(([k]) => k));
   for (const [k, v] of FX) if (!todo.has(k)) vars[v] = k === "rate" && p.rate > 0 && toFloat(l.rate) <= 0 ? p.rate : k === "qty" && !String(l.qty).trim() ? 1 : toFloat(l[k]);
   if (!todo.has("buyVnd") && vars.RMB > 0 && vars.RATE > 0) vars.BUY = vars.RMB * vars.RATE;
   for (let n = 0; n < 6 && todo.size; n++) for (const [k, v] of FX) if (todo.has(k)) { const r = evalFormula(l[k] ?? "", vars); if (r !== null) { vars[v] = r; out[k] = String(r); todo.delete(k); } }
   for (const k of todo) out[k] = "0";
-  return out;
+  return [out, [...todo]];
 }
+/** Ô công thức không tính được (sai cú pháp / vòng) – Streamlit báo lỗi và khóa nút Lưu. */
+export const badFormulas = (l: Line, p: Params) => resolveFx(l, p)[1];
 
 /** Tính 1 công thức (vd "=BUY*1.1") trên giá trị hiện tại của dòng – dùng cho nút Apply AP / Apply Unit. */
 export function evalOnLine(l: Line, p: Params, f: string): number | null {

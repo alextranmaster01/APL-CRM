@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { calcLine, DEFAULT_PARAMS, type Line } from "@/lib/quoteCalc";
+import { calcLine, DEFAULT_PARAMS, pctStr, type Line } from "@/lib/quoteCalc";
+import { toFloat } from "@/lib/num";
 import { poDefaultsAction, poLoadAction, poOpenAction, poSaveAction, type Cfg, type Money, type PoRow } from "@/app/(app)/pom/newActions";
 
 // ☰ Nhập PO mới – giống Streamlit: Số PO (tạo số tạm) · Khách · Ngày PO · Upload PO · ⚙️ Cấu hình chi phí · 🚀 Tải PO & Load Lịch Sử
@@ -9,7 +10,7 @@ const CATS = ["Machine", "Spare part", "Service", "Solution", "Consumable", "Kh�
 const inp = "rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 outline-none focus:border-cyan";
 const v0 = (n: number) => Math.round(n).toLocaleString("vi-VN"), r2 = (n: number) => n.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
 type R = PoRow & Money & { tick: boolean; manual?: string[] };
-const f = (v: any) => Number(String(v ?? "").replace(/,/g, "")) || 0;
+const f = (v: any) => toFloat(v);   // parse_number như Streamlit: '1.200.000' = 1,2 triệu, '12,5' = 12.5
 const MK: Record<string, keyof Money> = { endV: "mEnd", buyerV: "mBuyer", taxV: "mTax", vatV: "mVat", mgmtV: "mMgmt", payV: "mPay" };
 /** po_line_calc (Streamlit #138): dòng có cấu hình báo giá -> tính đúng công thức Báo giá (quote_calculate): công thức AP/Unit của dòng báo giá,
  *  % End user/Buyer/Quản lý/Payback (cả % riêng dòng), Thuế NK %, VAT %, round_step; tiền chi phí gõ tay (manual) giữ nguyên. */
@@ -156,7 +157,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
             <td className="px-1 text-right">{r.quote_no && r.quote_price ? v0(c.unit - r.quote_price) : ""}</td><td className={`min-w-[200px] px-1 text-xs ${quoteCheck(r, c).startsWith("✅") ? "text-emerald-400" : "text-warn"}`}>{quoteCheck(r, c)}</td><td className="px-1 text-right">{v0(c.total)}</td><td className="px-1 text-right">{v0(c.gap)}</td>
             <td className="px-1">{num(i, "mEnd")}</td><td className="px-1">{num(i, "mBuyer")}</td><td className="px-1">{num(i, "mTax")}</td><td className="px-1">{num(i, "mVat")}</td>
             <td className="px-1">{num(i, "mMgmt")}</td><td className="px-1">{num(i, "mTrans")}</td><td className="px-1">{num(i, "mPay")}</td><td className="px-1 text-right">{v0(c.profit)}</td>
-            <td className="px-1 text-right">{c.pct.toFixed(2)}%</td><td className="px-1">{txt(i, "supplier", "w-28")}</td><td className="px-1">{txt(i, "leadtime", "w-24")}</td></tr>; })}
+            <td className="px-1 text-right">{pctStr(c.pct)}</td><td className="px-1">{txt(i, "supplier", "w-28")}</td><td className="px-1">{txt(i, "leadtime", "w-24")}</td></tr>; })}
             <tr className="border-t-2 border-white/20 font-semibold"><td /><td className="px-1">TOTAL</td><td colSpan={5} /><td className="px-1 text-right">{r2(sum((c) => c.qty))}</td><td />
               <td className="px-1 text-right">{r2(sum((c) => c.rmb))}</td><td className="px-1 text-right">{r2(sum((c) => c.rmb * c.qty))}</td><td className="px-1 text-right">{v0(sum((c) => c.buy))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.btotal))}</td><td className="px-1 text-right">{v0(sum((c) => c.ap))}</td><td className="px-1 text-right">{v0(sum((c) => c.aptotal))}</td>

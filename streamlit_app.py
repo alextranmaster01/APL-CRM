@@ -4960,7 +4960,7 @@ def record_quote_wins(customer, po_no, df, user=""):
         old = have.get((safe_str(customer).lower(), quote_base(qn), key))
         rec = {"quote_no": quote_base(qn), "quote_rev": qn, "customer": customer, "item_key": key, "item_code": safe_str(r.get("Item code")),
                "item_name": safe_str(r.get("Item name")), "status": "won", "reason": "", "updated_by": user,
-               "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+               "updated_at": vn_now().strftime("%Y-%m-%d %H:%M")}
         if old is not None:
             pos = [p for p in re.split(r"\s*,\s*", safe_str(old.get("po_no"))) if p]
             same_po = po_no in pos
@@ -10162,7 +10162,7 @@ if t3:
 
     def suggest_quote_no():
         if entity: return entity_quote_no(entity, "BG")
-        prefix = f"BG{datetime.now().strftime('%y%m%d')}-"
+        prefix = f"BG{vn_now().strftime('%y%m%d')}-"
         used = [safe_str(r.get("quote_no")) for t in ("crm_quotations_log", "crm_quote_drafts") for r in fetch_all_rows(t)]   # cả số đang làm dở của người khác
         nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
@@ -10985,7 +10985,7 @@ if t3:
                           "unit": safe_str(r.get(UNIT_COL)) or "EA", "price": local_parse_money(r.get("Unit price(VND)")),
                           "leadtime": safe_str(r.get("Leadtime")), "category": safe_str(r.get(CAT_COL)), "image": imgs.get(i)}
                          for i, r in enumerate(qdf.to_dict("records"))]
-                info = {"quote_no": quote_no.strip(), "date": datetime.now().date(), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
+                info = {"quote_no": quote_no.strip(), "date": vn_now().date(), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
@@ -11165,7 +11165,7 @@ if t3:
                     st.session_state["_q_newbuy_open"] = False
                     st.toast("Giá mua đã có trong kho – không có giá mới để lưu.", icon="✅")   # không rerun: giữ thông báo _q_match_msg vừa hiện
                 else:
-                    st.markdown(f"💲 **{len(nb)} dòng có giá mua mới cần lưu** – tick dòng muốn lưu (thêm giá mới ngày {datetime.now():%d/%m/%Y}, giá cũ giữ làm lịch sử). "
+                    st.markdown(f"💲 **{len(nb)} dòng có giá mua mới cần lưu** – tick dòng muốn lưu (thêm giá mới ngày {vn_now():%d/%m/%Y}, giá cũ giữ làm lịch sử). "
                                 "Điền NCC nếu còn trống.")
                     df_nb = pd.DataFrame([{k: v for k, v in x.items() if k != "_rec"} for x in nb])
                     ed_nb = st.data_editor(df_nb, hide_index=True, width="stretch", disabled=[c for c in df_nb.columns if c not in ("Lưu", "NCC")],
@@ -11175,7 +11175,7 @@ if t3:
                         if not pick: st.warning("Chưa tick dòng nào.")
                         elif any(not s for _, s in pick): st.error("Điền NCC cho các dòng đã tick (để biết giá này của nhà cung cấp nào).")
                         else:
-                            note = f"Giá NCC mới {datetime.now():%d/%m/%Y} – BG {quote_no.strip() or '(chưa số)'} ({CURRENT_USER['username']})"
+                            note = f"Giá NCC mới {vn_now():%d/%m/%Y} – BG {quote_no.strip() or '(chưa số)'} ({CURRENT_USER['username']})"
                             payloads={}
                             fresh_purchases=_read_table("crm_purchases")
                             for x,s in pick:
@@ -11222,7 +11222,7 @@ if t3:
                                           "input_source": q_input_source, "full_data": full_data_list}, ensure_ascii=False)
                 import uuid
                 history_id_gen = f"{cust_name}_{int(time.time())}_{uuid.uuid4().hex[:6]}"      # 2 người lưu cùng giây không chung history_id
-                now_str = datetime.now().strftime("%Y-%m-%d")
+                now_str = vn_now().strftime("%Y-%m-%d")
                 recs = []
                 for r in st.session_state.quote_df.to_dict('records'):
                     def get_num(key): return local_parse_money(r.get(key, 0))
@@ -11569,7 +11569,7 @@ if t4:
     cust_db = load_data("crm_customers")
     cust_list = cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else []
     cust_name = c_in2.selectbox("Khách Hàng", [""] + cust_list, key="po_cust_sel")
-    po_date = c_inD.date_input("Ngày PO", value=datetime.now().date(), format="DD/MM/YYYY", key="po_date_val",
+    po_date = c_inD.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key="po_date_val",
                                help="Ngày trên PO của khách – doanh số tính theo ngày này (file có cột PO date thì tự điền)")
     uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)", type=None, accept_multiple_files=True,key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
 

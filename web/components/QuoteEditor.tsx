@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget } from "@/lib/quoteCalc";
+import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget, roundPrice, pctStr } from "@/lib/quoteCalc";
 import { parsePaste } from "@/lib/pasteRows";
 import { saveQuoteAction, suggestNoAction, lookupKho, linkCustAction, matchAction, newBuyAction, newBuySaveAction } from "@/app/(app)/quotes/new/actions";
 
@@ -11,7 +11,7 @@ const FHELP = "Biến: BUY (giá vốn VND), RMB, RATE, AP, UNIT, QTY, TAX, VAT,
 const WARRANTY_OPTS = ["N/A", "03 tháng", "06 tháng", "12 tháng", "24 tháng"], WARRANTY_DEFAULT = "12 tháng", OTHER = "Khác (tự điền)…";
 // Cột giống bảng báo giá Streamlit (QUOTE_SHEET_LABELS): mặc định cột chính, bật "Đủ cột" để xem đủ theo mẫu Profit.
 type Col = { k: string; l: string; w: string; cost?: boolean; out?: (c: Calc) => string };
-const pct = (c: Calc) => `${c.pct.toFixed(2)}%`;
+const pct = (c: Calc) => `${pctStr(c.pct)}`;
 const COMPACT: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "qty", l: "Q'ty", w: "w-16" },
   { k: "buyVnd", l: "Giá vốn", w: "w-28", cost: true }, { k: "ap", l: "AP", w: "w-28" }, { k: "price", l: "Giá bán", w: "w-28" }, { k: "total", l: "Thành tiền", w: "w-28", out: (c) => n0(c.total) },
   { k: "profit", l: "Lãi", w: "w-28", cost: true, out: (c) => n0(c.profit) }, { k: "pct", l: "Lãi (%)", w: "w-20", cost: true, out: pct }];
@@ -92,17 +92,17 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
     const fx = t.startsWith("=") ? t : "=" + t, self = new RegExp(`(?<![A-Z0-9_])${k === "ap" ? "AP" : "UNIT"}(?![A-Z0-9_])`, "i").test(fx.slice(1));
     let bad = 0, n = 0;
     setLines(lines.map((l) => { if (!(l.code || l.name || l.specs)) return l; const v = evalOnLine(l, params, fx); if (v === null) { bad++; return l; } n++;
-      return { ...l, [k]: self ? String(Math.round(v)) : fx }; }));
+      return { ...l, [k]: self ? String(k === "price" ? roundPrice(v, params.round_step) : v) : fx }; }));   // Streamlit: giữ đủ số lẻ, Unit làm tròn theo cấu hình
     setMsg(bad ? { ok: false, t: `Công thức ${k === "ap" ? "AP" : "giá bán"} không hợp lệ ở ${bad} dòng — giữ giá cũ.` } : { ok: true, t: `✨ Đã áp dụng công thức ${k === "ap" ? "AP" : "Unit Price"} cho ${n} dòng.` }); };
   const applyMargin = () => { let fail = 0;
     setLines(lines.map((l) => { if (!(l.code || l.name || l.specs)) return l; const r = applyTarget(l, params, Number(target) || 0); if (!r) { fail++; return l; }
-      return { ...l, ap: String(r.ap), ...(r.price != null ? { price: String(r.price) } : {}) }; }));
+      return { ...resolveLine(l, params), ap: String(r.ap), ...(r.price != null ? { price: String(r.price) } : {}) }; }));   // Streamlit xóa công thức ô khi tính theo % LN
     setMsg(fail ? { ok: false, t: `${fail} dòng không đạt được % mục tiêu (thiếu giá vốn hoặc giá bán quá thấp).` } : { ok: true, t: `Đã tính giá theo LN ${target}% (dòng có giá bán: giữ giá, tính AP).` }); };
   const save = () => start(async () => {
     setMsg(null);
     const typed = quoteNo.trim() || (await suggestNoAction());   // để trống -> tự sinh số BGyymmdd-NN
     const no = entity ? entityQuoteNo(entity, typed) : typed;
-    const r = await saveQuoteAction({ customer, quoteNo: no, entity, warranty, params, service, lines: service ? lines.map((l) => ({ ...l, category: l.category || "Service" })) : lines, ...(prj ? { project: { code: prj.code, ids: prj.ids } } : {}) });
+    const r = await saveQuoteAction({ customer, custCode: codes[customer] ?? "", quoteNo: no, entity, warranty, params, service, lines: service ? lines.map((l) => ({ ...l, category: l.category || "Service" })) : lines, ...(prj ? { project: { code: prj.code, ids: prj.ids } } : {}) });
     if (!r.ok) return setMsg({ ok: false, t: (r as any).msg });
     const x = r as any; setQuoteNo(x.no); if (prj && x.status !== "same") setPrj(null);
     setMsg({ ok: true, t: (x.status === "same" ? `Báo giá ${x.no} không đổi so với bản mới nhất – không lưu thêm.` : x.status === "rev" ? `Đã lưu bản sửa đổi ${x.no} (${x.n} dòng).` : `Đã lưu báo giá ${x.no} (${x.n} dòng).`) + (prj && x.status !== "same" ? ` Đã gắn vào dự án ${prj.code}.` : "") });
@@ -223,7 +223,7 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
         <div className="ml-auto flex gap-2">
           {seeCost && <button type="button" disabled={!customer || pending} onClick={openNewBuy} title="So giá mua trong bảng với kho: hàng mới / rẻ hơn / đắt hơn -> tick để thêm giá mới (ngày hôm nay) vào kho" className="rounded-xl border border-white/15 px-4 py-2 disabled:opacity-50">💲 Lưu giá mua mới vào kho</button>}
           <button type="button" onClick={() => { if (confirm("Xóa bảng đang làm?")) { setLines([emptyLine()]); setQuoteNo(""); setCustomer(""); setEntity(""); setWarranty(WARRANTY_DEFAULT); setWOther(false); setService(false); setMsg(null); } }} className="rounded-xl border border-white/15 px-4 py-2">↺ Làm mới</button>
-          <button type="button" disabled={pending} onClick={save} className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50">{pending ? "Đang lưu…" : "💾 Lưu lịch sử"}</button></div>
+          <button type="button" disabled={pending || calc.some((c) => c.bad)} title={calc.some((c) => c.bad) ? "Có ô công thức lỗi / thiếu tỷ giá – sửa trước khi lưu" : undefined} onClick={save} className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50">{pending ? "Đang lưu…" : "💾 Lưu lịch sử"}</button></div>
         {msg && <div className={`w-full ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.ok ? "✅ " : "⚠️ "}{msg.t}{msg.ok && /lưu|không đổi/.test(msg.t) && <a href={`/quotes/view?no=${encodeURIComponent(quoteNo)}&c=${encodeURIComponent(customer)}`} className="ml-3 text-cyan underline">👁 Xem / in PDF</a>}</div>}
         <p className="w-full text-xs text-sub">👁 Xem / in và 📊 Xuất Excel đều theo đúng form báo giá của pháp nhân đã chọn.</p>
       </div>
