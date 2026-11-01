@@ -1,4 +1,5 @@
 import PoSearchSelect from "@/components/PoSearchSelect";
+import CustomerSearchSelect from "@/components/CustomerSearchSelect";
 import { getUser } from "@/lib/auth";
 import { fetchAll } from "@/lib/db";
 import { can, canPage } from "@/lib/roles";
@@ -38,7 +39,7 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
           {missingPairs.length && knownCustomers.length ? <form action={khoAction} className="mt-2 flex flex-wrap items-center gap-2">
             <input type="hidden" name="op" value="assign_customer" /><input type="hidden" name="back" value={back} />
             <PoSearchSelect name="missing_pair" pairs={missingPairs} searchIndex={pairSearch} samples={pairSamples} initial={f.pair} className={inputCls} />
-            <select name="customer" required className={inputCls} defaultValue=""><option value="" disabled>Chọn khách hàng chính xác</option>{knownCustomers.map(c => <option key={c} value={c}>{c}</option>)}</select>
+            <CustomerSearchSelect name="customer" customers={knownCustomers} className={inputCls} />
             <input name="pw" type="password" required placeholder="Mật khẩu xác nhận" className={`${inputCls} w-40`} />
             <label className="text-sm"><input type="checkbox" name="confirm" value="1" required /> Xác nhận gán cả PO</label>
             <button className={btn}>Gán khách hàng cho PO</button>
