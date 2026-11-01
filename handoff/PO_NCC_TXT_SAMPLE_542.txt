@@ -1,0 +1,9 @@
+No | Item Name                                     | Specs / Part Number          | Q'ty | Unit Price | Amount
+1  | COPY PART Cleaning brush For nozzles 258787   | Diameter 2.5 mm              |    2 |         70 |    140
+2  | COPY PART Cleaning brush For nozzles 247811   | Diameter 6 mm                |    2 |         35 |     70
+3  | COPY PART Brush for tube 47703                | Diameter Ø10 mm              |    2 |         35 |     70
+4  | COPY PART Heat resistant gloves 6HDSGLGEW-289 | 1 pair                       |    1 |        200 |    200
+5  | COPY PART Brush flat 317115                   | 25 mm x 7 mm; China-bristle  |    2 |         15 |     30
+6  | COPY PART Brush flat 317116                   | 35 mm x 12 mm; China-bristle |    2 |         16 |     32
+--------------------------------------------------------------------------------------------------------------
+TOTAL AMOUNT: 542
