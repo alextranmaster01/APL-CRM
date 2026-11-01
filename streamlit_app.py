@@ -12552,6 +12552,7 @@ def po_follow_groups(rows, today=None):
                                    else "Cần giao" if pending else "Đã giao")))
     return result
 
+
 def po_follow_delivery_targets(group_items, selected_ids, deliver_all):
     """Choose pending *line IDs within the opened customer/PO only*.
 
@@ -12866,7 +12867,6 @@ def render_po_follow():
                 else: ids.append(p.get("id"))
             if ids: supabase.table("crm_payments").delete().in_("id", ids).execute()
             st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
-
 
 if t5:
     if st.session_state.get("_po_tracking_number"):
