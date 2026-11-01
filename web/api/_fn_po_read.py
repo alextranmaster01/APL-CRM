@@ -68,18 +68,26 @@ def load(d):
     for i, r in enumerate(df_po.to_dict('records')):
         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
         p_qty = r["qty"] or 1.0
-        # Ưu tiên dòng báo giá có giá = giá PO (±0.5) theo unit_price hoặc total_price_vnd/qty; không có mới khớp như cũ
+        # Identity first; price only breaks ties between equally strong matches.
         po_px = to_float(r.get("unit_price", 0.0))
         q_unit = lambda h: to_float(h.get("total_price_vnd")) / to_float(h.get("qty")) if to_float(h.get("qty")) > 0 and to_float(h.get("total_price_vnd")) > 0 else 0.0
-        same_px = lambda h: po_px > 0 and (abs(to_float(h.get("unit_price")) - po_px) <= 0.5 or abs(q_unit(h) - po_px) <= 0.5)
-        match_hist = match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", lambda h: has_price(h) and same_px(h)) if po_px > 0 else None
-        match_hist = match_hist or match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", has_price)
-        if not match_hist:
+        match_hist, match_status = match_quote_line(
+            hist_recs, p_code, p_name, p_specs, eligible=has_price,
+            price=po_px if po_px > 0 else None,
+            unit_price=lambda h: to_float(h.get("unit_price")) if abs(to_float(h.get("unit_price")) - po_px) <= 0.5
+                else q_unit(h) if abs(q_unit(h) - po_px) <= 0.5 else to_float(h.get("unit_price")),
+        )
+        if not match_hist and match_status != "ambiguous":
             pkey = norm_key(p_code); psku = lookup_sku(alias_idx, [p_code], eff_cust)
-            match_hist = next((h for h in hist_recs if has_price(h) and ((pkey and pkey == norm_key(h.get("cust_item_code"))) or (psku and safe_str(h.get("sku")).upper() == psku.upper()))), None)
-        match_master = None if match_hist else po_stock_match(master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
+            alias_hits = [h for h in hist_recs if has_price(h) and ((pkey and pkey == norm_key(h.get("cust_item_code"))) or (psku and safe_str(h.get("sku")).upper() == psku.upper()))]
+            if alias_hits:
+                siblings = [h for h in alias_hits if h.get("history_id") == alias_hits[0].get("history_id")]
+                if len(siblings) == 1: match_hist = alias_hits[0]
+                else: match_status = "ambiguous"
+        match_master = None if match_hist or match_status == "ambiguous" else po_stock_match(master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
         buy_rmb = ex_rate = buy_vnd = ap_vnd = unit_price = 0.0
-        supplier, leadtime, warning, hidden_cfg = "", r.get("leadtime", ""), "⚠️ New Item", {}
+        supplier, leadtime, warning, hidden_cfg = "", r.get("leadtime", ""), (
+            "⚠️ Nhiều dòng báo giá có thể trùng – cần kiểm tra thủ công" if match_status == "ambiguous" else "⚠️ New Item"), {}
         repeat = po_stock_match([h for h in ordered_recs if safe_str(h.get("customer")) == eff_cust], p_code, p_name, p_specs, alias_idx, eff_cust)
         if repeat: warning = "↻ Repeat order · " + safe_str(repeat.get("po_number"))
         p_tax_, p_end_, p_buy_, p_mgmt_, p_pay_ = g_tax, g_end, g_buy, g_mgmt, g_pay
@@ -108,14 +116,14 @@ def load(d):
             if buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
         if fq:   # từ PO đã lưu: giá mua = giá GẦN NHẤT trong Kho
             lb = kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values()) if isinstance(r.get("codes"), dict) else []) or match_master
-            if lb:
-                buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
-                buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
-                supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
+            if lb and match_status != "ambiguous":
+                if buy_rmb <= 0 and buy_vnd <= 0:
+                    buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
+                    buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
+                    warning = (warning + " | " if warning else "") + "💰 Báo giá thiếu giá mua – lấy từ Kho"
+                if not supplier: supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
                 leadtime = leadtime or safe_str(lb.get("leadtime"))
-                _d = safe_str(lb.get("po_date"))[:10] or safe_str(lb.get("created_at"))[:10]
-                warning = (warning + " | " if warning else "") + f"💰 Giá mua gần nhất Kho{(' ' + fmt_dmy(_d)) if _d else ''}"
-            elif not match_hist: warning = "⚠️ Chưa có giá mua trong Kho"
+            elif not match_hist and match_status != "ambiguous": warning = "⚠️ Chưa có giá mua trong Kho"
         if not supplier: warning = (warning + " | " if warning else "") + "⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"
         if repeat and "Repeat order" not in warning: warning = "↻ Repeat order · " + safe_str(repeat.get("po_number")) + (" | " + warning if warning else "")
         po_price = to_float(r.get("unit_price", 0.0))
@@ -144,7 +152,7 @@ def load(d):
             except Exception: pass
         if po_price > 0: q_forms.pop("Unit price(VND)", None)   # giá bán = giá trên PO khách
         if match_hist and ap_vnd < to_float(match_hist.get("ap_price_vnd")): q_forms.pop("AP price(VND)", None)   # AP đã hạ theo giá PO
-        if vpct is None: vpct = float(g_vat)
+        if vpct is None: vpct = float(to_float(hidden_cfg.get("vat", g_vat)) if match_hist else g_vat)
         if tpct is None: tpct = p_tax_
         trans = 0.0
         if match_hist and match_hist.get("transportation") not in (None, ""):

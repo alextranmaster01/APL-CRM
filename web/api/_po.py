@@ -2,6 +2,7 @@
 import re, io, math, json
 from datetime import datetime, date, timedelta
 from _po_stub import *
+from _po_quote_identity import match_quote_line
 
 _NULL_STR = frozenset(("nan", "none", "null", "nat", ""))
 
@@ -610,13 +611,15 @@ def get_history_config(record):
     return params if isinstance(params, dict) else {}
 
 def get_history_line(record, target_code):
+    """Restore a single saved quote line's parameters; fail closed if ambiguous."""
     rows = get_history_payload(record).get("full_data", [])
     if not isinstance(rows, list): return {}
-    candidates = [r for r in rows if isinstance(r, dict) and normalize_match_str(r.get("Item code")) == normalize_match_str(target_code)]
-    exact = [r for r in candidates if normalize_match_str(r.get("Item name")) == normalize_match_str(record.get("item_name"))
-             and normalize_match_str(r.get("Specs", r.get("SPECS"))) == normalize_match_str(record.get("specs"))]
-    candidates = exact or candidates
-    return candidates[0] if len(candidates) == 1 else {}
+    item, status = match_quote_line(
+        rows, target_code, record.get("item_name"), record.get("specs"),
+        code_field="Item code", name_field="Item name", specs_field="Specs",
+        price=to_float(record.get("unit_price")), unit_price=lambda r: to_float(r.get("Unit price(VND)")),
+    )
+    return item or {}
 
 def get_deep_history_info(record, target_code):
     item = get_history_line(record, target_code)
@@ -644,13 +647,7 @@ def kho_latest_buy(rows, code, name, specs, codes=()):
     return max(cand, key=lambda r: (safe_str(r.get("po_date"))[:10], safe_str(r.get("created_at")), to_float(r.get("id")))) if cand else None
 
 def match_triple_then_code(recs, code, name, specs, code_f, name_f, specs_f, ok=lambda r: True):
-    n_code, n_name, n_specs = normalize_match_str(code), normalize_match_str(name), normalize_match_str(specs)
-    for h in recs:
-        if (normalize_match_str(h.get(code_f)) == n_code and normalize_match_str(h.get(name_f)) == n_name
-                and normalize_match_str(h.get(specs_f)) == n_specs and ok(h)):
-            return h
-    if n_code:
-        for h in recs:   # recs đã sắp xếp mới nhất trước
-            if normalize_match_str(h.get(code_f)) == n_code and ok(h): return h
-    return None
+    match, _ = match_quote_line(recs, code, name, specs, code_field=code_f,
+                                name_field=name_f, specs_field=specs_f, eligible=ok)
+    return match
 

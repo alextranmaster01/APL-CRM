@@ -25,6 +25,10 @@ nodes = sorted({id(defs[k][0]): defs[k] for k in need}.values(), key=lambda d: d
 print("\n".join(sorted(need)), file=sys.stderr)
 print("# TỰ SINH: python web/api/_extract_q.py streamlit_app.py --stub " + ",".join(sorted(stub)) + " " + " ".join(args) + " > web/api/_qm.py – KHÔNG sửa tay.")
 print("import re, io, math, json\nfrom datetime import datetime, date, timedelta\nfrom _qm_stub import *\n")
+# PO helpers use the same read-only matcher on Streamlit and Vercel.
+# Keep the import in regenerated _po.py instead of silently losing the bug fix.
+if {'get_history_line', 'match_triple_then_code'} & need:
+    print('from _po_quote_identity import match_quote_line\n')
 for n, nested in nodes:
     seg = "\n".join(lines[(n.decorator_list[0].lineno if getattr(n, "decorator_list", None) else n.lineno) - 1:n.end_lineno])
     print(textwrap.dedent(seg) if nested else seg); print()
