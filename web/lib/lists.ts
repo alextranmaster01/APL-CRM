@@ -1,4 +1,5 @@
 import "server-only";
+import { archivedQuoteKeys, isQuoteArchived } from "./quoteArchive";
 import { fetchAll, Row } from "./db";
 import { badge, daysLeft, fmtDate, parseDate } from "./today";
 import { can, customerMatch } from "./roles";
@@ -35,8 +36,8 @@ const qvals = (v: any, out: string[]) => {
   if (v && typeof v === "object") Object.values(v).forEach((x) => qvals(x, out)); else out.push(qfold(v));
 };
 export async function quotes(f: { q?: string; old?: string; m?: string; r?: string; c?: string; y?: string }, role: string, mine: string[]) {
-  const [all, outs] = await Promise.all([fetchAll("crm_quotations_log"), fetchAll("crm_quote_outcomes").catch(() => [] as Row[])]);
-  const logs = all.filter((h) => !s(h.history_id).startsWith("IMP-") && (!mine.length || mine.some((c) => customerMatch(c, h.customer))));
+  const [all, outs, archived] = await Promise.all([fetchAll("crm_quotations_log"), fetchAll("crm_quote_outcomes").catch(() => [] as Row[]), archivedQuoteKeys()]);
+  const logs = all.filter((h) => !s(h.history_id).startsWith("IMP-") && !isQuoteArchived(archived, h.customer, h.quote_no) && (!mine.length || mine.some((c) => customerMatch(c, h.customer))));
   const base = (q: any) => s(q).replace(/-R\d+$/i, ""), key = (c: any, q: any) => s(c).toLowerCase() + "|" + base(q);
   const res = new Map<string, string>();   // khách|BG gốc|item_key -> won/lost
   for (const o of outs) res.set(key(o.customer, o.quote_no) + "|" + s(o.item_key), s(o.status));

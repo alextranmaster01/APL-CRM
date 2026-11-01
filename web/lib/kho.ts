@@ -9,6 +9,7 @@ const audit = (u: User, action: string, detail: string) => writeDb().from("crm_a
 
 export async function importKho(u: User, file: File, rate: number, mode: string) {
   if (!file?.size) throw new Error("Chọn file Excel Kho.");
+  if (mode === "overwrite") throw new Error("Chế độ ghi đè Kho tạm khóa vì xóa rồi ghi không có transaction; dùng nhập mới, dữ liệu cũ được giữ nguyên.");
   if (MOCK) return `MOCK: đọc ${file.name}.`;
   const old = (await fetchAll("crm_purchases")).map((r) => Object.fromEntries(F.map((k) => [k, r[k]])));
   const { recs } = await (await pyPost("kho", { file: Buffer.from(await file.arrayBuffer()).toString("base64"), rate, old })).json();
@@ -27,6 +28,16 @@ const EDIT = ["item_code", "item_name", "specs", "supplier_name", "customer", "p
 export async function saveKhoRow(u: User, id: number, fd: FormData) {
   const row: any = {}; for (const k of EDIT) { const v = String(fd.get(k) ?? "").trim(); row[k] = /qty|price/.test(k) ? Number(v.replace(/,/g, "")) || 0 : v; }
   if (!row.item_code && !row.item_name) throw new Error("Cần Mã hoặc Tên.");
+  // Đổi PO là nghiệp vụ độc lập. Không bao giờ đổi PO trước rồi lưu item sau.
+  // Tránh partial success và tránh việc một item bị tách khỏi nhóm PO.
+  if (id && !MOCK) {
+    const { data: old, error: oldErr } = await writeDb().from("crm_purchases").select("customer,po_no").eq("id", id).single();
+    if (oldErr || !old) throw new Error("Không tìm thấy item Kho cần sửa.");
+    if (String(old.customer ?? "").trim() !== row.customer) throw new Error("Không thể đổi khách hàng từ form item.");
+    if (String(old.po_no ?? "").trim() !== row.po_no) throw new Error("Để đổi PO cho TẤT CẢ item, sử dụng nút ‘Đổi PO đồng bộ’ riêng. Chưa ghi bất kỳ thay đổi nào.");
+    delete row.customer;
+    delete row.po_no;
+  }
   if (MOCK) return id ? "MOCK: đã sửa." : "MOCK: đã thêm.";
   const img = fd.get("img") as File | null;
   if (img?.size) {   // 🖼 Ảnh upload tay -> Drive CRM_PRODUCT_IMAGES, bảng giữ link thumbnail (như save_item_image)
@@ -54,6 +65,15 @@ export async function renameCustomerPo(u: User, pair: string, nw: string, pw: st
   if (!ok || !pw || !me || !checkPw(pw, me.pw_hash)) throw new Error("Chưa đổi số PO: Cần mật khẩu và xác nhận.");
   if (neu === old) return "Số PO không đổi.";
   if (MOCK) return `MOCK: ${customer} · ${old} → ${neu}.`;
+  // Chặn đổi tên nếu PO mới đã tồn tại ở bất kỳ khách hàng nào trong nguồn PO/Kho.
+  // RPC bên DB vẫn là nơi kiểm tra và cập nhật nguyên tử cuối cùng.
+  const [purchases, customerOrders] = await Promise.all([fetchAll("crm_purchases"), fetchAll("db_customer_orders")]);
+  const normPo = (x: unknown) => String(x ?? "").trim().toLocaleUpperCase("en-US");
+  const target = normPo(neu);
+  if (purchases.some(r => normPo(r.po_no) === target) || customerOrders.some(r => normPo(r.po_number) === target))
+    throw new Error("PO mới đang tồn tại trong Kho hoặc PO khách hàng; không được gộp nhầm đơn.");
+  if (!purchases.some(r => String(r.customer ?? "").trim() === customer && String(r.po_no ?? "").trim() === old))
+    throw new Error("PO nguồn không còn tồn tại trong Kho. Tải lại trang.");
   const { error } = await writeDb().rpc("crm_rename_customer_po", { p_customer: customer, p_old: old, p_new: neu });
   if (error) throw new Error(`Chưa đổi số PO: ${error.message}`);
   await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "đổi số PO khách (web)", tbl: "db_customer_orders", detail: `${customer}: ${old} -> ${neu}` });

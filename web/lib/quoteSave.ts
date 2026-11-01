@@ -1,4 +1,5 @@
 import "server-only";
+import { archivedQuoteKeys, isQuoteArchived } from "./quoteArchive";
 import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { canPage } from "./roles";
 import { fmtDate, parseDate } from "./today";
@@ -26,6 +27,7 @@ export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; stat
   if (all.some((r) => r.qty <= 0)) throw new Error("Có dòng số lượng ≤ 0.");
   if (all.some((r) => r._bad)) throw new Error("Có ô công thức lỗi hoặc thiếu tỷ giá RMB – sửa trước khi lưu.");
   const recs: Row[] = all.map(({ _bad, ...r }) => r);
+  if (isQuoteArchived(await archivedQuoteKeys(), customer, quoteNo)) throw new Error("Báo giá đã nằm trong Thùng rác. Cần khôi phục trước khi sửa.");
   const logs = await fetchAll("crm_quotations_log");
   const taken = [...new Set(logs.filter((h) => s(h.quote_no) === quoteNo && s(h.customer) !== customer && !s(h.history_id).startsWith("IMP-")).map((h) => s(h.customer)))];
   if (taken.length) throw new Error(`Số báo giá ${quoteNo} đã dùng cho khách ${taken.join(", ")} – đổi số khác.`);

@@ -43,8 +43,13 @@ export async function deliver(u: User, cus: string, po: string, ids: number[], d
   }
   const dd = new Date(day + "T00:00:00Z"), names = files.map((f) => f.name).join(", ");
   const loads = t.map((r) => { const dl = parseDate(r.deadline); return { id: r.id, late: dl ? Math.max(0, Math.round((dd.getTime() - dl.getTime()) / 864e5)) : 0 }; });
-  const amt = t.reduce((a, r) => a + toFloat(r.amount), 0), pays = await fetchAll("crm_payments"), wait = pays.find((p) => K(p.po_no) === K(po) && s(p.payment_status) === INVOICE_WAIT);
-  const has = pays.some((p) => K(p.po_no) === K(po)), allDone = g.lines.length === t.length;
+  const amt = t.reduce((a, r) => a + toFloat(r.amount), 0), pays = await fetchAll("crm_payments");
+  const matching = pays.filter((p) => K(p.po_no) === K(po) && K(p.partner) === K(cus));
+  const foreign = pays.filter((p) => K(p.po_no) === K(po) && K(p.partner) !== K(cus));
+  if (foreign.length) throw new Error("Trùng PO với phiếu thanh toán khách khác; dừng để tránh cập nhật nhầm.");
+  const waits = matching.filter((p) => s(p.payment_status) === INVOICE_WAIT);
+  if (waits.length > 1) throw new Error("Nhiều phiếu chờ hóa đơn cho cùng PO; cần xử lý thủ công.");
+  const wait = waits[0], has = matching.length > 0, allDone = g.lines.length === t.length;
   if (!MOCK) {
     const db = writeDb();
     for (const l of loads) { const { error } = await db.from("crm_po_follow").update({ status: "delivered", delivered_date: day, late_days: l.late, delivered_by: u.username, proof_folder: folderLink, proof_files: names }).eq("id", l.id); if (error) throw new Error(error.message); }
@@ -52,7 +57,7 @@ export async function deliver(u: User, cus: string, po: string, ids: number[], d
     else if (wait) { const pd = parseDate(wait.delivered_date); await db.from("crm_payments").update({ amount: toFloat(wait.amount) + amt, delivered_date: !pd || dd > pd ? dmy(day) : s(wait.delivered_date) }).eq("id", wait.id); }
     if (allDone) for (const tr of (await fetchAll("crm_tracking")).filter((x) => K(x.po_no) === K(po) && s(x.order_type) === "KH" && s(x.status) !== "Delivered")) {
       const load: Row = { status: "Delivered", delivered_on: day, last_update: dmy(day) }; if (folderLink && !s(tr.proof_folder).startsWith("http")) load.proof_folder = folderLink;
-      await db.from("crm_tracking").update(load).eq("po_no", tr.po_no); }
+      await db.from("crm_tracking").update(load).eq("id", tr.id).eq("order_type", "KH"); }
     await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Chốt giao hàng (web)", tbl: "crm_po_follow", detail: `${po} · ${cus} · ${t.length} dòng · ${files.length} file` });
   }
   const nLate = loads.filter((l) => l.late > 0).length;
@@ -66,9 +71,9 @@ export async function undeliver(u: User, cus: string, po: string) {
   if (MOCK) return `Đã bỏ đã giao ${sel.length} dòng.`;
   const db = writeDb(), ids = new Set(sel.map((r) => r.id));
   for (const r of sel) await db.from("crm_po_follow").update({ status: "open", delivered_date: "", late_days: 0 }).eq("id", r.id);
-  const left = fol.filter((r) => K(r.po_no) === K(po) && s(r.status) === "delivered" && !ids.has(r.id)).reduce((a, r) => a + toFloat(r.amount), 0);
-  const hasLeft = fol.some((r) => K(r.po_no) === K(po) && s(r.status) === "delivered" && !ids.has(r.id));
-  for (const p of (await fetchAll("crm_payments")).filter((p) => K(p.po_no) === K(po) && s(p.payment_status) === INVOICE_WAIT))
+  const left = fol.filter((r) => K(r.po_no) === K(po) && K(r.customer) === K(cus) && s(r.status) === "delivered" && !ids.has(r.id)).reduce((a, r) => a + toFloat(r.amount), 0);
+  const hasLeft = fol.some((r) => K(r.po_no) === K(po) && K(r.customer) === K(cus) && s(r.status) === "delivered" && !ids.has(r.id));
+  for (const p of (await fetchAll("crm_payments")).filter((p) => K(p.po_no) === K(po) && K(p.partner) === K(cus) && s(p.payment_status) === INVOICE_WAIT))
     hasLeft ? await db.from("crm_payments").update({ amount: left }).eq("id", p.id) : await db.from("crm_payments").delete().eq("id", p.id);
   await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "Bỏ đã giao (web)", tbl: "crm_po_follow", detail: `${po} · ${cus} · ${sel.length} dòng` });
   return `Đã bỏ đã giao ${sel.length} dòng – PO trở lại chờ giao.`;
