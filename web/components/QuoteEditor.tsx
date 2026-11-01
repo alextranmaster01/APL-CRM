@@ -1,4 +1,5 @@
 "use client";
+import { toFloat } from "@/lib/num";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget, roundPrice, pctStr } from "@/lib/quoteCalc";
 import { headKey, isTotalRow, parsePaste, parseTSV } from "@/lib/pasteRows";
@@ -14,6 +15,10 @@ type Col = { k: string; l: string; w: string; cost?: boolean; out?: (c: Calc) =>
 const pct = (c: Calc) => `${pctStr(c.pct)}`;
 const COMPACT: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "qty", l: "Q'ty", w: "w-16" },
   { k: "rmb", l: "Giá mua (RMB)", w: "w-24", cost: true }, { k: "buyVnd", l: "Giá vốn (VND)", w: "w-28", cost: true }, { k: "ap", l: "AP", w: "w-28" }, { k: "price", l: "Giá bán", w: "w-28" }, { k: "supplier", l: "Nhà cung cấp", w: "w-36" }, { k: "total", l: "Thành tiền", w: "w-28", out: (c) => n0(c.total) },
+  { k: "endV", l: "End user", w: "w-24", cost: true, out: (c) => n0(c.endV) }, { k: "buyerV", l: "Buyer", w: "w-24", cost: true, out: (c) => n0(c.buyerV) },
+  { k: "taxV", l: "Thuế NK", w: "w-24", cost: true, out: (c) => n0(c.taxV) }, { k: "vatV", l: "VAT", w: "w-24", cost: true, out: (c) => n0(c.vatV) },
+  { k: "ship", l: "Vận chuyển", w: "w-24", cost: true, out: (c) => n0(c.ship) }, { k: "mgmtV", l: "Quản lý", w: "w-24", cost: true, out: (c) => n0(c.mgmtV) },
+  { k: "payV", l: "Payback", w: "w-24", cost: true, out: (c) => n0(c.payV) },
   { k: "profit", l: "Lãi", w: "w-28", cost: true, out: (c) => n0(c.profit) }, { k: "pct", l: "Lãi (%)", w: "w-20", cost: true, out: pct }];
 const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "custCode", l: "Mã khách hàng", w: "w-24", out: () => "" }, { k: "category", l: "Loại hàng", w: "w-28" },
   { k: "qty", l: "Q'ty", w: "w-16" }, { k: "unit", l: "ĐVT", w: "w-16" }, { k: "rate", l: "Exchange rate", w: "w-24", cost: true }, { k: "rmb", l: "Buying price (RMB)", w: "w-24", cost: true },
@@ -51,6 +56,11 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const summary = ([["rate", "Tỷ giá", ""], ["tax", "Thuế NK", "%"], ["vat", "VAT", "%"], ["end", "End user", "%"], ["buy", "Buyer", "%"], ["pay", "Payback", "%"], ["mgmt", "Quản lý", "%"], ["trans", "Vận chuyển", ""]] as [keyof Params, string, string][])
     .filter(([k]) => params[k]).map(([k, l, u]) => `${l} ${params[k].toLocaleString("vi-VN")}${u}`).join(" · ");
   const set = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  // Apply cấu hình chi phí (như Streamlit): ghi % / vận chuyển / tỷ giá xuống TẤT CẢ dòng (đè giá trị riêng từng dòng) -> bảng tính lại ngay
+  const applyCosts = () => { const v = (n: number) => String(n || 0);
+    setLines((ls) => ls.map((l) => ({ ...l, end: v(params.end), buyer: v(params.buy), tax: v(params.tax), vatPct: v(params.vat), mgmt: v(params.mgmt), pay: v(params.pay), ship: v(params.trans),
+      ...(params.rate > 0 && toFloat(l.rmb) > 0 ? { rate: String(params.rate) } : {}) })));
+    setMsg({ ok: true, t: `Đã áp cấu hình chi phí cho ${lines.length} dòng${summary ? ` (${summary})` : ""}.` }); };
   const P = (k: keyof Params, v: string) => setParams((p) => ({ ...p, [k]: Number(v.replace(/[^\d.]/g, "")) || 0 }));
   // Apply AP / Apply Unit (giống Streamlit): công thức không tự tham chiếu -> giữ công thức trong ô (liên kết như Excel); tự tham chiếu -> ghi số
   // Ô có công thức (=BUY*1.2): đang sửa thì hiện công thức, Enter / rời ô thì hiện kết quả (như Excel)
@@ -183,7 +193,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
         <label className="text-sm text-sub">🛡 Bảo hành<select value={wOther || !WARRANTY_OPTS.includes(warranty) ? OTHER : warranty} onChange={(e) => { const v = e.target.value, o = v === OTHER; setWOther(o); setWarranty(o ? "" : v); }} className={`${inp} mt-1 text-ink`}>{[...WARRANTY_OPTS, OTHER].map((w) => <option key={w}>{w}</option>)}</select>
           {(wOther || !WARRANTY_OPTS.includes(warranty)) && <input autoFocus value={warranty} onChange={(e) => setWarranty(e.target.value)} placeholder="Nhập nội dung bảo hành" className={`${inp} mt-1 text-ink`} />}</label>
       </div>
-      <details className="glass p-4">
+      <details open className="glass p-4">
         <summary className="cursor-pointer font-semibold">⚙️ Cấu hình chi phí <span className="ml-2 text-sm font-normal text-sub">{summary || "chưa đặt (bấm để mở)"}</span></summary>
         <div key={ver} className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-5 xl:grid-cols-10">
           {([["end", "End user %"], ["buy", "Buyer %"], ["pay", "Payback %"], ["mgmt", "Quản lý %"], ["tax", "Thuế NK %"], ["vat", "VAT chi phí %"], ["trans", "Vận chuyển/dòng"], ["rate", "Tỷ giá RMB"], ["round_step", "Làm tròn giá"]] as [keyof Params, string][]).map(([k, l]) => (
@@ -191,6 +201,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
               : k === "round_step" ? <select value={params.round_step} onChange={(e) => P("round_step", e.target.value)} className={`${inp} mt-1 text-ink`}>{[0, 100, 1000, 10000].map((v) => <option key={v} value={v}>{v ? `lên ${v.toLocaleString("vi-VN")}` : "không"}</option>)}</select>
               : <input defaultValue={params[k] || ""} onChange={(e) => P(k, e.target.value)} className={`${inp} mt-1 text-ink`} />}</label>))}
         </div>
+        <button type="button" onClick={applyCosts} className="mt-3 rounded-lg bg-electric/70 px-4 py-1.5 text-sm font-semibold text-ink" title="Ghi cấu hình này xuống tất cả dòng và tính lại tiền End user, Buyer, thuế, VAT, vận chuyển, lãi">✅ Apply cấu hình chi phí</button>
       </details>
       <details className="glass p-4">
         <summary className="cursor-pointer font-semibold">🧮 Công thức giá <span className="ml-2 text-sm font-normal text-sub">AP / giá bán, tính giá theo % lãi mục tiêu – áp cho tất cả dòng</span></summary>

@@ -10974,14 +10974,16 @@ if t3:
         title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
         compact = ["Select", "No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(RMB)", "Buying price(VND)",
-                   "AP price(VND)", "Unit price(VND)", "Supplier", "Total price(VND)", "Profit(VND)","Profit(%)"]
+                   "AP price(VND)", "Unit price(VND)", "Supplier", "Total price(VND)",
+                   "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
         visible = quote_first + [c for c in visible if c not in quote_first]
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
             table_labels.update({"Supplier": "Nhà cung cấp", "Buying price(RMB)": "Giá mua (RMB)", "Buying price(VND)": "Giá vốn (VND)", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán",
-                                 "Total price(VND)": "Thành tiền", "Profit(VND)": "Lãi", "Profit(%)":"Lãi (%)"})
+                                 "Total price(VND)": "Thành tiền", "End user(%)": "End user", "Buyer(%)": "Buyer", "Import tax(%)": "Thuế NK",
+                                 "VAT": "VAT", "Transportation": "Vận chuyển", "Management fee(%)": "Quản lý", "Payback(%)": "Payback", "Profit(VND)": "Lãi", "Profit(%)":"Lãi (%)"})
         widths, row_height = quote_table_geometry(df_display[visible], table_labels, compact=not full_cols)
         for col in df_display:
             if col not in (CAT_COL, UNIT_COL, "Select"):

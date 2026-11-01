@@ -28,3 +28,9 @@
 - `QuoteEditor.tsx`: state `sel` + `cellEv` (kéo chuột / Shift+click), bấm tiêu đề cột = chọn cả cột (Shift = nhiều cột), bấm số No = cả dòng; vùng tô xanh. Listener document: `copy` → TSV giá trị đang hiện (kể cả cột tính); `paste` khi đang chọn vùng → `applyPaste` từ ô trên-trái; Delete xóa vùng; Esc / click ngoài bỏ chọn. `pasteGrid` tách lõi thành `applyPaste(text,i,k)`.
 - Streamlit: data_editor sẵn kéo chọn vùng + Ctrl+C, không đổi.
 - Test Playwright MOCK: kéo 0:code→2:name chép 3×2; tiêu đề Q'ty chép cả cột; Shift tiêu đề nhiều cột; Delete + Ctrl+V vào cột NCC; click 1 ô vẫn gõ được.
+
+## Bổ sung: nút Apply cấu hình chi phí + cột tiền chi phí (gộp PR #152)
+- Anh Alex: cấu hình chi phí cần nút Apply tính ngay vào bảng; không thấy tiền End user/Buyer/VAT… (trước chỉ hiện ở "Đủ cột").
+- Web: `applyCosts` (nút "✅ Apply cấu hình chi phí", khung Cấu hình mở sẵn) ghi end/buyer/tax/vatPct/mgmt/pay/ship (+ rate nếu dòng có RMB) xuống mọi dòng = giống Streamlit `apply_all_costs`. Bảng gọn thêm cột tiền End user, Buyer, Thuế NK, VAT, Vận chuyển, Quản lý, Payback (cost=true, ẩn với vai trò không xem giá vốn).
+- Streamlit: đã có nút Apply; bảng gọn thêm 7 cột tiền tương ứng (nhãn ngắn).
+- Công thức không đổi → parity N=200 KHỚP 100%. Playwright: End 5%, Buyer 3%, Thuế 10%, VAT 10%, VC 50.000 → 110.000/90.000/200.000/200.000/50.000 đúng.
