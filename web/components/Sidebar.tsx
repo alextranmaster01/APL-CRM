@@ -1,13 +1,18 @@
 "use client";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 
 import { NAV } from "@/lib/nav";
 
 export default function Sidebar({ legacy, pages }: { legacy: string; pages: string[] }) {
   const path = usePathname();
-  return (
-    <aside className="fixed inset-y-0 left-0 z-20 hidden w-[15.3vw] min-w-[220px] max-w-[320px] flex-col border-r border-white/10 bg-gradient-to-b from-navy to-midnight/95 px-4 py-6 shadow-[10px_0_34px_-14px_rgba(0,0,0,.7)] lg:flex">
+  const [open, setOpen] = useState(false); // điện thoại/máy tính bảng: menu ☰ trượt ra, tự đóng khi chuyển trang
+  useEffect(() => setOpen(false), [path]);
+  return (<>
+    <button onClick={() => setOpen(!open)} aria-label="Menu" className="print:hidden fixed left-3 top-3 z-30 grid h-11 w-11 place-items-center rounded-xl border border-cyan/40 bg-navy/90 text-2xl lg:hidden">{open ? "✕" : "☰"}</button>
+    {open && <div onClick={() => setOpen(false)} className="fixed inset-0 z-10 bg-black/50 lg:hidden" />}
+    <aside className={`print:hidden fixed inset-y-0 left-0 z-20 ${open ? "flex pt-16" : "hidden"} w-[15.3vw] min-w-[220px] max-w-[320px] flex-col border-r border-white/10 bg-gradient-to-b from-navy to-midnight/95 px-4 py-6 shadow-[10px_0_34px_-14px_rgba(0,0,0,.7)] lg:flex`}>
       <div className="mb-6 flex items-center gap-3 px-2">
         <span className="grid h-11 w-11 place-items-center rounded-xl border border-cyan/40 bg-gradient-to-br from-electric/50 via-royal/20 to-cyan/30 shadow-[0_0_22px_rgba(47,155,255,.35),inset_0_1px_0_rgba(255,255,255,.35)]">
           <svg width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="#BDEBFF" strokeWidth="1.6"><rect x="7" y="7" width="14" height="14" rx="2" /><rect x="11" y="11" width="6" height="6" /><path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4" /></svg>
@@ -31,5 +36,5 @@ export default function Sidebar({ legacy, pages }: { legacy: string; pages: stri
         ))}
       </nav>
     </aside>
-  );
+  </>);
 }

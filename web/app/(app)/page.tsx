@@ -37,7 +37,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
   const kho = searchParams.kho !== "0", d = await dashboard(p, kho), q = kho ? "" : "&kho=0";
   const nw = new Date(), inP = (x: Date | null) => p === "all" || (!!x && x.getFullYear() === nw.getFullYear() && (p === "year" || x.getMonth() === nw.getMonth()));
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
-  const legacy = process.env.STREAMLIT_URL || "#", seePrice = can("see_price", u.role), seeCost = can("see_cost", u.role), both = seePrice && seeCost;
+  const seePrice = can("see_price", u.role), seeCost = can("see_cost", u.role), both = seePrice && seeCost;
   const total = d.status.reduce((a, s) => a + s.value, 0);
   const maxC = Math.max(1, ...d.topCustomers.map((c) => c.value));
   return (
@@ -83,10 +83,10 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
       </section>
 
       <section className="grid grid-cols-3 gap-[.8vw] md:grid-cols-6">
-        {[["Báo giá mới", "memo"], ["PO khách / NCC", "cart"], ["Hàng về & giao", "truck"], ["Hóa đơn & chứng từ", "receipt"], ["Tra kho / giá mua", "package"], ["Báo cáo", "chart_up"]].map(([l, i]) => (
-          <a key={l} href={legacy} target="_blank" rel="noreferrer" className="glass lift flex flex-col items-center gap-2 py-[1vw] text-center text-[clamp(12px,.9vw,18px)] font-semibold">
+        {[["Báo giá mới", "memo", "/quotes/new"], ["PO khách / NCC", "cart", "/pom"], ["Hàng về & giao", "truck", "/tracking"], ["Hóa đơn & chứng từ", "receipt", "/invoices"], ["Tra kho / giá mua", "package", "/kho"], ["Báo cáo", "chart_up", "/report"]].map(([l, i, h]) => (
+          <Link key={l} href={h} className="glass lift flex flex-col items-center gap-2 py-[1vw] text-center text-[clamp(12px,.9vw,18px)] font-semibold">
             <img src={`/3d/${i}.png`} alt="" className="ico3d h-[clamp(40px,3vw,72px)] w-auto" />{l}
-          </a>))}
+          </Link>))}
       </section>
 
       <section className="grid gap-[.8vw] xl:grid-cols-[58fr_42fr]">
