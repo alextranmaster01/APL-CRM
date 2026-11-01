@@ -1,4 +1,5 @@
 import "server-only";
+import { nccState } from "./poState";
 import { fetchAll, findUser, MOCK, Row, writeDb } from "./db";
 import { checkPw, type User } from "./auth";
 import { normKey as nk, toFloat as f } from "./num";
@@ -11,14 +12,12 @@ import { assignments, salesOf } from "./mdMore";
 const s = (v: any) => (v == null ? "" : String(v).trim());
 const cf = (v: any) => s(v).toLowerCase();
 export const regKey = (c: any, n: any) => `${cf(c)}\u0001${cf(n)}`;   // giữ dấu câu: P-1 khác P1
-export const NCC_STATE_OPTS = ["Chờ đặt hàng", "Đã đặt hàng", "Đang vận chuyển", "Đã về kho", "Đã giao khách", "Chưa có tracking"];
+export const NCC_STATE_OPTS = ["Chờ đặt hàng", "Đã đặt hàng", "Đang vận chuyển", "Hàng đã về kho", "Đã giao", "Chưa có tracking"];
 export const STAGES = ["Open", "Ongoing", "Closed", "Chỉ doanh số / chưa theo dõi"];
 export const SOURCES = ["PO đã lưu", "Kho cũ", "Chỉ PO NCC"];
 export function nccStateLabel(tr?: Row) {
   if (!tr) return "Chưa có tracking";
-  const st = s(tr.status);
-  return ({ Ordered: "Đã đặt hàng", Shipping: "Đang vận chuyển", Arrived: "Đã về kho", Delivered: "Đã giao khách" } as Record<string, string>)[st]
-    ?? (["", "Chờ đặt hàng", "Waiting"].includes(st) ? "Chờ đặt hàng" : st);
+  return nccState(s(tr.status));   // cùng nhãn với Tracking / Dashboard (lib/poState)
 }
 export type G = { key: string; customer: string; number: string; source: string; rows: Row[]; suppliers: Row[]; follows: Row[]; payments: Row[]; costs: Row[]; tracking: Row[];
   placing: string; receiving: string; delivery: string; payment: string; stage: string; date: Date | null; sales: string; value: number; deadline: number | null; alerts: string[]; search: string };

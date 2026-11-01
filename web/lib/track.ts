@@ -4,7 +4,7 @@ import { checkPw, type User } from "./auth";
 import { findUser } from "./db";
 import { badge, ORDER_WAIT, parseDate } from "./today";
 import { toFloat } from "./num";
-import { trackVi } from "./lists";
+import { nccKids, poState } from "./poState";
 import { PAID } from "./invoices";
 
 // Port tab Tracking › THEO DÕI (ACTIVE) + LỊCH SỬ của Streamlit (if t5:).
@@ -15,21 +15,23 @@ export const BILL_OPEN = [ORDER_WAIT, "Ordered", "Shipping", "Waiting", ""];
 export const CARRIERS = ["DHL", "FedEx", "UPS", "SF Express", "TNT", "Khác"];
 const link = (v: any) => s(v).length > 10 && s(v).toLowerCase().startsWith("http");
 export const isPaidRow = (r: Row) => s(r.payment_status) === PAID && !!parseDate(r.payment_date);
-export const statusOps = (ot: string) => (ot === "NCC" ? [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] : ["Waiting", "Ordered", "Shipping", "Arrived", "Delivered"]);
+// PO khách: chỉ Chưa giao / Đã giao – các bước đặt NCC, chờ hàng về… tự tính từ PO NCC con (poState), tránh lệch giữa các tab
+export const statusOps = (ot: string) => (ot === "NCC" ? [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] : ["Waiting", "Delivered"]);
 const audit = (u: User, action: string, tbl: string, detail: string) =>
   writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action, tbl, detail: detail.slice(0, 500) });
 const upd = async (tbl: string, load: Row, col: string, val: any) => { const { error } = await writeDb().from(tbl).update(load).eq(col, val); if (error) throw new Error(error.message); };
 
 /** Tách Active / Lịch sử như Streamlit: NCC về + có ảnh, KH đã giao + đã thu tiền -> Lịch sử. */
 export async function trackBoard() {
-  const [trk, pays] = await Promise.all([fetchAll("crm_tracking"), fetchAll("crm_payments")]);
+  const [trk, pays, supp] = await Promise.all([fetchAll("crm_tracking"), fetchAll("crm_payments"), fetchAll("db_supplier_orders").catch(() => [] as Row[])]);
+  const kids = nccKids(trk, supp);
   const paidSet = new Set(pays.filter(isPaidRow).map((p) => K(p.po_no)).filter(Boolean));
   const active: Row[] = [], hist: Row[] = [];
   for (const r of trk) {
     const ot = s(r.order_type), st = s(r.status), paid = paidSet.has(K(r.po_no));
     const toHist = (ot === "NCC" && ["Arrived", "Delivered"].includes(st) && link(r.proof_image)) || (ot === "KH" && st === "Delivered" && paid);
     const done = (ot === "NCC" && ["Arrived", "Delivered"].includes(st)) || (ot === "KH" && st === "Delivered");
-    const x = { ...r, money: ot === "KH" ? (paid ? "✅ ĐÃ TRẢ" : "❌ CHƯA") : "—", due: done ? "✅ Xong" : badge(r.eta), stVi: trackVi(st, ot) };
+    const x = { ...r, money: ot === "KH" ? (paid ? "✅ ĐÃ TRẢ" : "❌ CHƯA") : "—", due: done ? "✅ Xong" : badge(r.eta), stVi: poState(r, kids) };
     (toHist ? hist : active).push(x);
   }
   return { active, hist, payHist: pays.filter(isPaidRow), trk };

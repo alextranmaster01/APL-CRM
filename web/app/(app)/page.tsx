@@ -12,7 +12,7 @@ import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 const PERIODS: [Period, string][] = [["month", "Tháng này"], ["year", "Năm nay"], ["all", "Tất cả"]];
-const PILL: Record<string, string> = { "Đã giao": "bg-ok/90", "Đang vận chuyển": "bg-electric", "Hàng đã về kho": "bg-cyan/80 text-midnight", "Đã đặt hàng": "bg-warn/90 text-midnight", "Chờ hàng về": "bg-warn/90 text-midnight" };
+const PILL: Record<string, string> = { "Đã giao": "bg-ok/90", "Đang vận chuyển": "bg-electric", "Hàng đã về kho": "bg-cyan/80 text-midnight", "Đã đặt NCC – chờ hàng về": "bg-electric", "Chờ đặt hàng NCC": "bg-warn/90 text-midnight" };
 const greet = (h: number) => (h < 11 ? "Chào buổi sáng" : h < 13 ? "Chào buổi trưa" : h < 18 ? "Chào buổi chiều" : "Chào buổi tối");
 
 function Kpi({ label, value, unit, note, tone = "text-ok", ico }: { label: string; value: string; unit?: string; note: string; tone?: string; ico: string }) {

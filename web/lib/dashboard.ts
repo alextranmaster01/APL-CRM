@@ -1,6 +1,7 @@
 import "server-only";
 import { fetchAll, Row } from "./db";
 import { khoSalesOrders } from "./khoSales";
+import { nccKids, poState } from "./poState";
 
 // Số liệu Dashboard – cùng nguồn với Streamlit (render_dashboard): Doanh thu = PO khách (db_customer_orders.total_price),
 // Chi phí mua = PO NCC (db_supplier_orders.total_vnd), Lợi nhuận = crm_shared_history.profit_vnd. + doanh số Kho (kho_sales_orders, chống trùng) khi bật "Tính cả Kho" (mặc định như Streamlit).
@@ -13,7 +14,6 @@ export function parseDate(v: any): Date | null {
   return null;
 }
 const PAID = "Đã nhận thanh toán";
-const TRACK_VI: Record<string, string> = { Ordered: "Đã đặt hàng", Shipping: "Đang vận chuyển", Arrived: "Hàng đã về kho", Delivered: "Đã giao", Waiting: "Chờ hàng về" };
 
 export type Period = "month" | "year" | "all";
 export async function dashboard(period: Period, useKho = true) {
@@ -39,7 +39,8 @@ export async function dashboard(period: Period, useKho = true) {
   }));
   // Trạng thái đơn (Tracking PO khách)
   const st: Record<string, number> = {};
-  track.filter((t) => str(t.order_type) !== "NCC").forEach((t) => { const k = TRACK_VI[str(t.status)] ?? (str(t.status) || "Chưa rõ"); st[k] = (st[k] ?? 0) + 1; });
+  const kids = nccKids(track, spo);
+  track.filter((t) => str(t.order_type) !== "NCC").forEach((t) => { const k = poState(t, kids); st[k] = (st[k] ?? 0) + 1; });
   const status = Object.entries(st).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
   // Top khách
   const byC: Record<string, number> = {};
@@ -47,7 +48,7 @@ export async function dashboard(period: Period, useKho = true) {
   const topCustomers = Object.entries(byC).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, 5);
   // Đơn gần đây: gộp theo số PO
   const po: Record<string, { po: string; customer: string; date: string; amount: number; status: string; t: number }> = {};
-  const tr = Object.fromEntries(track.filter((t) => str(t.order_type) !== "NCC").map((t) => [str(t.po_no), TRACK_VI[str(t.status)] ?? str(t.status)]));
+  const tr = Object.fromEntries(track.filter((t) => str(t.order_type) !== "NCC").map((t) => [str(t.po_no), poState(t, kids)]));
   cpo.forEach((r) => {
     const k = str(r.po_number); if (!k) return;
     const d = parseDate(r.order_date);

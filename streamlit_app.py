@@ -6115,13 +6115,31 @@ def track_status_vi(status, otype=""):
     if otype == "NCC" and s_ in ("", "Waiting", ORDER_WAIT): return ORDER_WAIT
     return TRACK_STATUS_VI.get(s_, s_)
 
-NCC_STATE_OPTS = ["Chờ đặt hàng", "Đã đặt hàng", "Đang vận chuyển", "Đã về kho", "Đã giao khách", "Chưa có tracking"]
+NCC_STATE_OPTS = ["Chờ đặt hàng", "Đã đặt hàng", "Đang vận chuyển", "Hàng đã về kho", "Đã giao", "Chưa có tracking"]
 def ncc_state_label(tr):
-    """Trạng thái PO NCC theo Tracking (Ordered/Shipping/…) -> nhãn tiếng Việt dùng cho lọc & bảng."""
-    st_ = safe_str((tr or {}).get("status"))
+    """Trạng thái PO NCC theo Tracking (Ordered/Shipping/…) -> nhãn tiếng Việt dùng cho lọc & bảng (cùng nhãn Tracking/Dashboard)."""
     if not tr: return "Chưa có tracking"
-    return {"Ordered": "Đã đặt hàng", "Shipping": "Đang vận chuyển", "Arrived": "Đã về kho", "Delivered": "Đã giao khách"}.get(
-        st_, "Chờ đặt hàng" if st_ in ("", ORDER_WAIT, "Waiting") else st_)
+    return track_status_vi((tr or {}).get("status"), "NCC")
+
+# TRẠNG THÁI PO KHÁCH THỐNG NHẤT MỌI TAB (anh Alex 01/11): tính từ các PO NCC con, KHÔNG dùng trạng thái gõ tay Ordered/Shipping
+# của dòng tracking KH (trước đây 2 PO khách cùng tình trạng hiện 'Đã đặt hàng' / 'Chờ hàng về' khác nhau). Web: web/lib/poState.ts.
+CUST_WAIT_ORDER = "Chờ đặt hàng NCC"
+CUST_WAIT_GOODS = "Đã đặt NCC – chờ hàng về"
+def cust_po_state(status, kids):
+    """Đã giao > NCC về đủ = Hàng đã về kho > còn PO NCC chưa xác nhận đặt = Chờ đặt hàng NCC > Đã đặt NCC – chờ hàng về."""
+    s_ = safe_str(status)
+    if s_ == "Delivered": return "Đã giao"
+    ks = [safe_str(k.get("status")) for k in kids]
+    if not ks: return "Hàng đã về kho" if s_ == "Arrived" else CUST_WAIT_ORDER
+    if all(k in ("Arrived", "Delivered") for k in ks): return "Hàng đã về kho"
+    if any(k in ("", "Waiting", ORDER_WAIT) for k in ks): return CUST_WAIT_ORDER
+    return CUST_WAIT_GOODS
+
+def po_state_vi(po_no, otype, status, kids_map=None):
+    """Nhãn trạng thái 1 dòng tracking: NCC theo Tracking; KH tính từ PO NCC con (kids_map = ncc_children(...), None -> tự đọc)."""
+    if safe_str(otype) == "NCC": return track_status_vi(status, "NCC")
+    if kids_map is None: kids_map = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
+    return cust_po_state(status, kids_map.get(safe_str(po_no).upper(), []))
 
 def ncc_children(trk, links):
     """{PO khách (HOA): [dòng tracking NCC con]} – cùng luật is_ncc_of nhưng 1 lượt (không quét chéo)."""
@@ -6350,10 +6368,11 @@ def render_alerts(al, key_prefix):
     st.markdown('<div class="crm-chips">' + "".join(f'<span class="crm-chip {lv}">{t}: {len(al[k])} đơn</span>' for k, t, lv in hit) + "</div>",
                 unsafe_allow_html=True)
     with st.expander(f"Chi tiết {sum(len(al[k]) for k, _, _ in hit)} cảnh báo"):
+        _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
         for k, t, _ in hit:
             st.markdown(f"**{t}: {len(al[k])} đơn**")
             _adf = pd.DataFrame(al[k])
-            if "Trạng thái" in _adf.columns: _adf["Trạng thái"] = [track_status_vi(v, t) for v, t in zip(_adf["Trạng thái"], _adf.get("Loại", [""] * len(_adf)))]
+            if "Trạng thái" in _adf.columns: _adf["Trạng thái"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(_adf.get("PO", [""] * len(_adf)), _adf["Trạng thái"], _adf.get("Loại", [""] * len(_adf)))]
             st.dataframe(_adf, width="stretch", hide_index=True,column_config={"__target_kind":None,"__target_id":None})
             choices=[r for r in al[k] if r.get("__target_id") is not None]
             if choices:
@@ -12762,8 +12781,9 @@ if t5:
                         st.caption("👉 Đã giao – đơn chỉ kết thúc khi nhận được thanh toán (Hóa đơn & Chứng từ › Thanh toán).")
 
                 # PO NCC: "Chờ đặt hàng" (Waiting cũ gộp vào) · PO khách: "Chờ hàng về" – mỗi loại chỉ 1 trạng thái chờ
-                ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] if otype == "NCC" else ["Waiting", "Ordered", "Shipping", "Arrived", "Delivered"]
+                ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] if otype == "NCC" else ["Waiting", "Delivered"]   # KH: các bước NCC tự tính (po_state_vi)
                 st_now = safe_str(curr.get("status")) or "Ordered"
+                if otype != "NCC": st_now = "Delivered" if st_now == "Delivered" else "Waiting"
                 if otype == "NCC" and st_now == "Waiting": st_now = ORDER_WAIT
                 if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
                     _h = next((h for r_, h in order_pending([curr]) ), 0.0)
@@ -12774,7 +12794,7 @@ if t5:
                         try: confirm_supplier_order(sel_po); st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
                         except Exception as e: st.error(str(e))
                 new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
-                                      format_func=lambda v, t=otype: track_status_vi(v, t))
+                                      format_func=lambda v, t=otype: track_status_vi(v, t) if t == "NCC" else ("Đã giao" if v == "Delivered" else f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"))
                 new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
                 actual_day=st.date_input("Ngày nhận / giao thực tế",value=parse_date(curr.get("received_on") if otype=="NCC" else curr.get("delivered_on")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"actual_act_{sel_po}")
                 # Bằng chứng giao hàng: file BẤT KỲ (ảnh, biên bản PDF / Word, phiếu xuất kho…) – user 24/10
@@ -12842,7 +12862,9 @@ if t5:
                 front = [c for c in ["HẠN GIAO", "po_no", "order_type", "partner", "status", "eta", "TRANG_THAI_TIEN"] if c in show.columns]
                 show = show[front + [c for c in show.columns if c not in front]]
                 if "proof_image" in show.columns: show["proof_image"] = show["proof_image"].apply(drive_img_url)
-                if "status" in show.columns: show["status"] = [track_status_vi(v, t) for v, t in zip(show["status"], show.get("order_type", [""] * len(show)))]
+                if "status" in show.columns:
+                    _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
+                    show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
                 st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")}, width="stretch", hide_index=True)
         else:
@@ -12855,7 +12877,7 @@ if t5:
         st.markdown('<span class="crm-eyebrow">ĐƠN HÀNG ĐÃ HOÀN TẤT</span>', unsafe_allow_html=True)
         if not df_track_history.empty:
             st.dataframe(df_track_history.drop(columns=[c for c in ["id", "created_at"] if c in df_track_history.columns])
-                         .assign(**({"status": [track_status_vi(v, t) for v, t in zip(df_track_history["status"], df_track_history.get("order_type", [""] * len(df_track_history)))]}
+                         .assign(**({"status": [po_state_vi(n, t, v) for n, v, t in zip(df_track_history["po_no"], df_track_history["status"], df_track_history.get("order_type", [""] * len(df_track_history)))]}
                                     if "status" in df_track_history.columns else {}))
                          .assign(**({"proof_image": df_track_history["proof_image"].apply(drive_img_url)} if "proof_image" in df_track_history.columns else {})),
                          column_config={"proof_image": st.column_config.ImageColumn("Proof")}, width="stretch", hide_index=True)

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { canPage } from "@/lib/roles";
 import { fmtDate } from "@/lib/today";
-import { trackVi } from "@/lib/lists";
+import { nccKids, nccState, poState } from "@/lib/poState";
+import { fetchAll } from "@/lib/db";
 import { actionsFor, events, loadTarget, Kind, TABLE } from "@/lib/progress";
 import NoAccess from "@/components/NoAccess";
 import { inputCls } from "@/components/Filter";
@@ -17,7 +18,9 @@ export default async function Progress({ searchParams: f }: { searchParams: { ki
   const row = kind in TABLE && id ? await loadTarget(kind, id) : null;
   if (!row) return <div className="glass mt-6 p-6 text-sub">Không tìm thấy dòng cần cập nhật (có thể đã bị xóa). <Link href="/today" className="text-cyan">← Việc hôm nay</Link></div>;
   const acts = actionsFor(kind, row), ev = await events(kind, id), today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
-  const st = kind === "payment" ? String(row.payment_status ?? "") : trackVi(String(row.status ?? ""), String(row.order_type ?? ""));
+  const st = kind === "payment" ? String(row.payment_status ?? "")
+    : String(row.order_type ?? "") === "NCC" ? nccState(String(row.status ?? ""))
+    : poState(row, nccKids(...(await Promise.all([fetchAll("crm_tracking"), fetchAll("db_supplier_orders").catch(() => [])])) as [any[], any[]]));
   return (
     <div className="max-w-3xl space-y-[1vw]">
       <Link href="/today" className="text-sm text-sub hover:text-ink">← Việc hôm nay</Link>
