@@ -309,13 +309,24 @@ def main():
     sig = hashlib.sha1((str(entries)+bucket+query).encode()).hexdigest()[:12]
     picked = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key=f"tb_{sig}", height=min(480, 40*(len(filt)+1)))
     ix = list(picked.selection.rows) if picked.selection else []
-    if ix and 0 <= ix[0] < len(entries):
-        st.session_state["chosen_po"] = entries[ix[0]]
-    choice = st.selectbox("Hoặc chọn PO bằng danh sách (điện thoại)", [None] + entries,
-                          index=([None]+entries).index(st.session_state.get("chosen_po")) if st.session_state.get("chosen_po") in entries else 0,
-                          format_func=lambda x: "Chọn PO..." if x is None else f"{json.loads(x)[1] or '(thiếu số PO)'} · {json.loads(x)[0]}")
-    if choice in entries:
-        st.session_state["chosen_po"] = choice
+    # Only react to an actual *change* in table selection. Persisted selection
+    # must not undo a later choice made in the phone-friendly dropdown.
+    selected_ix = ix[0] if ix and 0 <= ix[0] < len(entries) else None
+    event_key = (sig, selected_ix)
+    changed_table = st.session_state.get("last_table_selection") != event_key
+    st.session_state["last_table_selection"] = event_key
+    if changed_table and selected_ix is not None:
+        st.session_state["chosen_po"] = entries[selected_ix]
+    select_key = f"po_select_{sig}"
+    if changed_table or select_key not in st.session_state:
+        st.session_state[select_key] = st.session_state.get("chosen_po") if st.session_state.get("chosen_po") in entries else None
+    def select_from_dropdown():
+        new_key = st.session_state.get(select_key)
+        if new_key in entries:
+            st.session_state["chosen_po"] = new_key
+    st.selectbox("Hoặc chọn PO bằng danh sách (điện thoại)", [None] + entries,
+                 key=select_key, on_change=select_from_dropdown,
+                 format_func=lambda x: "Chọn PO..." if x is None else f"{json.loads(x)[1] or '(thiếu số PO)'} · {json.loads(x)[0]}")
     active = st.session_state.get("chosen_po")
     if active not in entries:
         st.caption("Chọn một PO ở bảng trên.")
