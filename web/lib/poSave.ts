@@ -7,6 +7,7 @@ import { calcLine, Line, Params } from "./quoteCalc";
 import { fullData, recordOutcome } from "./quoteSave";
 import { ORDER_WAIT } from "./today";
 import type { User } from "./auth";
+import { missingLogoDecl } from "./poLogo";
 
 // Port "✅ XÁC NHẬN PO" (save_customer_po + create_supplier_pos + save_cost) – bỏ phần file Drive (làm ở app cũ khi cần).
 const s = (v: any) => (v == null ? "" : String(v).trim());
@@ -43,6 +44,8 @@ export async function confirmPo(u: User, q: PoIn) {
   if (!lines.length) throw new Error("PO chưa có dòng hàng.");
   const miss = lines.map((l, i) => (s(l.supplier) ? 0 : i + 1)).filter(Boolean);
   if (miss.length && !q.salesOnly) throw new Error(`Thiếu nhà cung cấp tại dòng ${miss.join(", ")}.`);
+  const mLd = missingLogoDecl(lines);   // Chỉ lưu doanh số (PO cũ) không bắt
+  if (mLd.length && !q.salesOnly) throw new Error(`Dòng ${mLd.join(", ")} chưa ghi Logo / Khai báo. Chọn ở cột Logo, Khai báo hoặc ô 'áp cho cả PO'.`);
   const calc = lines.map((l) => calcLine(l, q.params)), today = ddmmyyyy(vnNow()), iso = vnNow().toISOString().slice(0, 10);
   // Ngày PO (Quản lý PO › Nhập PO mới): doanh số tính theo ngày trên PO khách
   const pd = /^\d{4}-\d{2}-\d{2}$/.test(s(q.poDate)) ? s(q.poDate) : iso, poDay = `${pd.slice(8, 10)}/${pd.slice(5, 7)}/${pd.slice(0, 4)}`;
@@ -65,12 +68,17 @@ export async function confirmPo(u: User, q: PoIn) {
   });
   if (MOCK) return { po, ncc: q.salesOnly ? [] : plan.map((p) => `${p.sup}: ${p.no}`) };
   const db = writeDb(), chk = (r: { error: any }) => { if (r.error) throw new Error(r.error.message); };
+  // insert bỏ has_logo/customs_method nếu DB chưa chạy sql/PO_LOGO_KHAI_BAO.sql (giống db_insert Streamlit)
+  const ins = async (t: string, rows: Row[]) => { let r = await db.from(t).insert(rows);
+    if (r.error && /has_logo|customs_method/.test(r.error.message)) r = await db.from(t).insert(rows.map(({ has_logo, customs_method, ...x }) => x));
+    chk(r); };
+  const ld = (l: Line) => ({ has_logo: s(l.logo), customs_method: s(l.customs) });
   // 1. PO khách (ghi đè) – bỏ qua khi chỉ Đặt hàng NCC
   if (!q.nccOnly) {
   const oldC = (await fetchAll("db_customer_orders")).filter((r) => same(r, "po_number")).map((r) => r.id).filter((x) => x != null);
   if (oldC.length) chk(await db.from("db_customer_orders").delete().in("id", oldC));
-  chk(await db.from("db_customer_orders").insert(lines.map((l, i) => ({ po_number: po, customer: cust, order_date: poDay, item_code: l.code, item_name: l.name, specs: l.specs,
-    qty: calc[i].qty, unit_price: calc[i].unit, total_price: calc[i].total, eta: eta(l.leadtime), category: l.category, created_by: u.username, quote_ref: s(q.quoteNo) || s(q.srcQuotes?.[i]), sales_owner: owner }))));
+  await ins("db_customer_orders", lines.map((l, i) => ({ ...ld(l), po_number: po, customer: cust, order_date: poDay, item_code: l.code, item_name: l.name, specs: l.specs,
+    qty: calc[i].qty, unit_price: calc[i].unit, total_price: calc[i].total, eta: eta(l.leadtime), category: l.category, created_by: u.username, quote_ref: s(q.quoteNo) || s(q.srcQuotes?.[i]), sales_owner: owner })));
   if (q.quoteNo) await recordOutcome(u, q.quoteNo, cust, lines.map((l, i) => ({ code: l.code, name: l.name, specs: l.specs, qty: calc[i].qty })), true, po, "", "").catch(() => {});
   else for (const qn of new Set((q.srcQuotes ?? []).filter(Boolean)))   // dòng khớp báo giá cũ -> ghi TRÚNG cho báo giá đó
     await recordOutcome(u, qn, cust, lines.flatMap((l, i) => (q.srcQuotes![i] === qn ? [{ code: l.code, name: l.name, specs: l.specs, qty: calc[i].qty }] : [])), true, po, "", "").catch(() => {});
@@ -88,17 +96,17 @@ export async function confirmPo(u: User, q: PoIn) {
   if (oldS.length) chk(await db.from("db_supplier_orders").delete().in("id", oldS));
   for (const p of plan) {
     if (p.old && p.old.toUpperCase() !== p.no) await db.from("crm_tracking").update({ po_no: p.no }).eq("po_no", p.old);
-    const recs = p.idx.map((i) => ({ po_number: p.no, customer_po: po, customer: cust, supplier: p.sup, order_date: today, item_code: lines[i].code,
+    const recs = p.idx.map((i) => ({ ...ld(lines[i]), po_number: p.no, customer_po: po, customer: cust, supplier: p.sup, order_date: today, item_code: lines[i].code,
       item_name: lines[i].name, specs: lines[i].specs, qty: calc[i].qty, buying_price_rmb: calc[i].rmb, total_rmb: calc[i].rmb * calc[i].qty, exchange_rate: calc[i].rate,
       buying_price_vnd: calc[i].buy, total_vnd: calc[i].btotal, leadtime: s(lines[i].leadtime), eta: eta(lines[i].leadtime) }));
-    chk(await db.from("db_supplier_orders").insert(recs));
+    await ins("db_supplier_orders", recs);
     await storeSupplierPo(p.no, p.sup, po, cust, today, recs).catch(() => ""); // lỗi Drive không chặn chốt PO
     await upsertTracking(p.no, p.sup, "NCC", ORDER_WAIT, maxEta(p.idx.map((i) => lines[i].leadtime)));
   }
   // 3. chi phí (Dashboard)
   const oldH = (await fetchAll("crm_shared_history")).filter((r) => same(r, "quote_no")).map((r) => r.id).filter((x) => x != null);
   if (oldH.length) chk(await db.from("crm_shared_history").delete().in("id", oldH));
-  const ts = Math.floor(Date.now() / 1000), cfg = JSON.stringify({ full_data: fullData(lines, q.params) });
+  const ts = Math.floor(Date.now() / 1000), cfg = JSON.stringify({ full_data: fullData(lines, q.params).map((d, i) => ({ ...d, Logo: s(lines[i].logo), "Khai báo": s(lines[i].customs) })) });
   chk(await db.from("crm_shared_history").insert(lines.map((l, i) => ({ history_id: `PO_${po}_${ts}_${i}`, date: iso, quote_no: po, customer: cust, item_code: l.code, qty: calc[i].qty,
     unit_price: calc[i].unit, total_price_vnd: calc[i].total, profit_vnd: calc[i].profit, config_data: cfg }))));
   await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: `Xác nhận PO ${po} (web)`, tbl: "db_customer_orders", detail: `${cust} · ${lines.length} dòng · ${plan.length} PO NCC` });

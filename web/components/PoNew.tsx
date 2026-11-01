@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { calcLine, DEFAULT_PARAMS, pctStr, type Line } from "@/lib/quoteCalc";
 import { toFloat } from "@/lib/num";
+import { CUSTOMS_PROVIDERS, LOGO_OPTS, missingLogoDecl } from "@/lib/poLogo";
 import { poDefaultsAction, poLoadAction, poOpenAction, poSaveAction, type Cfg, type Money, type PoRow } from "@/app/(app)/pom/newActions";
 
 // ☰ Nhập PO mới – giống Streamlit: Số PO (tạo số tạm) · Khách · Ngày PO · Upload PO · ⚙️ Cấu hình chi phí · 🚀 Tải PO & Load Lịch Sử
@@ -57,7 +58,7 @@ function money(x: PoRow & Partial<Money>): R {
 /** Lưu qua confirmPo (calcLine %): đổi tiền -> % để ra đúng số tiền đang thấy. */
 const pc = (v: number, base: number) => (base ? String((v / base) * 100) : "0");
 const toLine = (r: R): Line => { const c = calc(r), rateOk = c.rmb > 0 && c.rate > 0 && Math.round(c.rmb * c.rate) === c.buy;
-  return { code: r.code, name: r.name, specs: r.specs, unit: "", supplier: r.supplier, leadtime: r.leadtime, category: r.category, qty: String(c.qty),
+  return { code: r.code, name: r.name, specs: r.specs, unit: "", supplier: r.supplier, leadtime: r.leadtime, category: r.category, qty: String(c.qty), logo: r.logo ?? "", customs: r.customs ?? "",
     rmb: rateOk ? String(c.rmb) : "", rate: rateOk ? String(c.rate) : "", buyVnd: String(c.buy), ap: String(c.ap), price: String(c.unit),
     tax: pc(c.taxV, c.btotal), vatPct: pc(c.vatV, c.btotal), end: pc(c.endV, c.aptotal), buyer: pc(c.buyerV, c.total), mgmt: pc(c.mgmtV, c.total), pay: c.gap > 0 ? pc(c.payV, c.gap) : "0", ship: String(c.ship) }; };
 const CFG: [keyof Cfg, string][] = [["tax", "Thuế NK (%)"], ["end", "End User (%)"], ["buy", "Buyer (%)"], ["vat", "VAT chi phí (%)"], ["mgmt", "Mgmt Fee (%)"], ["pay", "Payback (%)"]];
@@ -95,6 +96,8 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
   const save = (kind: "all" | "sales" | "ncc") => start(async () => {
     if (!poNo.trim()) return setRes({ err: "Thiếu số PO Khách Hàng!" });
     if (!cust) return setRes({ err: "Chưa chọn Khách hàng!" });
+    const mLd = kind === "sales" ? [] : missingLogoDecl(rows);   // Chỉ lưu doanh số (PO cũ) không bắt
+    if (mLd.length) return setRes({ err: `Dòng ${mLd.join(", ")} chưa ghi Logo / Khai báo. Chọn ở cột Logo, Khai báo hoặc ô 'áp cho cả PO'.` });
     if (editId && poNo.trim() !== editId) return setRes({ err: "Đang sửa PO đã lưu. Dùng Cập nhật số PO khách (mật khẩu + xác nhận) để đổi số đồng bộ; không tạo bản PO trùng." });
     const fd = new FormData(); fd.set("kind", kind);
     fd.set("payload", JSON.stringify({ poNo: poNo.trim(), customer: cust, poDate, overwrite: over, params: {}, lines: rows.map(toLine), srcQuotes: rows.map((r) => r.src_quote) }));
@@ -113,7 +116,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
     return ck && !(r.manual ?? []).includes(String(k)) ? String(Math.round(c[ck])) : String(r[k] ?? ""); };
   const num = (i: number, k: keyof R, w = "w-24") => <input value={shown(i, k)} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w} text-right`} />;
   const txt = (i: number, k: keyof R, w = "w-32") => <input value={String(rows[i][k] ?? "")} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${w}`} />;
-  const H = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", "Loại hàng", "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)", "Buying price(VND)", "Total buying price(VND)",
+  const H = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", "Loại hàng", "Logo", "Khai báo", "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)", "Buying price(VND)", "Total buying price(VND)",
     "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", "Đối chiếu BG", "Total price(VND)", "GAP",
     "End User (Tiền)", "Buyer (Tiền)", "Thuế NK", "VAT", "Quản lý (Tiền)", "Vận chuyển", "Payback(%)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"];
   const tp = sum((c) => c.total), tprof = sum((c) => c.profit);
@@ -146,11 +149,15 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
           <button type="button" disabled={!ticked} onClick={() => setRows(rows.filter((r) => !r.tick))} className="rounded-lg bg-rose-500/20 px-3 py-1.5 text-rose-300 disabled:opacity-40">🗑 Xóa dòng đã tick</button>
           <button type="button" disabled={!ticked} onClick={() => setRows([...rows.map((r) => ({ ...r, tick: false })), ...rows.filter((r) => r.tick).map((r) => ({ ...r, tick: false }))])} className="rounded-lg bg-electric/20 px-3 py-1.5 text-cyan disabled:opacity-40">📋 Nhân bản dòng đã tick</button>
         </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm">{(["logo", "customs"] as const).map((k) => <label key={k} className="flex items-center gap-1 text-sub">{k === "logo" ? "Logo" : "Khai báo"} – áp cho cả PO
+          <select value="" onChange={(e) => { const v = e.target.value; if (v) setRows(rows.map((r) => ({ ...r, [k]: v }))); }} className={inp}><option value="">Chọn…</option>{(k === "logo" ? LOGO_OPTS : CUSTOMS_PROVIDERS).map((x) => <option key={x}>{x}</option>)}</select></label>)}
+          {missingLogoDecl(rows).length > 0 && <span className="text-warn">⚠️ {missingLogoDecl(rows).length} dòng chưa ghi Logo / Khai báo</span>}</div>
         <div className="max-h-[560px] overflow-auto"><table className="text-sm"><thead className="sticky top-0 z-10 bg-midnight text-left text-sub"><tr>{H.map((h) => <th key={h} className="whitespace-nowrap px-1 py-1.5">{h}</th>)}</tr></thead>
           <tbody>{rows.map((r, i) => { const c = cs[i]; return <tr key={i} className="border-t border-white/5 align-top">
             <td className="px-1"><input type="checkbox" checked={r.tick} onChange={(e) => set(i, "tick", e.target.checked)} /></td><td className="px-1">{i + 1}</td>
             <td className="min-w-[220px] px-1 text-xs text-warn">{r.warn}</td><td className="px-1">{txt(i, "code")}</td><td className="px-1">{txt(i, "name", "w-44")}</td><td className="px-1">{txt(i, "specs", "w-44")}</td>
             <td className="px-1"><select value={r.category} onChange={(e) => set(i, "category", e.target.value)} className={inp}><option value="" />{CATS.map((x) => <option key={x}>{x}</option>)}</select></td>
+            {(["logo", "customs"] as const).map((k) => <td key={k} className="px-1"><select value={r[k] ?? ""} onChange={(e) => set(i, k, e.target.value)} className={`${inp} ${r[k] ? "" : "border-warn/60"}`}><option value="" />{(k === "logo" ? LOGO_OPTS : CUSTOMS_PROVIDERS).map((x) => <option key={x}>{x}</option>)}</select></td>)}
             <td className="px-1">{num(i, "qty", "w-16")}</td><td className="px-1">{num(i, "rate", "w-20")}</td><td className="px-1">{num(i, "rmb")}</td><td className="px-1 text-right">{r2(c.rmb * c.qty)}</td>
             <td className="px-1">{num(i, "buy", "w-28")}</td><td className="px-1 text-right">{v0(c.btotal)}</td><td className="px-1">{num(i, "ap", "w-28")}</td><td className="px-1 text-right">{v0(c.aptotal)}</td>
             <td className="px-1">{num(i, "price", "w-28")}</td><td className="px-1">{r.quote_no}</td><td className="px-1 text-right">{r.quote_price ? v0(r.quote_price) : ""}</td><td className="px-1 text-right">{r.quote_total != null ? v0(r.quote_total) : ""}</td>
@@ -158,7 +165,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
             <td className="px-1">{num(i, "mEnd")}</td><td className="px-1">{num(i, "mBuyer")}</td><td className="px-1">{num(i, "mTax")}</td><td className="px-1">{num(i, "mVat")}</td>
             <td className="px-1">{num(i, "mMgmt")}</td><td className="px-1">{num(i, "mTrans")}</td><td className="px-1">{num(i, "mPay")}</td><td className="px-1 text-right">{v0(c.profit)}</td>
             <td className="px-1 text-right">{pctStr(c.pct)}</td><td className="px-1">{txt(i, "supplier", "w-28")}</td><td className="px-1">{txt(i, "leadtime", "w-24")}</td></tr>; })}
-            <tr className="border-t-2 border-white/20 font-semibold"><td /><td className="px-1">TOTAL</td><td colSpan={5} /><td className="px-1 text-right">{r2(sum((c) => c.qty))}</td><td />
+            <tr className="border-t-2 border-white/20 font-semibold"><td /><td className="px-1">TOTAL</td><td colSpan={7} /><td className="px-1 text-right">{r2(sum((c) => c.qty))}</td><td />
               <td className="px-1 text-right">{r2(sum((c) => c.rmb))}</td><td className="px-1 text-right">{r2(sum((c) => c.rmb * c.qty))}</td><td className="px-1 text-right">{v0(sum((c) => c.buy))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.btotal))}</td><td className="px-1 text-right">{v0(sum((c) => c.ap))}</td><td className="px-1 text-right">{v0(sum((c) => c.aptotal))}</td>
               <td className="px-1 text-right">{v0(sum((c) => c.unit))}</td><td /><td /><td className="px-1 text-right">{v0(rows.reduce((a, r) => a + (r.quote_total ?? 0), 0))}</td><td /><td /><td className="px-1 text-right">{v0(tp)}</td><td className="px-1 text-right">{v0(sum((c) => c.gap))}</td>

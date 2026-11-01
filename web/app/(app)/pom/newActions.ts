@@ -11,7 +11,7 @@ import { DEFAULT_PARAMS, type Line } from "@/lib/quoteCalc";
 export type Cfg = { tax: number; end: number; buy: number; vat: number; mgmt: number; pay: number };
 export type PoRow = { warn: string; code: string; name: string; specs: string; qty: number; sku: string; quote_no: string; quote_price: number | null; quote_total?: number | null; category: string;
   rmb: number; rate: number; buy: number; ap: number; price: number; tax: number; vat: number; end: number; buyer: number; mgmt: number; pay: number; trans: number;
-  supplier: string; leadtime: string; src_quote: string;
+  supplier: string; leadtime: string; src_quote: string; logo?: string; customs?: string;
   // PR #138 Streamlit: tính theo công thức Báo giá (auto) – công thức AP/Unit của dòng báo giá, round_step, AP/SL báo giá để đối chiếu
   forms?: Record<string, string>; round_step?: number; auto?: boolean; bg_ap?: number; bg_qty?: number };
 const need = () => { const u = getUser(); if (!u || !canPage(u.role, "Quản lý PO")) throw new Error("Không có quyền."); return u; };
@@ -75,15 +75,16 @@ export async function poOpenAction(customer: string, number: string): Promise<{ 
     if (saved.length) return { poNo: number, customer, poDate, msgs: [], rows: saved.filter((x) => x && typeof x === "object").map((x) => ({
       warn: t(x["Cảnh báo"]), code: t(x["Item code"]), name: t(x["Item name"]), specs: t(x.SPECS ?? x.Specs), qty: n(x["Q'ty"]) || 1, sku: t(x.SKU), quote_no: t(x["Báo giá nguồn"]),
       quote_price: x["Giá báo giá(VND)"] == null || x["Giá báo giá(VND)"] === "" ? null : n(x["Giá báo giá(VND)"]),
-      quote_total: x["Total báo giá(VND)"] == null || x["Total báo giá(VND)"] === "" ? null : n(x["Total báo giá(VND)"]), category: t(x["Loại hàng"]),
+      quote_total: x["Total báo giá(VND)"] == null || x["Total báo giá(VND)"] === "" ? null : n(x["Total báo giá(VND)"]), category: t(x["Loại hàng"]), logo: t(x.Logo), customs: t(x["Khai báo"]),
       rmb: n(x["Buying price(RMB)"]), rate: n(x["Exchange rate"]), buy: n(x["Buying price(VND)"]), ap: n(x["AP price(VND)"]), price: n(x["Unit price(VND)"]),
       tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: t(x.Supplier), leadtime: t(x.Leadtime), src_quote: t(x._quote_no ?? x["Báo giá nguồn"]),
       mEnd: n(x["End user(%)"]), mBuyer: n(x["Buyer(%)"]), mTax: n(x["Import tax(%)"]), mVat: n(x.VAT), mMgmt: n(x["Management fee(%)"]), mTrans: n(x.Transportation), mPay: n(x["Payback(%)"]) })) };
-    const lines = chosen.map((r) => ({ code: r.item_code, name: r.item_name, specs: r.specs, qty: r.qty, unit_price: r.unit_price, po_no: number, po_date: r.order_date }));
+    const lines = chosen.map((r) => ({ code: r.item_code, name: r.item_name, specs: r.specs, qty: r.qty, unit_price: r.unit_price, po_no: number, po_date: r.order_date, logo: r.has_logo, customs: r.customs_method }));
     if (MOCK) return { poNo: number, customer, poDate, msgs: [], rows: lines.map((l) => ({ warn: "💰 Giá mua gần nhất Kho", code: t(l.code), name: t(l.name), specs: t(l.specs), qty: n(l.qty) || 1, sku: "", quote_no: "", quote_price: null, category: "",
-      rmb: 0, rate: 0, buy: 0, ap: n(l.unit_price), price: n(l.unit_price), tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "", leadtime: "", src_quote: "" })) };
+      rmb: 0, rate: 0, buy: 0, ap: n(l.unit_price), price: n(l.unit_price), tax: 0, vat: 0, end: 0, buyer: 0, mgmt: 0, pay: 0, trans: 0, supplier: "", leadtime: "", src_quote: "", logo: t(l.logo), customs: t(l.customs) })) };
     const cfg = await poDefaultsAction(customer);
     const r = await (await pyPost("po_read", { mode: "load", customer, params: cfg, lines })).json();
-    return { poNo: number, customer, poDate, rows: r.rows, msgs: r.msgs };
+    const rows = (r.rows ?? []).map((x: PoRow, i: number) => (r.rows.length === chosen.length ? { ...x, logo: t(chosen[i].has_logo), customs: t(chosen[i].customs_method) } : x));
+    return { poNo: number, customer, poDate, rows, msgs: r.msgs };
   } catch (e: any) { return { err: e?.message ?? String(e) }; }
 }
