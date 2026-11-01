@@ -12552,6 +12552,18 @@ def po_follow_groups(rows, today=None):
                                    else "Cần giao" if pending else "Đã giao")))
     return result
 
+def po_follow_delivery_targets(group_items, selected_ids, deliver_all):
+    """Choose pending *line IDs within the opened customer/PO only*.
+
+    `deliver_all` means all remaining item lines in THIS group, not all records
+    sharing a PO number across customers. Delivered lines are never replayed.
+    """
+    selected = {safe_str(i) for i in selected_ids if i is not None}
+    return [r for r in group_items
+            if r.get("id") is not None and safe_str(r.get("status")) != "delivered"
+            and (deliver_all or safe_str(r.get("id")) in selected)]
+
+
 def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
@@ -12600,52 +12612,124 @@ def render_po_follow():
     chips = [("overdue", "⛔ Quá hạn"), ("today", "🔴 Hạn hôm nay"), ("crit", "🔴 1–3 ngày"), ("high", "🟠 4–7 ngày"),
              ("mid", "🟡 8–14 ngày"), ("ok", "🟢 > 14 ngày"), ("none", "⚪ Chưa có hạn")]
     late_n = sum(1 for g in order_groups if not g["pending"] and any(r["_lv"] == "late" for r in g["items"]))
-    html = "".join(f'<span class="crm-chip" style="background:{FOLLOW_LEVELS[k][0]};color:{FOLLOW_LEVELS[k][1]};border-color:{FOLLOW_LEVELS[k][0]}">'
-                   f'{t}: <b>{cnt[k]}</b></span>' for k, t in chips if cnt[k])
-    html += f'<span class="crm-chip">Đã giao: <b>{sum(not g["pending"] for g in order_groups)}</b>' + (f' (trễ {late_n})' if late_n else "") + " PO</span>"
-    st.markdown(f'<div class="crm-chips">{html}</div>', unsafe_allow_html=True)
+    # Từng chip là một BỘ LỌC THẬT, không phải HTML span chỉ để nhìn.
+    # Khi chọn nhóm hạn giao, giữ view 'Chưa giao' để không tạo kết quả rỗng khó hiểu.
+    pending_total = sum(bool(g["pending"]) for g in order_groups)
+    delivered_total = sum(not g["pending"] for g in order_groups)
+    pill_labels = {"all": f"📋 Tất cả cần giao: {pending_total}",
+                   **{k: f"{title}: {cnt[k]}" for k, title in chips if cnt[k]}}
+    def _pf_bucket_changed():
+        st.session_state["pf_view"] = "Chưa giao"
+        st.session_state.pop("_pf_active_po", None)
+    bucket = st.pills("Lọc PO theo thời hạn", list(pill_labels),
+                      format_func=lambda k: pill_labels[k], selection_mode="single",
+                      default="all", key="pf_bucket", label_visibility="collapsed",
+                      on_change=_pf_bucket_changed)
+    bucket = bucket or "all"
+    st.caption(f"Đã giao: {delivered_total} PO" + (f" (giao trễ {late_n} PO)" if late_n else "")
+               + " · Chọn nhóm hạn để lọc PO, sau đó nhấn trực tiếp vào một dòng PO để xem item.")
+    # Keep unresolved source rows visible for audit, but never present them as
+    # safe-to-deliver numbered orders. The counts include one group per blank row.
+    missing_po_rows = sum(not safe_str(r.get("po_no")).strip() for r in open_rows)
+    if missing_po_rows:
+        st.caption(f"⚠️ Có {missing_po_rows} dòng item chưa có số PO trong các bộ đếm trên. "
+                   "Mỗi dòng được hiển thị riêng để tránh gộp nhầm đơn; phải bổ sung số PO trước khi chốt giao.")
 
     v1, v2 = st.columns([2, 3], vertical_alignment="bottom")
-    view = v1.radio("Hiển thị", ["Chưa giao", "Đã giao", "Tất cả"], horizontal=True, key="pf_view", label_visibility="collapsed")
+    def _pf_view_changed():
+        st.session_state["pf_bucket"] = "all"   # xem 'Đã giao' không bị lọc bởi chip cảnh báo đang mở
+        st.session_state.pop("_pf_active_po", None)
+    view = v1.radio("Hiển thị", ["Chưa giao", "Đã giao", "Tất cả"], horizontal=True,
+                    key="pf_view", label_visibility="collapsed", on_change=_pf_view_changed)
     custs = sorted({safe_str(r.get("customer")) for r in rows if safe_str(r.get("customer"))}, key=str.lower)
     cust_f = v2.multiselect("Khách", custs, key="pf_cust", placeholder="Lọc theo khách…", label_visibility="collapsed")
     _mine = globals().get("MY_CUSTOMERS") or []
     only_mine = st.toggle(f"👤 Khách của tôi ({len(_mine)} khách)", value=bool(_mine), key="pf_mine", disabled=not _mine,
                           help="Chỉ hiện PO của khách bạn đang phụ trách (gán ở Master data › Khách hàng › ⋯ › 👤 Gán Sales)") if _mine else False
-    chosen_groups = [g for g in order_groups if (g["pending"] if view == "Chưa giao" else not g["pending"] if view == "Đã giao" else True)]
-    show = [r for g in chosen_groups for r in g["items"]]
-    if cust_f: show = [r for r in show if safe_str(r.get("customer")) in cust_f]
-    if only_mine: show = [r for r in show if any(customer_match(c, r.get("customer")) for c in _mine)]
-    if q:
-        kw = norm_key(q); show = [r for r in show if kw in norm_key(" ".join(safe_str(r.get(c)) for c in ("po_no", "customer", "item_code", "item_name", "note")))]
-    big = 10 ** 6
-    show = sorted(show, key=lambda r: (r["_n"] if r["_n"] is not None and r["_lv"] not in ("done", "late") else big,
-                                       safe_str(r.get("po_no")), safe_str(r.get("item_name"))))
-    if st.session_state.get("_pf_doc_err"): st.warning(st.session_state.pop("_pf_doc_err"))
-    if not show: st.caption("Không có dòng nào khớp bộ lọc."); return
 
-    visible_keys = {(safe_str(r.get("customer")).strip(), safe_str(r.get("po_no")).strip()) for r in show}
-    groups = [g for g in chosen_groups if g["key"][:2] in visible_keys]
-    groups.sort(key=lambda g: (g["days"] if g["pending"] and g["days"] is not None else big, g["key"][:2]))
-    st.dataframe(pd.DataFrame([{"Số PO":g["key"][1] or "(chưa có số)", "Khách":g["key"][0],
-                               "Tình trạng giao hàng":g["status"], "Hạn giao":g["deadline"],
-                               "Tiến độ":g["label"]} for g in groups]),hide_index=True,width="stretch")
-    options = [json.dumps(g["key"],ensure_ascii=False) for g in groups]
-    selected = st.selectbox("PO cần xem chi tiết", options, index=None,
-                            format_func=lambda key:f"{json.loads(key)[1] or '(chưa có số)'} · {json.loads(key)[0]}",key="pf_detail_po",
-                            placeholder="Chọn số PO để xem các item và cập nhật giao hàng")
-    if selected is None: return
-    selected = tuple(json.loads(selected))
-    selected_group = next((g for g in groups if g["key"] == selected), None)
-    if not selected_group: return
-    show = selected_group["items"]
-    st.caption(f"Chi tiết PO {selected[1]} · {selected[0]} · {len(show)} item")
+    # Lọc ở cấp PO (không cắt item). Khi mở PO, luôn có đủ TOÀN BỘ dòng hàng
+    # của PO đó, kể cả khi tìm kiếm chỉ trúng một item.
+    groups = [g for g in order_groups if (g["pending"] if view == "Chưa giao" else not g["pending"] if view == "Đã giao" else True)]
+    if bucket != "all": groups = [g for g in groups if g["pending"] and g["level"] == bucket]
+    if cust_f: groups = [g for g in groups if g["key"][0] in cust_f]
+    if only_mine: groups = [g for g in groups if any(customer_match(c, g["key"][0]) for c in _mine)]
+    if q:
+        kw = norm_key(q)
+        groups = [g for g in groups if any(kw in norm_key(" ".join(safe_str(r.get(c)) for c in
+                                  ("po_no", "customer", "item_code", "item_name", "note"))) for r in g["items"])]
+    big = 10 ** 6
+    groups.sort(key=lambda g: (g["days"] if g["pending"] and g["days"] is not None else big,
+                               safe_str(g["key"][0]), safe_str(g["key"][1])))
+    if st.session_state.get("_pf_doc_err"): st.warning(st.session_state.pop("_pf_doc_err"))
+    if not groups:
+        st.info("Không có PO nào thuộc nhóm hạn / bộ lọc đang chọn. Chọn 'Tất cả cần giao' hoặc xóa bộ lọc để xem lại.")
+        return
+
+    import hashlib
+    # Tên widget phải thay khi danh sách / bộ lọc đổi, tránh chọn nhầm chỉ số
+    # cũ (PO dòng số 1 ở bộ lọc hôm qua là PO khác ở bộ lọc hôm nay).
+    options = [json.dumps(g["key"], ensure_ascii=False, default=str) for g in groups]
+    signature = hashlib.sha1(json.dumps((options, bucket, view, cust_f, bool(only_mine), q),
+                                      ensure_ascii=False).encode("utf-8")).hexdigest()[:14]
+    table_key, pick_key = f"pf_po_table_{signature}", f"pf_detail_po_{signature}"
+    def _pf_choose_table():
+        event = st.session_state.get(table_key) or {}
+        indexes = (event.get("selection") or {}).get("rows") or []
+        if indexes and 0 <= indexes[0] < len(options):
+            chosen = options[indexes[0]]
+            if st.session_state.get("_pf_active_po") != chosen:
+                st.session_state["_pf_pick_ver"] = st.session_state.get("_pf_pick_ver", 0) + 1
+            st.session_state["_pf_active_po"] = chosen
+            st.session_state[pick_key] = chosen
+    st.markdown("**1. Danh sách PO — nhấn vào dòng muốn xem chi tiết**")
+    table = pd.DataFrame([{"Số PO": g["key"][1] or "(chưa có số)", "Khách": g["key"][0],
+                           "Số item": len(g["items"]), "Chưa giao": g["pending"],
+                           "Tình trạng giao hàng": g["status"], "Hạn giao": g["deadline"],
+                           "Tiến độ": g["label"]} for g in groups])
+    st.dataframe(table, hide_index=True, width="stretch", key=table_key, on_select=_pf_choose_table,
+                 selection_mode="single-row", height=min(520, max(110, 36 * (len(groups) + 1) + 4)))
+    def _pf_choose_dropdown():
+        chosen = st.session_state.get(pick_key)
+        if st.session_state.get("_pf_active_po") != chosen:
+            st.session_state["_pf_pick_ver"] = st.session_state.get("_pf_pick_ver", 0) + 1
+        st.session_state["_pf_active_po"] = chosen
+    st.selectbox("Hoặc chọn PO từ danh sách (tiện trên điện thoại)", options, index=None,
+                 format_func=lambda key: (lambda v: f"{v[1] or '(chưa có số)'} · {v[0]}")(json.loads(key)),
+                 key=pick_key, on_change=_pf_choose_dropdown,
+                 placeholder="Chọn PO để mở tất cả các item…")
+    selected = st.session_state.get("_pf_active_po")
+    if selected not in options:
+        st.session_state.pop("_pf_active_po", None)
+        st.caption("Chọn một PO trong bảng phía trên để mở chi tiết từng item.")
+        return
+    selected_group = groups[options.index(selected)]
+    show = selected_group["items"]     # không lấy danh sách item bị cắt bởi bộ lọc tìm kiếm
+    st.markdown(f"**2. Chi tiết PO {selected_group['key'][1] or '(chưa có số)'} · "
+                f"{selected_group['key'][0]} — {len(show)} item, còn {selected_group['pending']} item cần giao**")
+    st.caption("Tick cột 'Chọn' ở item cần giao trước. Nếu giao cả PO thì không cần tick; chức năng sửa hạn giao vẫn giữ nguyên.")
+    # Legacy hóa đơn / Tracking sử dụng PO No làm khóa. Nếu PO No trùng ở
+    # nhiều khách, ghi giao sẽ cộng hóa đơn sai khách; chặn chỉ ở hành động ghi.
+    same_number_customers = {norm_key(r.get("customer")) for r in rows
+                             if safe_str(selected_group["key"][1]) and
+                             po_key(r.get("po_no")) == po_key(selected_group["key"][1])}
+    # Invoice, Tracking and proof storage are keyed by the actual PO number.
+    # A blank PO cannot be delivered safely, even if its line has a unique DB ID:
+    # legacy functions would merge unrelated blank-number orders.
+    missing_po_number = not safe_str(selected_group["key"][1]).strip()
+    po_conflict = len(same_number_customers) > 1 or missing_po_number
+    if missing_po_number:
+        st.error("⚠️ PO chưa có số PO. Không thể chốt giao an toàn vì Hóa đơn/Tracking hiện dùng số PO làm khóa. "
+                 "Hãy bổ sung số PO duy nhất vào dữ liệu nguồn rồi đồng bộ lại.")
+    elif po_conflict:
+        st.error("⚠️ Số PO này đang xuất hiện ở nhiều khách hàng. Logic hóa đơn/Tracking cũ chỉ khóa theo số PO; "
+                 "tạm khóa chốt giao để tránh ghi tiền hoặc trạng thái sang khách khác. Hãy xử lý trùng mã PO trước.")
 
     fmt_d = lambda s: (parse_po_date(s).strftime("%d/%m/%Y") if parse_po_date(s) else "")
-    df = pd.DataFrame([{"Chọn": ticks_all("pf_ver"), "Tình trạng": r["_lbl"], "Hạn giao": parse_po_date(r.get("deadline")),
+    df = pd.DataFrame([{"Chọn": ticks_all("pf_ver"), "Tên hàng": safe_str(r.get("item_name")),
+                        "Mã": safe_str(r.get("item_code")), "SL": to_float(r.get("qty")), "ĐVT": safe_str(r.get("unit")),
+                        "Tình trạng": r["_lbl"], "Hạn giao": parse_po_date(r.get("deadline")),
                         "Ngày PO": fmt_d(r.get("po_date")), "Số PO": safe_str(r.get("po_no")) or "(chưa có số)", "Khách": safe_str(r.get("customer")),
-                        "Mã": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "SL": to_float(r.get("qty")),
-                        "ĐVT": safe_str(r.get("unit")), "Thành tiền": to_float(r.get("amount")), "Ghi chú": safe_str(r.get("note")),
+                        "Thành tiền": to_float(r.get("amount")), "Ghi chú": safe_str(r.get("note")),
                         "Nguồn": {"SHEET": "File PO", "CRM": "App"}.get(safe_str(r.get("source")), safe_str(r.get("source"))), "id": r.get("id"),
                         "_lv": r["_lv"]} for r in show])
     lv = df.pop("_lv")
@@ -12655,7 +12739,9 @@ def render_po_follow():
         return [f"background-color:{bg};color:{fg};" + ("font-weight:600;" if strong else "") for _ in row]
     styled = df.style.apply(_style, axis=1).format({"SL": "{:,.0f}", "Thành tiền": "{:,.0f}"})
     _slot_pf = sel_slot("pf")
-    ed = st.data_editor(styled, hide_index=True, width="stretch", key=f"ed_pf_{st.session_state.get('pf_ver', 0)}",
+    editor_key = (f"ed_pf_{st.session_state.get('pf_ver', 0)}_"
+                  f"{st.session_state.get('_pf_pick_ver', 0)}_{signature}")
+    ed = st.data_editor(styled, hide_index=True, width="stretch", key=editor_key,
                         height=min(620, 38 + 35 * (len(df) + 1)),
                         disabled=[c for c in df.columns if c not in ("Chọn", "Hạn giao")],
                         column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small", help="Tick để chốt giao hàng"),
@@ -12680,77 +12766,107 @@ def render_po_follow():
         st.session_state["_pf_msg"] = f"Đã đổi hạn giao {len(changed)} dòng"; st.rerun()
 
     sel_ids = [rec.get("id") for rec in ed.to_dict("records") if is_true(rec.get("Chọn"))]
-    sel = [by_id[i] for i in sel_ids if i in by_id]
-    def _deliver():
-        with st.popover(f"🚚 Giao hàng ({len(sel)})", help="Chốt đã giao – xóa trạng thái cảnh báo của đơn"):
-            whole = st.checkbox("Giao cả PO (mọi dòng cùng số PO + khách)", value=True, key="pf_whole")
-            urgent = urgent_box([r.get("po_no") for r in sel], "pf_urgent")
-            dd = st.date_input("Ngày giao", value=today, format="DD/MM/YYYY", key="pf_dd")
-            proofs = st.file_uploader("📎 Bằng chứng giao hàng * (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
-                                      accept_multiple_files=True, key="pf_proof")
-            def _confirm():
-                targets = sel
-                if whole:
-                    keys = {(safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in sel if safe_str(r.get("po_no"))}
-                    targets = sel + [r for r in rows if (safe_str(r.get("po_no")), safe_str(r.get("customer"))) in keys and r not in sel]
-                targets = [r for r in targets if safe_str(r.get("status")) != "delivered"]
-                if not proofs: st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chốt giao."); return
-                folder, _img, names = {}, "", []
-                for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets):
-                    folder[po], _img, names = upload_proof(po, proofs)
-                if not all(folder.values()):
-                    st.error("☁️ Chưa lưu được bằng chứng lên Google Drive – CHƯA chốt giao. Kiểm tra kết nối Drive rồi thử lại."); return
-                for cus in dict.fromkeys(safe_str(r.get("customer")) for r in targets):        # bằng chứng -> kho chứng từ (Biên bản giao hàng)
-                    _pos = [r.get("po_no") for r in targets if safe_str(r.get("customer")) == cus]
-                    _ok, _err = doc_link_po(_pos, proofs, "Biên bản giao hàng", cus, doc_date=dd,
-                                            amount=sum(to_float(r.get("amount")) for r in targets if safe_str(r.get("customer")) == cus))
-                    if _err: st.session_state["_pf_doc_err"] = f"⚠️ Đã chốt giao nhưng {_err}. Vào Hóa đơn & Chứng từ thêm tay."
-                n_late = 0
-                for r in targets:
-                    dl = parse_po_date(r.get("deadline")); late = max(0, (dd - dl).days) if dl else 0
-                    n_late += late > 0
-                    db_update("crm_po_follow", {"status": "delivered", "delivered_date": dd.isoformat(), "late_days": late,
-                                                "delivered_by": CURRENT_USER["username"], "proof_folder": folder[safe_str(r.get("po_no"))],
-                                                "proof_files": ", ".join(names)}, "id", r.get("id"))
-                # Giao xong -> phiếu 'Đợi xuất hóa đơn' (cuối tháng xuất HĐ ở Hóa đơn & Chứng từ › Thanh toán)
-                _dlv, _pays = [(r.get("po_no"), r.get("customer"), dd.strftime("%d/%m/%Y"), r.get("amount")) for r in targets], fetch_all_rows("crm_payments")
-                new_inv = invoice_rows_needed(_dlv, _pays, urgent)
-                if new_inv: db_insert("crm_payments", new_inv)
-                for pid, pay in invoice_rows_topup(_dlv, _pays, urgent): db_update("crm_payments", pay, "id", pid)   # giao 1 phần trước đó
-                for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets): tracking_mark_delivered(po, dd, folder.get(po, ""))
-                for (po, cus) in dict.fromkeys((safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in targets):
-                    n = sum(1 for r in targets if safe_str(r.get("po_no")) == po)
-                    tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → "
-                             + ("⚡ giao gấp, chờ hàng NK về bù HĐ" if urgent else "chờ xuất HĐ"), "po")
-                st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1
-                st.session_state["_pf_msg"] = (f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
-                                               + f" · lưu {len(names)} file bằng chứng" + (f" · tạo {len(new_inv)} phiếu chờ xuất hoá đơn" if new_inv else "")
-                                               + (" · ⚡ giao gấp: HĐ bù khi hàng NK về" if urgent else ""))
-                st.rerun()
-            _qc_ok = qc_confirm([r.get("po_no") for r in sel], "pf_qc_override")
-            if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary", disabled=not _qc_ok): _confirm()
-        if can("danger") and any(safe_str(r.get("status")) == "delivered" for r in sel) and st.button("↩️ Bỏ đã giao", key="btn_pf_undo",
-                                                                                     help="Đánh dấu nhầm -> trở lại đang chờ giao"):
-            for r in sel:
-                db_update("crm_po_follow", {"status": "open", "delivered_date": "", "late_days": 0}, "id", r.get("id"))
-            _undo = {po_key(r.get("po_no")) for r in sel}           # phiếu chờ HĐ tạo nhầm (chưa xuất HĐ) -> gỡ
-            _left = {}                                               # PO còn dòng khác đã giao -> giữ phiếu, trừ tiền
-            for r in fetch_all_rows("crm_po_follow"):
-                if po_key(r.get("po_no")) in _undo and safe_str(r.get("status")) == "delivered":
-                    _left[po_key(r.get("po_no"))] = _left.get(po_key(r.get("po_no")), 0.0) + to_float(r.get("amount"))
-            _ids = []
-            for p in fetch_all_rows("crm_payments"):
-                if po_key(p.get("po_no")) not in _undo or safe_str(p.get("payment_status")) != INVOICE_WAIT: continue
-                if po_key(p.get("po_no")) in _left: db_update("crm_payments", {"amount": _left[po_key(p.get("po_no"))]}, "id", p.get("id"))
-                else: _ids.append(p.get("id"))
-            if _ids: supabase.table("crm_payments").delete().in_("id", _ids).execute()
-            st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
+    by_id = {safe_str(r.get("id")): r for r in show}
+    sel = [by_id[safe_str(i)] for i in sel_ids if safe_str(i) in by_id]
     def _del():
         ids = [r.get("id") for r in sel if r.get("id") is not None]
         if ids: supabase.table("crm_po_follow").delete().in_("id", ids).execute()
         st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
-    selection_bar(len(sel), "sel_pf", on_delete=_del if can("danger") else None, what="dòng", extra=_deliver, slot=_slot_pf,
-                  total=len(df), on_clear=set_ticks("pf_ver", f"ed_pf_{st.session_state.get('pf_ver', 0)}", "Chọn"))
+    selection_bar(len(sel), "sel_pf", on_delete=_del if can("danger") else None,
+                  what="dòng", slot=_slot_pf, total=len(df),
+                  on_clear=set_ticks("pf_ver", editor_key, "Chọn"))
+
+    # Delivery scope is explicit and becomes available AFTER opening a PO,
+    # even if no item is ticked (full-order delivery does not require ticking).
+    st.markdown("**3. Chọn phạm vi giao hàng — cả PO hoặc từng item**")
+    with st.popover("🚚 Giao hàng · chọn phạm vi và xác nhận", help="Giao cả PO hoặc chỉ những item đã tick ở bảng phía trên"):
+        mode = st.radio("Phạm vi giao", ["selected", "all"],
+                        format_func=lambda k: "📦 Giao cả PO (các item CHƯA giao)" if k == "all" else "☑️ Chỉ giao các item đã tick",
+                        key=f"pf_delivery_mode_{signature}", horizontal=False)
+        targets = po_follow_delivery_targets(show, sel_ids, mode == "all")
+        if not targets:
+            if mode == "selected": st.warning("Chưa tick item CHƯA giao. Đóng hộp này, tick dòng ở cột 'Chọn', rồi mở lại.")
+            else: st.info("PO này đã giao hết, không còn item cần chốt.")
+        else:
+            st.caption(f"Sắp giao {len(targets)}/{len(show)} item của PO {selected_group['key'][1] or '(chưa có số)'}. "
+                       "Chỉ các item dưới đây được cập nhật 'Đã giao'.")
+            st.dataframe(pd.DataFrame([{"Tên hàng": safe_str(r.get("item_name")),
+                                        "Mã": safe_str(r.get("item_code")), "SL": to_float(r.get("qty"))}
+                                       for r in targets]), hide_index=True, width="stretch",
+                         height=min(280, max(90, 35 * (len(targets) + 1))))
+        urgent = urgent_box([r.get("po_no") for r in targets], "pf_urgent") if targets else False
+        dd = st.date_input("Ngày giao", value=today, format="DD/MM/YYYY", key="pf_dd")
+        proofs = st.file_uploader("📎 Bằng chứng giao hàng * (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
+                                  accept_multiple_files=True, key="pf_proof")
+        qc_ok = qc_confirm([r.get("po_no") for r in targets], "pf_qc_override") if targets else False
+        def _confirm():
+            if not targets: st.error("Không có item chưa giao trong phạm vi đã chọn."); return
+            if not proofs: st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng trước khi chốt giao."); return
+            # Guard against another user/session having delivered lines since this page loaded.
+            live = {safe_str(r.get("id")): r for r in fetch_all_rows("crm_po_follow")}
+            if any(safe_str(r.get("id")) not in live or
+                   safe_str(live[safe_str(r.get("id"))].get("status")) == "delivered" for r in targets):
+                st.error("Dữ liệu PO vừa thay đổi ở phiên khác. Hãy bấm Làm mới rồi chọn lại; CHƯA ghi giao hàng.")
+                return
+            if any(r.get("id") is None for r in targets):
+                st.error("Dòng item thiếu ID, không thể cập nhật an toàn. Chưa ghi giao hàng."); return
+            folder, names = {}, []
+            for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets):
+                folder[po], _img, names = upload_proof(po, proofs)
+            if not all(folder.values()):
+                st.error("☁️ Chưa lưu được bằng chứng lên Google Drive – CHƯA chốt giao. Kiểm tra kết nối Drive rồi thử lại."); return
+            for cus in dict.fromkeys(safe_str(r.get("customer")) for r in targets):
+                pos = [r.get("po_no") for r in targets if safe_str(r.get("customer")) == cus]
+                _ok, _err = doc_link_po(pos, proofs, "Biên bản giao hàng", cus, doc_date=dd,
+                                        amount=sum(to_float(r.get("amount")) for r in targets if safe_str(r.get("customer")) == cus))
+                if _err: st.session_state["_pf_doc_err"] = f"⚠️ Đã chốt giao nhưng {_err}. Vào Hóa đơn & Chứng từ thêm tay."
+            n_late = 0
+            for r in targets:
+                dl = parse_po_date(r.get("deadline")); late = max(0, (dd - dl).days) if dl else 0
+                n_late += late > 0
+                db_update("crm_po_follow", {"status": "delivered", "delivered_date": dd.isoformat(), "late_days": late,
+                                            "delivered_by": CURRENT_USER["username"], "proof_folder": folder[safe_str(r.get("po_no"))],
+                                            "proof_files": ", ".join(names)}, "id", r.get("id"))
+            # Preserve old invoice and Tracking lifecycle: partial delivery only tops up
+            # waiting invoice; Tracking Delivered only when no item of that PO is pending.
+            delivered = [(r.get("po_no"), r.get("customer"), dd.strftime("%d/%m/%Y"), r.get("amount")) for r in targets]
+            payments = fetch_all_rows("crm_payments")
+            new_inv = invoice_rows_needed(delivered, payments, urgent)
+            if new_inv: db_insert("crm_payments", new_inv)
+            for pid, pay in invoice_rows_topup(delivered, payments, urgent):
+                db_update("crm_payments", pay, "id", pid)
+            for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets):
+                tracking_mark_delivered(po, dd, folder.get(po, ""))
+            for po, cus in dict.fromkeys((safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in targets):
+                n = sum(1 for r in targets if safe_str(r.get("po_no")) == po and safe_str(r.get("customer")) == cus)
+                tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → "
+                         + ("⚡ giao gấp, chờ hàng NK về bù HĐ" if urgent else "chờ xuất HĐ"), "po")
+            st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1
+            st.session_state["_pf_msg"] = (f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
+                                           + f" · lưu {len(names)} file bằng chứng" + (f" · tạo {len(new_inv)} phiếu chờ xuất hoá đơn" if new_inv else "")
+                                           + (" · ⚡ giao gấp: HĐ bù khi hàng NK về" if urgent else ""))
+            st.rerun()
+        if st.button(f"Xác nhận đã giao ({len(targets)} item)", key="btn_pf_deliver", type="primary",
+                     disabled=not targets or not qc_ok or po_conflict):
+            _confirm()
+    if can("danger") and any(safe_str(r.get("status")) == "delivered" for r in sel):
+        if st.button("↩️ Bỏ đã giao (item đã tick)", key="btn_pf_undo", help="Đánh dấu nhầm -> trở lại đang chờ giao"):
+            for r in sel:
+                if safe_str(r.get("status")) == "delivered":
+                    db_update("crm_po_follow", {"status": "open", "delivered_date": "", "late_days": 0}, "id", r.get("id"))
+            undo = {po_key(r.get("po_no")) for r in sel if safe_str(r.get("status")) == "delivered"}
+            left = {}
+            for r in fetch_all_rows("crm_po_follow"):
+                if po_key(r.get("po_no")) in undo and safe_str(r.get("status")) == "delivered":
+                    left[po_key(r.get("po_no"))] = left.get(po_key(r.get("po_no")), 0.0) + to_float(r.get("amount"))
+            ids = []
+            for p in fetch_all_rows("crm_payments"):
+                if po_key(p.get("po_no")) not in undo or safe_str(p.get("payment_status")) != INVOICE_WAIT: continue
+                if po_key(p.get("po_no")) in left: db_update("crm_payments", {"amount": left[po_key(p.get("po_no"))]}, "id", p.get("id"))
+                else: ids.append(p.get("id"))
+            if ids: supabase.table("crm_payments").delete().in_("id", ids).execute()
+            st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
+
 
 if t5:
     if st.session_state.get("_po_tracking_number"):
