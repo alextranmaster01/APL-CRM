@@ -69,7 +69,7 @@ export default async function ViewQuote({ searchParams: f }: { searchParams: { n
         <div className="space-y-1 text-sm">{rows.map(({ l, o }, i) => <label key={i} className="flex items-center gap-2">
           <input type="checkbox" name="it" value={i} defaultChecked={!o?.status} />
           <span className="font-mono">{l.code}</span><span className="text-sub">{l.name}</span>
-          <span className={`ml-auto text-xs ${o?.status === "won" ? "text-ok" : o?.status === "lost" ? "text-bad" : "text-sub"}`}>{o?.status === "won" ? `✅ Trúng · PO ${o.po_no}` : o?.status === "lost" ? `❌ Trượt · ${o.reason}` : "⏳ Chưa có PO"}</span></label>)}</div>
+          <span className={`ml-auto text-xs ${o?.status === "won" ? "text-ok" : o?.status === "lost" ? "text-bad" : "text-sub"}`}>{o?.status === "won" ? `✅ Trúng · PO ${o.po_no}` : o?.status === "lost" ? `❌ Trượt · ${o.reason}${o.note ? ` · ${o.note}` : ""}` : "⏳ Chưa có PO"}</span></label>)}</div>
         <div className="flex flex-wrap items-end gap-2 text-sm">
           <label className="text-sub">Số PO khách<input name="po" className="mt-1 block rounded-lg border border-white/10 bg-midnight/60 px-3 py-1.5 text-ink" /></label>
           {po && <><input name="files" type="file" multiple title="File PO khách (tuỳ chọn) → kho chứng từ" className="w-48 text-xs" />

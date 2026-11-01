@@ -106,3 +106,19 @@ export async function recordOutcome(u: User, no: string, customer: string, items
   if (!MOCK) await sb().from("crm_audit").insert({ ts: now + ":00", username: u.username, role: u.role, action: `Ghi ${won ? "TRÚNG" : "TRƯỢT"} ${items.length} item BG ${no} (web)`, tbl: "crm_quote_outcomes", detail: won ? `PO ${poNo}` : reason });
   return items.length;
 }
+
+/** PO khách (user 01/11): item của báo giá KHÔNG có trong PO -> TRƯỢT tự động ("Không có trong PO …"). Chỉ item chưa có kết quả;
+ *  PO đợt sau có item đó -> recordOutcome ghi lại TRÚNG. Giống record_quote_wins (Streamlit). */
+export async function autoLost(u: User, no: string, customer: string, poNo: string, poLines: { code: string; name: string; specs: string }[]) {
+  const q = await loadQuote(no, customer); if (!q || MOCK) return 0;
+  const have = await outcomesFor(no, customer), hit = new Set<string>();
+  for (const l of poLines) [itemKey(l.code, l.name, l.specs), normKey(l.code), normKey(l.name)].forEach((k) => k && hit.add(k));
+  const now = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).slice(0, 16);
+  const recs = q.lines.map((l) => ({ l, k: itemKey(l.code, l.name, l.specs) }))
+    .filter(({ l, k }) => !have[k] && !hit.has(k) && !hit.has(normKey(l.code)) && !(normKey(l.name) && hit.has(normKey(l.name))))
+    .map(({ l, k }) => ({ quote_no: base(no), quote_rev: no, customer, item_key: k, item_code: l.code, item_name: l.name, status: "lost", reason: "Khác",
+      note: `Không có trong PO ${poNo} (tự động)`, po_no: "", qty: 0, updated_by: u.username, updated_at: now }));
+  if (recs.length) { const { error } = await sb().from("crm_quote_outcomes").insert(recs); if (error) throw new Error(error.message); }
+  return recs.length;
+}
+
