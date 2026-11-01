@@ -16,3 +16,9 @@
 - Merge PR #150 bị bộ phân loại auto mode chặn → anh Alex bấm merge.
 - Streamlit khi nguồn không phải "Nhập tay" bảng là num_rows="fixed" → dán không tự thêm dòng (giữ như cũ).
 - Chưa test dán thật trên Streamlit Cloud (data_editor native paste); logic rescue đã test unit.
+
+## Bổ sung: cột Nhà cung cấp ở bảng gọn (PR #151)
+- Anh Alex: bảng báo giá phải hiện + điền NCC ngay để issue PO NCC.
+- Web `COMPACT` thêm cột `supplier` "Nhà cung cấp" (sau Giá bán), gợi ý từ NCC trong Kho (`suppliers` prop từ crm_purchases ở quotes/new/page.tsx, datalist `sups`). Streamlit bảng gọn thêm "Supplier" nhãn "Nhà cung cấp".
+- Lưu: đã có sẵn – web quoteRecs `supplier_name` / Streamlit `supplier_name` vào crm_quotations_log; Nhập PO mới lấy Supplier từ báo giá khớp. Không đổi logic → parity N=200 KHỚP 100%.
+- Dán Excel có cột "Supplier/NCC/Nhà cung cấp" → ghép đúng cột.

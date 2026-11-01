@@ -13,7 +13,7 @@ const WARRANTY_OPTS = ["N/A", "03 tháng", "06 tháng", "12 tháng", "24 tháng"
 type Col = { k: string; l: string; w: string; cost?: boolean; out?: (c: Calc) => string };
 const pct = (c: Calc) => `${pctStr(c.pct)}`;
 const COMPACT: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "qty", l: "Q'ty", w: "w-16" },
-  { k: "rmb", l: "Giá mua (RMB)", w: "w-24", cost: true }, { k: "buyVnd", l: "Giá vốn (VND)", w: "w-28", cost: true }, { k: "ap", l: "AP", w: "w-28" }, { k: "price", l: "Giá bán", w: "w-28" }, { k: "total", l: "Thành tiền", w: "w-28", out: (c) => n0(c.total) },
+  { k: "rmb", l: "Giá mua (RMB)", w: "w-24", cost: true }, { k: "buyVnd", l: "Giá vốn (VND)", w: "w-28", cost: true }, { k: "ap", l: "AP", w: "w-28" }, { k: "price", l: "Giá bán", w: "w-28" }, { k: "supplier", l: "Nhà cung cấp", w: "w-36" }, { k: "total", l: "Thành tiền", w: "w-28", out: (c) => n0(c.total) },
   { k: "profit", l: "Lãi", w: "w-28", cost: true, out: (c) => n0(c.profit) }, { k: "pct", l: "Lãi (%)", w: "w-20", cost: true, out: pct }];
 const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "name", l: "Tên hạng mục", w: "w-44" }, { k: "specs", l: "Specs", w: "w-52" }, { k: "custCode", l: "Mã khách hàng", w: "w-24", out: () => "" }, { k: "category", l: "Loại hàng", w: "w-28" },
   { k: "qty", l: "Q'ty", w: "w-16" }, { k: "unit", l: "ĐVT", w: "w-16" }, { k: "rate", l: "Exchange rate", w: "w-24", cost: true }, { k: "rmb", l: "Buying price (RMB)", w: "w-24", cost: true },
@@ -27,7 +27,7 @@ const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "nam
   { k: "pct", l: "Profit (%)", w: "w-20", cost: true, out: pct }, { k: "supplier", l: "NCC", w: "w-28" }, { k: "leadtime", l: "Leadtime", w: "w-24" }];
 
 type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service?: boolean; project?: { code: string; name: string; ids: unknown[] } } | null;
-export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCost, init }: { customers: string[]; codes?: Record<string, string>; defaultRate: number; seeCost: boolean; init: Init }) {
+export default function QuoteEditor({ customers, suppliers = [], codes = {}, defaultRate, seeCost, init }: { customers: string[]; suppliers?: string[]; codes?: Record<string, string>; defaultRate: number; seeCost: boolean; init: Init }) {
   const [customer, setCustomer] = useState(""), [entity, setEntity] = useState(""), [quoteNo, setQuoteNo] = useState(""), [warranty, setWarranty] = useState(WARRANTY_DEFAULT);
   const [params, setParams] = useState<Params>({ ...DEFAULT_PARAMS, rate: defaultRate });
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
@@ -169,6 +169,7 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
       <div className="glass overflow-x-auto p-3">
         <div className="mb-2 flex items-center gap-3 text-xs text-sub"><span>{lines.length} hạng mục · Nhập hoặc dán (Ctrl+V) cả cột / cả vùng từ Excel vào ô bất kỳ. Công thức: =BUY*1.2, =AP*1.25, =RMB*RATE.</span>
           <label className="ml-auto flex items-center gap-1 whitespace-nowrap"><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />Đủ cột</label></div>
+        <datalist id="sups">{suppliers.map((v) => <option key={v} value={v} />)}</datalist>
         <table className="text-sm">
           <thead className="text-left text-sub"><tr><th className="px-1">No</th>{cols.map((x) => <th key={x.k} className={`px-1 ${x.w} ${x.out ? "text-right" : ""}`}>{x.l}</th>)}
             {full && <th className="px-1">Cảnh báo</th>}<th></th></tr></thead>
@@ -176,7 +177,7 @@ export default function QuoteEditor({ customers, codes = {}, defaultRate, seeCos
             <tr key={i} className="border-t border-white/5 align-top">
               <td className="px-1 py-1.5 text-sub">{i + 1}</td>
               {cols.map((x) => x.k === "custCode" ? <td key={x.k} className="px-1 py-2 text-sub">{codes[customer] ?? ""}</td> : x.out ? <td key={x.k} className={`whitespace-nowrap px-1 py-2 text-right ${x.k === "profit" || x.k === "pct" ? (c.profit < 0 ? "text-bad" : "text-ok") : ""}`}>{x.out(c)}</td>
-                : <td key={x.k} className={`px-1 py-1 ${x.w}`}><input value={autoBuy(l, c, x.k) ? n0(c.buy) : showCell(l, rl, i, x.k)} readOnly={autoBuy(l, c, x.k)} data-cell={`${i}:${x.k}`} onFocus={() => setFoc(`${i}:${x.k}`)} onBlur={() => setFoc("")}
+                : <td key={x.k} className={`px-1 py-1 ${x.w}`}><input value={autoBuy(l, c, x.k) ? n0(c.buy) : showCell(l, rl, i, x.k)} readOnly={autoBuy(l, c, x.k)} data-cell={`${i}:${x.k}`} list={x.k === "supplier" ? "sups" : undefined} onFocus={() => setFoc(`${i}:${x.k}`)} onBlur={() => setFoc("")}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const nx = document.querySelector<HTMLInputElement>(`[data-cell="${i + 1}:${x.k}"]`); nx ? nx.focus() : e.currentTarget.blur(); } }}
                   onChange={(e) => set(i, x.k as keyof Line, e.target.value)} onPaste={(e) => pasteGrid(e, i, x.k)} className={`${inp} ${isFormula((l as any)[x.k]) ? "text-cyan" : autoBuy(l, c, x.k) ? "opacity-70" : ""}`} title={autoBuy(l, c, x.k) ? "Tự tính = Giá mua (RMB) × tỷ giá" : isFormula((l as any)[x.k]) ? `Công thức: ${(l as any)[x.k]}` : undefined}
                   placeholder={x.k === "buyVnd" && c.rmb > 0 ? n0(c.buy) : undefined} /></td>)}

@@ -16,11 +16,12 @@ export default async function NewQuote({ searchParams: f }: { searchParams: { op
   const customers = [...new Set(custs.map((c) => String(c.short_name ?? "").trim()).filter(Boolean))].sort();
   const pq = !f.open && f.prj ? await projectQuote(f.prj) : null;   // 📤 Tạo báo giá từ dự án
   const init = f.open ? await loadQuote(f.open, f.c ?? "") : pq ? { customer: pq.customer, quoteNo: "", entity: "", warranty: "", params: DEFAULT_PARAMS, lines: pq.lines, project: { code: pq.code, name: pq.name, ids: pq.ids } } : null;
+  const suppliers = [...new Set(items.map((r) => String(r.supplier_name ?? "").trim()).filter(Boolean))].sort();   // gợi ý NCC từ Kho
   const rate = Number(items.filter((r) => Number(r.exchange_rate) > 0).at(-1)?.exchange_rate) || 0;   // tỷ giá dòng Kho mới nhất
   return (
     <div className="space-y-[1vw]">
       <h1 className="pt-2 font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">{pq ? `Báo giá dự án ${pq.code}` : init ? `Sửa báo giá ${init.quoteNo}` : f.prj && !f.open ? `Không tìm thấy dự án ${f.prj}` : f.open ? `Không tìm thấy báo giá ${f.open}` : "Làm báo giá"}</h1>
-      <QuoteEditor customers={customers} codes={Object.fromEntries(custs.map((c) => [String(c.short_name ?? "").trim(), String(c.cust_code ?? "").trim()]))} defaultRate={rate} seeCost={can("see_cost", u.role)} init={init} key={f.open ?? (f.prj ? "prj-" + f.prj : "new")} />
+      <QuoteEditor customers={customers} suppliers={suppliers} codes={Object.fromEntries(custs.map((c) => [String(c.short_name ?? "").trim(), String(c.cust_code ?? "").trim()]))} defaultRate={rate} seeCost={can("see_cost", u.role)} init={init} key={f.open ?? (f.prj ? "prj-" + f.prj : "new")} />
     </div>
   );
 }
