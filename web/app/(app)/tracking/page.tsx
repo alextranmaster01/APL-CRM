@@ -52,7 +52,7 @@ export default async function Tracking({ searchParams: f }: { searchParams: SP }
 
   const L = f.rcv ? await receiveLookup(f.rcv) : null;
   const cur = f.po ? active.find((r) => r.po_no === f.po) : undefined, ot = cur ? String(cur.order_type ?? "") : "";
-  const stNow = cur ? (ot === "NCC" && ["", "Waiting"].includes(String(cur.status ?? "")) ? ORDER_WAIT : String(cur.status || "Ordered")) : "";
+  const stNow = cur ? (ot === "NCC" && ["", "Waiting"].includes(String(cur.status ?? "")) ? ORDER_WAIT : ot !== "NCC" ? (cur.status === "Delivered" ? "Delivered" : "Waiting") : String(cur.status || "Ordered")) : "";
   return (
     <div className="space-y-[1vw]">{msg}
       <form className="glass flex flex-wrap items-center gap-2 p-4"><b className="text-sm">📦 Nhận hàng:</b>

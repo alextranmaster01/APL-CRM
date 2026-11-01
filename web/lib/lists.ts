@@ -1,17 +1,19 @@
 import "server-only";
 import { fetchAll, Row } from "./db";
-import { badge, daysLeft, fmtDate, parseDate, ORDER_WAIT } from "./today";
+import { badge, daysLeft, fmtDate, parseDate } from "./today";
 import { can, customerMatch } from "./roles";
+import { nccKids, nccState, poState } from "./poState";
 
 const s = (v: any) => (v == null ? "" : String(v).trim());
-const VI: Record<string, string> = { Ordered: "Đã đặt hàng", Shipping: "Đang vận chuyển", Arrived: "Hàng đã về kho", Delivered: "Đã giao", Waiting: "Chờ hàng về" };
-export const trackVi = (st: string, ot: string) => (ot === "NCC" && ["", "Waiting", ORDER_WAIT].includes(st) ? ORDER_WAIT : VI[st] ?? st);
+/** Nhãn ô chọn trạng thái: NCC theo Tracking; KH chỉ chốt Đã giao, còn lại tự tính theo PO NCC con (lib/poState). */
+export const trackVi = (st: string, ot: string) => (ot === "NCC" ? nccState(st) : st === "Delivered" ? "Đã giao" : "Chưa giao (tự theo PO NCC)");
 
 /** Tracking (track_status_vi + deadline_badge), lọc từ khóa / loại / trạng thái; Sales chỉ khách mình (PO KH). */
 export async function tracking(f: { q?: string; t?: string; st?: string; open?: boolean }, mine: string[]) {
   const q = s(f.q).toLowerCase();
-  const rows = (await fetchAll("crm_tracking")).map((r) => {
-    const ot = s(r.order_type) || "KH", st = trackVi(s(r.status), ot);
+  const [trk, supp] = await Promise.all([fetchAll("crm_tracking"), fetchAll("db_supplier_orders").catch(() => [] as Row[])]), kids = nccKids(trk, supp);
+  const rows = trk.map((r) => {
+    const ot = s(r.order_type) || "KH", st = poState({ ...r, order_type: ot }, kids);
     const done = (ot === "NCC" && ["Arrived", "Delivered"].includes(s(r.status))) || (ot !== "NCC" && s(r.status) === "Delivered");
     return { po: s(r.po_no), ot, who: s(r.partner), st, eta: fmtDate(r.eta), n: done ? null : daysLeft(r.eta), due: done ? "" : badge(r.eta), upd: s(r.last_update), done };
   }).filter((r) => (!f.t || r.ot === f.t) && (!f.st || r.st === f.st) && (!f.open || !r.done)
