@@ -28,7 +28,7 @@ export default async function Tracking({ searchParams: f }: { searchParams: SP }
     {sales && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="all" value="1" defaultChecked={!!f.all} />Mọi khách</label>}</FilterBar>;
   const table = (rs: any[], open: boolean) => <div className="glass overflow-x-auto p-4"><div className="mb-2 text-sm text-sub">{rs.length} dòng</div>
     <table className="w-full text-sm"><thead className="text-left text-sub"><tr>{COLS.map(([, l]) => <th key={l} className="py-1.5 pr-3">{l}</th>)}<th>Bằng chứng</th></tr></thead>
-      <tbody>{rs.slice(0, 500).map((r, i) => <tr key={i} className={`border-t border-white/5 ${f.po === r.po_no ? "bg-electric/10" : ""}`}>{COLS.map(([k]) => <td key={k} className="py-1.5 pr-3">
+      <tbody>{rs.map((r, i) => <tr key={i} className={`border-t border-white/5 ${f.po === r.po_no ? "bg-electric/10" : ""}`}>{COLS.map(([k]) => <td key={k} className="py-1.5 pr-3">
         {k === "po_no" ? (open ? <Link href={`/tracking?po=${encodeURIComponent(r.po_no)}`} className="font-mono text-cyan hover:underline">{r.po_no}</Link> : <span className="font-mono">{r.po_no}</span>) : k === "eta" ? fmtDate(r.eta) : String(r[k] ?? "")}</td>)}
         <td>{String(r.proof_folder ?? "").startsWith("http") && <a href={r.proof_folder} target="_blank" rel="noreferrer" className="text-cyan">📂</a>}</td></tr>)}</tbody></table></div>;
 
@@ -49,6 +49,37 @@ export default async function Tracking({ searchParams: f }: { searchParams: SP }
             <input type="password" name="pw" placeholder="Mật khẩu của bạn" className={sm} /><button name="op" value="pay_del" className="rounded-lg bg-rose-500/70 px-3 py-1.5 text-sm">Xóa vĩnh viễn Payment</button></form></details></div>
         : <p className="text-sm text-sub">Chưa có đơn hàng nào đã hoàn tất thanh toán.</p>}
     </div>);
+
+  // Smart Order Control: read-only indicators; no AI, no writes, no new database tables.
+  const priority = active.map((r) => {
+    const raw = String(r.eta ?? "").trim();
+    const deadline = parseDate(raw);
+    const dayMs = 86400000;
+    const days = deadline ? Math.ceil((deadline.getTime() - Date.now()) / dayMs) : null;
+    const type = String(r.order_type ?? "").toUpperCase();
+    const st = String(r.status ?? "");
+    const noAwb = type === "NCC" && ["Shipping"].includes(st) && !String(r.awb ?? "").trim();
+    const needsOrder = type === "NCC" && (!String(r.ordered_at ?? "").trim()) && ["", "Waiting", ORDER_WAIT].includes(st);
+    const level = days === null ? "unknown" : days < 0 ? "critical" : days <= 3 ? "warning" : "normal";
+    const issue = needsOrder ? "Chưa xác nhận đặt NCC" : noAwb ? "Đang vận chuyển, thiếu AWB" : level === "critical" ? "Quá hạn" : level === "warning" ? "Sắp đến hạn" : level === "unknown" ? "Thiếu/không rõ hạn giao" : "";
+    return { r, days, level, issue, type };
+  });
+  const alerts = priority.filter((x) => x.issue);
+  const critical = priority.filter((x) => x.level === "critical").length;
+  const warning = priority.filter((x) => x.level === "warning").length;
+  const khCount = priority.filter((x) => x.type === "KH").length;
+  const nccCount = priority.filter((x) => x.type === "NCC").length;
+  const overview = <section className="glass space-y-3 p-4" aria-label="Trung tâm kiểm soát PO">
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold text-lg">Trung tâm kiểm soát PO</h2><p className="text-xs text-sub">Cảnh báo tự tính từ Tracking, không dùng AI API · Chỉ đọc</p></div><span className="rounded-full border border-cyan/30 px-3 py-1 text-xs text-cyan">KH: {khCount} · NCC: {nccCount}</span></div>
+    <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+      {[["Cần xem xét", alerts.length, "text-amber-300"], ["Quá hạn", critical, "text-rose-300"], ["Sắp đến hạn ≤ 3 ngày", warning, "text-amber-300"], ["Đang theo dõi", active.length, "text-cyan"]].map(([label, value, color]) => <div key={String(label)} className="rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-xs text-sub">{label}</div><b className={`text-2xl ${color}`}>{value}</b></div>)}
+    </div>
+    <details open={alerts.length > 0} className="rounded-xl border border-white/10 p-3"><summary className="cursor-pointer font-medium">Việc cần kiểm tra ({alerts.length})</summary>
+      <div className="mt-3 space-y-2">{alerts.length === 0 ? <p className="text-sm text-sub">Chưa tìm thấy cảnh báo theo quy tắc cơ bản. Không thay thế kiểm tra nghiệp vụ.</p> : alerts.sort((a,b)=> (a.days ?? 999999) - (b.days ?? 999999)).slice(0,30).map((x,i)=><div key={String(x.r.po_no)+"-"+i} className="flex flex-wrap justify-between gap-2 border-b border-white/10 py-2 text-sm"><div><span className={`mr-2 rounded px-2 py-0.5 text-xs ${x.type === "KH" ? "bg-cyan/20 text-cyan" : "bg-violet-500/20 text-violet-200"}`}>{x.type}</span><b>{x.r.po_no}</b> · {x.r.partner}<div className="text-amber-300">{x.issue}{x.days !== null ? ` · ${x.days < 0 ? "Trễ" : "Còn"} ${Math.abs(x.days)} ngày` : ""}</div></div><Link className="self-center text-cyan underline" href={`/tracking?po=${encodeURIComponent(String(x.r.po_no))}`}>Xem PO</Link></div>)}</div>
+      {alerts.length > 30 && <p className="mt-2 text-xs text-sub">Đang hiển thị 30/{alerts.length} cảnh báo ưu tiên.</p>}
+    </details>
+    <p className="text-xs text-sub">Lưu ý: Thiếu PO mua, QC, hóa đơn, hàng mượn cần đối chiếu dữ liệu chi tiết trước khi kết luận. Trạng thái thiếu dữ liệu không được xem là hoàn thành.</p>
+  </section>;
 
   const L = f.rcv ? await receiveLookup(f.rcv) : null;
   const cur = f.po ? active.find((r) => r.po_no === f.po) : undefined, ot = cur ? String(cur.order_type ?? "") : "";
@@ -86,6 +117,7 @@ export default async function Tracking({ searchParams: f }: { searchParams: SP }
           <button name="op" value="status" className={btn}>💾 LƯU TRẠNG THÁI</button></div>
         <details><summary className="cursor-pointer text-sm text-rose-300">🗑 Xóa đơn này</summary><div className="mt-2 flex gap-2"><input type="password" name="pw" placeholder="Nhập mật khẩu của bạn để xác nhận" className={sm} />
           <button name="op" value="del" formNoValidate className="rounded-lg bg-rose-500/70 px-3 py-1.5 text-sm">Xác nhận xóa</button></div></details></form>}
+      {overview}
       {filter()}
       {active.length ? table(pick(active), true) : <p className="glass p-4 text-emerald-400">🎉 Tất cả đơn hàng đã hoàn tất (Đã qua Lịch Sử).</p>}
       <p className="text-xs text-sub">Bấm số PO để cập nhật trạng thái / ETA / bằng chứng. Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự chuyển sang Lịch sử.</p>
