@@ -88,7 +88,7 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
           {visible.length ? <div className="max-h-[430px] overflow-auto"><table className="w-full text-sm"><thead className="sticky top-0 bg-midnight text-left text-sub"><tr>{["Số PO", "Khách hàng", "Ngày PO", "Sale", "Số dòng", "Giá trị PO (VND)", "Đặt NCC", "Nhận từ NCC", "Giao khách", "Thanh toán", "Hạn giao gần nhất", "Cảnh báo", "Nguồn"].map((k) => <th key={k} className="whitespace-nowrap py-1.5 pr-3">{k}</th>)}</tr></thead>
             <tbody>{visible.map((g) => <tr key={g.key} className={`border-t border-white/5 ${sel === g.key ? "bg-electric/15" : ""}`}>
               <td className="py-1.5 pr-3"><Link href={href({ sel: sel === g.key ? "" : g.key, p: "" })} className="whitespace-nowrap font-mono text-cyan hover:underline">{g.number}</Link></td><td className="pr-3">{g.customer}</td><td className="whitespace-nowrap pr-3">{dmy(g.date)}</td><td className="whitespace-nowrap pr-3">{g.sales || "Chưa gán sale"}</td><td className="pr-3">{g.rows.length}</td>
-              <td className="pr-3 text-right">{vnd(g.value)}</td><td className="pr-3">{g.placing}</td><td className="pr-3">{g.receiving}</td><td className="pr-3">{g.delivery}</td><td className="pr-3">{g.payment}</td><td className="pr-3">{dayDmy(g.deadline)}</td><td className="pr-3 text-warn">{g.alerts.join(" · ")}</td><td>{g.source}</td></tr>)}</tbody></table></div>
+              <td className="pr-3 text-right">{vnd(g.value)}</td><td className="pr-3">{g.placing}</td><td className="pr-3">{g.receiving}</td><td className="pr-3">{g.delivery}</td><td className="pr-3">{g.payment}</td><td className="pr-3">{dayDmy(g.deadline)}</td><td className="pr-3 text-warn"><div className="flex min-w-[190px] flex-col items-start gap-1">{g.alerts.join(" · ")}{g.alerts.includes("Chưa xác nhận đặt NCC") && <Link href={href({ sel: g.key, p: "supplier" })} className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-400/20">Xác nhận đặt NCC →</Link>}{g.alerts.includes("Chưa tạo PO NCC") && <Link href={href({ sel: g.key, p: "supplier" })} className="rounded-lg border border-cyan/30 bg-electric/20 px-2 py-1 text-xs text-cyan">Xem cách tạo PO NCC →</Link>}</div></td><td>{g.source}</td></tr>)}</tbody></table></div>
             : <p className="text-sub">Không có PO phù hợp bộ lọc.</p>}
         </> : <>
           <p className="mb-2 text-sm text-sub">{ncc.length} PO NCC · Tiền mua VND/RMB tách riêng; không cộng vào doanh số PO khách.</p>
@@ -98,6 +98,15 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
               {["Nhà cung cấp", "PO khách", "Khách hàng", "Số dòng", "Giá mua (VND)", "Giá mua (RMB)", "Đặt hàng", "Trạng thái nhận"].map((k) => <td key={k} className="pr-3">{cell(r[k])}</td>)}</tr>)}</tbody></table></div>
             : <p className="text-sub">Không có PO phù hợp bộ lọc.</p>}
         </>}
+      </div>
+
+      {/* Thao tác đặt ngay trên chi tiết PO để không cần cuộn xuống cuối trang */}
+      <div className="flex flex-wrap gap-2">
+        {chosen && <Link href={href({ sel, p: "", ec: chosen.customer, en: chosen.number })} className={`${btn} bg-electric/20 text-cyan ${chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>📥 Mở sửa PO</Link>}
+        {chosen && <Link href={`/tracking?q=${encodeURIComponent(chosen.number)}`} className={`${btn} bg-electric/20 text-cyan`}>📦 Tracking</Link>}
+        <Link href={href({ sel, p: panel === "supplier" ? "" : "supplier" })} className={`${btn} ${panel === "supplier" ? "bg-electric/40" : "bg-electric/20"} text-cyan ${chosen && !chosen.suppliers.length ? "pointer-events-none opacity-40" : ""}`}>🏭 PO NCC · xác nhận đã đặt hàng</Link>
+        <Link href={href({ sel, p: panel === "rename" ? "" : "rename" })} className={`${btn} ${panel === "rename" ? "bg-electric/40" : "bg-electric/20"} text-cyan ${chosen && chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>✏️ Cập nhật số PO khách</Link>
+        <Link href={chosen && chosen.source === "PO đã lưu" ? `/pom?m=${encodeURIComponent("Lưu trữ")}&c2=${encodeURIComponent(chosen.customer)}` : `/pom?m=${encodeURIComponent("Lưu trữ")}`} className={`${btn} bg-electric/20 text-cyan ${chosen && chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>🗂 Sửa / xóa PO đã lưu</Link>
       </div>
 
       {chosen && <div className="glass space-y-3 p-4">
@@ -112,15 +121,6 @@ export default async function Pom({ searchParams: f }: { searchParams: SP }) {
           {!detail.files.length && !detail.docs.some((d: any) => d.url) && <span className="text-sub">Chưa có liên kết file khả dụng. Xem thêm tại Hóa đơn & Chứng từ.</span>}</div></details>
       </div>}
       {detail?.raw && <div className="glass p-4"><Table rows={detail.raw} /></div>}
-
-      {/* Nút xử lý (render_po_workflow_actions) */}
-      <div className="flex flex-wrap gap-2">
-        {chosen && <Link href={href({ sel, p: "", ec: chosen.customer, en: chosen.number })} className={`${btn} bg-electric/20 text-cyan ${chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>📥 Mở sửa PO</Link>}
-        {chosen && <Link href={`/tracking?q=${encodeURIComponent(chosen.number)}`} className={`${btn} bg-electric/20 text-cyan`}>📦 Tracking</Link>}
-        <Link href={href({ sel, p: panel === "supplier" ? "" : "supplier" })} className={`${btn} ${panel === "supplier" ? "bg-electric/40" : "bg-electric/20"} text-cyan ${chosen && !chosen.suppliers.length ? "pointer-events-none opacity-40" : ""}`}>🏭 PO NCC · xác nhận đã đặt hàng</Link>
-        <Link href={href({ sel, p: panel === "rename" ? "" : "rename" })} className={`${btn} ${panel === "rename" ? "bg-electric/40" : "bg-electric/20"} text-cyan ${chosen && chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>✏️ Cập nhật số PO khách</Link>
-        <Link href={chosen && chosen.source === "PO đã lưu" ? `/pom?m=${encodeURIComponent("Lưu trữ")}&c2=${encodeURIComponent(chosen.customer)}` : `/pom?m=${encodeURIComponent("Lưu trữ")}`} className={`${btn} bg-electric/20 text-cyan ${chosen && chosen.source !== "PO đã lưu" ? "pointer-events-none opacity-40" : ""}`}>🗂 Sửa / xóa PO đã lưu</Link>
-      </div>
 
       {panel === "supplier" && <div className="glass space-y-2 p-4 text-sm">
         {!nccList.length ? <p className="text-sub">Chưa có PO NCC. Tải PO khách rồi bấm Đặt hàng NCC để tạo.</p> : <>
