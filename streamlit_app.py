@@ -4933,7 +4933,7 @@ def outcome_label(o):
     if not o: return "⏳ Chưa có PO"
     if safe_str(o.get("status")) == "won":
         return f"✅ Trúng · PO {safe_str(o.get('po_no'))}" + (f" (SL {to_float(o.get('qty')):g})" if to_float(o.get("qty")) else "")
-    return "❌ Trượt" + (f" · {safe_str(o.get('reason'))}" if safe_str(o.get("reason")) else "")
+    return "❌ Trượt" + (f" · {safe_str(o.get('reason'))}" if safe_str(o.get("reason")) else "") + (f" · {safe_str(o.get('note'))}" if safe_str(o.get("note")) else "")
 
 def filter_quote_hist(df, cust="", year="", month="", qno="", kw="", kho_rows=()):
     """Lọc lịch sử báo giá (dòng log): khách, năm, tháng, số BG; kw = tên / specs / mã / HEV-IMV code (Kho) / mã nội bộ KH
@@ -4962,11 +4962,11 @@ def record_quote_wins(customer, po_no, df, user=""):
     if df is None or df.empty or "_quote_no" not in df.columns: return 0
     try: have = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
     except Exception: return 0
-    n = 0
+    n, won = 0, {}
     for r in df.to_dict("records"):
         qn = safe_str(r.get("_quote_no"))
         if not qn: continue
-        key = quote_item_key(r.get("Item code"), r.get("Item name"), r.get("SPECS"))
+        key = safe_str(r.get("_bg_key")) or quote_item_key(r.get("Item code"), r.get("Item name"), r.get("SPECS"))   # khoá item CỦA BÁO GIÁ (mã PO có thể khác)
         old = have.get((safe_str(customer).lower(), quote_base(qn), key))
         rec = {"quote_no": quote_base(qn), "quote_rev": qn, "customer": customer, "item_key": key, "item_code": safe_str(r.get("Item code")),
                "item_name": safe_str(r.get("Item name")), "status": "won", "reason": "", "updated_by": user,
@@ -4980,8 +4980,30 @@ def record_quote_wins(customer, po_no, df, user=""):
             db_update("crm_quote_outcomes", rec, "id", old.get("id"))
         else:
             rec.update(po_no=po_no, qty=to_float(r.get("Q'ty"))); db_insert("crm_quote_outcomes", [rec])
-        n += 1
+        n += 1; won.setdefault(qn, set()).update({key, norm_key(r.get("Item code")), norm_key(r.get("Item name"))} - {""})
+    # user 01/11: item của báo giá KHÔNG có trong PO -> TRƯỢT (tự động, ghi rõ PO). Chỉ item chưa có kết quả; PO đợt sau có item đó -> tự thành TRÚNG.
+    try:
+        logs = fetch_all_rows("crm_quotations_log"); now = vn_now().strftime("%Y-%m-%d %H:%M")
+        for qn, keys in won.items():
+            items = {quote_item_key(h.get("item_code"), h.get("item_name"), h.get("specs")): h for h in logs
+                     if safe_str(h.get("quote_no")) == qn and safe_str(h.get("customer")).lower() == safe_str(customer).lower()}
+            lost = [{"quote_no": quote_base(qn), "quote_rev": qn, "customer": customer, "item_key": k, "item_code": safe_str(h.get("item_code")),
+                     "item_name": safe_str(h.get("item_name")), "status": "lost", "reason": "Khác", "note": f"Không có trong PO {po_no} (tự động)",
+                     "po_no": "", "qty": 0, "updated_by": user, "updated_at": now}
+                    for k, h in items.items() if k not in keys and not ({norm_key(h.get("item_code")), norm_key(h.get("item_name"))} & keys) and (safe_str(customer).lower(), quote_base(qn), k) not in have]
+            if lost: db_insert("crm_quote_outcomes", lost)
+    except Exception: pass
     return n
+
+def quote_result(keys, oc_idx, customer, quote_no):
+    """Kết quả cả báo giá (Lịch sử báo giá): ✅ Trúng (hết) / 🟡 Trúng a/b / ❌ Trượt / ⏳ Chờ phản hồi."""
+    keys = list(dict.fromkeys(keys)); c, q = safe_str(customer).lower(), quote_base(quote_no)
+    st_ = [safe_str((oc_idx.get((c, q, k)) or {}).get("status")) for k in keys]
+    w, l = st_.count("won"), st_.count("lost")
+    if not keys or (not w and not l): return "⏳ Chờ phản hồi"
+    if w == len(keys): return "✅ Trúng"
+    if w: return f"🟡 Trúng {w}/{len(keys)}"
+    return "❌ Trượt" if l == len(keys) else f"❌ Trượt {l}/{len(keys)}"
 
 def winrate_config(row):
     cfg = row.get("config_data") or {}
@@ -9969,6 +9991,12 @@ if t3:
                               .agg(**{"Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
                               .sort_values("date", ascending=False))
                       _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
+                      try: _oc_all = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
+                      except Exception: _oc_all = {}
+                      _keys = {}
+                      for _h in _dfh.to_dict("records"):
+                          _keys.setdefault((_h.get("date"), _h.get("customer"), _h.get("quote_no")), []).append(quote_item_key(_h.get("item_code"), _h.get("item_name"), _h.get("specs")))
+                      _sum["Kết quả"] = [quote_result(_keys.get((d, c, q), []), _oc_all, c, q) for d, c, q in zip(_sum["date"], _sum["customer"], _sum["quote_no"])]
                       _sum = _sum.reset_index(drop=True)
                       st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
                                  "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
@@ -11812,6 +11840,7 @@ if t4:
                             "Supplier": supplier, "Leadtime": leadtime, "_hidden_cfg": json.dumps(hidden_cfg),
                             LOGO_COL: safe_str(r.get("logo")), DECL_COL: safe_str(r.get("customs")),
                             "__formulas": json.dumps(q_forms, ensure_ascii=False), "_manual": "[]",
+                            "_bg_key": quote_item_key(match_hist.get("item_code"), match_hist.get("item_name"), match_hist.get("specs")) if match_hist else "",
                             "_bg_ap": to_float(match_hist.get("ap_price_vnd")) if match_hist else 0.0, "_bg_qty": to_float(match_hist.get("qty")) if match_hist else 0.0,
                             # báo giá nguồn của dòng (để đánh dấu item TRÚNG khi lưu PO khách)
                             "_quote_no": (_fq["quote_no"] if _fq else safe_str(match_hist.get("quote_no"))

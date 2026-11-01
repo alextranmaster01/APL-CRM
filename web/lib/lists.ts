@@ -2,6 +2,8 @@ import "server-only";
 import { fetchAll, Row } from "./db";
 import { badge, daysLeft, fmtDate, parseDate } from "./today";
 import { can, customerMatch } from "./roles";
+import { normKey } from "./num";
+import { quoteResult, resultCat } from "./quoteResult";
 import { nccKids, nccState, poState } from "./poState";
 
 const s = (v: any) => (v == null ? "" : String(v).trim());
@@ -36,8 +38,9 @@ export async function quotes(f: { q?: string; old?: string; m?: string; r?: stri
   const [all, outs] = await Promise.all([fetchAll("crm_quotations_log"), fetchAll("crm_quote_outcomes").catch(() => [] as Row[])]);
   const logs = all.filter((h) => !s(h.history_id).startsWith("IMP-") && (!mine.length || mine.some((c) => customerMatch(c, h.customer))));
   const base = (q: any) => s(q).replace(/-R\d+$/i, ""), key = (c: any, q: any) => s(c).toLowerCase() + "|" + base(q);
-  const res = new Map<string, string>();
-  for (const o of outs) { const k = key(o.customer, o.quote_no), v = s(o.status); if (v === "won" || !res.has(k)) res.set(k, v); }
+  const res = new Map<string, string>();   // khách|BG gốc|item_key -> won/lost
+  for (const o of outs) res.set(key(o.customer, o.quote_no) + "|" + s(o.item_key), s(o.status));
+  const ik = (h: Row) => normKey(h.item_code) || normKey(h.item_name) + "|" + normKey(h.specs);   // = quote_item_key
   const price = can("see_price", role), profit = price && can("see_cost", role);
   const now = new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric" });
   const yr = (h: Row) => { const d = parseDate(h.date); return d ? String(d.getFullYear()) : s(h.date).slice(0, 4); };
@@ -49,19 +52,19 @@ export async function quotes(f: { q?: string; old?: string; m?: string; r?: stri
   if (terms.length) for (const r of await fetchAll("crm_purchases").catch(() => [] as Row[])) {
     const k = s(r.item_code).toLowerCase(); if (k) kho.set(k, (kho.get(k) ?? "") + " " + qfold(["hev_code", "imv_code", "item_name", "specs"].map((c) => s(r[c])).join(" ")));
   }
-  const g = new Map<string, { date: Date | null; d: string; customer: string; no: string; n: number; total: number; profit: number; by: string; txt: string[] }>();
+  const g = new Map<string, { date: Date | null; d: string; customer: string; no: string; n: number; total: number; profit: number; by: string; txt: string[]; keys: string[] }>();
   for (const h of logs) {
     if (f.c && s(h.customer) !== f.c) continue;
     if (year !== QH_ALL && yr(h) !== year) continue;
     if (f.m && (parseDate(h.date)?.getMonth() ?? -1) + 1 !== Number(f.m)) continue;
     const k = `${s(h.date)}|${s(h.customer)}|${s(h.quote_no)}`;
-    const e = g.get(k) ?? { date: parseDate(h.date), d: fmtDate(h.date), customer: s(h.customer), no: s(h.quote_no), n: 0, total: 0, profit: 0, by: s(h.created_by), txt: [] };
+    const e = g.get(k) ?? { date: parseDate(h.date), d: fmtDate(h.date), customer: s(h.customer), no: s(h.quote_no), n: 0, total: 0, profit: 0, by: s(h.created_by), txt: [], keys: [] };
     if (terms.length) { qvals(h, e.txt); e.txt.push(kho.get(s(h.item_code).toLowerCase()) ?? ""); }
-    e.n++; e.total += Number(h.total_price_vnd) || 0; e.profit += Number(h.profit_vnd) || 0; g.set(k, e);
+    e.keys.push(ik(h)); e.n++; e.total += Number(h.total_price_vnd) || 0; e.profit += Number(h.profit_vnd) || 0; g.set(k, e);
   }
-  const OUT: Record<string, string> = { won: "Trúng", lost: "Trượt" };
   const rows = [...g.values()].filter((e) => { if (!terms.length) return true; const t = e.txt.join("\n"); return terms.every((w) => t.includes(w)); })
-    .map(({ txt, ...e }) => ({ ...e, result: OUT[res.get(key(e.customer, e.no)) ?? ""] ?? (res.get(key(e.customer, e.no)) || "Chờ phản hồi") }))
+    .map(({ txt, keys, ...e }) => { const label = quoteResult(keys, (k) => res.get(key(e.customer, e.no) + "|" + k) ?? "");
+      return { ...e, label, result: resultCat(label) }; })
     .filter((r) => !f.r || r.result === f.r)
     .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
   return { rows, price, profit, customers, years: years.includes(now) ? years : [now, ...years], year };

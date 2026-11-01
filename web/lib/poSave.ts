@@ -4,7 +4,7 @@ import { createHash, randomInt } from "crypto";
 import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { normKey, toFloat } from "./num";
 import { calcLine, Line, Params } from "./quoteCalc";
-import { fullData, recordOutcome } from "./quoteSave";
+import { autoLost, fullData, recordOutcome } from "./quoteSave";
 import { ORDER_WAIT } from "./today";
 import type { User } from "./auth";
 import { missingLogoDecl } from "./poLogo";
@@ -82,6 +82,8 @@ export async function confirmPo(u: User, q: PoIn) {
   if (q.quoteNo) await recordOutcome(u, q.quoteNo, cust, lines.map((l, i) => ({ code: l.code, name: l.name, specs: l.specs, qty: calc[i].qty })), true, po, "", "").catch(() => {});
   else for (const qn of new Set((q.srcQuotes ?? []).filter(Boolean)))   // dòng khớp báo giá cũ -> ghi TRÚNG cho báo giá đó
     await recordOutcome(u, qn, cust, lines.flatMap((l, i) => (q.srcQuotes![i] === qn ? [{ code: l.code, name: l.name, specs: l.specs, qty: calc[i].qty }] : [])), true, po, "", "").catch(() => {});
+  // item báo giá không có trong PO -> TRƯỢT tự động (ghi rõ PO)
+  for (const qn of new Set([s(q.quoteNo), ...(q.srcQuotes ?? []).map(s)].filter(Boolean))) await autoLost(u, qn, cust, po, lines).catch(() => 0);
   if (q.salesOnly) { await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: `Lưu PO ${po} chỉ doanh số (web)`, tbl: "db_customer_orders", detail: `${cust} · ${lines.length} dòng` }); return { po, ncc: [] }; }
   await upsertTracking(po, cust, "KH", "Waiting", maxEta(lines.map((l) => l.leadtime)));
   // đếm ngược giao hàng (follow_from_crm_po + follow_sync: chỉ thêm dòng mới, giữ trạng thái dòng cũ)

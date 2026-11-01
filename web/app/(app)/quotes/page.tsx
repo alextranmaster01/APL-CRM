@@ -7,14 +7,14 @@ import NoAccess from "@/components/NoAccess";
 import { FilterBar, inputCls, Select } from "@/components/Filter";
 
 export const dynamic = "force-dynamic";
-const TONE: Record<string, string> = { "Trúng": "bg-ok/80 text-midnight", "Trượt": "bg-bad/80", "Chờ phản hồi": "bg-warn/80 text-midnight" };
+const TONE: Record<string, string> = { "Trúng": "bg-ok/80 text-midnight", "Trượt": "bg-bad/80", "Trúng một phần": "bg-warn/80 text-midnight", "Chờ phản hồi": "bg-white/10" };
 
 export default async function Quotes({ searchParams: f }: { searchParams: { q?: string; all?: string; old?: string; m?: string; r?: string; c?: string; y?: string } }) {
   const u = getUser()!;
   if (!canPage(u.role, "Báo giá")) return <NoAccess page="Báo giá" />;
   const sales = normRole(u.role) === "Sales", mine = sales && !f.all ? await myCustomers(u.username) : [];
   const { rows, price, customers, years, year } = await quotes(f, u.role, mine);
-  const won = rows.filter((r) => r.result === "Trúng").length;
+  const won = rows.filter((r) => r.result.startsWith("Trúng")).length;
   return (
     <div className="space-y-[1vw]">
       <div className="flex items-end gap-3 pt-2"><h1 className="font-display text-[clamp(26px,2.2vw,48px)] font-extrabold tracking-tight">Lịch sử báo giá</h1><Link href="/pom/history" className="ml-auto text-cyan hover:underline">🗂 Lịch sử PO (đơn đã upload)</Link><Link href="/quotes/new" className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">＋ Làm báo giá</Link></div>
@@ -31,7 +31,7 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
         <select name="y" defaultValue={year} className={inputCls}><option value={QH_ALL}>Năm: (Tất cả)</option>{years.map((y) => <option key={y} value={y}>Năm {y}</option>)}</select>
         <select name="m" defaultValue={f.m ?? ""} className={inputCls}><option value="">Tháng: (Tất cả)</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>Tháng {String(i + 1).padStart(2, "0")}</option>)}</select>
         <input name="q" defaultValue={f.q} placeholder="Tìm trong báo giá: số BG, item name, item code, specs…" className={`${inputCls} min-w-[240px] flex-1`} />
-        <Select name="r" value={f.r} opts={["Chờ phản hồi", "Trúng", "Trượt"]} all="Mọi kết quả" />
+        <Select name="r" value={f.r} opts={["Chờ phản hồi", "Trúng", "Trúng một phần", "Trượt"]} all="Mọi kết quả" />
         {sales && <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="all" value="1" defaultChecked={!!f.all} />Mọi khách</label>}
       </FilterBar>
       <div className="glass overflow-x-auto p-4">
@@ -42,7 +42,7 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
             <tr key={i} className="border-t border-white/5">
               <td className="py-1.5 pr-3">{r.d}</td><td className="pr-3">{r.customer}</td><td className="pr-3 font-mono"><Link href={`/quotes/view?no=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="text-cyan hover:underline">{r.no}</Link></td><td className="pr-3 text-right">{r.n}</td>
               {price && <td className="pr-3 text-right">{r.total.toLocaleString("vi-VN")}</td>}
-              <td className="pr-3"><span className={`pill ${TONE[r.result] ?? "bg-white/10"}`}>{r.result}</span></td><td><Link href={`/quotes/view?no=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="mr-3 whitespace-nowrap text-cyan hover:underline">👁 Xem / in</Link><Link href={`/quotes/new?open=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="whitespace-nowrap text-cyan hover:underline">✏️ Sửa</Link></td>
+              <td className="pr-3"><span className={`pill ${TONE[r.result] ?? "bg-white/10"}`}>{r.label}</span></td><td><Link href={`/quotes/view?no=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="mr-3 whitespace-nowrap text-cyan hover:underline">👁 Xem / in</Link><Link href={`/quotes/new?open=${encodeURIComponent(r.no)}&c=${encodeURIComponent(r.customer)}`} className="whitespace-nowrap text-cyan hover:underline">✏️ Sửa</Link></td>
             </tr>))}</tbody>
         </table>
         {!rows.length && <p className="py-3 text-sm text-sub">Không tìm thấy báo giá phù hợp.</p>}
