@@ -7663,15 +7663,54 @@ def reset_po_workspace():
     st.session_state["po_upload_ver"] = st.session_state.get("po_upload_ver", 0) + 1
 
 def supplier_po_text(rows, rmb=False):
+    """Only supplier PO TXT: six aligned columns. The Excel export is untouched.
+
+    Keep the description/specification and prices from the selected PO rows.
+    Never guess an item name, supplier, cost, or part number from another row.
+    """
+    from unicodedata import east_asian_width
+
     price_col = "Buying price(RMB)" if rmb else "Buying price(VND)"
-    def num(v): return f"{to_float(v):,.2f}".rstrip("0").rstrip(".")
-    cells = [[str(i), " ".join(safe_str(r.get("Item name")).split())," ".join(safe_str(r.get("SPECS") or r.get("Specs") or r.get("Item code")).split()), num(r.get("Q'ty")), num(r.get(price_col)), num(to_float(r.get("Q'ty"))*to_float(r.get(price_col)))] for i,r in enumerate(rows,1)]
-    heads = ["No", "Item Name", "Specs/Part Number", "Q'ty", "Unit Price", "Amount"]
-    widths = [max(len(heads[i]), max((len(r[i]) for r in cells), default=0)) for i in range(6)]
-    lines = [" | ".join(h.ljust(widths[i]) for i,h in enumerate(heads))]
-    lines += [" | ".join(v.ljust(widths[i]) if i<3 else v.rjust(widths[i]) for i,v in enumerate(row)) for row in cells]
-    lines += ["-"*len(lines[0]), "Total Amount: " + num(sum(to_float(r.get("Q'ty"))*to_float(r.get(price_col)) for r in rows))]
-    return "\n".join(lines)+"\n"
+
+    def cell_text(value):
+        # Protect the six-column pipe-delimited layout from source newlines/pipes.
+        return " ".join(safe_str(value).replace("|", "¦").split())
+
+    def item_name(row):
+        name = cell_text(row.get("Item name"))
+        code = cell_text(row.get("Item code"))
+        # Only append an *explicit* item code; never infer one from descriptions.
+        if code and name and not re.search(r"(?<![A-Za-z0-9])" + re.escape(code) + r"(?![A-Za-z0-9])", name, re.I):
+            name += " " + code
+        return name or code
+
+    def number(value):
+        return f"{to_float(value):,.2f}".rstrip("0").rstrip(".")
+
+    def visible_width(value):
+        return sum(2 if east_asian_width(ch) in ("W", "F") else 1 for ch in value)
+
+    def pad(value, width, right=False):
+        spaces = " " * max(0, width - visible_width(value))
+        return spaces + value if right else value + spaces
+
+    headers = ["No", "Item Name", "Specs / Part Number", "Q'ty", "Unit Price", "Amount"]
+    cells = []
+    total = 0.0
+    for index, row in enumerate(rows, 1):
+        qty, unit_price = to_float(row.get("Q'ty")), to_float(row.get(price_col))
+        amount = qty * unit_price
+        total += amount
+        cells.append([
+            str(index), item_name(row),
+            cell_text(row.get("SPECS") or row.get("Specs") or row.get("Item code")),
+            number(qty), number(unit_price), number(amount),
+        ])
+    widths = [max([visible_width(headers[i])] + [visible_width(row[i]) for row in cells]) for i in range(6)]
+    lines = [" | ".join(pad(v, widths[i]) for i, v in enumerate(headers))]
+    lines.extend(" | ".join(pad(v, widths[i], right=i >= 3) for i, v in enumerate(row)) for row in cells)
+    lines.extend(["-" * visible_width(lines[0]), "TOTAL AMOUNT: " + number(total)])
+    return "\n".join(lines) + "\n"
 
 def po_stock_match(rows, code, name, specs, aliases=None, customer=""):
     """Resolve exact SKU/partner aliases, then canonical codes; never fuzzy-match an item."""
@@ -10085,7 +10124,7 @@ if t3:
                       df_full = pd.DataFrame(full_data)
                       show_cols = [c for c in ["No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)", "AP price(VND)",
                                                "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
-                      # Chọn item TRÚNG PO (vd 7/10) -> chuyển sang Quản lý PO: giá bán = báo giá này, giá mua = giá GẦN NHẤT trong Kho
+                      # Chọn item TRÚNG PO -> Quản lý PO: giữ cấu hình và giá của đúng phiên bản báo giá này
                       try: _oc_idx = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
                       except Exception: _oc_idx = {}
                       _qb, _qc = quote_base(hist_row["quote_no"]), safe_str(hist_row["customer"]).lower()
@@ -11420,6 +11459,8 @@ def local_fmt_rmb(value):
         return "{:,.2f}".format(val)
     except:
         return "0.00"
+from po_quote_identity import match_quote_line
+
 # =============================================================================
 # --- TAB 4: QUẢN LÝ PO (FULL VERSION - ĐÃ THÊM UPLOAD PDF/IMG CHO KHÁCH) ---
 # =============================================================================
@@ -11458,13 +11499,15 @@ if t4:
         return params if isinstance(params, dict) else {}
 
     def get_history_line(record, target_code):
+        """Only restore per-line percentages/formulas from the matching saved line."""
         rows = get_history_payload(record).get("full_data", [])
         if not isinstance(rows, list): return {}
-        candidates = [r for r in rows if isinstance(r, dict) and normalize_match_str(r.get("Item code")) == normalize_match_str(target_code)]
-        exact = [r for r in candidates if normalize_match_str(r.get("Item name")) == normalize_match_str(record.get("item_name"))
-                 and normalize_match_str(r.get("Specs", r.get("SPECS"))) == normalize_match_str(record.get("specs"))]
-        candidates = exact or candidates
-        return candidates[0] if len(candidates) == 1 else {}
+        item, status = match_quote_line(
+            rows, target_code, record.get("item_name"), record.get("specs"),
+            code_field="Item code", name_field="Item name", specs_field="Specs",
+            price=bg_unit(record), unit_price=lambda r: to_float(r.get("Unit price(VND)")),
+        )
+        return item or {}
 
     def get_deep_history_info(record, target_code):
         item = get_history_line(record, target_code)
@@ -11504,15 +11547,10 @@ if t4:
         return (t / q if q > 0 and t > 0 else 0.0) if by_total else (to_float(h.get("unit_price")) or (t / q if q > 0 and t > 0 else 0.0))
 
     def match_triple_then_code(recs, code, name, specs, code_f, name_f, specs_f, ok=lambda r: True):
-        n_code, n_name, n_specs = normalize_match_str(code), normalize_match_str(name), normalize_match_str(specs)
-        for h in recs:
-            if (normalize_match_str(h.get(code_f)) == n_code and normalize_match_str(h.get(name_f)) == n_name
-                    and normalize_match_str(h.get(specs_f)) == n_specs and ok(h)):
-                return h
-        if n_code:
-            for h in recs:   # recs đã sắp xếp mới nhất trước
-                if normalize_match_str(h.get(code_f)) == n_code and ok(h): return h
-        return None
+        # Same read-only resolver as web/api/_po.py, including blank Item code.
+        match, _ = match_quote_line(recs, code, name, specs, code_field=code_f,
+                                    name_field=name_f, specs_field=specs_f, eligible=ok)
+        return match
 
     # --- 2. LOGIC TÍNH TOÁN (CORE) ---
     def recalculate_po_logic_final(df):
@@ -11724,7 +11762,11 @@ if t4:
                 elif not eff_cust:
                     st.error("Chưa chọn Khách hàng (và không nhận được từ file)!")
                 else:
-                    hist_recs = po_customer_quote_history(po_quote_rows, eff_cust, (_fq or {}).get("quote_no", ""))
+                    _source_quote_no = safe_str((_fq or {}).get("quote_no"))
+                    hist_recs = po_customer_quote_history(po_quote_rows, eff_cust, _source_quote_no)
+                    if _source_quote_no:
+                        # Explicitly opened history: never silently restore a different revision.
+                        hist_recs = [h for h in hist_recs if safe_str(h.get("quote_no")) == _source_quote_no]
                     master_recs = load_data("crm_purchases").to_dict('records')
                     ordered_recs = fetch_all_rows("db_customer_orders")
                     alias_idx = build_alias_index()
@@ -11735,22 +11777,35 @@ if t4:
                         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
                         p_qty = r["qty"] or 1.0
                         po_price = r.get("unit_price", 0.0)
-                        # Ưu tiên dòng báo giá có giá bán = giá PO (theo đơn giá hoặc Total/SL), rồi mới khớp mã như cũ
-                        match_hist = (po_price > 0 and match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs",
-                                                                              lambda h: abs(bg_unit(h) - po_price) <= 0.5 or abs(bg_unit(h, True) - po_price) <= 0.5)) \
-                                     or match_triple_then_code(hist_recs, p_code, p_name, p_specs, "item_code", "item_name", "specs", has_price)
-                        if not match_hist:
+                        # Match identity first, then prefer same PO unit price *within the same identity*.
+                        # Blank Item code is common in historical quotes; never match by blank code alone.
+                        match_hist, match_status = match_quote_line(
+                            hist_recs, p_code, p_name, p_specs, eligible=has_price,
+                            price=po_price if po_price > 0 else None,
+                            unit_price=lambda h: bg_unit(h) if abs(bg_unit(h) - po_price) <= 0.5
+                                else bg_unit(h, True) if abs(bg_unit(h, True) - po_price) <= 0.5
+                                else bg_unit(h),
+                        )
+                        if not match_hist and match_status != "ambiguous":
                             # Saved customer codes / SKU are exact aliases, never fuzzy substitutes.
                             pkey = norm_key(p_code)
                             psku = lookup_sku(alias_idx, [p_code], eff_cust)
-                            match_hist = next((h for h in hist_recs if has_price(h) and (
+                            alias_hits = [h for h in hist_recs if has_price(h) and (
                                 (pkey and pkey == norm_key(h.get("cust_item_code"))) or
-                                (psku and safe_str(h.get("sku")).upper() == psku.upper()))), None)
-                        match_master = None if match_hist else po_stock_match(master_recs,p_code,p_name,p_specs,alias_idx,eff_cust)
+                                (psku and safe_str(h.get("sku")).upper() == psku.upper()))]
+                            if alias_hits:
+                                # Even a SKU alias can represent multiple variants in one revision.
+                                candidates = [h for h in alias_hits if h.get("history_id") == alias_hits[0].get("history_id")]
+                                if len(candidates) == 1: match_hist = alias_hits[0]
+                                else: match_status = "ambiguous"
+                        match_master = None if match_hist or match_status == "ambiguous" or _source_quote_no else po_stock_match(master_recs,p_code,p_name,p_specs,alias_idx,eff_cust)
 
                         buy_rmb = ex_rate = buy_vnd = ap_vnd = unit_price = 0.0
                         m_tax = m_end = m_buy = m_vat = m_mgmt = m_trans = m_pay = 0.0
-                        supplier, leadtime, warning, hidden_cfg = "", r.get("leadtime", ""), "⚠️ New Item", {}
+                        supplier, leadtime, warning, hidden_cfg = "", r.get("leadtime", ""), (
+                            "⚠️ Nhiều dòng báo giá có thể trùng – cần kiểm tra thủ công" if match_status == "ambiguous"
+                            else f"⚠️ Không tìm thấy item trong báo giá nguồn {_source_quote_no} – kiểm tra lại" if _source_quote_no
+                            else "⚠️ New Item"), {}
                         repeat = po_stock_match([h for h in ordered_recs if safe_str(h.get("customer"))==eff_cust],p_code,p_name,p_specs,alias_idx,eff_cust)
                         if repeat: warning = "↻ Repeat order · " + safe_str(repeat.get("po_number"))
                         p_tax_, p_end_, p_buy_, p_vat_, p_mgmt_, p_pay_ = (g_tax / 100, g_end / 100, g_buy / 100, g_vat / 100, g_mgmt / 100, g_pay / 100)
@@ -11781,16 +11836,21 @@ if t4:
                             buy_rmb = to_float(match_master.get('buying_price_rmb')); ex_rate = to_float(match_master.get('exchange_rate'))
                             buy_vnd = to_float(match_master.get('buying_price_vnd'))
                             if buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
-                        if _fq:      # từ báo giá: giá mua = giá GẦN NHẤT trong Kho (khớp mã / HEV / IMV hoặc tên + quy cách)
-                            lb = kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) or match_master
-                            if lb:
-                                buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
-                                buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
-                                supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
+                        if _fq:      # từ báo giá: chỉ lấy Kho để điền các ô còn THIẾU, không ghi đè số đã lưu
+                            lb = (kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) or match_master) if not _source_quote_no or match_hist else None
+                            if lb and match_status != "ambiguous":
+                                # Opening a saved quotation is NOT a request to replace its
+                                # historic buying cost/supplier with today's warehouse price.
+                                # Use the warehouse only for missing values, without mixing
+                                # a new exchange rate into a saved RMB/VND cost.
+                                if buy_rmb <= 0 and buy_vnd <= 0:
+                                    buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
+                                    buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
+                                    warning = (warning + " | " if warning else "") + "💰 Báo giá thiếu giá mua – lấy từ Kho"
+                                if not supplier:
+                                    supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
                                 leadtime = leadtime or safe_str(lb.get("leadtime"))
-                                _d = safe_str(lb.get("po_date"))[:10] or safe_str(lb.get("created_at"))[:10]
-                                warning = (warning + " | " if warning else "") + f"💰 Giá mua gần nhất Kho{(' ' + fmt_dmy(_d)) if _d else ''}"
-                            elif not match_hist: warning = "⚠️ Chưa có giá mua trong Kho"
+                            elif not match_hist and match_status != "ambiguous": warning = "⚠️ Chưa có giá mua trong Kho"
                         if not supplier:
                             warning = (warning + " | " if warning else "") + "⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"
                         if not hidden_cfg: hidden_cfg = {'tax': g_tax, 'end': g_end, 'buy': g_buy, 'vat': g_vat, 'mgmt': g_mgmt, 'pay': g_pay}
@@ -11825,7 +11885,7 @@ if t4:
                                 if isinstance(it.get("__formulas"), dict): q_forms = dict(it["__formulas"])
                                 hidden_cfg["round_step"] = to_float(cfg_h.get("params", {}).get("round_step"))
                             except Exception: pass
-                        if vpct is None: vpct = float(g_vat)
+                        if vpct is None: vpct = float(p_vat_ * 100 if match_hist else g_vat)
                         if tpct is None: tpct = p_tax_ * 100
                         if po_price > 0: q_forms.pop("Unit price(VND)", None)   # giá bán = giá trên PO khách (doanh thu thật)
                         if match_hist and ap_vnd < to_float(match_hist.get("ap_price_vnd")): q_forms.pop("AP price(VND)", None)   # AP đã hạ theo giá PO
@@ -11877,7 +11937,7 @@ if t4:
                     if eff_cust != cust_name: st.session_state["_pending_po_cust"] = eff_cust
                     if _fq:
                         st.session_state["_po_quote_ref"] = _fq["quote_no"]
-                        msgs.append(f"📋 Từ báo giá {_fq['quote_no']} ({eff_cust}): {len(res_po)} item – giá bán theo báo giá, giá mua gần nhất trong Kho. "
+                        msgs.append(f"📋 Từ báo giá {_fq['quote_no']} ({eff_cust}): {len(res_po)} item – giữ giá mua, NCC, công thức và % phí đã lưu; chỉ tham khảo Kho khi thiếu dữ liệu. "
                                     + ("Nhập Số PO rồi bấm ✅ XÁC NHẬN PO, hoặc 🏭 Đặt hàng NCC." if not _fq.get("po_no") else
                                        "Kiểm tra rồi bấm ✅ XÁC NHẬN PO (hoặc chỉ 🏭 Đặt hàng NCC)."))
                         st.session_state["_po_load_msgs"] = msgs
