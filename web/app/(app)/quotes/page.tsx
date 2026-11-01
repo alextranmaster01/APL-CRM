@@ -5,6 +5,8 @@ import { quotes, QH_ALL } from "@/lib/lists";
 import { fmtShort } from "@/lib/fmt";
 import NoAccess from "@/components/NoAccess";
 import { FilterBar, inputCls, Select } from "@/components/Filter";
+import QuoteArchiveSelection from "@/components/QuoteArchiveSelection";
+import { can } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 const TONE: Record<string, string> = { "Trúng": "bg-ok/80 text-midnight", "Trượt": "bg-bad/80", "Trúng một phần": "bg-warn/80 text-midnight", "Chờ phản hồi": "bg-white/10" };
@@ -34,7 +36,7 @@ export default async function Quotes({ searchParams: f }: { searchParams: { q?: 
         <Select name="r" value={f.r} opts={["Chờ phản hồi", "Trúng", "Trúng một phần", "Trượt"]} all="Mọi kết quả" />
         {sales && <label className="flex items-center gap-2 px-2 text-sm text-sub"><input type="checkbox" name="all" value="1" defaultChecked={!!f.all} />Mọi khách</label>}
       </FilterBar>
-      <div className="glass overflow-x-auto p-4">
+      {can("danger",u.role) && <div className="glass p-4"><QuoteArchiveSelection rows={rows.slice(0,500).map((r)=>({customer:r.customer,no:r.no,d:r.d,n:r.n,total:r.total,label:r.label}))}/></div>}<div className="glass overflow-x-auto p-4">
         <table className="w-full text-sm">
           <thead className="text-left text-sub"><tr><th className="py-1.5 pr-3">Ngày</th><th className="pr-3">Khách</th><th className="pr-3">Số BG</th><th className="pr-3 text-right">Số dòng</th>
             {price && <th className="pr-3 text-right">Tổng (VND)</th>}<th className="pr-3">Kết quả</th><th></th></tr></thead>
