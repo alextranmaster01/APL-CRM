@@ -77,7 +77,7 @@ class FinancialIntegrityTests(unittest.TestCase):
             text=True, encoding="utf-8")
         baseline = {n.name: hashlib.sha256(ast.dump(n, include_attributes=False).encode()).hexdigest()
                     for n in ast.parse(baseline_source).body if isinstance(n, ast.FunctionDef)}
-        for name in FINANCIAL_GOLDEN_SHA256:
+        for name in LEGACY_ZIP_20261101_SHA256:
             with self.subTest(name=name):
                 self.assertIn(name, baseline, f"Missing production financial function: {name}")
                 self.assertEqual(actual.get(name), baseline[name],
