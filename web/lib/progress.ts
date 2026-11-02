@@ -31,11 +31,8 @@ export async function updateProgress(u: User, kind: Kind, id: number, action: st
   const row = await loadTarget(kind, id);
   if (!row) throw new Error("Dòng đã bị xóa hoặc thay đổi.");
   if (action !== "reschedule") throw new Error("Hành động này phải thực hiện tại giao hàng, nhận hàng hoặc hóa đơn chính để đảm bảo kiểm tra liên động.");
-  if (kind === "tracking" && row.order_type === "NCC" && action === "received") {   // shipment_order_managed
-    const ids = new Set((await fetchAll("db_supplier_orders")).filter((r) => String(r.po_number ?? "").toUpperCase() === String(row.po_no ?? "").toUpperCase()).map((r) => r.id));
-    if ((await fetchAll("crm_shipment_lines").catch(() => [])).some((r) => ids.has(r.supplier_order_id)))
-      throw new Error("PO đã chia kiện: nhận từng item tại Kiện hàng / Invoice(HQ) ở app hiện tại.");
-  }
+  // Receiving, delivery and payment transitions are intentionally unavailable here.
+  // Use the owning workflow, which validates QC, documents and line quantities.
   if (MOCK) return;
   let proof = "";
   if (files.length) { const { upload, safeName, driveReady } = await import("./drive"); if (!driveReady()) throw new Error("Chưa nối Google Drive – bỏ file hoặc thêm GOOGLE_* trên Vercel.");
