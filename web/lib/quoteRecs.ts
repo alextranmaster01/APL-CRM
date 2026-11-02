@@ -55,12 +55,13 @@ export const fullData = (lines: Line[], p: Params, custCode = "") => lines.map((
     "End user(%)": c.endV, "Buyer(%)": c.buyerV, "Import tax(%)": c.taxV, VAT: c.vatV, "Management fee(%)": c.mgmtV, Transportation: c.ship, "Payback(%)": c.payV,
     "Profit(VND)": c.profit, "Profit(%)": pctStr(c.pct), "Cảnh báo": [l.note, ...c.warn].filter(Boolean).join(" | "), __formulas: lineFormulas(l), __explicit_unit_formula: isFormula(l.price) }; });
 
-export type RecIn = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service: boolean; custCode?: string };
+export type RecIn = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service: boolean; custCode?: string; stockOrigin?: { customer: string; po: string; ids: number[] } };
 /** Các dòng ghi vào crm_quotations_log – cùng cột / cách tính như Streamlit. */
 export function quoteRecords(q: RecIn, user: string, hid: string, today: string) {
   const lines = q.lines.filter(rowActive);
   const config = JSON.stringify({ params: q.params, quote_type: q.service ? "service" : "new", vat_mode: "buy", entity: q.entity, warranty: q.warranty,
-    code_labels: [], nondeduct: NONDEDUCT_DEFAULT, input_source: "web", full_data: fullData(lines, q.params, q.custCode ?? "") });
+    code_labels: [], nondeduct: NONDEDUCT_DEFAULT, input_source: "web", full_data: fullData(lines, q.params, q.custCode ?? ""),
+    stock_origin: q.stockOrigin ?? null });
   return lines.map((l) => { const c = calcLine(l, q.params); return {
     history_id: hid, date: today, quote_no: s(q.quoteNo), customer: s(q.customer), item_code: l.code ?? "", item_name: l.name ?? "", specs: l.specs ?? "", qty: c.qty, unit_price: c.unit,
     total_price_vnd: c.total, profit_vnd: c.profit, buying_price_rmb: c.rmb, total_buying_price_rmb: c.rmb * c.qty, exchange_rate: c.rate, buying_price_vnd: c.buy,

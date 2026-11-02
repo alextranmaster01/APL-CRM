@@ -1,5 +1,4 @@
 import "server-only";
-import { archivedQuoteKeys, isQuoteArchived } from "./quoteArchive";
 import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { canPage } from "./roles";
 import { fmtDate, parseDate } from "./today";
@@ -20,23 +19,46 @@ export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; stat
   const customer = s(q.customer), quoteNo = s(q.quoteNo);
   if (!customer) throw new Error("Chọn khách!");
   if (!quoteNo) throw new Error("Nhập Số Báo Giá trước khi lưu!");
+  const custs = (await fetchAll("crm_customers")).filter((r) => s(r.short_name).toUpperCase() === customer.toUpperCase());
+  if (custs.length !== 1 || !s(custs[0].cust_code)) throw new Error("Khách thiếu mã nội bộ hoặc tên khách bị trùng. Bổ sung Master Data trước khi lưu.");
+  const custCode = s(custs[0].cust_code);
+  if (q.stockOrigin) {
+    if (s(q.stockOrigin.customer).toUpperCase() !== customer.toUpperCase() || !s(q.stockOrigin.po)) throw new Error("Nguồn PO kho không khớp khách đang báo giá.");
+    if (!q.stockOrigin.ids.length || new Set(q.stockOrigin.ids).size !== q.stockOrigin.ids.length) throw new Error("Danh sách ID item kho không hợp lệ.");
+  }
   const hid = `${customer}_${Math.floor(Date.now() / 1000)}_${Math.random().toString(16).slice(2, 8)}`;
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
-  const all = quoteRecords({ ...q, customer, quoteNo }, u.username, hid, today);
+  const all = quoteRecords({ ...q, customer, quoteNo, custCode }, u.username, hid, today);
   if (!all.length) throw new Error("Chưa có dòng hàng nào.");
   if (all.some((r) => r.qty <= 0)) throw new Error("Có dòng số lượng ≤ 0.");
   if (all.some((r) => r._bad)) throw new Error("Có ô công thức lỗi hoặc thiếu tỷ giá RMB – sửa trước khi lưu.");
   const recs: Row[] = all.map(({ _bad, ...r }) => r);
-  if (isQuoteArchived(await archivedQuoteKeys(), customer, quoteNo)) throw new Error("Báo giá đã nằm trong Thùng rác. Cần khôi phục trước khi sửa.");
   const logs = await fetchAll("crm_quotations_log");
   const taken = [...new Set(logs.filter((h) => s(h.quote_no) === quoteNo && s(h.customer) !== customer && !s(h.history_id).startsWith("IMP-")).map((h) => s(h.customer)))];
   if (taken.length) throw new Error(`Số báo giá ${quoteNo} đã dùng cho khách ${taken.join(", ")} – đổi số khác.`);
   const [no, prev] = planSave(quoteNo, customer, recs, logs);
-  if (!no) return { no: prev, status: "same", n: 0 };
+  const linkOrigin = async (savedNo: string, historyId: string) => {
+    if (!q.stockOrigin || MOCK) return;
+    const { error } = await sb().rpc("crm_link_stock_to_quote", {
+      p_customer: customer, p_po: q.stockOrigin.po, p_quote: savedNo, p_history: historyId,
+      p_stock_ids: q.stockOrigin.ids, p_actor: u.username,
+    });
+    if (error) throw new Error(`Báo giá đã lưu nhưng liên kết PO kho chưa hoàn tất: ${error.message}. Mở lại báo giá từ PO và bấm Lưu để thử liên kết lại.`);
+  };
+  if (!no) {
+    if (q.stockOrigin) {
+      const historical = logs.filter((x) => s(x.quote_no) === prev && s(x.customer) === customer).sort((a, b) => s(a.history_id).localeCompare(s(b.history_id)));
+      const history = s(historical.at(-1)?.history_id);
+      if (!history) throw new Error("Không tìm thấy lịch sử để liên kết PO kho.");
+      await linkOrigin(prev, history);
+    }
+    return { no: prev, status: "same", n: 0 };
+  }
   recs.forEach((r) => (r.quote_no = no));
   if (!MOCK) {
     const { error } = await sb().from("crm_quotations_log").insert(recs);
     if (error) throw new Error(error.message);
+    await linkOrigin(no, hid);
     const ts = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
     await sb().from("crm_audit").insert({ ts, username: u.username, role: u.role, action: `Lưu báo giá ${no} (web)`, tbl: "crm_quotations_log", detail: `${customer} · ${recs.length} dòng` });
   }
