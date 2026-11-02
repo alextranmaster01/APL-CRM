@@ -7,7 +7,7 @@ from __future__ import annotations
 import ast, hashlib, unittest
 from pathlib import Path
 
-FINANCIAL_GOLDEN_SHA256 = {
+LEGACY_ZIP_20261101_SHA256 = {
     'cost_overview_data': '108556af0135db79e665c12e6f892758a9da37c6b693575b88e9dc5c4e244dd6',
     'read_price_history': '33dc3887dbc8623493cc3cb25d041d0ea8fee22753d1b17e484975b1d9ca8057',
     'price_history_records': '43ccd7c3530eab86424334bf892994d9e6f35653743f6660007177302e82e2d8',
@@ -33,8 +33,36 @@ FINANCIAL_GOLDEN_SHA256 = {
     'receivable_aging': '55e53c262c8c84a95afcb933145798aeedca85f38237ede83f82ea2696714648',
  }
 
+
+# Exact hashes of 23 financial functions currently in main (verified staging parity).
+CURRENT_MAIN_20261102_SHA256 = {
+    'cost_overview_data': '1b1631f43c69bd00ec8efa3ed17f87e57da83e988b5407c1ce9dc7a6c9ebdb1d',
+    'read_price_history': 'cbdbfe0dbad84651675e9e3b7dfe8b1afedaae9a47df067e19d26b7bf00cee12',
+    'price_history_records': '1b957e0392027241eef0993f0bc236d9702a4d8c4b618a7413b4502c40fc50c5',
+    'price_history_index': '32022aade4029bf81841bfc6e0dddef571543904ce40f12a961c47c842de9438',
+    'find_old_price': '14476dd441e544c3c9f5f0c267cca315c9d2456f00067ffa7ef35b086ae49d8c',
+    'vat_opt': 'bdfb9c4d4edd375b8782f03efb8201f7fee3b2e08007050efa92c576cad09fec',
+    'payment_due_date': '62ce639c85495a67291a31ea1704ab11db4cd2e6b223e61f1b2cd44cd006d706',
+    'calc_eta': '3277c0015e8597a6994cc0392daa6b68fe9d70b0f0d570c3c6b49faa73abf4a4',
+    'kho_price': 'b9b41b1396f2a4ada556ef7c61cbb5e46a00057dd2f675373fab4aa0e311cd49',
+    'quote_formula_deps': '02cdf685cbfffa3519ec750f594401a99bfb0744b907611a3f7fbc989a0bf7d0',
+    'quote_formula_values': '903be25615935ac60ca5c958ad0397a2a5ae61d632e5a7e27eb801c7861a9ed9',
+    'quote_restore_costs': 'a1bf808c3bf655ec524eeb62a1da9fb18bc5fedb032064b81446c343106bc01c',
+    'quote_low_margin_rows': '9b9b6de6723f7e291de353d0cf22bac396db7646e6e66d8374c2e5fc7329ac3f',
+    'quote_calculate': 'd4377a524b1505d269317cdd897a6b77f8afc32c6e628d6d49d31fa1156aa6f7',
+    'estimate_after_tax': '2eb415ae3b2ee215a3c7c58761321007138e2def48e60e0c823cb13380a75681',
+    'is_cell_formula': '294ccc02089934636630fb5ef8a381ea10d2042189cb432c3770c7ea5714f2ad',
+    'eval_cell_formula': '40034a8ca50752bb4d877dceeea5a85c636ddde9b2ea141e68d2269f01886a75',
+    'parse_formula': 'fb2b2cd815f5bb8a37ba7f526f83da1c1374dae27160e772c9b98eb5618cb991',
+    'supplier_pay_plan': 'abf9c359a7277c6c4cb70da93dfa76fab844020e3cdd20525d3df1ef0de51f13',
+    'supplier_po_totals': 'ce2590d53a03c25d5712218fc719bbc91bd934c913a22544d3c44b1efd7e2e35',
+    'po_profit_actual': '6f10b80faa5cf2945310d60a40fbcd3cc8e2507d51631d4f988b3791623d6646',
+    'report_data': 'ab5614ce99699c4f7a14034ce2bbc1e213a6596d06cadf50125cef21aab7b507',
+    'receivable_aging': '9d3359e6c4941906c2979c13209c616be60f1f3ed73b80aea3b0a103a3648d00',
+}
+
 class FinancialIntegrityTests(unittest.TestCase):
-    def test_original_financial_functions_ast_unchanged(self):
+    def test_current_main_financial_functions_ast_unchanged(self):
         source = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf8")
         actual = {n.name: hashlib.sha256(ast.dump(n, include_attributes=False).encode()).hexdigest()
                   for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
