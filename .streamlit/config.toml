@@ -2,15 +2,15 @@
 # Giống THEME_OPTS trong app: thiếu file này app vẫn tự đặt theme, nhưng có file thì lần mở đầu tiên không bị nháy.
 [theme]
 base = "dark"
-primaryColor = "#2F9BFF"
+primaryColor = "#1479FF"
 backgroundColor = "#0A1626"
-secondaryBackgroundColor = "#152740"
-textColor = "#EAF2FB"
-borderColor = "#284466"
+secondaryBackgroundColor = "#101E30"
+textColor = "#F6FAFF"
+borderColor = "#45698D"
 showWidgetBorder = true
 dataframeBorderColor = "#1E3352"
 dataframeHeaderBackgroundColor = "#101E30"
-linkColor = "#8FD0FF"
+linkColor = "#BDEBFF"
 greenColor = "#26D991"
 redColor = "#F45D67"
 orangeColor = "#FFB547"
