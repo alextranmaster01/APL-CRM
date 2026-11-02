@@ -31,7 +31,7 @@ const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "nam
   { k: "payV", l: "Payback (VND)", w: "w-24", cost: true, out: (c) => n0(c.payV) }, { k: "profit", l: "Profit (VND)", w: "w-28", cost: true, out: (c) => n0(c.profit) },
   { k: "pct", l: "Profit (%)", w: "w-20", cost: true, out: pct }, { k: "supplier", l: "NCC", w: "w-28" }, { k: "leadtime", l: "Leadtime", w: "w-24" }];
 
-type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service?: boolean; project?: { code: string; name: string; ids: unknown[] }; stock?: { customer: string; po: string; ids: number[] } } | null;
+type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service?: boolean; project?: { code: string; name: string; ids: unknown[] } } | null;
 export default function QuoteEditor({ customers, suppliers = [], codes = {}, defaultRate, seeCost, init }: { customers: string[]; suppliers?: string[]; codes?: Record<string, string>; defaultRate: number; seeCost: boolean; init: Init }) {
   const [customer, setCustomer] = useState(""), [entity, setEntity] = useState(""), [quoteNo, setQuoteNo] = useState(""), [warranty, setWarranty] = useState(WARRANTY_DEFAULT);
   const [params, setParams] = useState<Params>({ ...DEFAULT_PARAMS, rate: defaultRate });
@@ -44,12 +44,11 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const [nb, setNb] = useState<{ i: number; why: string; buy: number; rmb: number; rate: number; supplier: string; rec: any; on: boolean }[] | null>(null);
   const [foc, setFoc] = useState(""), [fAp, setFAp] = useState(""), [fUnit, setFUnit] = useState("");
   const [prj, setPrj] = useState<{ code: string; name: string; ids: unknown[] } | null>(null);
-  const [stockOrigin, setStockOrigin] = useState<{ customer: string; po: string; ids: number[] } | null>(null);
   const [full, setFull] = useState(false), [ver, setVer] = useState(0), [wOther, setWOther] = useState(false);   // bảo hành "Khác" -> ô tự điền   // đổi khi nạp báo giá cũ / nháp -> ô cấu hình hiện đúng số đã lưu
 
   // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
   useEffect(() => { if (init) { setCustomer(init.customer); setEntity(init.entity); setQuoteNo(init.quoteNo); setWarranty(init.warranty || WARRANTY_DEFAULT); setService(!!init.service); setCategory(init.lines.find((l) => l.category)?.category || (init.service ? "Service" : "Spare Part"));
-    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); setPrj(init.project ?? null); setStockOrigin(init.stock ?? null); setVer((v) => v + 1); return; }
+    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); setPrj(init.project ?? null); setVer((v) => v + 1); return; }
     try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (d?.lines?.length) { setCustomer(d.customer ?? ""); setEntity(d.entity ?? ""); setQuoteNo(d.quoteNo ?? ""); setWarranty(d.warranty || WARRANTY_DEFAULT); setService(!!d.service); setCategory(d.category || d.lines.find((l: Line) => l.category)?.category || "Spare Part"); setParams({ ...DEFAULT_PARAMS, ...d.params }); setLines(d.lines); setVer((v) => v + 1); } } catch {} }, [init, defaultRate]);
   useEffect(() => { try { localStorage.setItem(DRAFT, JSON.stringify({ customer, entity, quoteNo, warranty, service, category, params, lines })); } catch {} }, [customer, entity, quoteNo, warranty, service, category, params, lines]);
 
@@ -116,9 +115,9 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
     setMsg(null);
     const typed = quoteNo.trim() || (await suggestNoAction());   // để trống -> tự sinh số BGyymmdd-NN
     const no = entity ? entityQuoteNo(entity, typed) : typed;
-    const r = await saveQuoteAction({ customer, custCode: codes[customer] ?? "", quoteNo: no, entity, warranty, params, service, lines: lines.map((l) => ({ ...l, category })), ...(prj ? { project: { code: prj.code, ids: prj.ids } } : {}), ...(stockOrigin ? { stockOrigin } : {}) });
+    const r = await saveQuoteAction({ customer, custCode: codes[customer] ?? "", quoteNo: no, entity, warranty, params, service, lines: lines.map((l) => ({ ...l, category })), ...(prj ? { project: { code: prj.code, ids: prj.ids } } : {}) });
     if (!r.ok) return setMsg({ ok: false, t: (r as any).msg });
-    const x = r as any; setQuoteNo(x.no); if (prj && x.status !== "same") setPrj(null); if (stockOrigin) setStockOrigin(null);
+    const x = r as any; setQuoteNo(x.no); if (prj && x.status !== "same") setPrj(null);
     setMsg({ ok: true, t: (x.status === "same" ? `Báo giá ${x.no} không đổi so với bản mới nhất – không lưu thêm.` : x.status === "rev" ? `Đã lưu bản sửa đổi ${x.no} (${x.n} dòng).` : `Đã lưu báo giá ${x.no} (${x.n} dòng).`) + (prj && x.status !== "same" ? ` Đã gắn vào dự án ${prj.code}.` : "") });
   });
   // Chọn khách / thêm dòng -> tự điền mã nội bộ KH + NCC từ Kho của khách (chỉ ô trống)
