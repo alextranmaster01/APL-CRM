@@ -9645,7 +9645,7 @@ if t2:
         if st.session_state.get("import_img_report"): st.caption(st.session_state.import_img_report)
         step = st.session_state.get("import_step", None)
         if step == "confirm":
-            st.warning(f"⚠️ Có {len(st.session_state.import_dups)} item đã có trong kho.")
+            st.warning(f"⚠️ Có {len(st.session_state.import_dups)} item trùng kho. ERP-V2 sẽ KHÔNG xóa dòng cũ; chỉ bổ sung các ô thông tin còn trống nếu chọn phương án có mật khẩu.")
             with st.expander("Xem chi tiết"):
                 _dv = ["po_no", "po_date", "customer", "item_code", "hev_code", "item_name", "specs", "qty", "po_unit_price_vnd"]   # file không có cột Code -> trước đây KeyError
                 st.dataframe(pd.DataFrame(st.session_state.import_dups).reindex(columns=_dv).dropna(axis=1, how="all"), hide_index=True)
@@ -9655,7 +9655,7 @@ if t2:
                 st.session_state.final_import_list = st.session_state.import_non_dups
                 st.session_state.final_delete_ids = []
                 st.session_state.import_step = "executing"; st.rerun()
-            if pw_button("♻️ Import & GHI ĐÈ dòng trùng", "btn_imp_overwrite", c2, help="Xoá các dòng trùng cũ rồi ghi dòng mới – cần mật khẩu"):
+            if pw_button("♻️ Bổ sung ô trống cho dòng trùng", "btn_imp_overwrite", c2, help="Giữ ID/giá mua/ghi chú/PO hiện tại; chỉ thêm thông tin mô tả còn trống, cần mật khẩu"):
                 st.session_state.final_import_list = st.session_state.import_dups + st.session_state.import_non_dups
                 st.session_state.final_delete_ids = st.session_state.import_dup_ids
                 st.session_state.import_step = "executing"; st.rerun()
@@ -9666,35 +9666,87 @@ if t2:
             st.session_state.import_step = "executing"; st.rerun()
 
         elif step == "executing":
-            final_list = st.session_state.get("final_import_list", [])
-            del_ids = [i for i in st.session_state.get("final_delete_ids", []) if i is not None]
+            # ERP-V2: KHÔNG BAO GIỜ delete -> insert khi import lại file kho.
+            # DB RPC thực thi 1 transaction; lỗi 1 dòng -> rollback tất cả.
+            final_list = list(st.session_state.get("final_import_list") or [])
+            planned_dup_ids = {int(x) for x in (st.session_state.get("final_delete_ids") or []) if x is not None}
             st.session_state.import_step = None
             if final_list:
                 try:
-                    for k in range(0, len(del_ids), 200):
-                        supabase.table("crm_purchases").delete().in_("id", del_ids[k:k+200]).execute()
-                    _aidx = build_alias_index(); n_sku = 0          # SKU(Misa): tự gắn khi mã khớp TUYỆT ĐỐI mã MISA / bí danh
-                    for rec in final_list:
+                    from urllib.parse import urlparse
+                    if urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co":
+                        raise RuntimeError("ERP-V2 chỉ cho phép import trên Supabase APL-CRM-STAGING. Không ghi production.")
+                    current_rows = fetch_all_rows("crm_purchases")
+                    current_by_sig = {}
+                    for row in current_rows:
+                        current_by_sig.setdefault(kho_sig(row), []).append(row)
+                    snapshot_fields = ("customer", "po_no", "po_date", "item_name", "specs",
+                                       "hev_code", "qty", "po_unit_price_vnd")
+                    fresh, enrich, confirmed_ids = [], [], set()
+                    for raw in final_list:
+                        rec = {k: v for k, v in raw.items() if k not in ("id", "created_at", "_row", "_dup", "_sig")}
+                        matching = current_by_sig.get(kho_sig(rec), [])
+                        if not matching:
+                            fresh.append(rec)
+                            continue
+                        if not planned_dup_ids:
+                            raise RuntimeError("Một item đã được người khác import kể từ lúc kiểm tra. Hãy kiểm tra lại để tránh trùng.")
+                        for existing_row in matching:
+                            rid = int(existing_row["id"])
+                            if rid not in planned_dup_ids:
+                                raise RuntimeError(f"Kho đã thay đổi: dòng {rid} mới trùng. Kiểm tra lại file trước khi import.")
+                            if rid in confirmed_ids:
+                                raise RuntimeError(f"ID kho trùng trong bản import: {rid}")
+                            confirmed_ids.add(rid)
+                            enrich.append({
+                                "id": rid,
+                                "expected": {k: existing_row.get(k) for k in snapshot_fields},
+                                "record": rec,
+                            })
+                    if confirmed_ids != planned_dup_ids:
+                        raise RuntimeError("Dữ liệu kho đã thay đổi kể từ lúc xác nhận. Hãy tải lại file, không ghi dữ liệu cũ.")
+                    if len(fresh) + len(enrich) > 5000:
+                        raise RuntimeError("Tối đa 5.000 dòng mỗi lần. Hãy chia file Excel thành các lô nhỏ.")
+                    _aidx = build_alias_index(); n_sku = 0
+                    for rec in fresh:
                         if not safe_str(rec.get("sku")):
                             hit = auto_link_sku([rec], _aidx)
                             if hit: rec["sku"] = hit[0][1]; n_sku += 1
-                    bad = db_insert_each("crm_purchases", final_list)
-                    if bad:
-                        st.session_state["_inv_bad"] = [dict(r, _loi=e) for r, e in bad]
-                    msg = f"✅ Đã import {len(final_list) - len(bad)} dòng" + (f" · ⚠️ {len(bad)} dòng LỖI (xem bảng bên dưới)" if bad else "") + (f" · tự gắn SKU MISA {n_sku} dòng" if n_sku else "") + (f" (ghi đè {len(del_ids)} dòng cũ)" if del_ids else "")
+                    result = _raw_supabase.rpc("crm_import_kho_safe", {
+                        "p_new": fresh, "p_existing": enrich, "p_actor": CURRENT_USER["username"]
+                    }).execute()
+                    counts = getattr(result, "data", None)
+                    if not isinstance(counts, dict):
+                        raise RuntimeError("RPC import không trả về xác nhận số dòng. Cần đối chiếu database.")
+                    added, enriched = int(counts.get("inserted", -1)), int(counts.get("enriched", -1))
+                    if added != len(fresh) or enriched != len(enrich):
+                        raise RuntimeError("Số dòng trả về không khớp kế hoạch; cần đối chiếu kho trước khi thao tác tiếp.")
+                    _bump("crm_purchases"); _RUN_CACHE.clear()
+                    audit("import kho an toàn", "crm_purchases", f"Thêm {added}, bổ sung {enriched} ô trống, không xóa dòng")
+                    msg = (f"✅ Đã thêm {added} dòng mới · bổ sung thông tin còn trống {enriched} dòng."
+                           " Giữ nguyên ID, giá mua, ghi chú và PO lịch sử.")
+                    if n_sku: msg += f" · tự gắn SKU MISA {n_sku} dòng mới"
+                    # Lịch sử giá là nghiệp vụ phụ: thất bại không được báo rằng import kho bị rollback.
                     hist = st.session_state.pop("_inv_hist_src", None)
-                    if hist:   # giá bán thật theo PO -> Lịch sử giá đã báo (làm báo giá tự hiện "đã bán bao giờ, giá bao nhiêu")
-                        custs = fetch_all_rows("crm_customers")
-                        cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
-                        hrecs, n_dup, n_noc = price_history_records([{"sheet": "KHO", "rows": hist}], cmap, fetch_all_rows("crm_quotations_log"),
-                                                                     f"IMP-KHO-{int(time.time())}")
-                        for k in range(0, len(hrecs), 200): db_insert("crm_quotations_log", hrecs[k:k + 200])
-                        msg += f" · Lịch sử giá đã báo: thêm {len(hrecs)}" + (f", đã có {n_dup}" if n_dup else "") + \
-                               (f", {n_noc} dòng chưa ghép được khách (bỏ qua – thêm khách ở Master data rồi import lại)" if n_noc else "")
+                    if hist:
+                        try:
+                            custs = fetch_all_rows("crm_customers")
+                            cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
+                            hrecs, n_dup, n_noc = price_history_records(
+                                [{"sheet": "KHO", "rows": hist}], cmap,
+                                fetch_all_rows("crm_quotations_log"), f"IMP-KHO-{int(time.time())}")
+                            for k in range(0, len(hrecs), 200):
+                                db_insert("crm_quotations_log", hrecs[k:k + 200])
+                            msg += f" · Lịch sử giá: thêm {len(hrecs)}"
+                            if n_dup: msg += f", đã có {n_dup}"
+                            if n_noc: msg += f", {n_noc} dòng chưa xác định được khách"
+                        except Exception as hist_exc:
+                            msg += f" · ⚠️ Kho đã lưu, nhưng lịch sử giá chưa hoàn tất: {hist_exc}"
                     st.session_state["_inv_msg"] = msg
-                    st.cache_data.clear(); st.rerun()
+                    st.cache_data.clear()
+                    st.rerun()
                 except Exception as e:
-                    st.error(f"Lỗi SQL: {e}")
+                    st.error(f"Chưa hoàn tất import Kho: {e}. Không xóa dòng kho cũ.")
             else:
                 st.caption("Không có dòng mới để import.")
     # --- BẢNG KHO (rộng hết màn hình) ---
