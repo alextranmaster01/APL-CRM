@@ -61,3 +61,29 @@ export async function renameCustomerPo(u: User, pair: string, nw: string, pw: st
   await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "đổi PO kho chưa liên kết (web)", tbl: "crm_purchases", detail: `${customer}: ${old} -> ${neu}` });
   return "Đã đổi toàn bộ item của PO kho chưa liên kết và ghi lịch sử.";
 }
+
+/** Gán khách hàng cho các dòng Kho đang thiếu Customer của cùng PO.
+ * Không chấp nhận sửa Customer đã có; RPC kiểm tra xung đột và cập nhật nguyên tử.
+ */
+export async function assignMissingKhoCustomer(u: User, po: string, customer: string, pw: string, ok: boolean) {
+  const oldPo = po.trim(), cust = customer.trim();
+  if (!oldPo || !cust) throw new Error("Chọn PO và khách hàng hợp lệ.");
+  if (!ok) throw new Error("Cần tick xác nhận gán khách hàng cho toàn bộ PO.");
+  const { findUser } = await import("./db"), { checkPw } = await import("./auth");
+  const me = await findUser(u.username);
+  if (!pw || !me || !checkPw(pw, me.pw_hash)) throw new Error("Mật khẩu xác nhận không đúng.");
+  if (MOCK) return `MOCK: gán ${cust} cho PO ${oldPo}`;
+  const custs = await fetchAll("crm_customers");
+  if (!custs.some(r => String(r.short_name ?? "").trim() === cust)) throw new Error("Khách hàng không tồn tại trong danh mục CRM. Hãy chọn lại.");
+  const rows = (await fetchAll("crm_purchases")).filter(r => String(r.po_no ?? "").trim() === oldPo);
+  if (!rows.length) throw new Error("Không tìm thấy PO trong Kho. Hãy tải lại trang.");
+  if (rows.some(r => String(r.customer ?? "").trim() && String(r.customer ?? "").trim() !== cust))
+    throw new Error("PO đang gắn một khách hàng khác; từ chối ghi đè để bảo vệ liên kết.");
+  if (!rows.some(r => !String(r.customer ?? "").trim())) return "PO đã có đủ Customer, không cần sửa.";
+  const { data, error } = await writeDb().rpc("crm_assign_kho_po_customer", { p_po: oldPo, p_customer: cust });
+  if (error) throw new Error(`Không thể gán Customer: ${error.message}. Kiểm tra SQL migration V5 đã chạy.`);
+  const changed = Number(data?.changed ?? 0);
+  if (!changed) throw new Error("Không có dòng được cập nhật; dữ liệu có thể vừa thay đổi. Hãy tải lại trang.");
+  await audit(u, "Gán Customer trống theo PO", `${oldPo} -> ${cust}; ${changed} item`);
+  return `Đã gán Customer ${cust} cho ${changed} item của PO ${oldPo}.`;
+}
