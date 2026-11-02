@@ -1,0 +1,30 @@
+name: Streamlit Staging Python CI
+on:
+  push:
+    branches: [staging]
+    paths:
+      - "streamlit_app.py"
+      - "erp_*.py"
+      - "po_search_ui.py"
+      - "tests-erp/**"
+      - ".github/workflows/streamlit-staging-ci.yml"
+  workflow_dispatch:
+jobs:
+  validate-streamlit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout staging source
+        uses: actions/checkout@v4
+      - name: Use Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Syntax-check all Streamlit ERP modules
+        run: python -m py_compile streamlit_app.py erp_workflow.py erp_po_hub.py erp_guardrails.py erp_control_center.py erp_alert_ui.py po_search_ui.py
+      - name: Install test runner
+        run: python -m pip install --disable-pip-version-check pytest
+      - name: Check ERP and financial-invariant tests
+        run: python -m pytest tests-erp -q
