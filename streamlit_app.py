@@ -1,5 +1,6 @@
+from urllib.parse import urlparse
 import streamlit as st
-from erp_po_hub import group_stock as po_group_stock, dossier as po_dossier, impact as po_impact, quote_from_stock as po_quote_from_stock, customer_identity as po_customer_identity, quote_selection_from_stock as po_quote_selection
+from erp_po_hub import group_stock as po_group_stock, dossier as po_dossier, impact as po_impact, quote_from_stock as po_quote_from_stock, customer_identity as po_customer_identity, quote_selection_from_stock as po_quote_selection, po_key as po_identity_key
 # Startup-stable Streamlit PO search helpers: no separate module import during hot deploy.
 # Keep the code isolated to prevent collisions with existing ERP globals.
 def _initialize_po_search_helpers():
@@ -9810,7 +9811,13 @@ if t2:
                     processed_records = list(best_records_map.values())
 
                     existing = {}  # sig -> [id,...]
-                    for r in fetch_all_rows("crm_purchases"):
+                    _stock_snapshot = fetch_all_rows("crm_purchases")
+                    _expected_fields = ("customer", "po_no", "po_date", "item_name", "specs",
+                                        "hev_code", "qty", "po_unit_price_vnd")
+                    st.session_state.import_dup_expected = {
+                        str(r["id"]): {f: r.get(f) for f in _expected_fields}
+                        for r in _stock_snapshot if r.get("id") is not None}
+                    for r in _stock_snapshot:
                         existing.setdefault(sig_of(r), []).append(r.get('id'))
 
                     dups = [rec for rec in processed_records if sig_of(rec) in existing]
@@ -9849,74 +9856,80 @@ if t2:
             st.session_state.import_step = "executing"; st.rerun()
 
         elif step == "executing":
-            final_list = st.session_state.get("final_import_list", [])
-            del_ids = [i for i in st.session_state.get("final_delete_ids", []) if i is not None]
-            st.session_state.import_step = None
+            final_list = [dict(r) for r in st.session_state.get("final_import_list", [])]
+            planned_dup_ids = [int(i) for i in st.session_state.get("final_delete_ids", []) if i is not None]
+            st.session_state.import_step = None   # uncertain RPC result: never retry blindly
             if final_list:
                 try:
-                    for k in range(0, len(del_ids), 200):
-                        supabase.table("crm_purchases").delete().in_("id", del_ids[k:k+200]).execute()
-                    _aidx = build_alias_index(); n_sku = 0          # SKU(Misa): tự gắn khi mã khớp TUYỆT ĐỐI mã MISA / bí danh
-                    for rec in final_list:
-                        if not safe_str(rec.get("sku")):
-                            hit = auto_link_sku([rec], _aidx)
-                            if hit: rec["sku"] = hit[0][1]; n_sku += 1
-                    bad = db_insert_each("crm_purchases", final_list)
-                    if bad:
-                        st.session_state["_inv_bad"] = [dict(r, _loi=e) for r, e in bad]
-                    msg = f"✅ Đã import {len(final_list) - len(bad)} dòng" + (f" · ⚠️ {len(bad)} dòng LỖI (xem bảng bên dưới)" if bad else "") + (f" · tự gắn SKU MISA {n_sku} dòng" if n_sku else "") + (f" (ghi đè {len(del_ids)} dòng cũ)" if del_ids else "")
+                    if (safe_str(st.secrets.get("environment", "")).lower() != "staging"
+                            or urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co"):
+                        raise ValueError("Import chỉ được phép trong Supabase APL-CRM-STAGING.")
+                    if len(set(planned_dup_ids)) != len(planned_dup_ids):
+                        raise ValueError("ID dòng trùng lặp trong kế hoạch import.")
+                    current_rows = fetch_all_rows("crm_purchases")
+                    by_id = {int(r["id"]): r for r in current_rows if r.get("id") is not None}
+                    dups_by_sig = {kho_sig(r): r for r in st.session_state.get("import_dups", [])}
+                    expected_snapshot = st.session_state.get("import_dup_expected", {})
+                    enrich = []
+                    for rid in planned_dup_ids:
+                        existing = by_id.get(rid)
+                        expected = expected_snapshot.get(str(rid))
+                        if existing is None or expected is None:
+                            raise ValueError(f"ID {rid} không còn hợp lệ sau preview. Hãy kiểm tra lại.")
+                        record = dups_by_sig.get(kho_sig(existing))
+                        if record is None:
+                            raise ValueError(f"ID {rid} đã thay đổi khóa trùng. Không được ghi đè.")
+                        enrich.append({"id": rid, "expected": expected, "record": record})
+                    new_rows = [r for r in final_list
+                                if not (planned_dup_ids and kho_sig(r) in dups_by_sig)]
+                    if len(new_rows) + len(enrich) > 5000:
+                        raise ValueError("Mỗi lần tối đa 5000 dòng. Hãy chia nhỏ Excel.")
+                    existing_signatures = {kho_sig(r) for r in current_rows}
+                    if any(kho_sig(r) in existing_signatures for r in new_rows):
+                        raise ValueError("Dòng mới đã trùng kho kể từ preview. Hãy kiểm tra lại.")
+                    alias_idx = build_alias_index()
+                    auto_sku = 0
+                    for record in new_rows:
+                        if not safe_str(record.get("sku")):
+                            match = auto_link_sku([record], alias_idx)
+                            if match:
+                                record["sku"] = match[0][1]
+                                auto_sku += 1
+                    # ONE transaction: no delete / replace. SQL updates only missing descriptive values.
+                    result = _raw_supabase.rpc("crm_import_kho_safe", {
+                        "p_new": new_rows, "p_existing": enrich,
+                        "p_actor": safe_str(CURRENT_USER.get("username")) or "staging-user"
+                    }).execute().data or {}
+                    if isinstance(result, list): result = result[0] if result else {}
+                    inserted, enriched = int(result.get("inserted", -1)), int(result.get("enriched", -1))
+                    if inserted != len(new_rows) or enriched != len(enrich):
+                        raise RuntimeError("Kết quả SQL không khớp, cần kiểm tra trước khi tiếp tục.")
+                    _RUN_CACHE.clear()
+                    _bump("crm_purchases")
+                    audit("import kho an toàn", "crm_purchases",
+                          f"{inserted} new, {enriched} enriched, no destructive replacement")
+                    msg = f"✅ Import {inserted} dòng mới · bổ sung ô trống {enriched} dòng cũ · không xóa dữ liệu."
                     hist = st.session_state.pop("_inv_hist_src", None)
-                    if hist:   # giá bán thật theo PO -> Lịch sử giá đã báo (làm báo giá tự hiện "đã bán bao giờ, giá bao nhiêu")
-                        custs = fetch_all_rows("crm_customers")
-                        cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
-                        hrecs, n_dup, n_noc = price_history_records([{"sheet": "KHO", "rows": hist}], cmap, fetch_all_rows("crm_quotations_log"),
-                                                                     f"IMP-KHO-{int(time.time())}")
-                        for k in range(0, len(hrecs), 200): db_insert("crm_quotations_log", hrecs[k:k + 200])
-                        msg += f" · Lịch sử giá đã báo: thêm {len(hrecs)}" + (f", đã có {n_dup}" if n_dup else "") + \
-                               (f", {n_noc} dòng chưa ghép được khách (bỏ qua – thêm khách ở Master data rồi import lại)" if n_noc else "")
+                    if hist:
+                        try:
+                            custs = fetch_all_rows("crm_customers")
+                            cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
+                            hrecs, _, _ = price_history_records([{"sheet": "KHO", "rows": hist}],
+                                         cmap, fetch_all_rows("crm_quotations_log"), f"IMP-KHO-{int(time.time())}")
+                            for k in range(0, len(hrecs), 200):
+                                db_insert("crm_quotations_log", hrecs[k:k + 200])
+                            msg += f" · lịch sử giá {len(hrecs)} dòng"
+                        except Exception as exc:
+                            msg += f" · ⚠️ Lịch sử giá chưa đồng bộ: {exc}"
                     st.session_state["_inv_msg"] = msg
-                    st.cache_data.clear(); st.rerun()
+                    st.cache_data.clear()
+                    st.rerun()
                 except Exception as e:
-                    st.error(f"Lỗi SQL: {e}")
+                    st.error(f"Import an toàn thất bại (không tự retry): {e}")
+                    st.info("Tải lại kho và preview lại file Excel trước khi import lần nữa.")
             else:
                 st.caption("Không có dòng mới để import.")
 
-    # OPTION 2: click a stock line in an actual single-row-selectable grid.
-    # st.data_editor does not expose row-click selection; keep it for editing below.
-    with st.expander("📄 Báo giá toàn PO · Click một item để chọn", expanded=False):
-        _kho_q_find = st.text_input("Tìm theo PO, khách hàng, Item code, Name, Specs...", key="kho_quote_find",
-                                    placeholder="Nhập PO hoặc thông tin item để tìm")
-        _q_candidates = pd.DataFrame([r for r in _inv_rows if safe_str(r.get("po_no")) and safe_str(r.get("customer"))])
-        if not _q_candidates.empty:
-            if _kho_q_find.strip():
-                _q_candidates = _q_candidates[kho_search_mask(_q_candidates, _kho_q_find)]
-            _q_count = len(_q_candidates)
-            _q_candidates = _q_candidates.head(200).reset_index(drop=True)
-            if _q_count > 200:
-                st.caption(f"Đang xem 200/{_q_count} item. Hãy nhập từ khóa để tìm chính xác.")
-            if not _q_candidates.empty:
-                _showcols = [c for c in ("customer", "po_no", "item_code", "hev_code", "item_name", "specs", "qty") if c in _q_candidates]
-                _q_event = st.dataframe(_q_candidates[_showcols], hide_index=True, width="stretch",
-                                        height=min(320, 36 + 36 * (len(_q_candidates) + 1)),
-                                        selection_mode="single-row", on_select="rerun",
-                                        key="kho_quote_click_grid")
-                _chosen_positions = list(_q_event.selection.rows)
-                if _chosen_positions:
-                    _anchor = _q_candidates.iloc[_chosen_positions[0]]
-                    _same_count = sum(1 for r in _inv_rows
-                        if (safe_str(r.get("customer")).strip().upper(), safe_str(r.get("po_no")).strip().upper()) ==
-                           (safe_str(_anchor.get("customer")).strip().upper(), safe_str(_anchor.get("po_no")).strip().upper()))
-                    st.info(f"Đã chọn PO {_anchor.get('po_no')} · {_anchor.get('customer')} → {_same_count} item. Sẽ lấy TOÀN BỘ item cùng PO, kể cả item không hiện trong bảng tìm kiếm.")
-                    if st.button(f"📄 Báo giá từ kho hàng · TOÀN BỘ {_same_count} item", key="kho_quote_all_clicked", type="primary"):
-                        try:
-                            _payload = po_quote_selection(_inv_rows, anchor_id=_anchor["id"])
-                            po_customer_identity(_payload["customer"], fetch_all_rows("crm_customers"))
-                            _queue_kho_quote(_payload)
-                        except Exception as exc:
-                            st.error(f"Không thể tạo báo giá toàn PO: {exc}")
-            else: st.info("Không tìm thấy item phù hợp.")
-        else: st.info("Kho chưa có dòng nào đủ Khách hàng + PO để tạo báo giá.")
-    # OPTION 1 is in the tick-selection toolbar below the editable warehouse grid.
     # --- BẢNG KHO (rộng hết màn hình) ---
     if True:
         try:
@@ -11097,7 +11110,7 @@ if t3:
             current_stock = fetch_all_rows("crm_purchases")
             # Revalidate original stock IDs and customer + PO before loading.
             fresh = po_quote_selection(current_stock, selected_ids=selected_ids)
-            if (fresh["customer"], fresh["po"]) != (safe_str(cust_name).upper(), safe_str(_warehouse_quote["po"]).upper()):
+            if (fresh["customer"], fresh["po"]) != po_identity_key(cust_name, _warehouse_quote["po"]):
                 raise ValueError("PO/khách đã thay đổi sau khi chọn. Cần tải lại kho.")
             items = po_quote_from_stock([r for r in current_stock if int(r["id"]) in set(selected_ids)], cust_name, _warehouse_quote["po"])
             if len(items) != len(selected_ids):
