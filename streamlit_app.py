@@ -1,5 +1,6 @@
 import streamlit as st
 from erp_po_hub import group_stock as po_group_stock, dossier as po_dossier, impact as po_impact, quote_from_stock as po_quote_from_stock, customer_identity as po_customer_identity
+from po_search_ui import pick_one as po_pick_one, pick_many as po_pick_many, related_index as po_related_index, group_text as po_group_text, row_text as po_row_text
 
 # =============================================================================
 # 1. CẤU HÌNH & KHỞI TẠO
@@ -7065,7 +7066,10 @@ def render_shipments(customs=False):
     if not customs:
         with st.expander('＋ Tạo kiện từ PO NCC',expanded=False):
             po_opts=sorted({safe_str(o.get('po_number')) for o in orders if safe_str(o.get('po_number'))})
-            selected=st.multiselect('PO NCC có hàng trong kiện',po_opts,key='ship_new_pos')
+            shipment_search = {}
+            for _r in orders: shipment_search.setdefault(safe_str(_r.get("po_number")), []).append(po_row_text(_r))
+            selected=po_pick_many("Tìm PO NCC có hàng trong kiện", po_opts, key="ship_new_pos",
+                index=lambda p:" ".join(shipment_search.get(p, [])))
             available=shipment_available(orders,lines)
             candidates=[o for o in orders if safe_str(o.get('po_number')) in selected and available.get(o['id'],0)>0]
             if candidates:
@@ -7273,8 +7277,9 @@ def render_po_profile(groups):
         mine = st.toggle("Chỉ khách của tôi", key="today_po_mine", value=bool(MY_CUSTOMERS), disabled=not MY_CUSTOMERS)
         pool = [g for g in groups if g["source"] != "Kho cũ" and (not mine or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS))]
         pool.sort(key=lambda g: (g["stage"] == "Closed", -(g["date"].toordinal() if g.get("date") else 0)))
-        pick = st.selectbox("PO khách", range(len(pool)), index=None, key="today_po_pick", placeholder="Chọn / gõ số PO hoặc tên khách…",
-                            format_func=lambda i: f"{pool[i]['number']} · {pool[i]['customer']} · {pool[i]['stage']}")
+        pick = po_pick_one("Tìm hồ sơ PO / mã hàng / quy cách", range(len(pool)), key="today_po_pick",
+            display=lambda i: f"{pool[i]['number']} · {pool[i]['customer']} · {pool[i]['stage']}",
+            index=lambda i: po_group_text(pool[i]))
         if pick is None: return
         g = pool[pick]
         try: outcomes = fetch_all_rows("crm_quote_outcomes")
@@ -8146,8 +8151,11 @@ def render_customs_decl():
         if any(safe_str(r.get("decl_no")) == safe_str(h.get("decl_no")) for r in rows): st.warning("Tờ khai này đã lưu – lưu lại sẽ GHI ĐÈ bản cũ.")
         src = fetch_all_rows("db_supplier_orders" if imp else "db_customer_orders")
         opts = sorted({safe_str(o.get("po_number")) for o in src} - {""})
-        pos = st.multiselect("Gắn PO NCC" if imp else "Gắn PO khách", opts, key="decl_pos",
-                             help="Thuế + cước thực của tờ khai sẽ tính vào giá vốn của các PO này (lãi thực tế).")
+        decl_search = {}
+        for _r in src: decl_search.setdefault(safe_str(_r.get("po_number")), []).append(po_row_text(_r))
+        pos = po_pick_many("Gắn PO NCC" if imp else "Gắn PO khách", opts, key="decl_pos",
+            index=lambda p:" ".join(decl_search.get(p, [])))
+        st.caption("Thuế và cước thực chỉ phân bổ cho các PO đã chọn; kiểm tra lại trước khi lưu.")
         freight = st.number_input("Tổng cước + phí lô hàng (VND): cước quốc tế, phí khai HQ, nội địa…", min_value=0.0, step=100000.0, key="decl_freight")
         allocate_freight(lines, freight, h["gross_kg"])
         df = pd.DataFrame([{"#": l["line_no"], "Mã HS": l.get("hs_code", ""), "Mô tả": safe_str(l.get("description"))[:60], "SL": l.get("qty"), "ĐVT": l.get("uom"),
@@ -8331,10 +8339,16 @@ def render_unified_po_hub(stock_rows=None, default=None):
         if pending:
             key = (safe_str(pending[0]).upper(), safe_str(pending[1]).upper())
             if key in pairs: st.session_state["po_hub_pick"] = key
-        if st.session_state.get("po_hub_pick") not in pairs:
-            st.session_state["po_hub_pick"] = pairs[0]
-        customer, number = st.selectbox("Chọn hồ sơ PO", pairs, key="po_hub_pick",
-                  format_func=lambda p: f"{p[1]} · {p[0]} · {len(groups.get(p, []))} item trong kho")
+        search_index = [None]
+        def _hub_match(pair):
+            if search_index[0] is None:
+                search_index[0] = po_related_index(pairs, fetch_all_rows, stock_rows)
+            return search_index[0].get(pair, "")
+        choice = po_pick_one("Tìm hồ sơ PO theo bất kỳ thông tin nào", pairs, key="po_hub_pick",
+            display=lambda p: f"{p[1]} · {p[0]} · {len(groups.get(p, []))} item trong kho",
+            index=_hub_match)
+        if choice is None: return
+        customer, number = choice
         stock = groups.get((customer, number), [])
         ccode = next((safe_str(x.get("cust_code")) for x in fetch_all_rows("crm_customers")
                       if safe_str(x.get("short_name")).upper() == customer), "")
@@ -8467,7 +8481,12 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         orders = fetch_all_rows("db_supplier_orders")
         unique = {safe_str(r.get("po_number")):r for r in orders if safe_str(r.get("po_number"))}
         if not unique: st.info("Chưa có PO NCC. Tải PO khách rồi bấm Đặt hàng NCC để tạo."); return
-        po = st.selectbox("PO NCC",sorted(unique),key="po_supplier_pick",format_func=lambda p:f"{p} · {safe_str(unique[p].get('supplier'))} · KH {safe_str(unique[p].get('customer_po'))}")
+        supplier_search = {}
+        for _r in orders: supplier_search.setdefault(safe_str(_r.get("po_number")), []).append(po_row_text(_r))
+        po = po_pick_one("Tìm PO nhà cung cấp", sorted(unique), key="po_supplier_pick",
+            display=lambda p:f"{p} · {safe_str(unique[p].get('supplier'))} · KH {safe_str(unique[p].get('customer_po'))}",
+            index=lambda p:" ".join(supplier_search.get(p, [])))
+        if po is None: return
         tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po and r.get("order_type")=="NCC"),{})
         if tr.get("ordered_at"): st.success(f"Đã đặt hàng: {tr['ordered_at']} · {safe_str(tr.get('ordered_by'))}")
         elif st.button("✅ Xác nhận đã đặt hàng với NCC",key="po_confirm_supplier",type="primary"):
@@ -8482,7 +8501,14 @@ def render_po_workflow_actions(context=None, supplier_po=""):
     elif mode == "rename":
         pairs = sorted({(safe_str(r.get("customer")),safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders") if r.get("po_number")})
         if not pairs: st.info("Chưa có PO khách đã lưu."); return
-        customer, old = st.selectbox("PO khách cần cập nhật",pairs,key="po_rename_pick",format_func=lambda p:f"{p[0]} · {p[1]}")
+        ren_idx = [None]
+        def _rename_search(pair):
+            if ren_idx[0] is None: ren_idx[0] = po_related_index(pairs, fetch_all_rows)
+            return ren_idx[0].get((pair[0].upper(), pair[1].upper()), "")
+        ren_pair = po_pick_one("Tìm PO khách cần cập nhật", pairs, key="po_rename_pick",
+            display=lambda p:f"{p[0]} · {p[1]}", index=_rename_search)
+        if ren_pair is None: return
+        customer, old = ren_pair
         new = st.text_input("Số PO final",key="po_final_number")
         pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
         confirmed = st.checkbox("Chỉ đổi PO chưa phát sinh liên kết; đã liên kết phải xử lý theo quy trình điều chỉnh",key="po_rename_confirm")
@@ -8778,10 +8804,15 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
 def render_po_manager():
     rows = fetch_all_rows("db_customer_orders")
     customers = sorted({safe_str(r.get("customer")) for r in rows})
-    customer = st.selectbox("Khách hàng quản lý PO",[""]+customers,key="po_manage_customer")
+    customer = po_pick_one("Tìm khách hàng quản lý PO", customers, key="po_manage_customer") or ""
     numbers = sorted({safe_str(r.get("po_number")) for r in rows if safe_str(r.get("customer"))==customer})
     all_po = st.checkbox("Chọn tất cả PO của khách này",key="po_manage_all")
-    selected = st.multiselect("PO cần sửa / đưa vào lưu trữ",numbers,default=numbers if all_po else [],key="po_manage_numbers")
+    mg_idx = [None]
+    def _manage_search(n):
+        if mg_idx[0] is None: mg_idx[0] = po_related_index([(customer, p) for p in numbers], fetch_all_rows)
+        return mg_idx[0].get((customer.upper(), n.upper()), "")
+    selected = po_pick_many("Tìm PO để sửa / lưu trữ", numbers, key="po_manage_numbers",
+        index=_manage_search)
     selected = numbers if all_po else selected
     if len(selected)==1 and st.button("📥 Mở PO để sửa toàn bộ",key="po_manage_edit"):
         po_open_saved(customer, selected[0])
@@ -9382,11 +9413,17 @@ if t2:
         with st.popover("✏️ Đổi PO kho chưa liên kết",help="Chỉ đổi toàn bộ item kho khi chưa phát sinh giao dịch hoặc chi phí; cần mật khẩu"):
             pairs=sorted({(safe_str(r.get("customer")),safe_str(r.get("po_no"))) for r in _inv_rows if r.get("customer") and r.get("po_no")})
             if pairs:
-                customer,old=st.selectbox("PO trong kho",pairs,format_func=lambda p:f"{p[0]} · {p[1]}")
+                inv_idx=[None]
+                def _stock_search(pair):
+                    if inv_idx[0] is None: inv_idx[0] = po_related_index(pairs, fetch_all_rows, _inv_rows)
+                    return inv_idx[0].get((pair[0].upper(), pair[1].upper()), "")
+                inv_pair=po_pick_one("Tìm PO trong kho",pairs,key="inv_po_pair",
+                    display=lambda p:f"{p[0]} · {p[1]}",index=_stock_search)
+                customer,old=inv_pair if inv_pair else ("","")
                 new=st.text_input("Số PO mới",key="inv_po_new")
                 pw=st.text_input("Mật khẩu xác nhận",type="password",key="inv_po_pw")
                 confirm=st.checkbox("Chỉ đổi PO chưa liên kết",key="inv_po_confirm")
-                if st.button("Đổi PO kho an toàn",key="inv_po_save"):
+                if st.button("Đổi PO kho an toàn",key="inv_po_save",disabled=not inv_pair):
                     try:
                         if not confirm or not verify_password(pw): raise ValueError("Cần mật khẩu và xác nhận.")
                         rename_customer_po(customer,old,new); st.toast("Đã đổi PO kho và lưu lịch sử."); st.rerun()
@@ -12962,9 +12999,10 @@ def render_po_follow():
                                "Tiến độ":g["label"]} for g in groups]),hide_index=True,width="stretch")
     options = [json.dumps(g["key"],ensure_ascii=False) for g in groups]
     workflow_focus_selection("follow", options, "pf_detail_po", key_fn=lambda key: json.loads(key))
-    selected = st.selectbox("PO cần xem chi tiết", options, index=None,
-                            format_func=lambda key:f"{json.loads(key)[1] or '(chưa có số)'} · {json.loads(key)[0]}",key="pf_detail_po",
-                            placeholder="Chọn số PO để xem các item và cập nhật giao hàng")
+    pf_idx = {json.dumps(g["key"],ensure_ascii=False): " ".join(po_row_text(r) for r in g["items"]) for g in groups}
+    selected = po_pick_one("Tìm PO cần xem chi tiết", options, key="pf_detail_po",
+        display=lambda k:f"{json.loads(k)[1] or '(chưa có số)'} · {json.loads(k)[0]}",
+        index=lambda k:pf_idx.get(k, ""))
     if selected is None: return
     selected = tuple(json.loads(selected))
     selected_group = next((g for g in groups if g["key"] == selected), None)
