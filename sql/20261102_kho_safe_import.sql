@@ -35,7 +35,7 @@ begin
   end if;
   -- This lock serializes ID allocation and prevents partial multi-row replacement.
   lock table public.crm_purchases in share row exclusive mode;
-  select coalesce(max(id),0) into next_id from public.crm_purchases;
+  -- Allocate new IDs from the table's identity sequence, never MAX(id)+1.
   for el in select value from jsonb_array_elements(p_existing) loop
     if jsonb_typeof(el) is distinct from 'object'
        or jsonb_typeof(el->'expected') is distinct from 'object'
@@ -82,7 +82,7 @@ begin
        and btrim(coalesce(rec->>'item_name',''))='' then
       raise exception 'Dòng mới thiếu mã và tên hàng';
     end if;
-    next_id := next_id+1;
+    next_id := nextval(pg_get_serial_sequence('public.crm_purchases','id'));
     rec := jsonb_build_object(
       'id',next_id,'created_at',now(),'item_code','',
       'qty',0,'buying_price_rmb',0,'total_buying_price_rmb',0,
