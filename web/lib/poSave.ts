@@ -32,9 +32,17 @@ const followKey = (r: Row, n: number) => createHash("sha1").update([normKey(r.po
 export type PoIn = { poNo: string; customer: string; quoteNo: string; params: Params; lines: Line[]; salesOnly?: boolean; nccOnly?: boolean; poDate?: string; overwrite?: boolean; srcQuotes?: string[] };
 
 async function upsertTracking(po: string, partner: string, type: "KH" | "NCC", status: string, e: string) {
-  const ex = (await fetchAll("crm_tracking")).find((r) => s(r.po_no).toUpperCase() === po.toUpperCase());
-  if (ex) await writeDb().from("crm_tracking").update({ eta: e, partner }).eq("po_no", ex.po_no);
-  else await writeDb().from("crm_tracking").insert({ po_no: po, partner, status, order_type: type, last_update: ddmmyyyy(vnNow()), eta: e, created_ts: new Date().toISOString().slice(0, 19) });
+  // PO number alone is NOT a valid tracking key: match partner and order type.
+  const related = (await fetchAll("crm_tracking")).filter((r) =>
+    s(r.po_no).toUpperCase() === po.toUpperCase() &&
+    s(r.partner).toUpperCase() === partner.toUpperCase() &&
+    s(r.order_type).toUpperCase() === type);
+  if (related.length > 1) throw new Error(`Tracking có nhiều bản ghi cùng PO/đối tác/loại: ${po} · ${partner}. Cần đối chiếu trước khi lưu.`);
+  const ex = related[0];
+  const response = ex
+    ? await writeDb().from("crm_tracking").update({ eta: e }).eq("id", ex.id)
+    : await writeDb().from("crm_tracking").insert({ po_no: po, partner, status, order_type: type, last_update: ddmmyyyy(vnNow()), eta: e, created_ts: new Date().toISOString().slice(0, 19) });
+  if (response.error) throw new Error(`Không cập nhật được Tracking ${po}: ${response.error.message}`);
 }
 
 export async function confirmPo(u: User, q: PoIn) {
@@ -52,7 +60,12 @@ export async function confirmPo(u: User, q: PoIn) {
   const same = (r: Row, f: string) => s(r[f]).toUpperCase() === po.toUpperCase() && s(r.customer).toLowerCase() === cust.toLowerCase();
   const asg = (await fetchAll("crm_sales_assignments").catch(() => [])).filter((a) => normKey(a.customer) === normKey(cust) && s(a.from_date) <= iso && (!s(a.to_date) || iso <= s(a.to_date)));
   const owner = s(asg[asg.length - 1]?.sales_user);
-  if (q.overwrite === false && (await fetchAll("db_customer_orders")).some((r) => same(r, "po_number"))) throw new Error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại.");
+  const existingCustomerOrders = await fetchAll("db_customer_orders");
+  const otherCustomers = [...new Set(existingCustomerOrders.filter((r) =>
+    s(r.po_number).toUpperCase() === po.toUpperCase() &&
+    s(r.customer).toUpperCase() !== cust.toUpperCase()).map((r) => s(r.customer)))];
+  if (otherCustomers.length) throw new Error(`Số PO ${po} đã tồn tại ở khách hàng khác: ${otherCustomers.join(", ")}. Dừng ghi để tránh liên kết nhầm.`);
+  if (q.overwrite === false && existingCustomerOrders.some((r) => same(r, "po_number"))) throw new Error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại.");
   // tính trước số PO NCC (giữ mã đơn chung khi lưu lại)
   const allSup = await fetchAll("db_supplier_orders"), olds = allSup.filter((r) => same(r, "customer_po"));
   const keep = new Map(olds.filter((r) => s(r.po_number)).map((r) => [s(r.supplier).toUpperCase(), s(r.po_number)]));
