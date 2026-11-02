@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from erp_workflow import (
     action_queue, cross_customer_conflicts, po_customers_for_number, follow_delivery_alerts, WORKFLOW_STEPS,
 )
-from erp_control_center import QUICK_ACTIONS, _navigate, GROUPS, render_control_center
+from erp_control_center import QUICK_ACTIONS, _navigate, render_control_center
+from erp_alert_ui import BUCKETS, filter_actions, page_actions, counts, identity, explain
 
 PAGES = {"Trung tâm công việc", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Báo giá", "Kho hàng"}
 
@@ -48,7 +49,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(WORKFLOW_STEPS[0][0], "01")
         self.assertEqual(WORKFLOW_STEPS[-1][0], "13")
         self.assertEqual({x[0] for x in QUICK_ACTIONS}, {"Báo giá", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Kho hàng"})
-        self.assertEqual(len(GROUPS), 5)
+        self.assertEqual(len(BUCKETS), 4)
 
     def test_deeplink_to_track_and_accounting(self):
         class St:
@@ -66,16 +67,17 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(st.session_state["_workflow_focus"]["po"], "KH-33")
         self.assertEqual(st.session_state["_pending_nav"], "Hóa đơn & Chứng từ")
 
-    def test_center_renders_and_opens_one_click_task_without_streamlit_runtime(self):
+    def test_center_drills_to_correct_row_before_opening_owner(self):
         class FakeStreamlit:
             def __init__(self):
                 self.session_state = {}
                 self.calls = []
+                self.action = "details"
             def __enter__(self): return self
             def __exit__(self, *exc): return False
             def container(self, **kwargs): return self
             def columns(self, sizes, **kwargs): return [self for _ in (range(sizes) if isinstance(sizes, int) else sizes)]
-            def metric(self, *args, **kwargs): self.calls.append(("metric", args))
+            def title(self, text, **kwargs): self.calls.append(("title", text))
             def markdown(self, text, **kwargs): self.calls.append(("markdown", text))
             def caption(self, text, **kwargs): pass
             def write(self, text, **kwargs): self.calls.append(("write", text))
@@ -83,19 +85,38 @@ class WorkflowTests(unittest.TestCase):
             def success(self, text, **kwargs): pass
             def warning(self, text, **kwargs): pass
             def error(self, text, **kwargs): pass
-            def segmented_control(self, label, options, **kwargs): return kwargs.get("default")
             def text_input(self, label, **kwargs): return ""
-            def button(self, label, **kwargs): return kwargs.get("key") == "erp_fix_0"
+            def button(self, label, **kwargs):
+                key = kwargs.get("key", "")
+                return key.startswith("erp_details_") if self.action == "details" else key.startswith("erp_action_")
             def expander(self, *args, **kwargs): return self
             def rerun(self): self.calls.append(("rerun", True))
         st = FakeStreamlit()
         alert = {"not_ordered": [{"PO": "NCC-333", "Đối tác": "SUP", "Hạn": "quá 24h",
                                   "__target_kind": "tracking", "__target_id": 444}]}
         render_control_center(st, {"role": "Giám đốc"}, PAGES, alert, [])
+        self.assertIn("_erp_selected", st.session_state)
+        self.assertNotIn("_pending_nav", st.session_state)  # first click only reveals details
+        st.action = "open"
+        render_control_center(st, {"role": "Giám đốc"}, PAGES, alert, [])
         self.assertEqual(st.session_state["_pending_nav"], "Tracking")
         self.assertEqual(st.session_state["_workflow_focus"]["po"], "NCC-333")
-        self.assertTrue(any(t[0] == "rerun" for t in st.calls))
-        self.assertTrue(any("Hôm nay cần làm gì" in t[1] for t in st.calls if t[0] == "markdown"))
+        self.assertTrue(any("Việc cần làm" in x[1] for x in st.calls if x[0] == "title"))
+
+    def test_all_alerts_are_accessible_and_page_is_bounded(self):
+        rows = [{"_group": "follow_overdue", "PO": f"PO-{i:03d}", "Đối tác": "TEST",
+                 "Công việc": "Quá hạn", "Hạn / tình trạng": "quá 2 ngày", "Mức": "Nghiêm trọng"}
+                for i in range(30)]
+        visible = filter_actions(rows, "Quá hạn / khẩn")
+        self.assertEqual(len(visible), 30)
+        p1, actual, total = page_actions(visible, 1)
+        self.assertEqual((len(p1), actual, total), (8, 1, 4))
+        plast, actual, _ = page_actions(visible, 50)
+        self.assertEqual((len(plast), actual), (6, 4))
+        self.assertEqual(len(filter_actions(rows, keyword="PO-020")), 1)
+        self.assertEqual(counts(rows)["Quá hạn / khẩn"], 30)
+        self.assertEqual(len({identity(x) for x in rows}), 30)
+        self.assertIn("quá 2 ngày", explain(rows[0])["due"])
 
     def test_file_follow_alerts_group_items_per_po(self):
         rows = [

@@ -1,4 +1,5 @@
 import streamlit as st
+from erp_po_hub import group_stock as po_group_stock, dossier as po_dossier, impact as po_impact, quote_from_stock as po_quote_from_stock, customer_identity as po_customer_identity
 
 # =============================================================================
 # 1. CẤU HÌNH & KHỞI TẠO
@@ -1175,7 +1176,10 @@ def drive_health():
     except Exception as e:
         s = str(e)
         if "deleted_client" in s: return "OAuth client của app trên Google Cloud ĐÃ BỊ XÓA"
-        if "invalid_grant" in s: return "refresh_token hết hạn / bị thu hồi"
+        if "invalid_grant" in s: return "refresh_token hết hạn / bị thu hồi; cấp lại từ đúng OAuth Client TEST"
+        if "unauthorized_client" in s: return "OAuth client không được phép cấp token: kiểm tra Client ID, Client Secret và refresh_token thuộc CÙNG một OAuth Web Client; cấp lại token trong Google OAuth Playground"
+        if "invalid_client" in s: return "OAuth Client ID hoặc Client Secret không hợp lệ; kiểm tra lại Secrets TEST"
+        if "access_denied" in s: return "Google từ chối quyền Drive cho tài khoản TEST; kiểm tra Test users và quyền Drive"
         return s[:200]
 
 # Escape tên cho truy vấn Drive (tên có dấu ' như O'Neil sẽ làm hỏng query)
@@ -5740,9 +5744,11 @@ def read_entity_quote_file(data, fname=""):
     wb.close()
     return out
 
-def entity_quote_records(q, entity, customer, quote_no, batch_id, user=""):
-    """1 báo giá đọc từ file -> bản ghi crm_quotations_log (giá bán; không có giá mua). Pháp nhân lưu trong config_data.entity."""
-    cfg = json.dumps({"source": "import_entity", "entity": entity, "sheet": q.get("sheet"), "quote_type": "new"}, ensure_ascii=False)
+def entity_quote_records(q, entity, customer, quote_no, batch_id, user="", internal_code=""):
+    """1 báo giá đọc từ file, có mã KH nội bộ bắt buộc và không đổi thuật toán giá."""
+    if not internal_code: raise ValueError("Thiếu mã khách hàng nội bộ cho báo giá import")
+    cfg = json.dumps({"source": "import_entity", "entity": entity, "sheet": q.get("sheet"),
+                      "quote_type": "new", "customer_code": internal_code}, ensure_ascii=False)
     d = q.get("date") or datetime.now().strftime("%Y-%m-%d")
     return [{"history_id": batch_id, "date": d, "quote_no": quote_no, "customer": customer,
              "item_code": safe_str(ln.get("code")), "item_name": safe_str(ln.get("name")), "specs": safe_str(ln.get("specs")),
@@ -6394,32 +6400,22 @@ def compute_alerts():
     return al
 
 def render_alerts(al, key_prefix):
-    """Cảnh báo dạng CHIP nhỏ trên 1 hàng + 1 khung 'Chi tiết' (thay các banner màu to chiếm màn hình)."""
-    labels = [("not_ordered", f"🔴 PO NCC CHƯA ĐẶT HÀNG (> {ORDER_CONFIRM_HOURS}h)", "bad"),
-              ("order_soon", f"🟠 Sắp hết hạn đặt hàng NCC (≤ {ORDER_SOON_HOURS}h)", "warn"), ("late_ncc", "🔴 NCC giao về TRỄ", "bad"),
-              ("overdue", "🔴 Giao khách QUÁ HẠN", "bad"), ("due_soon", f"🟠 Sắp đến hạn giao (≤{WARN_DAYS} ngày)", "warn"),
-              ("ready", "📦 Hàng đã về – CẦN GIAO", "warn"), ("need_invoice", "🧾 Đã giao – CHỜ XUẤT HÓA ĐƠN", "info"),
-              ("pay_overdue", "🔴 Công nợ QUÁ HẠN thanh toán", "bad"), ("pay_soon", f"🟠 Công nợ sắp đến hạn (≤{WARN_DAYS} ngày)", "warn")]
-    hit = [(k, t, lv) for k, t, lv in labels if al[k]]
-    if not hit:
-        st.markdown('<div class="crm-chips"><span class="crm-chip ok">✅ Không có đơn hàng/công nợ nào cần cảnh báo.</span></div>', unsafe_allow_html=True)
+    """All alert badges open a matching actionable list in the task center.
+
+    No duplicate tables or edit forms here. Buttons are accessible on mobile.
+    """
+    from erp_workflow import ALERT_TYPES
+    groups = [(k, r) for k, r in (al or {}).items() if r and k in ALERT_TYPES]
+    if not groups:
+        st.caption("✅ Chưa có cảnh báo quá hạn trong nhóm này (theo dữ liệu đã đọc).")
         return
-    st.markdown('<div class="crm-chips">' + "".join(f'<span class="crm-chip {lv}">{t}: {len(al[k])} đơn</span>' for k, t, lv in hit) + "</div>",
-                unsafe_allow_html=True)
-    with st.expander(f"Chi tiết {sum(len(al[k]) for k, _, _ in hit)} cảnh báo"):
-        _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
-        for k, t, _ in hit:
-            st.markdown(f"**{t}: {len(al[k])} đơn**")
-            _adf = pd.DataFrame(al[k])
-            if "Trạng thái" in _adf.columns: _adf["Trạng thái"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(_adf.get("PO", [""] * len(_adf)), _adf["Trạng thái"], _adf.get("Loại", [""] * len(_adf)))]
-            st.dataframe(_adf, width="stretch", hide_index=True,column_config={"__target_kind":None,"__target_id":None})
-            choices=[r for r in al[k] if r.get("__target_id") is not None]
-            if choices:
-                chosen=st.selectbox("Cảnh báo cần cập nhật",range(len(choices)),key=f"{key_prefix}_progress_pick_{k}",
-                    format_func=lambda i, rows=choices:f"{rows[i].get('PO')} · {rows[i].get('Đối tác') or rows[i].get('Khách hàng')}")
-                if st.button("✏️ Cập nhật tiến độ",key=f"{key_prefix}_progress_open_{k}"):
-                    st.session_state["_progress_target"]=(choices[chosen]["__target_kind"],choices[chosen]["__target_id"])
-                    st.session_state.pop("_progress_base",None);st.rerun()
+    with st.expander(f"🔔 {sum(len(items) for _, items in groups)} cảnh báo · Nhấn để xem danh sách", expanded=False):
+        for group, items in groups:
+            label = ALERT_TYPES[group][0]
+            if st.button(f"{label} ({len(items)}) → Xem đúng PO & cách xử lý", key=f"{key_prefix}_alert_{group}", width="stretch"):
+                st.session_state["_erp_alert_open_group"] = group
+                st.session_state["_pending_nav"] = "Trung tâm công việc"
+                st.rerun()
 
 def update_progress(kind,row,action,day,note="",proof=""):
     if action != "reschedule":
@@ -7083,6 +7079,14 @@ def render_shipments(customs=False):
                         st.toast('Đã tạo kiện, PO NCC chuyển sang đang vận chuyển.');st.rerun()
                     except Exception as e:st.error(str(e))
             elif selected:st.info('Các PO này đã nhận đủ hoặc đã chia hết vào kiện khác.')
+    _bill_focus = st.session_state.get("_workflow_focus") or {}
+    if _bill_focus.get("kind") == "customs" and not customs:
+        _bill_id = next((sid for sid, item in by_package.items()
+                         if po_key(item.get("bill_no")) == po_key(_bill_focus.get("po"))), None)
+        if _bill_id is not None and st.session_state.get(prefix+'_selected') != _bill_id:
+            st.session_state[prefix+'_selected'] = _bill_id
+        if _bill_id is None:
+            st.warning(f"Không tìm thấy mã kiện **{_bill_focus.get('po', '')}** trong danh sách. Kiểm tra tờ khai ECUS hoặc PO NCC liên kết.")
     selected_id=st.selectbox('Chọn mã kiện để xem chi tiết',list(by_package),index=None,format_func=lambda sid:f"{by_package[sid]['bill_no']} · {by_package[sid]['carrier']}",key=prefix+'_selected')
     if selected_id is None:return
     package=by_package[selected_id]
@@ -7907,6 +7911,18 @@ def render_supplier_payments():
     if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
     if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
     todo = sorted([r for r in rows if safe_str(r.get("status")) != SUP_PAY_DONE], key=lambda r: parse_date(r.get("due_date")) or today)
+    _supplier_focus = st.session_state.get("_workflow_focus") or {}
+    if _supplier_focus.get("kind") == "supplier_payment" and safe_str(_supplier_focus.get("po")):
+        _wanted_ncc = po_key(_supplier_focus["po"])
+        _linked_payments = [r for r in todo if po_key(r.get("supplier_po")) == _wanted_ncc]
+        if _linked_payments:
+            todo = _linked_payments
+            st.info(f"Đang xem {len(todo)} đợt thanh toán của **PO NCC {_supplier_focus['po']}** · {_supplier_focus.get('customer', '')}. Chỉ những dòng này được hiển thị để xử lý.")
+        else:
+            st.warning(f"Không còn đợt chờ trả của PO NCC **{_supplier_focus['po']}**. Kiểm tra mục Đã trả / trạng thái thực tế bên dưới.")
+        if st.button("← Hiện toàn bộ lịch thanh toán NCC", key="suppay_focus_clear"):
+            st.session_state.pop("_workflow_focus", None)
+            st.rerun()
     if not todo: st.info("Không còn đợt nào chờ trả NCC.")
     else:
         df = pd.DataFrame([{"id": r.get("id"), "Hạn": deadline_badge(r.get("due_date")), "PO NCC": safe_str(r.get("supplier_po")),
@@ -8277,11 +8293,125 @@ def rename_customer_po(customer, old, new):
     customer, old, new = (safe_str(v).strip() for v in (customer,old,new))
     if not customer or not old or not new: raise ValueError("Điền đủ khách hàng, số PO cũ và số PO final.")
     if new == old: return {"changed":0}
-    result = _raw_supabase.rpc("crm_rename_customer_po",dict(p_customer=customer,p_old=old,p_new=new)).execute().data
+    # Narrow stock-only rename. Any linked PO/cost/doc is locked by the SQL RPC.
+    result = _raw_supabase.rpc("crm_rename_unlinked_stock_po",dict(
+        p_customer=customer,p_old=old,p_new=new,p_actor=CURRENT_USER["username"])).execute().data
     for table in ("db_customer_orders","db_supplier_orders","crm_tracking","crm_payments","crm_po_follow","crm_shared_history","crm_quote_outcomes","crm_purchases","crm_documents","crm_po_files","crm_projects"):
         _bump(table)
     _RUN_CACHE.clear(); audit("đổi số PO khách","db_customer_orders",f"{customer}: {old} -> {new}")
     return result
+
+def render_unified_po_hub(stock_rows=None, default=None):
+    """One PO dossier across existing tabs. No amount/formula changes."""
+    stock_rows = list(stock_rows) if stock_rows is not None else fetch_all_rows("crm_purchases")
+    groups = po_group_stock(stock_rows)
+    order_rows = fetch_all_rows("db_customer_orders")
+    pairs = sorted(set(groups) | {(safe_str(o.get("customer")).strip().upper(), safe_str(o.get("po_number")).strip().upper())
+                                  for o in order_rows if safe_str(o.get("customer")) and safe_str(o.get("po_number"))})
+    if not pairs:
+        st.info("Chưa có PO có đủ khách và số PO trong hệ thống.")
+        return
+    with st.container(border=True):
+        st.markdown("**🔗 HỒ SƠ PO THỐNG NHẤT · Bấm PO để xem tất cả thông tin liên quan**")
+        pending_po = st.session_state.pop("_pending_hub_search_po", None)
+        if pending_po:
+            candidates = [x for x in pairs if x[1] == safe_str(pending_po).upper()]
+            if len(candidates) == 1: st.session_state["po_hub_pick"] = candidates[0]
+            elif len(candidates) > 1: st.warning("Nhiều khách có cùng số PO; chọn đúng khách ở danh sách dưới đây.")
+            else: st.warning("Số PO trong cảnh báo chưa có hồ sơ đối chiếu khách hàng. Kiểm tra mã PO và dữ liệu nguồn.")
+        pending = st.session_state.pop("_pending_unified_po", None)
+        if pending:
+            key = (safe_str(pending[0]).upper(), safe_str(pending[1]).upper())
+            if key in pairs: st.session_state["po_hub_pick"] = key
+        if st.session_state.get("po_hub_pick") not in pairs:
+            st.session_state["po_hub_pick"] = pairs[0]
+        customer, number = st.selectbox("Chọn hồ sơ PO", pairs, key="po_hub_pick",
+                  format_func=lambda p: f"{p[1]} · {p[0]} · {len(groups.get(p, []))} item trong kho")
+        stock = groups.get((customer, number), [])
+        ccode = next((safe_str(x.get("cust_code")) for x in fetch_all_rows("crm_customers")
+                      if safe_str(x.get("short_name")).upper() == customer), "")
+        if ccode: st.caption(f"Mã quản lý nội bộ khách hàng: **{ccode}** · {len(stock)} dòng kho")
+        else: st.warning("Khách chưa có mã quản lý nội bộ hoặc không có trong Master Data. Chưa thể lập báo giá.")
+        a, b, c = st.columns(3, gap="small")
+        if a.button("🔎 Xem hồ sơ liên quan", key="po_hub_show", width="stretch"):
+            st.session_state["_hub_show_key"] = (customer, number)
+        if b.button("📄 Tạo báo giá từ kho", key="po_hub_quote", width="stretch", disabled=not stock or not ccode or "Báo giá" not in NAV_PAGES):
+            try:
+                po_customer_identity(customer, fetch_all_rows("crm_customers"))
+                selected = po_quote_from_stock(stock, customer, number)
+                if st.session_state.get("quote_df") is not None and not st.session_state.quote_df.empty:
+                    st.session_state["_hub_replace_pending"] = (customer, number)
+                    st.warning("Đang có báo giá chưa lưu. Để tránh mất dữ liệu, xác nhận thay thế ở dưới.")
+                else:
+                    st.session_state["_kho_to_quote"] = {"customer": customer, "po": number, "stock_ids": [x["id"] for x in selected]}
+                    st.session_state["_pending_q_cust"] = customer
+                    st.session_state["_pending_nav"] = "Báo giá"
+                    st.session_state["quote_mode"] = "🆕 HÀNG MỚI"
+                    st.session_state["q_input_source"] = "✍️ Nhập tay"
+                    st.rerun()
+            except Exception as exc: st.error(f"Không thể tạo báo giá: {exc}")
+        if c.button("✏️ Đổi PO kho", key="po_hub_rename_toggle", width="stretch", disabled=not stock or not can("danger")):
+            st.session_state["_hub_rename_key"] = (customer, number)
+        if st.session_state.get("_hub_replace_pending") == (customer, number):
+            st.warning("Báo giá đang làm sẽ bị thay thế, bản nháp đã lưu vẫn giữ nguyên.")
+            if st.button("Tôi đồng ý thay thế báo giá đang làm", key="po_hub_quote_replace"):
+                st.session_state.quote_df = pd.DataFrame()
+                st.session_state["_kho_to_quote"] = {"customer":customer,"po":number,"stock_ids":[x["id"] for x in stock]}
+                st.session_state["_pending_q_cust"] = customer
+                st.session_state["_pending_nav"] = "Báo giá"
+                st.session_state["quote_mode"] = "🆕 HÀNG MỚI"
+                st.session_state["q_input_source"] = "✍️ Nhập tay"
+                st.session_state.pop("_hub_replace_pending",None)
+                st.rerun()
+        if st.session_state.get("_hub_show_key") == (customer, number):
+            tables = ("db_customer_orders","db_supplier_orders","crm_po_follow","crm_documents",
+                      "crm_po_files","crm_supplier_payments","crm_quote_outcomes","crm_payments","crm_tracking")
+            data = {"crm_purchases":stock_rows,"db_customer_orders":order_rows}
+            for tb in tables[1:]: data[tb] = fetch_all_rows(tb)
+            record = po_dossier(customer,number,data)
+            summary = {"Kho":len(record["related"]["crm_purchases"]),"PO khách":len(record["related"]["db_customer_orders"]),
+                       "PO NCC":len(record["related"]["db_supplier_orders"]),"Giao hàng":len(record["related"]["crm_po_follow"]),
+                       "Chứng từ":len(record["related"]["crm_documents"]),"Thanh toán NCC":len(record["related"]["crm_supplier_payments"]),
+                       "Công nợ":len(record["related"]["crm_payments"]),"Tracking":len(record["related"]["crm_tracking"])}
+            st.dataframe(pd.DataFrame([summary]),hide_index=True,width="stretch")
+            for tb, rows in record["related"].items():
+                if rows:
+                    with st.expander(f"{tb} · {len(rows)} dòng"):
+                        st.dataframe(pd.DataFrame(rows).drop(columns=["pw_hash","token_hash"],errors="ignore"),hide_index=True,width="stretch")
+            if record["unresolved"]:
+                st.warning("Có dữ liệu cùng số PO nhưng thiếu mã khách hàng: **chưa tự liên kết** để tránh nhận nhầm.")
+                st.write({t:len(x) for t,x in record["unresolved"].items()})
+            try:
+                links = [x for x in fetch_all_rows("crm_po_quote_links") if safe_str(x.get("customer_key")).upper()==customer]
+                regs = [x for x in fetch_all_rows("crm_po_registry") if safe_str(x.get("customer_key")).upper()==customer and safe_str(x.get("current_po")).upper()==number]
+            except Exception as exc:
+                links, regs = [], []
+                st.warning(f"Chưa cài đặt lớp liên kết PO V4: {exc}. Chưa thể xác minh báo giá theo hồ sơ.")
+            if regs:
+                ids = {safe_str(r.get("po_uid")) for r in regs}
+                related = [q for q in links if safe_str(q.get("po_uid")) in ids]
+                if related:
+                    st.markdown("**Báo giá liên kết đã lưu:**")
+                    st.dataframe(pd.DataFrame(related)[["quote_no","history_id","created_at"]],hide_index=True,width="stretch")
+        if st.session_state.get("_hub_rename_key") == (customer, number):
+            st.markdown("**Đổi số PO cho toàn bộ item kho chưa liên kết**")
+            st.caption("Hệ thống kiểm tra lại các bảng liên quan trong một giao dịch. Nếu đã có chi phí, hóa đơn, PO NCC hoặc hồ sơ không rõ khách, thao tác bị khóa.")
+            new_po = st.text_input("Số PO mới", key="po_hub_new")
+            password = st.text_input("Mật khẩu cá nhân", key="po_hub_pw", type="password")
+            agree = st.checkbox("Xác nhận đổi số tất cả item cùng PO và lưu lịch sử",key="po_hub_ack")
+            if st.button("Kiểm tra và đổi PO", key="po_hub_commit",type="primary"):
+                try:
+                    if not agree or not verify_password(password): raise ValueError("Cần xác nhận và mật khẩu hợp lệ.")
+                    r = _raw_supabase.rpc("crm_rename_unlinked_stock_po",dict(
+                        p_customer=customer,p_old=number,p_new=new_po,p_actor=CURRENT_USER["username"])).execute().data
+                    _bump("crm_purchases"); _RUN_CACHE.clear()
+                    audit("đổi số PO chưa liên kết","crm_purchases",f"{customer}: {number} -> {new_po}, {r}")
+                    st.session_state["_pending_unified_po"] = (customer,new_po)
+                    st.session_state.pop("_hub_rename_key",None)
+                    st.toast(f"Đã đổi số PO cho {r.get('stock_items',0)} item; lưu mã gốc và lịch sử.")
+                    st.rerun()
+                except Exception as exc: st.error(f"Không đổi PO: {exc}")
+
 
 def render_po_workflow_actions(context=None, supplier_po=""):
     if context:
@@ -8304,6 +8434,10 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         st.caption(f"Đang xử lý PO **{context['number']}** · {context['customer']}")
         if st.button("✏️ Sửa PO khách", key="po_register_edit", width="stretch", disabled=context["source"] != "PO đã lưu"):
             po_open_saved(context["customer"], context["number"])
+        if st.button("🔗 Mở hồ sơ PO liên quan", key="po_register_hub", width="stretch"):
+            st.session_state["_pending_unified_po"] = (context["customer"], context["number"])
+            st.session_state["_pending_nav"] = "Kho hàng"
+            st.rerun()
         if st.button("🚚 Xem giao hàng", key="po_register_tracking", width="stretch"):
             st.session_state["_pending_nav"] = "Tracking"
             st.session_state["_po_tracking_customer"] = context["customer"]
@@ -8343,8 +8477,8 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         customer, old = st.selectbox("PO khách cần cập nhật",pairs,key="po_rename_pick",format_func=lambda p:f"{p[0]} · {p[1]}")
         new = st.text_input("Số PO final",key="po_final_number")
         pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
-        confirmed = st.checkbox("Xác nhận đổi số PO và đồng bộ toàn bộ liên kết",key="po_rename_confirm")
-        st.caption("Đổi số đồng thời ở PO khách, liên kết NCC, Tracking, chi phí và chứng từ. File đã lưu giữ nguyên liên kết.")
+        confirmed = st.checkbox("Chỉ đổi PO chưa phát sinh liên kết; đã liên kết phải xử lý theo quy trình điều chỉnh",key="po_rename_confirm")
+        st.caption("Chỉ đổi PO có dòng kho nhưng CHƯA liên kết PO khách, NCC, chi phí, Tracking hoặc chứng từ. Hệ thống kiểm tra và khóa giao dịch có liên kết.")
         if st.button("Lưu số PO final",key="po_rename_save",type="primary"):
             try:
                 if not confirmed or not verify_password(pw): raise ValueError("Cần xác nhận và mật khẩu đúng.")
@@ -8741,12 +8875,18 @@ with st.container(key="crm_header", horizontal=True, vertical_alignment="center"
             if _n["_key"].startswith("al:") or _n["_key"]=="mine":
                 if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
                     _al_group = _n["_key"].removeprefix("al:")
-                    _dest = "Hóa đơn & Chứng từ" if _al_group in ("pay_overdue", "pay_soon", "need_invoice") else "Tracking"
-                    st.session_state["_progress_group"] = _al_group
+                    st.session_state["_erp_alert_open_group"] = _al_group
+                    st.session_state.pop("_progress_group", None)
                     st.session_state.pop("_progress_target", None)
-                    st.session_state["_pending_nav"] = _dest
+                    st.session_state["_pending_nav"] = "Trung tâm công việc"
                     st.rerun()
-            else:st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
+            elif _n["_key"] == "drive":
+                if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
+                    st.session_state["_erp_alert_open_group"] = "drive"
+                    st.session_state["_pending_nav"] = "Trung tâm công việc"
+                    st.rerun()
+            else:
+                st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
     _short = (safe_str(CURRENT_USER['full_name']).split() or [CURRENT_USER['username']])[-1]
     with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
         st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
@@ -8772,6 +8912,8 @@ with st.sidebar:
     # Chỉ những tác vụ thường xuyên xuất hiện ngay. Không xóa trang cũ hay quyền truy cập.
     _primary_pages = ("Trung tâm công việc", "Báo giá", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Kho hàng")
     st.caption("CHỌN VIỆC CẦN LÀM")
+    if "Kho hàng" in NAV_PAGES and st.button("🔗 Tìm hồ sơ PO (mọi nghiệp vụ)",key="sb_hub_search",width="stretch"):
+        st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
     for _p in NAV_PAGES:
         if _p in _primary_pages:
             st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}", type="primary" if _p == _nav else "secondary",
@@ -8850,6 +8992,8 @@ if _nav == "Trung tâm công việc":
         alerts=_erp_alerts,
         customer_po_rows=fetch_all_rows("db_customer_orders") if "Quản lý PO" in NAV_PAGES else [],
         data_errors=tuple(k.removeprefix("_err_") for k in _RUN_CACHE if k.startswith("_err_")),
+        drive_error=_drive_err,
+        my_customers=MY_CUSTOMERS,
     )
 if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
 _iss_tab = contextlib.nullcontext()
@@ -9221,22 +9365,23 @@ if t1:
 # --- TAB 2: KHO HÀNG (FINAL FIX: FORCE TYPE CASTING) ---
 if t2:
     _inv_rows = fetch_all_rows("crm_purchases")
+    render_unified_po_hub(_inv_rows)
     k_l, k_r = st.columns([2, 3], vertical_alignment="bottom")
     with k_l:
         sec("KHO HÀNG · GIÁ MUA", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",
             help="Sửa trực tiếp trên bảng rồi bấm Lưu. Tick ô đầu dòng để sao chép / xóa (xóa cần mật khẩu). Import / xuất Excel ở menu ⋯ Công cụ.")
     with k_r, toolbar():
-        with st.popover("✏️ Đổi số PO đồng bộ",help="Đổi số PO ở kho và tất cả bảng liên quan; cần mật khẩu"):
+        with st.popover("✏️ Đổi PO kho chưa liên kết",help="Chỉ đổi toàn bộ item kho khi chưa phát sinh giao dịch hoặc chi phí; cần mật khẩu"):
             pairs=sorted({(safe_str(r.get("customer")),safe_str(r.get("po_no"))) for r in _inv_rows if r.get("customer") and r.get("po_no")})
             if pairs:
                 customer,old=st.selectbox("PO trong kho",pairs,format_func=lambda p:f"{p[0]} · {p[1]}")
                 new=st.text_input("Số PO mới",key="inv_po_new")
                 pw=st.text_input("Mật khẩu xác nhận",type="password",key="inv_po_pw")
-                confirm=st.checkbox("Xác nhận đồng bộ số PO",key="inv_po_confirm")
-                if st.button("Lưu số PO đồng bộ",key="inv_po_save"):
+                confirm=st.checkbox("Chỉ đổi PO chưa liên kết",key="inv_po_confirm")
+                if st.button("Đổi PO kho an toàn",key="inv_po_save"):
                     try:
                         if not confirm or not verify_password(pw): raise ValueError("Cần mật khẩu và xác nhận.")
-                        rename_customer_po(customer,old,new); st.toast("Đã đồng bộ số PO."); st.rerun()
+                        rename_customer_po(customer,old,new); st.toast("Đã đổi PO kho và lưu lịch sử."); st.rerun()
                     except Exception as e: st.error(f"Chưa đổi số PO: {e}")
             else: st.caption("Chưa có PO khách liên kết với kho.")
         search = search_box("search_pur", "Tìm theo tên, mã, quy cách…", width=300)
@@ -10654,6 +10799,45 @@ if t3:
         st.session_state["_quote_project"] = {"project": _pq["project"], "items": [ln["id"] for ln in _pq["lines"] if ln.get("id") is not None]}
         bump_editor()
         st.success(f"📤 Đã đưa {len(new_rows)} hạng mục từ dự án {_pq['project']} vào báo giá. Lưu báo giá xong, dự án tự gắn số báo giá.")   # không rerun: bảng bên dưới vẽ luôn dữ liệu mới
+    _warehouse_quote = st.session_state.pop("_kho_to_quote", None)
+    if _warehouse_quote:
+        try:
+            if safe_str(_warehouse_quote["customer"]).upper() != safe_str(cust_name).upper():
+                raise ValueError("Khách hàng trong báo giá không trùng với hồ sơ PO.")
+            po_customer_identity(cust_name, fetch_all_rows("crm_customers"))
+            selected_ids = [int(x) for x in _warehouse_quote["stock_ids"]]
+            current_stock = fetch_all_rows("crm_purchases")
+            items = po_quote_from_stock([r for r in current_stock if int(r["id"]) in selected_ids], cust_name, _warehouse_quote["po"])
+            if len(items) != len(set(selected_ids)):
+                raise ValueError("Item kho đã thay đổi kể từ khi chọn. Phải chọn lại PO.")
+            new_rows = []
+            for item in items:
+                code = safe_str(item.get("item_code")) or safe_str(item.get("hev_code")) or safe_str(item.get("imv_code"))
+                new_rows.append(make_quote_row(len(new_rows)+1, code, safe_str(item.get("item_name")),
+                    safe_str(item.get("specs")), item.get("qty"), item,
+                    "⚠️ Từ PO kho: xác nhận giá mua, phí và giá bán trước khi lưu", 0.0,
+                    sku=safe_str(item.get("sku")),code2=safe_str(item.get("hev_code"))))
+            linked,_ = link_quote_df(pd.DataFrame(new_rows))
+            st.session_state.quote_df = recalculate_quote_logic(linked, params)
+            st.session_state["_quote_kho_origin"] = _warehouse_quote
+            bump_editor()
+            st.success(f"Đã đưa {len(items)} item PO {_warehouse_quote['po']} vào bảng báo giá. Chưa lưu chính thức: kiểm tra và bấm LƯU LỊCH SỬ để tạo báo giá.")
+        except Exception as exc:
+            st.error(f"Không thể tạo báo giá từ PO kho: {exc}")
+    if st.session_state.get("_quote_kho_link_error"):
+        st.warning("Có liên kết báo giá–PO kho CHƯA hoàn thành. Không được coi dữ liệu đã đồng bộ.")
+        if st.button("↻ Thử gắn lại báo giá với PO kho",key="quote_retry_stock_link"):
+            pending_link = st.session_state.get("_quote_kho_pending_saved")
+            if pending_link:
+                try:
+                    _raw_supabase.rpc("crm_link_stock_to_quote", pending_link).execute()
+                    st.session_state.pop("_quote_kho_link_error",None)
+                    st.session_state.pop("_quote_kho_origin",None)
+                    st.session_state.pop("_quote_kho_pending_saved",None)
+                    st.success("Đã khôi phục liên kết PO – báo giá")
+                    st.rerun()
+                except Exception as exc: st.error(f"Chưa thể liên kết: {exc}")
+            else: st.error("Không có yêu cầu chờ liên kết; kiểm tra lại hồ sơ nguồn trong lịch sử báo giá.")
     if st.session_state.get("_quote_project"):
         st.caption(f"🔗 Báo giá này thuộc dự án **{st.session_state['_quote_project']['project']}** – lưu xong sẽ tự gắn số báo giá vào dự án.")
     # --- KHỐI FORMULA BUTTONS ---
@@ -11408,6 +11592,7 @@ if t3:
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
             if not cust_name: st.error("Chọn khách!")
+            elif not customer_code: st.error("Khách chưa có mã nội bộ. Bổ sung cust_code tại Master Data trước khi lưu báo giá.")
             elif not quote_no.strip(): st.error("Nhập Số Báo Giá trước khi lưu!")
             elif _q_other_cust: st.error(f"Số báo giá {quote_no.strip()} đã dùng cho khách {', '.join(_q_other_cust)} – bấm 'Tạo Số Báo Giá tự động' để lấy số mới.")
             else:
@@ -11425,7 +11610,8 @@ if t3:
                 quote_type = "service" if is_service else "new"
                 config_json = json.dumps({"params": clean_params, "quote_type": quote_type, "vat_mode": "buy", "entity": entity, "warranty": warranty,
                                           "code_labels": st.session_state.get("quote_code_labels") or [], "nondeduct": nondeduct,
-                                          "input_source": q_input_source, "full_data": full_data_list}, ensure_ascii=False)
+                                          "input_source": q_input_source, "full_data": full_data_list,
+                                          "stock_origin": st.session_state.get("_quote_kho_origin") if (st.session_state.get("_quote_kho_origin") or {}).get("customer") == cust_name else None}, ensure_ascii=False)
                 import uuid
                 history_id_gen = f"{cust_name}_{int(time.time())}_{uuid.uuid4().hex[:6]}"      # 2 người lưu cùng giây không chung history_id
                 now_str = vn_now().strftime("%Y-%m-%d")
@@ -11466,6 +11652,19 @@ if t3:
                         old = prev != "new"
                         db_insert("crm_quotations_log", recs)
                     if save_no != quote_no.strip(): st.session_state["_pending_q_no"] = save_no
+                    _stock_origin = st.session_state.get("_quote_kho_origin")
+                    if _stock_origin:
+                        try:
+                            _link_args = dict(p_customer=cust_name,p_po=_stock_origin["po"],p_quote=save_no,
+                                p_history=history_id_gen,p_stock_ids=_stock_origin["stock_ids"],p_actor=_me)
+                            st.session_state["_quote_kho_pending_saved"] = _link_args
+                            _linked = _raw_supabase.rpc("crm_link_stock_to_quote", _link_args).execute().data
+                            st.session_state.pop("_quote_kho_pending_saved", None)
+                            st.session_state.pop("_quote_kho_origin",None)
+                            st.toast(f"Đã liên kết báo giá {save_no} với PO kho {_stock_origin['po']}.")
+                        except Exception as exc:
+                            st.error(f"Báo giá đã lưu nhưng liên kết PO kho CHƯA thành công: {exc}. Không đánh dấu đã hoàn tất; cần xử lý liên kết trước khi tạo giao dịch tiếp.")
+                            st.session_state["_quote_kho_link_error"] = str(exc)
                     _qp = st.session_state.pop("_quote_project", None)      # báo giá làm từ dự án -> gắn số BG + đánh dấu hạng mục đã báo giá
                     if _qp:
                         prj_link(_qp["project"], "quote_refs", save_no, "4. Báo giá", "Báo giá")
@@ -12703,10 +12902,26 @@ def render_po_follow():
     chips = [("overdue", "⛔ Quá hạn"), ("today", "🔴 Hạn hôm nay"), ("crit", "🔴 1–3 ngày"), ("high", "🟠 4–7 ngày"),
              ("mid", "🟡 8–14 ngày"), ("ok", "🟢 > 14 ngày"), ("none", "⚪ Chưa có hạn")]
     late_n = sum(1 for g in order_groups if not g["pending"] and any(r["_lv"] == "late" for r in g["items"]))
-    html = "".join(f'<span class="crm-chip" style="background:{FOLLOW_LEVELS[k][0]};color:{FOLLOW_LEVELS[k][1]};border-color:{FOLLOW_LEVELS[k][0]}">'
-                   f'{t}: <b>{cnt[k]}</b></span>' for k, t in chips if cnt[k])
-    html += f'<span class="crm-chip">Đã giao: <b>{sum(not g["pending"] for g in order_groups)}</b>' + (f' (trễ {late_n})' if late_n else "") + " PO</span>"
-    st.markdown(f'<div class="crm-chips">{html}</div>', unsafe_allow_html=True)
+    # Every KPI is a button; clicking it immediately narrows the actual PO list below.
+    st.caption("Nhấn vào nhóm hạn giao để hiện danh sách PO cụ thể ngay phía dưới.")
+    _follow_filters = [(level, label, cnt[level]) for level, label in chips if cnt[level]]
+    _follow_filters += [("delivered", "✅ Đã giao", sum(not g["pending"] for g in order_groups))]
+    for offset in range(0, len(_follow_filters), 2):
+        _buttons = st.columns(2, gap="small")
+        for _col, (_level, _label, _n) in zip(_buttons, _follow_filters[offset:offset+2]):
+            with _col:
+                if st.button(f"{_label} · {_n}", key=f"pf_bucket_{_level}", width="stretch",
+                             type="primary" if st.session_state.get("_pf_bucket") == _level else "secondary"):
+                    st.session_state["_pf_bucket"] = _level
+                    st.session_state["pf_view"] = "Đã giao" if _level == "delivered" else "Chưa giao"
+                    st.session_state.pop("pf_detail_po", None)
+                    st.rerun()
+    if st.session_state.get("_pf_bucket"):
+        if st.button("✕ Bỏ lọc hạn giao · Hiện tất cả PO", key="pf_bucket_clear", width="stretch"):
+            st.session_state.pop("_pf_bucket", None)
+            st.session_state["pf_view"] = "Chưa giao"
+            st.session_state.pop("pf_detail_po", None)
+            st.rerun()
 
     v1, v2 = st.columns([2, 3], vertical_alignment="bottom")
     view = v1.radio("Hiển thị", ["Chưa giao", "Đã giao", "Tất cả"], horizontal=True, key="pf_view", label_visibility="collapsed")
@@ -12716,6 +12931,10 @@ def render_po_follow():
     only_mine = st.toggle(f"👤 Khách của tôi ({len(_mine)} khách)", value=bool(_mine), key="pf_mine", disabled=not _mine,
                           help="Chỉ hiện PO của khách bạn đang phụ trách (gán ở Master data › Khách hàng › ⋯ › 👤 Gán Sales)") if _mine else False
     chosen_groups = [g for g in order_groups if (g["pending"] if view == "Chưa giao" else not g["pending"] if view == "Đã giao" else True)]
+    _pf_bucket = st.session_state.get("_pf_bucket")
+    if _pf_bucket:
+        chosen_groups = [g for g in chosen_groups if (not g["pending"] if _pf_bucket == "delivered" else g["level"] == _pf_bucket)]
+        st.info(f"Đang lọc {len(chosen_groups)} PO trong nhóm **{dict(chips).get(_pf_bucket, 'Đã giao')}**. Chọn số PO để xem các item và xử lý ngay tại đây.")
     show = [r for g in chosen_groups for r in g["items"]]
     if cust_f: show = [r for r in show if safe_str(r.get("customer")) in cust_f]
     if only_mine: show = [r for r in show if any(customer_match(c, r.get("customer")) for c in _mine)]
@@ -12885,7 +13104,11 @@ if t5:
         st.info(f"Đang xử lý **{_focus['po']}** · {_focus.get('customer', '')}. Mở tab **{_tab}** bên dưới. "
                 f"{_focus.get('next', '')}")
     render_alerts(cached_alerts(), "trk")
-    t5_0, t5_1, t5_ship, t5_3 = st.tabs(["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"])
+    _tk_labels = ["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"]
+    _tk_default = (_tk_labels[0] if _focus.get("kind") == "follow" else
+                   _tk_labels[2] if _focus.get("kind") == "customs" else
+                   _tk_labels[1] if _focus.get("kind") == "tracking" else None)
+    t5_0, t5_1, t5_ship, t5_3 = st.tabs(_tk_labels, default=_tk_default)
     with t5_ship:   # 1 chỗ cho kiện hàng: nhận hàng + số HĐ HQ + tờ khai ECUS (quyền Invoice(HQ)) + QC
         render_shipments()
         if "Invoice(HQ)" in _role_pages: st.divider(); render_customs_decl()
@@ -13701,10 +13924,18 @@ if t6:
         pw = st.text_input("Mật khẩu Admin (thay form " + ", ".join(f"QUOTE-{e}" for e in overwrite) + " đang có)", type="password", key="eq_pw") if overwrite else ""
         if st.button(f"✅ LƯU {len(plan)} BÁO GIÁ VÀO LỊCH SỬ" + (f" + {len(forms)} FORM" if forms else ""), type="primary", key="eq_save"):
             if miss: st.error("Chọn đủ Pháp nhân, Khách và Số báo giá cho mọi file."); return
+            missing_internal = []
+            for _q, _ent, _cust, _qn in plan:
+                try: po_customer_identity(_cust, customers)
+                except ValueError: missing_internal.append(_cust)
+            if missing_internal:
+                st.error("Khách chưa có mã nội bộ hoặc trùng tên: " + ", ".join(sorted(set(missing_internal))) + ". Sửa Master Data trước khi lưu.")
+                return
             if overwrite and pw != ADMIN_PASS: st.error("Sai mật khẩu Admin – không thay form đang có."); return
             done, same, me = [], [], CURRENT_USER.get("username", "")
             for i, (q, ent, cust, qn) in enumerate(plan):
-                recs = entity_quote_records(q, ent, cust, qn, f"QIMP-{datetime.now().strftime('%y%m%d%H%M%S')}-{i}", me)
+                recs = entity_quote_records(q, ent, cust, qn, f"QIMP-{datetime.now().strftime('%y%m%d%H%M%S')}-{i}", me,
+                                             internal_code=po_customer_identity(cust, customers))
                 save_no, prev = plan_quote_save(qn, cust, recs, logs)
                 if save_no is None: same.append(qn); continue
                 for r in recs: r["quote_no"] = save_no
@@ -14418,7 +14649,14 @@ if t_docs:
         _docs, _docs_ok = [], False
         st.warning(f"Chưa có bảng `{DOC_TABLE}` – chạy **CRM_DOCUMENTS.sql** (hoặc SUPABASE_MIGRATION.sql) trong Supabase SQL Editor rồi tải lại trang. "
                    f"Chi tiết: {str(e)[:150]}")
-    if _drive_err: st.error(f"Google Drive đang lỗi ({_drive_err}) – chưa tải lên / tải về chứng từ được.")
+    if _drive_err:
+        st.error("Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn.")
+        with st.expander("Cách khắc phục Google Drive TEST", expanded=True):
+            st.write("Streamlit Cloud → apl-crm-test → Settings → Secrets → mục [google_oauth].")
+            st.write("Đối chiếu `client_id` + `client_secret` cùng OAuth Web Client đã dùng cấp `refresh_token` từ OAuth Playground. Tài khoản Gmail phải là tài khoản TEST được cấp quyền.")
+            st.caption(f"Thông tin chẩn đoán: {_drive_err}")
+            if st.button("Kiểm tra lại kết nối Google Drive", key="docs_drive_recheck"):
+                drive_health.clear(); st.rerun()
     if st.session_state.get("_doc_msg"): st.success(st.session_state.pop("_doc_msg"))
     _live = [r for r in _docs if not is_true(r.get("deleted"))]
     _bin = [r for r in _docs if is_true(r.get("deleted")) and not is_true(r.get("purged"))]
@@ -14439,8 +14677,11 @@ if t_docs:
     _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
     _sp_tab = can("pay_supplier")
     # 31/10 đơn giản hóa: 4 tab chính; mọi việc với file chứng từ gom vào 1 tab "📁 Chứng từ"
-    d_po, d_pay, d_doc, *d_sup = st.tabs([f"📋 Theo PO ({_n_miss} thiếu)", "💸 Thanh toán & xuất HĐ", f"📁 Chứng từ ({len(_live)})"]
-                                         + (["🏦 Trả NCC"] if _sp_tab else []))
+    _doc_labels = [f"📋 Theo PO ({_n_miss} thiếu)", "💸 Thanh toán & xuất HĐ", f"📁 Chứng từ ({len(_live)})"] + (["🏦 Trả NCC"] if _sp_tab else [])
+    _doc_tab = (_doc_labels[3] if _focus_fin.get("kind") == "supplier_payment" and _sp_tab else
+                _doc_labels[0] if _focus_fin.get("group") == "doc_review" else
+                _doc_labels[1] if _focus_fin.get("kind") == "payment" else None)
+    d_po, d_pay, d_doc, *d_sup = st.tabs(_doc_labels, default=_doc_tab)
     d_add, d_bb, d_find, d_bin = d_doc.tabs(["📤 Thêm", "🚚 Tạo biên bản giao", "🔎 Tra cứu & tải về", f"🗑 Thùng rác ({len(_bin)}) & sao lưu"])
     d_bak = d_bin
 
@@ -14453,7 +14694,24 @@ if t_docs:
         if not _po_chk: st.caption("Chưa có PO nào giao xong.")
         else:
             _only = st.toggle("Chỉ PO còn thiếu", value=bool(_n_miss), key="doc_po_miss")
-            st.dataframe(pd.DataFrame([r for r in _po_chk if not _only or r["Còn thiếu"] != "✅ Đủ"]), hide_index=True, width="stretch")
+            _doc_focus = st.session_state.get("_workflow_focus") or {}
+            _focus_po = po_key(_doc_focus.get("po")) if _doc_focus.get("group") == "doc_review" else ""
+            if _focus_po:
+                _focused_doc_rows = [r for r in _po_chk if po_key(r.get("PO")) == _focus_po]
+                if _focused_doc_rows:
+                    st.warning(f"PO **{_doc_focus.get('po')}** đang cần kiểm tra chứng từ: " +
+                               "; ".join(str(r["Còn thiếu"]) for r in _focused_doc_rows if r["Còn thiếu"] != "✅ Đủ"))
+                else:
+                    st.warning("Chưa có phiếu thanh toán/biên bản giao liên kết để kiểm tra PO này; đừng đánh dấu đã đủ.")
+                if st.button("← Xem toàn bộ PO cần chứng từ", key="doc_focus_clear"):
+                    st.session_state.pop("_workflow_focus", None)
+                    st.rerun()
+            _po_display = [r for r in _po_chk if (not _only or r["Còn thiếu"] != "✅ Đủ") and
+                           (not _focus_po or po_key(r.get("PO")) == _focus_po)]
+            if _po_display:
+                st.dataframe(pd.DataFrame(_po_display), hide_index=True, width="stretch")
+            else:
+                st.info("Không có chứng từ liên kết phù hợp bộ lọc. Mở Chứng từ → Thêm để bổ sung file thực tế.")
 
     with d_bb:
         st.caption("Tạo biên bản để IN cho khách ký (lưu kho loại 'Biên bản giao hàng (bản in)'). Giao xong: chụp / scan bản đã ký, nộp ở "

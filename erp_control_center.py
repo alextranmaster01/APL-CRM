@@ -1,31 +1,23 @@
-"""APL ERP: a task-first landing screen without adding new database structures.
+"""APL CRM task-first control center. Vercel-like, touch-friendly and read-only.
 
-All data is read-only; operational edits remain inside their existing authorized modules.
-The legacy navy/electric-blue/glass design remains controlled by streamlit_app.py.
+One warning -> its matching rows -> an explicit explanation -> one owner action.
+There are no duplicate forms here: updates stay in the owning transactional module.
 """
 from __future__ import annotations
+from erp_workflow import action_queue, cross_customer_conflicts, WORKFLOW_STEPS, ALERT_TYPES
+from erp_alert_ui import BUCKETS, PAGE_SIZE, identity, counts, bucket_for, filter_actions, page_actions, explain
 
-from erp_workflow import action_queue, cross_customer_conflicts, WORKFLOW_STEPS
-
-# Short task labels, no need to understand ERP terminology to find the next click.
 QUICK_ACTIONS = (
-    ("Báo giá", "📝 Tạo / sửa báo giá", "Gửi giá cho khách"),
-    ("Quản lý PO", "📋 Nhận PO khách", "Tạo PO NCC và xác nhận"),
-    ("Tracking", "🚚 Theo dõi & giao hàng", "Đặt NCC, hàng về, chốt giao"),
-    ("Hóa đơn & Chứng từ", "🧾 Hóa đơn & thanh toán", "Chứng từ, công nợ, trả NCC"),
-    ("Kho hàng", "📦 Tra kho", "Tồn kho và mã hàng"),
-)
-GROUPS = (
-    ("Tất cả", None),
-    ("Đặt hàng NCC", {"not_ordered", "order_soon", "late_ncc", "supplier_plan_review"}),
-    ("Giao hàng", {"overdue", "due_soon", "ready", "follow_overdue", "follow_today", "follow_soon", "delivery_due_unknown"}),
-    ("Chứng từ & Tiền", {"need_invoice", "pay_overdue", "pay_soon", "doc_review", "customer_due_unknown", "customer_paid_unverified", "supplier_pay_overdue", "supplier_pay_soon", "supplier_due_unknown", "supplier_paid_unverified"}),
-    ("Nhập khẩu", {"customs_review"}),
+    ("Báo giá", "📝 Báo giá"),
+    ("Quản lý PO", "📋 PO khách / PO NCC"),
+    ("Tracking", "🚚 Theo dõi giao hàng"),
+    ("Hóa đơn & Chứng từ", "🧾 Hóa đơn / thanh toán"),
+    ("Kho hàng", "📦 Kho hàng"),
 )
 
 
 def _navigate(st, page, entry=None):
-    """Jump to the owning workflow; offer a one-shot PO focus instead of duplicate update form."""
+    """Open the owner with a one-shot PO focus; do not auto-complete or change a PO."""
     st.session_state.pop("_progress_target", None)
     st.session_state.pop("_progress_group", None)
     if entry:
@@ -38,109 +30,150 @@ def _navigate(st, page, entry=None):
         }
     else:
         st.session_state.pop("_workflow_focus", None)
-    # main_nav widget has already been created. Header consumes this on next run.
     st.session_state["_pending_nav"] = page
     st.rerun()
 
 
-def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors=()):
+def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors=(), drive_error="", my_customers=()):
     pages = tuple(pages)
+    actions = action_queue(alerts, pages)
+    by_id = {identity(a): a for a in actions}
     with st.container(key="erp_center"):
-        st.markdown("### Hôm nay cần làm gì?")
-        st.caption("Chọn việc khẩn cấp bên dưới. App đưa đến nghiệp vụ chính; không cần biết tên bảng dữ liệu.")
+        st.title("Việc cần làm")
+        st.caption("Bấm vào một cảnh báo để xem đúng danh sách công việc. Chọn PO để biết thiếu gì, cần làm gì và mở đúng chỗ xử lý.")
         if data_errors:
-            st.error("⚠️ Không đọc đủ dữ liệu từ Supabase: " + ", ".join(sorted(set(data_errors)))
-                     + ". Danh sách bên dưới có thể chưa đầy đủ. Không nhập lại dữ liệu khi chưa kiểm tra kết nối.")
+            st.error("Không đọc đủ dữ liệu: " + ", ".join(sorted(set(data_errors))) +
+                     ". Số cảnh báo có thể chưa đầy đủ; không được coi dữ liệu thiếu là đã hoàn tất.")
+        if drive_error:
+            with st.container(border=True):
+                st.error("Google Drive chưa xác thực được. Chứng từ chưa thể tải lên / tải xuống; không đánh dấu hồ sơ đã đủ.")
+                st.caption("Nguyên nhân: " + str(drive_error)[:180])
+                st.write("**Cách xử lý:** Streamlit TEST → Settings → Secrets → kiểm tra Google OAuth Client ID, Client Secret và Refresh Token cùng một ứng dụng OAuth. Cấp lại refresh token bằng đúng Gmail TEST, lưu Secrets rồi kiểm tra lại.")
+                if st.button("↻ Kiểm tra lại kết nối Drive", key="erp_drive_recheck"):
+                    st.cache_data.clear()
+                    st.rerun()
 
-        actions = action_queue(alerts, pages)
-        critical = sum(r["Mức"] == "Nghiêm trọng" for r in actions)
-        important = sum(r["Mức"] == "Cao" for r in actions)
-        c1, c2, c3 = st.columns(3, gap="small")
-        c1.metric("🔴 Cần xử lý ngay", critical)
-        c2.metric("🟠 Cần ưu tiên", important)
-        c3.metric("📋 Tổng việc đang mở", len(actions))
+        # A top-row alert is an actual button, not a non-clickable KPI.
+        totals = counts(actions)
+        cols = st.columns(2, gap="small")
+        for i, (label, _) in enumerate(BUCKETS):
+            with cols[i % 2]:
+                count = totals.get(label, 0)
+                symbol = ("🔴", "🟠", "📄", "🔵")[i]
+                if st.button(f"{symbol} {label} · {count}", key=f"erp_bucket_{i}",
+                             width="stretch", type="primary" if st.session_state.get("_erp_bucket") == label else "secondary"):
+                    st.session_state["_erp_bucket"] = label
+                    st.session_state.pop("_erp_only_mine", None)
+                    st.session_state.pop("_erp_group", None)
+                    st.session_state["_erp_page"] = 1
+                    st.session_state.pop("_erp_selected", None)
+                    st.rerun()
+        if st.button(f"📋 Tất cả việc chưa hoàn tất · {len(actions)}", key="erp_bucket_all", width="stretch"):
+            st.session_state["_erp_bucket"] = "Tất cả"
+            st.session_state.pop("_erp_only_mine", None)
+            st.session_state.pop("_erp_group", None)
+            st.session_state["_erp_page"] = 1
+            st.session_state.pop("_erp_selected", None)
+            st.rerun()
 
-        st.markdown("#### Việc ưu tiên")
-        if "Tracking" not in pages:
-            st.info("Vai trò hiện tại không có quyền xem danh sách Tracking.")
-        elif not actions:
-            if not data_errors:
-                st.success("Không có cảnh báo trong những nhóm đang theo dõi. Có thể tạo báo giá hoặc kiểm tra PO mới.")
+        # Notification bell sends the user here with the exact alert group preselected.
+        notification_group = st.session_state.pop("_erp_alert_open_group", None)
+        if notification_group:
+            st.session_state["_erp_only_mine"] = (notification_group == "mine")
+            st.session_state["_erp_group"] = notification_group if notification_group in ALERT_TYPES else ""
+            st.session_state["_erp_bucket"] = bucket_for(notification_group) if notification_group in ALERT_TYPES else "Tất cả"
+            st.session_state["_erp_page"] = 1
+            st.session_state.pop("_erp_selected", None)
+
+        category = st.session_state.get("_erp_bucket", "Tất cả")
+        group = st.session_state.get("_erp_group", "")
+        if category not in ("Tất cả",) + tuple(label for label, _ in BUCKETS):
+            category = "Tất cả"
+        if group and not any(a["_group"] == group for a in actions):
+            st.session_state.pop("_erp_group", None)
+            group = ""
+        st.markdown("### Danh sách cần xử lý")
+        if group:
+            title = ALERT_TYPES.get(group, (group,))[0]
+            st.info(f"Đang xem: **{title}** · {sum(a['_group'] == group for a in actions)} công việc")
+            if st.button("← Xem tất cả cảnh báo trong nhóm", key="erp_clear_group"):
+                st.session_state.pop("_erp_group", None)
+                st.session_state["_erp_page"] = 1
+                st.session_state.pop("_erp_selected", None)
+                st.rerun()
         else:
-            categories = [name for name, _ in GROUPS]
-            chosen_group = st.segmented_control("Nhóm công việc", categories, default="Tất cả",
-                                                key="erp_work_type", label_visibility="collapsed")
-            search = st.text_input("Tìm nhanh", placeholder="🔎 Số PO, khách, NCC hoặc nội dung công việc",
-                                   key="erp_find_task")
-            subset = next((keys for name, keys in GROUPS if name == chosen_group), None)
-            visible = [r for r in actions if (subset is None or r["_group"] in subset) and
-                       (not search.strip() or search.casefold() in
-                        " ".join(str(r.get(k) or "") for k in ("PO", "Đối tác", "Công việc")).casefold())]
-            st.caption(f"Hiển thị {min(len(visible), 5)} công việc đầu tiên trong {len(visible)} kết quả. Việc nghiêm trọng luôn lên trước.")
-            if not visible:
-                st.info("Không có việc nào khớp bộ lọc này.")
-            for idx, r in enumerate(visible[:5]):
-                with st.container(border=True):
-                    tone = "🔴" if r["Mức"] == "Nghiêm trọng" else "🟠" if r["Mức"] == "Cao" else "🔵"
-                    st.markdown(f"**{tone} {r['Công việc']}** · **PO / kiện {r['PO'] or 'chưa có mã'}**")
-                    st.caption(" · ".join(s for s in (r["Đối tác"], r["Hạn / tình trạng"]) if s))
-                    st.write(f"**Cần làm:** {r['Hành động tiếp']}.")
-                    if st.button(f"Mở {r['Trang xử lý']} →", type="primary", key=f"erp_fix_{idx}", width="stretch"):
-                        _navigate(st, r["Trang xử lý"], r)
-            if len(visible) > 5:
-                with st.expander(f"Xem {len(visible)-5} công việc khác", expanded=False):
-                    options = list(range(5, len(visible)))
-                    picked = st.selectbox("Chọn PO / việc cần xử lý", options,
-                           format_func=lambda i: f"{visible[i]['PO']} · {visible[i]['Công việc']} · {visible[i]['Đối tác']}",
-                           key="erp_more_pick")
-                    if st.button("Mở công việc đã chọn", type="primary", key="erp_more_open"):
-                        r = visible[picked]
-                        _navigate(st, r["Trang xử lý"], r)
+            st.caption(f"Nhóm: **{category}**. Chọn một dòng bên dưới để xem chi tiết trước khi xử lý.")
 
-        st.markdown("#### Thao tác thường dùng")
-        available = [(p, title, desc) for p, title, desc in QUICK_ACTIONS if p in pages]
-        if available:
-            # No wide data grid: simple touch-friendly actions on mobile.
-            for offset in range(0, len(available), 3):
-                cols = st.columns(min(3, len(available)-offset), gap="small")
-                for col, (page, title, desc) in zip(cols, available[offset:offset+3]):
-                    with col:
-                        if st.button(title, key=f"erp_quick_{page}", width="stretch"):
-                            _navigate(st, page)
-                        st.caption(desc)
+        keyword = st.text_input("Tìm trong danh sách", placeholder="🔎 Số PO, khách hàng, NCC, mã kiện, tình trạng…",
+                                key="erp_find_task")
+        visible = filter_actions(actions, category, group, keyword)
+        if st.session_state.get("_erp_only_mine"):
+            mine = {str(x).strip().casefold() for x in my_customers}
+            visible = [a for a in visible if str(a.get("Đối tác") or "").strip().casefold() in mine]
+            st.caption(f"Đang xem công việc của {len(mine)} khách hàng mày phụ trách.")
+            if st.button("← Xem tất cả khách hàng", key="erp_clear_mine"):
+                st.session_state.pop("_erp_only_mine", None)
+                st.rerun()
+        if not visible:
+            if data_errors:
+                st.warning("Chưa đủ dữ liệu để xác minh danh sách.")
+            elif not actions:
+                st.success("Chưa phát hiện việc cần xử lý trong dữ liệu đã kiểm tra.")
+            else:
+                st.info("Không có việc khớp bộ lọc này. Chọn 'Tất cả' hoặc xóa từ khóa tìm kiếm.")
 
+        shown, current_page, total_pages = page_actions(visible, st.session_state.get("_erp_page", 1))
+        st.caption(f"{len(visible)} công việc · Trang {current_page}/{total_pages}. Không tự cắt danh sách ở 5 dòng.")
+        for r in shown:
+            key = identity(r)
+            parts = explain(r)
+            expanded = st.session_state.get("_erp_selected") == key
+            with st.container(border=True):
+                tag = "🔴" if r["Mức"] == "Nghiêm trọng" else "🟠" if r["Mức"] == "Cao" else "🔵"
+                st.markdown(f"**{tag} {parts['title']}** · **{parts['po']}**")
+                st.caption(f"{parts['partner']} · {parts['due']}")
+                if not expanded:
+                    if st.button("Xem chi tiết & cách xử lý", key="erp_details_" + str(abs(hash(key))), width="stretch"):
+                        st.session_state["_erp_selected"] = key
+                        st.rerun()
+                else:
+                    st.write(f"**Vấn đề:** {parts['title']}")
+                    st.write(f"**Đơn/kiện:** {parts['po']} · {parts['partner']}")
+                    st.write(f"**Hạn/tình trạng:** {parts['due']}")
+                    st.write(f"**Việc cần làm:** {parts['next']}.")
+                    st.caption(f"Nơi xử lý: {parts['owner']}. Thông tin thiếu = chưa xác minh, không được tự đánh dấu hoàn thành.")
+                    if st.button(f"➡️ Xử lý ngay tại {parts['owner']}", key="erp_action_" + str(abs(hash(key))), type="primary", width="stretch"):
+                        _navigate(st, parts["owner"], r)
+                    if parts["po"] != "Chưa xác định số PO / mã kiện" and "Kho hàng" in pages:
+                        if st.button("🔗 Xem hồ sơ PO và mọi liên kết", key="erp_hub_" + str(abs(hash(key))), width="stretch"):
+                            st.session_state["_pending_hub_search_po"] = parts["po"]
+                            _navigate(st, "Kho hàng", r)
+                    if st.button("Thu gọn", key="erp_close_" + str(abs(hash(key)))):
+                        st.session_state.pop("_erp_selected", None)
+                        st.rerun()
+        if total_pages > 1:
+            c1, c2 = st.columns(2)
+            if c1.button("← Trang trước", disabled=current_page <= 1, key="erp_prev", width="stretch"):
+                st.session_state["_erp_page"] = current_page-1; st.session_state.pop("_erp_selected",None); st.rerun()
+            if c2.button("Trang sau →", disabled=current_page >= total_pages, key="erp_next", width="stretch"):
+                st.session_state["_erp_page"] = current_page+1; st.session_state.pop("_erp_selected",None); st.rerun()
+
+        with st.expander("＋ Tạo việc mới / mở chức năng khác", expanded=False):
+            for page, label in QUICK_ACTIONS:
+                if page in pages and st.button(label, key=f"erp_quick_{page}", width="stretch"):
+                    _navigate(st, page)
         if "Quản lý PO" in pages:
             conflicts = cross_customer_conflicts(customer_po_rows)
-            with st.expander(f"Kiểm tra trùng số PO giữa khách hàng ({len(conflicts)})", expanded=bool(conflicts)):
-                if conflicts:
-                    st.warning("Trùng số PO ở **hai khách khác nhau**. Kiểm tra trước khi xác nhận hoặc xuất hóa đơn.")
-                    for item in conflicts[:20]:
-                        st.write(f"**{item['Số PO']}** · {item['Khách hàng khác nhau']}")
-                    if len(conflicts) > 20:
-                        st.caption(f"Còn {len(conflicts)-20} số PO khác; mở Quản lý PO để tra cứu.")
-                    if st.button("Tra cứu PO bị trùng", key="erp_duplicates_go"):
-                        _navigate(st, "Quản lý PO")
-                elif data_errors:
-                    st.warning("Chưa thể xác minh PO trùng do dữ liệu đọc chưa đầy đủ.")
-                else:
-                    st.caption("Không phát hiện số PO trùng giữa nhiều khách trong dữ liệu đã đọc.")
-
-        with st.expander("Checklist 5 phút · Trước khi xác nhận hoàn thành", expanded=False):
-            st.markdown("**1. Có PO khách:** đúng khách, đúng mã PO, đúng số lượng và lưu file PO gốc.")
-            st.markdown("**2. Đặt NCC:** có PO NCC, xác nhận nhà cung cấp đã nhận đơn, ghi ETA và lịch trả NCC.")
-            st.markdown("**3. Nhập khẩu (nếu có):** invoice thương mại, packing list, bill/AWB, đơn vị khai báo, tờ khai ECUS và tình trạng thông quan. Khi chưa đủ, giữ trạng thái 'chưa xác minh'.")
-            st.markdown("**4. Giao khách:** kiểm số lượng/QC, lịch giao và biên bản giao có bằng chứng; sau đó kiểm hóa đơn.")
-            st.markdown("**5. Tiền & đóng PO:** đối chiếu tiền khách trả, các đợt trả NCC, ngày trả, UNC/sao kê và chứng từ còn thiếu.")
-            st.caption("Danh sách này là hướng dẫn thao tác, không thay đổi điều kiện chốt PO hay công thức tài chính hiện có.")
-
-        with st.expander("Hướng dẫn người mới · Mở đúng chỗ để làm", expanded=False):
-            st.caption("Chỉ làm một bước đang có việc; đừng cố hoàn tất cả 13 bước trong một lần.")
-            st.caption("Hướng dẫn nhanh. Không phải 13 màn hình bắt buộc: một nghiệp vụ có thể thực hiện nhiều bước liền nhau.")
+            with st.expander(f"Kiểm tra số PO trùng khách ({len(conflicts)})", expanded=bool(conflicts)):
+                for item in conflicts:
+                    st.warning(f"PO {item['Số PO']} có nhiều khách: {item['Khách hàng khác nhau']}")
+                if conflicts and st.button("Mở quản lý PO", key="erp_duplicates_go"):
+                    _navigate(st, "Quản lý PO")
+                if not conflicts and not data_errors:
+                    st.caption("Không thấy PO trùng khác khách trong dữ liệu đã đọc.")
+        with st.expander("Hướng dẫn người mới · 13 bước từ báo giá đến đóng PO", expanded=False):
             for code, label, page, instruction in WORKFLOW_STEPS:
-                if page not in pages:
-                    continue
-                left, right = st.columns([4, 1], vertical_alignment="center")
-                left.markdown(f"**{code}. {label}**  ")
-                left.caption(instruction)
-                if right.button("Mở", key=f"erp_step_{code}", width="stretch"):
+                if page not in pages: continue
+                st.markdown(f"**{code}. {label}** · {instruction}")
+                if st.button("Mở " + label, key=f"erp_step_{code}"):
                     _navigate(st, page)
