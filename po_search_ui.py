@@ -11,7 +11,10 @@ FIELDS = ("customer", "customer_po", "po_no", "po_number", "supplier_po",
           "supplier", "supplier_name", "partner", "item_code", "item_name",
           "specs", "hev_code", "imv_code", "sku", "quote_no", "invoice_no",
           "doc_no", "doc_type", "file_name", "awb", "carrier", "note",
-          "description", "status", "stage", "item_key", "history_id")
+          "description", "status", "stage", "item_key", "history_id",
+          "po_date", "order_date", "invoice_date", "created_at", "deadline",
+          "eta", "delivered_on", "received_on", "serial_no", "part_number",
+          "model", "lot_no", "awb_no", "tracking_no", "customer_code", "cust_code")
 
 
 def fold(value):
@@ -125,6 +128,7 @@ def related_index(pairs, fetch_rows, stock_rows=None):
         ("db_supplier_orders", "customer", "customer_po"),
         ("crm_po_follow", "customer", "po_no"),
         ("crm_payments", "partner", "po_no"),
+        ("crm_tracking", "partner", "po_no"),
         ("crm_documents", "customer", "po_no"),
         ("crm_po_files", "customer", "customer_po"),
         ("crm_quote_outcomes", "customer", "po_no"),
@@ -136,6 +140,9 @@ def related_index(pairs, fetch_rows, stock_rows=None):
         except Exception:
             continue  # an unavailable optional table must not invent search results
         for r in rows:
+            # NCC tracking uses supplier identity, not customer; only KH tracking can join here.
+            if table == "crm_tracking" and str(r.get("order_type") or "").strip().upper() == "NCC":
+                continue
             cust = str(r.get(customer_col) or "").strip().upper()
             refs = re.split("[,;]", str(r.get(po_col) or "")) if table in (
                 "crm_documents", "crm_quote_outcomes") else [r.get(po_col)]
