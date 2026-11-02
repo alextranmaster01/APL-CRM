@@ -1,0 +1,36 @@
+"""ERP-V2 staging regression guard for the Streamlit warehouse import route.
+
+No DB writes. SQL transaction correctness is verified separately on staging.
+"""
+from pathlib import Path
+import ast
+import unittest
+
+SOURCE = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+
+
+class StreamlitSafeImportTests(unittest.TestCase):
+    def test_streamlit_source_compiles(self):
+        ast.parse(SOURCE)
+
+    def test_import_does_not_delete_stock_before_insert(self):
+        body = SOURCE.split('elif step == "executing":', 1)[1].split(
+            '# --- BẢNG KHO (rộng hết màn hình) ---', 1)[0]
+        self.assertNotIn('supabase.table("crm_purchases").delete()', body)
+        self.assertNotIn('db_insert_each("crm_purchases", final_list)', body)
+        self.assertIn('"crm_import_kho_safe"', body)
+
+    def test_import_is_restricted_to_staging_database(self):
+        body = SOURCE.split('elif step == "executing":', 1)[1].split(
+            '# --- BẢNG KHO (rộng hết màn hình) ---', 1)[0]
+        self.assertIn('urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co"', body)
+
+    def test_import_preserves_existing_rows_on_duplicate(self):
+        body = SOURCE.split('elif step == "executing":', 1)[1].split(
+            '# --- BẢNG KHO (rộng hết màn hình) ---', 1)[0]
+        self.assertIn('"expected"', body)
+        self.assertIn('"p_existing": enrich', body)
+        self.assertIn('planned_dup_ids', body)
+
+if __name__ == "__main__":
+    unittest.main()
