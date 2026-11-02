@@ -7635,7 +7635,10 @@ def render_repair_jobs():
     pending=st.session_state.pop("_repair_pending_pick",None)
     if pending in choices: st.session_state["repair_pick"]=pending
     if st.session_state.get("repair_pick") not in choices: st.session_state["repair_pick"]=""
-    selected=st.selectbox("Mở phiếu",choices,key="repair_pick",format_func=lambda k:"＋ Nhận hàng mới" if not k else f"{k} · {safe_str(lookup[k].get('item_name'))} · {safe_str(lookup[k].get('customer'))}")
+    selected=po_pick_one("Tìm phiếu sửa chữa theo mã / tên / quy cách / serial",choices,key="repair_pick",
+        display=lambda k:"＋ Nhận hàng mới" if not k else f"{k} · {safe_str(lookup[k].get('item_name'))} · {safe_str(lookup[k].get('customer'))}",
+        index=lambda k:po_row_text(lookup[k]) if k else "", initial="")
+    if selected is None: return
     edit_slot="_repair_edit_base"
     if st.session_state.get("_repair_edit_selected") != selected or edit_slot not in st.session_state:
         st.session_state[edit_slot]=dict(lookup.get(selected,{})); st.session_state["_repair_edit_selected"]=selected
@@ -14934,6 +14937,26 @@ if t_docs:
                 st.download_button(f"📊 Tải {no}.xlsx", xb, file_name=f"{no}.xlsx", key="dl_bb_xlsx")
 
     with d_add:
+        doc_pairs = set()
+        for table, customer_field, po_field in (("db_customer_orders","customer","po_number"),
+                                                 ("crm_purchases","customer","po_no"),
+                                                 ("crm_payments","partner","po_no"),
+                                                 ("crm_po_follow","customer","po_no")):
+            try:
+                for _r in fetch_all_rows(table):
+                    _c, _p = safe_str(_r.get(customer_field)).strip(), safe_str(_r.get(po_field)).strip()
+                    if _c and _p: doc_pairs.add((_c, _p))
+            except Exception:
+                pass
+        doc_pairs = sorted(doc_pairs)
+        doc_search_index = [None]
+        def _doc_extra(pair):
+            if doc_search_index[0] is None:
+                doc_search_index[0] = po_related_index(doc_pairs, fetch_all_rows)
+            return doc_search_index[0].get((pair[0].upper(), pair[1].upper()), "")
+        doc_pair = po_pick_one("Tìm PO / item / mã hàng / Specs trước khi gắn chứng từ", doc_pairs,
+            key="doc_add_pair", display=lambda p:f"{p[1]} · {p[0]}", index=_doc_extra)
+        st.caption("Chọn kết quả để điền đúng PO và khách hàng. Nếu chứng từ chưa có PO trong hệ thống, vẫn có thể gõ PO mới trực tiếp ở biểu mẫu.")
         with st.form("f_doc_add", clear_on_submit=True):
             a1, a2, a3 = st.columns(3)
             n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
@@ -14941,8 +14964,14 @@ if t_docs:
             n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY")
             b1, b2, b3 = st.columns(3)
             n_ent = b1.selectbox("Pháp nhân *", [""] + ENTITIES)
-            n_cus = b2.selectbox("Khách hàng *", _cust_opts, accept_new_options=True, help="Bỏ trống -> lấy khách của PO")
-            n_po = b3.selectbox("PO", _po_opts, accept_new_options=True)
+            _doc_cust = doc_pair[0] if doc_pair else ""
+            n_cus = b2.selectbox("Khách hàng *", _cust_opts,
+                index=_cust_opts.index(_doc_cust) if _doc_cust in _cust_opts else 0,
+                key=f"doc_add_cust_{_doc_cust or 'new'}", accept_new_options=True,
+                help="Bỏ trống -> lấy khách của PO; xác minh lại nếu khách bị trùng.")
+            n_po = b3.text_input("Số PO", value=doc_pair[1] if doc_pair else "",
+                key=f"doc_add_number_{doc_pair or 'new'}",
+                help="Được nhập trực tiếp hoặc chọn từ ô tìm PO/item phía trên. Không tự ghi chứng từ khi chưa bấm Lưu.")
             c1, c2 = st.columns([1, 2])
             n_amt = c1.number_input("Số tiền (VND)", min_value=0.0, step=1000.0, format="%.0f")
             n_note = c2.text_input("Ghi chú")
