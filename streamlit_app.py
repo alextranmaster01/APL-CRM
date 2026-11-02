@@ -1,6 +1,24 @@
 from urllib.parse import urlparse
 import streamlit as st
-from erp_po_hub import group_stock as po_group_stock, dossier as po_dossier, impact as po_impact, quote_from_stock as po_quote_from_stock, customer_identity as po_customer_identity, quote_selection_from_stock as po_quote_selection, po_key as po_identity_key
+# Streamlit can delete a watched module from sys.modules during an import while
+# hot-reloading on Cloud. Python's importlib then raises a transient KeyError.
+# Retry exactly once; any repeat or genuine error is allowed to surface.
+import importlib as _po_importlib
+def _import_po_hub_once_after_hot_reload():
+    try:
+        return _po_importlib.import_module("erp_po_hub")
+    except KeyError:
+        return _po_importlib.import_module("erp_po_hub")
+
+_po_hub_module = _import_po_hub_once_after_hot_reload()
+po_group_stock = _po_hub_module.group_stock
+po_dossier = _po_hub_module.dossier
+po_impact = _po_hub_module.impact
+po_quote_from_stock = _po_hub_module.quote_from_stock
+po_customer_identity = _po_hub_module.customer_identity
+po_quote_selection = _po_hub_module.quote_selection_from_stock
+po_identity_key = _po_hub_module.po_key
+del _po_hub_module, _import_po_hub_once_after_hot_reload, _po_importlib
 # Startup-stable Streamlit PO search helpers: no separate module import during hot deploy.
 # Keep the code isolated to prevent collisions with existing ERP globals.
 def _initialize_po_search_helpers():
