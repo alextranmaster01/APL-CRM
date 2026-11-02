@@ -351,8 +351,8 @@ PALETTE = {
 }
 # Theme gốc (giống .streamlit/config.toml) – nếu máy chủ thiếu file config.toml (dễ sót khi upload GitHub vì thư mục .streamlit bị ẩn)
 # thì app tự đặt theme này để các ô nhập / bảng / popover cũng tối dịu như nền.
-THEME_OPTS = {"base": "dark", "primaryColor": "#2F9BFF", "backgroundColor": "#0A1626", "secondaryBackgroundColor": "#152740",
-              "textColor": "#EAF2FB", "borderColor": "#284466", "showWidgetBorder": True, "dataframeBorderColor": "#1E3352",
+THEME_OPTS = {"base": "dark", "primaryColor": "#1479FF", "backgroundColor": "#0A1626", "secondaryBackgroundColor": "#101E30",
+              "textColor": "#F6FAFF", "borderColor": "#45698D", "showWidgetBorder": True, "dataframeBorderColor": "#1E3352",
               "dataframeHeaderBackgroundColor": "#101E30", "linkColor": "#8FD0FF", "baseRadius": "12px", "buttonRadius": "10px",
               "baseFontSize": 14}
 
@@ -784,6 +784,13 @@ _CSS_VARS = {"dark": "--crm-glass:rgba(17,28,50,.62);--crm-glass2:rgba(26,42,74,
                       "--crm-glow1:rgba(59,130,246,.16);--crm-glow2:rgba(34,211,238,.12);--crm-glow3:rgba(245,181,74,.10);--crm-sun:rgba(244,196,106,.18);--crm-mullion:rgba(37,99,235,.03);"}
 st.markdown(re.sub(r"#[0-9A-Fa-f]{6}\b", lambda m: PALETTE[UI_THEME].get(m.group(0).upper(), m.group(0)),
                    _css_raw.replace("<style>", "<style>\n:root{" + _CSS_VARS[UI_THEME] + "}", 1)), unsafe_allow_html=True)
+
+
+# STI CRM 3D Glass: PRESENTATION ONLY. Applied after legacy CSS to avoid
+# changing widgets, KPI bindings, permissions, calculations or workflows.
+if UI_THEME == "dark":
+    from streamlit_glass_theme import STAGING_GLASS_CSS
+    st.markdown(STAGING_GLASS_CSS, unsafe_allow_html=True)
 
 def _esc(s):
     import html
