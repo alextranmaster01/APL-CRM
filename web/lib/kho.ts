@@ -3,23 +3,53 @@ import { fetchAll, MOCK, writeDb } from "./db";
 import { pyPost } from "./py";
 import type { User } from "./auth";
 
-// Port import Kho (read_kho_file + kho_sig chạy Python). mode new = bỏ dòng trùng; overwrite = xoá dòng cũ trùng rồi ghi mới.
+// ERP-V2: import is one atomic SQL transaction. Existing rows are enriched only;
+// no delete-then-insert, no loss of buying prices, images, PO IDs or manual notes.
 const F = ["id", "note", "customer", "item_code", "item_name", "specs", "buying_price_vnd", "supplier_name", "po_no", "po_date", "hev_code", "qty", "po_unit_price_vnd", "nuoc"];
+const SNAPSHOT = ["customer", "po_no", "po_date", "item_name", "specs", "hev_code", "qty", "po_unit_price_vnd"] as const;
 const audit = (u: User, action: string, detail: string) => writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action, tbl: "crm_purchases", detail });
 
 export async function importKho(u: User, file: File, rate: number, mode: string) {
   if (!file?.size) throw new Error("Chọn file Excel Kho.");
-  if (MOCK) return `MOCK: đọc ${file.name}.`;
-  const old = (await fetchAll("crm_purchases")).map((r) => Object.fromEntries(F.map((k) => [k, r[k]])));
-  const { recs } = await (await pyPost("kho", { file: Buffer.from(await file.arrayBuffer()).toString("base64"), rate, old })).json();
+  if (!["new", "overwrite"].includes(mode)) throw new Error("Chế độ import không hợp lệ.");
+  if (MOCK) return `MOCK: đọc ${file.name} (không ghi dữ liệu).`;
+  const originals = await fetchAll("crm_purchases");
+  const old = originals.map((r) => Object.fromEntries(F.map((k) => [k, r[k]])));
+  const response = await pyPost("kho", { file: Buffer.from(await file.arrayBuffer()).toString("base64"), rate, old });
+  if (!response.ok) throw new Error(`Không đọc được Excel Kho (HTTP ${response.status}): ${(await response.text()).slice(0, 200)}`);
+  const parsed = await response.json();
+  if (!Array.isArray(parsed.recs)) throw new Error("Kết quả đọc Excel không hợp lệ; không ghi dữ liệu.");
   const best = new Map<string, any>();
-  for (const r of recs as any[]) { const b = best.get(r._sig); if (!b || (Number(r.buying_price_rmb) || 0) < (Number(b.buying_price_rmb) || 0)) best.set(r._sig, r); }
-  const all = [...best.values()], dup = all.filter((r) => r._dup != null);
-  const ins = (mode === "overwrite" ? all : all.filter((r) => r._dup == null)).map(({ _sig, _dup, id, ...r }) => r);
-  if (mode === "overwrite") for (let i = 0; i < dup.length; i += 200) { const { error } = await writeDb().from("crm_purchases").delete().in("id", dup.slice(i, i + 200).map((r) => r._dup)); if (error) throw new Error(error.message); }
-  for (let i = 0; i < ins.length; i += 500) { const { error } = await writeDb().from("crm_purchases").insert(ins.slice(i, i + 500)); if (error) throw new Error(error.message); }
-  const msg = `Đọc ${recs.length} dòng · ghi ${ins.length} · trùng ${dup.length}${mode === "overwrite" ? " (đã ghi đè)" : " (bỏ qua)"}.`;
-  await audit(u, "Import Kho (web)", `${file.name}: ${msg}`);
+  for (const r of parsed.recs) {
+    if (!r || typeof r !== "object" || typeof r._sig !== "string") throw new Error("File Excel có dòng không hợp lệ.");
+    const b = best.get(r._sig);
+    if (!b || (Number(r.buying_price_rmb) || 0) < (Number(b.buying_price_rmb) || 0)) best.set(r._sig, r);
+  }
+  const all = [...best.values()];
+  if (all.length > 5000) throw new Error("File chứa hơn 5000 dòng khác nhau; hãy chia file để import an toàn.");
+  const clean = ({ _sig, _dup, _row, id, created_at, ...row }: any) => row;
+  const index = new Map(originals.map((r) => [Number(r.id), r]));
+  const seen = new Set<number>();
+  const existing = mode === "overwrite" ? all.filter((r) => r._dup != null).map((r) => {
+    const id = Number(r._dup), previous = index.get(id);
+    if (!Number.isSafeInteger(id) || id <= 0 || !previous || seen.has(id)) throw new Error("Dòng bị trùng hoặc có ID nguồn không hợp lệ; hãy tải lại.");
+    seen.add(id);
+    return {
+      id,
+      expected: Object.fromEntries(SNAPSHOT.map((k) => [k, previous[k] ?? null])),
+      record: clean(r),
+    };
+  }) : [];
+  const fresh = all.filter((r) => r._dup == null).map(clean);
+  // All rows are committed together by the staging RPC or all rolled back.
+  const { data, error } = await writeDb().rpc("crm_import_kho_safe", {
+    p_new: fresh, p_existing: existing, p_actor: u.username,
+  });
+  if (error) throw new Error(`Chưa import Kho: ${error.message}. Không có xóa/gõ đè dòng cũ.`);
+  const inserted = Number(data?.inserted ?? 0), enriched = Number(data?.enriched ?? 0);
+  const skipped = all.length - inserted - enriched;
+  const msg = `Đọc ${parsed.recs.length} dòng · thêm mới ${inserted} · bổ sung ô trống ${enriched} · bỏ qua trùng ${skipped}. Không ghi đè giá mua và ghi chú thủ công.`;
+  await audit(u, "Import Kho an toàn (web)", `${file.name}: ${msg}`);
   return msg;
 }
 
