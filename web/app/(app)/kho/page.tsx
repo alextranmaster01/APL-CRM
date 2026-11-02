@@ -50,7 +50,7 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
             <PoSearchSelect name="pair" pairs={pairs.filter(x => !!x.split("\t")[0])} searchIndex={pairSearch} samples={pairSamples} initial={f.pair || (edit ? `${String(edit.customer ?? "").trim()}\t${String(edit.po_no ?? "").trim()}` : undefined)} className={inputCls} />
             <input name="new" required placeholder="Số PO mới" className={`${inputCls} w-36`} /><input name="pw" type="password" required placeholder="Mật khẩu xác nhận" className={`${inputCls} w-40`} />
             <label className="text-sm"><input type="checkbox" name="confirm" value="1" /> Xác nhận đồng bộ số PO</label><button className={btn}>Lưu số PO đồng bộ</button>
-            <p className="w-full text-xs text-sub">Đổi số PO ở kho và tất cả bảng liên quan (PO khách, PO NCC, Tracking, Thanh toán, Chứng từ, Dự án…).</p></form>
+            <p className="w-full text-xs text-sub">Chỉ đổi đồng bộ các item Kho thuộc PO chưa có liên kết. Nếu đã phát sinh PO khách, NCC, Tracking, thanh toán hoặc chứng từ, hệ thống khóa để tránh sửa lệch; phải điều chỉnh ở nghiệp vụ gốc.</p></form>
           : <p className="mt-2 text-xs text-sub">Chưa có PO khách liên kết với kho.</p>}</details>
         <details className="glass p-3" open={!!f.pair}><summary className="cursor-pointer text-sm">📤 Tạo báo giá từ PO trong Kho</summary>
           {pairs.some(x => !!x.split("\t")[0]) ? <form action="/quotes/new" method="get" className="mt-2 flex flex-wrap items-center gap-2">
@@ -65,7 +65,7 @@ export default async function Kho({ searchParams: f }: { searchParams: SP }) {
             <form action={khoAction} className="flex flex-wrap items-center gap-2"><input type="hidden" name="op" value="import" />
               <b className="w-full text-sm">📥 Import kho từ Excel</b><input type="file" name="file" accept=".xlsx,.xls" required className="text-sm" />
               <input name="rate" placeholder="Tỷ giá RMB" className={`${inputCls} w-28`} />
-              <select name="mode" className={inputCls}><option value="new">Chỉ import dòng mới</option><option value="overwrite">Ghi đè dòng trùng</option></select><button className={btn}>Import</button></form>
+              <select name="mode" className={inputCls}><option value="new">Chỉ import dòng mới</option><option value="overwrite">Bổ sung thông tin trống (giữ giá/ghi chú đã nhập)</option></select><button className={btn}>Import</button></form>
             <div className="flex flex-col gap-2"><a href="/api/kho-xlsx" className={btn}>⬇️ Xuất kho ra Excel</a>
               <a href="/master?k=sku&sugg=1" className={btn} title="Gợi ý / gắn mã MISA cho bảng giá mua (Master data › Mã hàng)">🔗 Gắn SKU (MISA)</a>
               <a href="/kho/images" className={btn}>🖼 Tự tìm ảnh hàng tiêu chuẩn</a>
