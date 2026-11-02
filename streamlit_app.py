@@ -6451,8 +6451,10 @@ def render_progress_update():
         else:choices=[r for r in cached_alerts().get(group,[]) if r.get("__target_id") is not None]
         with st.expander("🔔 Chọn cảnh báo để cập nhật tiến độ",expanded=True):
             if choices:
-                i=st.selectbox("PO cần cập nhật",range(len(choices)),format_func=lambda i:f"{choices[i].get('PO')} · {choices[i].get('Đối tác') or choices[i].get('Khách hàng') or choices[i].get('partner')}",key="progress_group_pick_"+group)
-                if st.button("Mở cập nhật",key="progress_group_open"):
+                i=po_pick_one("Tìm PO cần cập nhật",range(len(choices)),
+                    display=lambda i:f"{choices[i].get('PO')} · {choices[i].get('Đối tác') or choices[i].get('Khách hàng') or choices[i].get('partner')}",
+                    index=lambda i:po_row_text(choices[i]),key="progress_group_pick_"+group)
+                if st.button("Mở cập nhật",key="progress_group_open",disabled=i is None):
                     st.session_state["_progress_target"]=(choices[i]["__target_kind"],choices[i]["__target_id"])
                     st.session_state.pop("_progress_base",None);st.session_state.pop("_progress_group",None);st.rerun()
             else:st.success("Nhóm cảnh báo này đã được xử lý.")
@@ -7098,7 +7100,11 @@ def render_shipments(customs=False):
             st.session_state[prefix+'_selected'] = _bill_id
         if _bill_id is None:
             st.warning(f"Không tìm thấy mã kiện **{_bill_focus.get('po', '')}** trong danh sách. Kiểm tra tờ khai ECUS hoặc PO NCC liên kết.")
-    selected_id=st.selectbox('Chọn mã kiện để xem chi tiết',list(by_package),index=None,format_func=lambda sid:f"{by_package[sid]['bill_no']} · {by_package[sid]['carrier']}",key=prefix+'_selected')
+    selected_id=po_pick_one('Tìm mã kiện / PO NCC / item',list(by_package),
+        display=lambda sid:f"{by_package[sid]['bill_no']} · {by_package[sid]['carrier']}",
+        index=lambda sid:" ".join([po_row_text(by_package[sid])] +
+            [po_row_text(r) for r in lines if r.get("shipment_id")==sid]),
+        key=prefix+'_selected')
     if selected_id is None:return
     package=by_package[selected_id]
     current=[l for l in lines if l['shipment_id']==selected_id]
@@ -12781,8 +12787,9 @@ def render_payments():
                      expanded=bool(_wait) and datetime.now().day >= INVOICE_REMIND_DAY):
         st.caption("Đơn giao xong (có bằng chứng) tự vào đây. Cuối tháng: chọn khách → tick các PO cùng 1 hoá đơn → nhập số + ngày HĐ → "
                    "hạn thanh toán tự tính theo điều khoản của khách.")
-        _ic = st.selectbox("Khách hàng", list(_wait), key="inv_cus", format_func=lambda c: f"{c} ({len(_wait[c])} đơn)",
-                           placeholder="Không có đơn chờ xuất hoá đơn", disabled=not _wait)
+        _ic = po_pick_one("Tìm khách hàng / PO đang chờ xuất hóa đơn",list(_wait),key="inv_cus",
+            display=lambda c:f"{c} ({len(_wait[c])} đơn)",
+            index=lambda c:" ".join(po_row_text(r) for r in _wait.get(c, []) if isinstance(r,dict))) if _wait else None
         _rows = _wait.get(_ic, [])
         df_w = pd.DataFrame([{"Chọn": True, "id": r.get("id"), "PO": safe_str(r.get("po_no")), "Ngày giao": safe_str(r.get("delivered_date")),
                               "Giá trị": to_float(r.get("amount")) or None} for r in _rows], columns=["Chọn", "id", "PO", "Ngày giao", "Giá trị"])
