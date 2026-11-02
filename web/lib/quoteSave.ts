@@ -20,16 +20,9 @@ export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; stat
   const customer = s(q.customer), quoteNo = s(q.quoteNo);
   if (!customer) throw new Error("Chọn khách!");
   if (!quoteNo) throw new Error("Nhập Số Báo Giá trước khi lưu!");
-  // Customer code is resolved on the server, never trusted from browser payload.
-  const matches = (await fetchAll("crm_customers")).filter((x) =>
-    s(x.short_name).toUpperCase() === customer.toUpperCase());
-  const codes = [...new Set(matches.map((x) => s(x.cust_code)).filter(Boolean))];
-  if (matches.length !== 1 || codes.length !== 1)
-    throw new Error(`Khách ${customer} chưa có đúng một mã nội bộ trong Master Data; không lưu báo giá thiếu mã.`);
-  const custCode = codes[0];
   const hid = `${customer}_${Math.floor(Date.now() / 1000)}_${Math.random().toString(16).slice(2, 8)}`;
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
-  const all = quoteRecords({ ...q, customer, quoteNo, custCode }, u.username, hid, today);
+  const all = quoteRecords({ ...q, customer, quoteNo }, u.username, hid, today);
   if (!all.length) throw new Error("Chưa có dòng hàng nào.");
   if (all.some((r) => r.qty <= 0)) throw new Error("Có dòng số lượng ≤ 0.");
   if (all.some((r) => r._bad)) throw new Error("Có ô công thức lỗi hoặc thiếu tỷ giá RMB – sửa trước khi lưu.");
