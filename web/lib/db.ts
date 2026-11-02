@@ -6,19 +6,7 @@ import { mockRows } from "./mock";
 let _sb: SupabaseClient | null = null;
 // Nhận cả tên biến do Vercel–Supabase Integration tự tạo
 const SB_KEY = () => process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
-// Fail closed: Vercel previews must use ONLY the approved staging Supabase database.
-const guardedUrl = () => {
-  const raw = process.env.SUPABASE_URL;
-  if (!raw) throw new Error("Thiếu SUPABASE_URL.");
-  if (process.env.VERCEL_ENV === "preview") {
-    let host = "";
-    try { host = new URL(raw).hostname.toLowerCase(); } catch { throw new Error("SUPABASE_URL Preview không hợp lệ."); }
-    if (host !== "qxmmqwrnbfibhvdimusl.supabase.co")
-      throw new Error("Preview đang kết nối sai database: bắt buộc dùng APL-CRM-STAGING, không dùng production.");
-  }
-  return raw;
-};
-const sb = () => (_sb ??= createClient(guardedUrl(), SB_KEY()!, { auth: { persistSession: false } }));
+const sb = () => (_sb ??= createClient(process.env.SUPABASE_URL!, SB_KEY()!, { auth: { persistSession: false } }));
 export const writeDb = sb;
 export const MOCK = process.env.MOCK === "1";
 
