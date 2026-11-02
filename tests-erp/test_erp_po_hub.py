@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from erp_po_hub import dossier, impact, quote_from_stock, customer_identity
+from erp_po_hub import dossier, impact, quote_from_stock, customer_identity, quote_selection_from_stock
 
 
 def sample():
@@ -47,3 +47,46 @@ def test_customer_code_required_unique():
     assert customer_identity('ABC', [{'short_name':'ABC','cust_code':'CHT482'}]) == 'CHT482'
     with pytest.raises(ValueError): customer_identity('ABC',[{'short_name':'ABC','cust_code':''}])
     with pytest.raises(ValueError): customer_identity('ABC',[{'short_name':'ABC','cust_code':'1'}, {'short_name':'ABC','cust_code':'2'}])
+
+def test_click_one_row_quotes_every_item_of_same_customer_po():
+    data = sample()['crm_purchases'] + [
+        {'id': 4, 'customer': 'ABC', 'po_no': 'PO-2', 'qty': 9},
+        {'id': 5, 'customer': 'ABC', 'po_no': 'PO-1', 'qty': 4},
+    ]
+    out = quote_selection_from_stock(data, anchor_id=1)
+    assert out['stock_ids'] == [1, 2, 5] and out['mode'] == 'all_po'
+    assert out['customer'] == 'ABC' and out['po'] == 'PO-1'
+    assert quote_selection_from_stock(data, anchor_id=3)['stock_ids'] == [3]
+
+
+def test_ticks_only_selected_lines_of_one_po():
+    rows = sample()['crm_purchases']
+    out = quote_selection_from_stock(rows, selected_ids=[2])
+    assert out['stock_ids'] == [2] and out['mode'] == 'selected'
+    assert quote_selection_from_stock(rows, selected_ids=[2, 1])['stock_ids'] == [1, 2]
+
+
+@pytest.mark.parametrize('ids', [[1, 3], [1, 999], [1, 1], []])
+def test_tick_rejects_mixed_customer_missing_or_duplicate(ids):
+    with pytest.raises(ValueError):
+        quote_selection_from_stock(sample()['crm_purchases'], selected_ids=ids)
+
+
+def test_click_rejects_missing_po_and_invalid_qty():
+    rows = sample()['crm_purchases'] + [{'id': 8, 'customer': 'ABC', 'po_no': '', 'qty': 3}]
+    with pytest.raises(ValueError, match='Khách hàng'):
+        quote_selection_from_stock(rows, anchor_id=8)
+    with pytest.raises(ValueError):
+        quote_selection_from_stock(rows, anchor_id=999)
+    rows[1]['qty'] = 0
+    with pytest.raises(ValueError):
+        quote_selection_from_stock(rows, anchor_id=1)
+
+
+def test_click_matches_normalized_po_but_never_other_customer():
+    rows = sample()['crm_purchases'] + [
+        {'id': 6, 'customer': ' abc ', 'po_no': ' po-1 ', 'qty': 1}
+    ]
+    assert quote_selection_from_stock(rows, anchor_id=2)['stock_ids'] == [1, 2, 6]
+    with pytest.raises(ValueError):
+        quote_selection_from_stock(rows, selected_ids=[1, 3])

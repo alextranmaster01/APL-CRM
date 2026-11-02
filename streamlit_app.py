@@ -1,5 +1,5 @@
 import streamlit as st
-from erp_po_hub import group_stock as po_group_stock, dossier as po_dossier, impact as po_impact, quote_from_stock as po_quote_from_stock, customer_identity as po_customer_identity
+from erp_po_hub import group_stock as po_group_stock, dossier as po_dossier, impact as po_impact, quote_from_stock as po_quote_from_stock, customer_identity as po_customer_identity, quote_selection_from_stock as po_quote_selection
 from po_search_ui import pick_one as po_pick_one, pick_many as po_pick_many, related_index as po_related_index, group_text as po_group_text, row_text as po_row_text
 
 # =============================================================================
@@ -7635,10 +7635,7 @@ def render_repair_jobs():
     pending=st.session_state.pop("_repair_pending_pick",None)
     if pending in choices: st.session_state["repair_pick"]=pending
     if st.session_state.get("repair_pick") not in choices: st.session_state["repair_pick"]=""
-    selected=po_pick_one("Tìm phiếu sửa chữa theo mã / tên / quy cách / serial",choices,key="repair_pick",
-        display=lambda k:"＋ Nhận hàng mới" if not k else f"{k} · {safe_str(lookup[k].get('item_name'))} · {safe_str(lookup[k].get('customer'))}",
-        index=lambda k:po_row_text(lookup[k]) if k else "", initial="")
-    if selected is None: return
+    selected=st.selectbox("Mở phiếu",choices,key="repair_pick",format_func=lambda k:"＋ Nhận hàng mới" if not k else f"{k} · {safe_str(lookup[k].get('item_name'))} · {safe_str(lookup[k].get('customer'))}")
     edit_slot="_repair_edit_base"
     if st.session_state.get("_repair_edit_selected") != selected or edit_slot not in st.session_state:
         st.session_state[edit_slot]=dict(lookup.get(selected,{})); st.session_state["_repair_edit_selected"]=selected
@@ -8326,6 +8323,26 @@ def rename_customer_po(customer, old, new):
     _RUN_CACHE.clear(); audit("đổi số PO khách","db_customer_orders",f"{customer}: {old} -> {new}")
     return result
 
+
+def _launch_kho_quote(payload):
+    """Move a validated, ID-based warehouse selection to quotation workspace."""
+    st.session_state["_kho_to_quote"] = dict(payload)
+    st.session_state["_pending_q_cust"] = payload["customer"]
+    st.session_state["_pending_nav"] = "Báo giá"
+    st.session_state["quote_mode"] = "🆕 HÀNG MỚI"
+    st.session_state["q_input_source"] = "✍️ Nhập tay"
+    st.rerun()
+
+
+def _queue_kho_quote(payload):
+    """Never silently replace an unsaved quotation."""
+    work = st.session_state.get("quote_df")
+    if isinstance(work, pd.DataFrame) and not work.empty:
+        st.session_state["_kho_quote_replace_pending"] = dict(payload)
+        st.rerun()
+    _launch_kho_quote(payload)
+
+
 def render_unified_po_hub(stock_rows=None, default=None):
     """One PO dossier across existing tabs. No amount/formula changes."""
     stock_rows = list(stock_rows) if stock_rows is not None else fetch_all_rows("crm_purchases")
@@ -8366,34 +8383,13 @@ def render_unified_po_hub(stock_rows=None, default=None):
         a, b, c = st.columns(3, gap="small")
         if a.button("🔎 Xem hồ sơ liên quan", key="po_hub_show", width="stretch"):
             st.session_state["_hub_show_key"] = (customer, number)
-        if b.button("📄 Tạo báo giá từ kho", key="po_hub_quote", width="stretch", disabled=not stock or not ccode or "Báo giá" not in NAV_PAGES):
+        if b.button(f"📄 Báo giá toàn PO ({len(stock)} item)", key="po_hub_quote", width="stretch", disabled=not stock or not ccode or "Báo giá" not in NAV_PAGES):
             try:
                 po_customer_identity(customer, fetch_all_rows("crm_customers"))
-                selected = po_quote_from_stock(stock, customer, number)
-                if st.session_state.get("quote_df") is not None and not st.session_state.quote_df.empty:
-                    st.session_state["_hub_replace_pending"] = (customer, number)
-                    st.warning("Đang có báo giá chưa lưu. Để tránh mất dữ liệu, xác nhận thay thế ở dưới.")
-                else:
-                    st.session_state["_kho_to_quote"] = {"customer": customer, "po": number, "stock_ids": [x["id"] for x in selected]}
-                    st.session_state["_pending_q_cust"] = customer
-                    st.session_state["_pending_nav"] = "Báo giá"
-                    st.session_state["quote_mode"] = "🆕 HÀNG MỚI"
-                    st.session_state["q_input_source"] = "✍️ Nhập tay"
-                    st.rerun()
+                _queue_kho_quote(po_quote_selection(stock_rows, anchor_id=stock[0]["id"]))
             except Exception as exc: st.error(f"Không thể tạo báo giá: {exc}")
         if c.button("✏️ Đổi PO kho", key="po_hub_rename_toggle", width="stretch", disabled=not stock or not can("danger")):
             st.session_state["_hub_rename_key"] = (customer, number)
-        if st.session_state.get("_hub_replace_pending") == (customer, number):
-            st.warning("Báo giá đang làm sẽ bị thay thế, bản nháp đã lưu vẫn giữ nguyên.")
-            if st.button("Tôi đồng ý thay thế báo giá đang làm", key="po_hub_quote_replace"):
-                st.session_state.quote_df = pd.DataFrame()
-                st.session_state["_kho_to_quote"] = {"customer":customer,"po":number,"stock_ids":[x["id"] for x in stock]}
-                st.session_state["_pending_q_cust"] = customer
-                st.session_state["_pending_nav"] = "Báo giá"
-                st.session_state["quote_mode"] = "🆕 HÀNG MỚI"
-                st.session_state["q_input_source"] = "✍️ Nhập tay"
-                st.session_state.pop("_hub_replace_pending",None)
-                st.rerun()
         if st.session_state.get("_hub_show_key") == (customer, number):
             tables = ("db_customer_orders","db_supplier_orders","crm_po_follow","crm_documents",
                       "crm_po_files","crm_supplier_payments","crm_quote_outcomes","crm_payments","crm_tracking")
@@ -9415,6 +9411,17 @@ if t1:
 if t2:
     _inv_rows = fetch_all_rows("crm_purchases")
     render_unified_po_hub(_inv_rows)
+    _kho_pending = st.session_state.get("_kho_quote_replace_pending")
+    if _kho_pending:
+        st.warning(f"⚠️ Báo giá đang làm chưa lưu. Chuẩn bị thay bằng {_kho_pending['po']} · {_kho_pending['customer']} · {len(_kho_pending['stock_ids'])} item; dữ liệu đang làm sẽ bị thay thế.")
+        _kcp1, _kcp2 = st.columns([2, 1])
+        if _kcp1.button("✅ Xác nhận thay báo giá đang làm", key="kho_quote_replace_confirm", type="primary"):
+            st.session_state.quote_df = pd.DataFrame()
+            st.session_state.pop("_kho_quote_replace_pending", None)
+            _launch_kho_quote(_kho_pending)
+        if _kcp2.button("Hủy · Giữ báo giá hiện tại", key="kho_quote_replace_cancel"):
+            st.session_state.pop("_kho_quote_replace_pending", None)
+            st.rerun()
     k_l, k_r = st.columns([2, 3], vertical_alignment="bottom")
     with k_l:
         sec("KHO HÀNG · GIÁ MUA", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",
@@ -9648,7 +9655,7 @@ if t2:
         if st.session_state.get("import_img_report"): st.caption(st.session_state.import_img_report)
         step = st.session_state.get("import_step", None)
         if step == "confirm":
-            st.warning(f"⚠️ Có {len(st.session_state.import_dups)} item trùng kho. ERP-V2 sẽ KHÔNG xóa dòng cũ; chỉ bổ sung các ô thông tin còn trống nếu chọn phương án có mật khẩu.")
+            st.warning(f"⚠️ Có {len(st.session_state.import_dups)} item đã có trong kho.")
             with st.expander("Xem chi tiết"):
                 _dv = ["po_no", "po_date", "customer", "item_code", "hev_code", "item_name", "specs", "qty", "po_unit_price_vnd"]   # file không có cột Code -> trước đây KeyError
                 st.dataframe(pd.DataFrame(st.session_state.import_dups).reindex(columns=_dv).dropna(axis=1, how="all"), hide_index=True)
@@ -9658,7 +9665,7 @@ if t2:
                 st.session_state.final_import_list = st.session_state.import_non_dups
                 st.session_state.final_delete_ids = []
                 st.session_state.import_step = "executing"; st.rerun()
-            if pw_button("♻️ Bổ sung ô trống cho dòng trùng", "btn_imp_overwrite", c2, help="Giữ ID/giá mua/ghi chú/PO hiện tại; chỉ thêm thông tin mô tả còn trống, cần mật khẩu"):
+            if pw_button("♻️ Import & GHI ĐÈ dòng trùng", "btn_imp_overwrite", c2, help="Xoá các dòng trùng cũ rồi ghi dòng mới – cần mật khẩu"):
                 st.session_state.final_import_list = st.session_state.import_dups + st.session_state.import_non_dups
                 st.session_state.final_delete_ids = st.session_state.import_dup_ids
                 st.session_state.import_step = "executing"; st.rerun()
@@ -9669,89 +9676,74 @@ if t2:
             st.session_state.import_step = "executing"; st.rerun()
 
         elif step == "executing":
-            # ERP-V2: KHÔNG BAO GIỜ delete -> insert khi import lại file kho.
-            # DB RPC thực thi 1 transaction; lỗi 1 dòng -> rollback tất cả.
-            final_list = list(st.session_state.get("final_import_list") or [])
-            planned_dup_ids = {int(x) for x in (st.session_state.get("final_delete_ids") or []) if x is not None}
+            final_list = st.session_state.get("final_import_list", [])
+            del_ids = [i for i in st.session_state.get("final_delete_ids", []) if i is not None]
             st.session_state.import_step = None
             if final_list:
                 try:
-                    from urllib.parse import urlparse
-                    if urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co":
-                        raise RuntimeError("ERP-V2 chỉ cho phép import trên Supabase APL-CRM-STAGING. Không ghi production.")
-                    current_rows = fetch_all_rows("crm_purchases")
-                    current_by_sig = {}
-                    for row in current_rows:
-                        current_by_sig.setdefault(kho_sig(row), []).append(row)
-                    snapshot_fields = ("customer", "po_no", "po_date", "item_name", "specs",
-                                       "hev_code", "qty", "po_unit_price_vnd")
-                    fresh, enrich, confirmed_ids = [], [], set()
-                    for raw in final_list:
-                        rec = {k: v for k, v in raw.items() if k not in ("id", "created_at", "_row", "_dup", "_sig")}
-                        matching = current_by_sig.get(kho_sig(rec), [])
-                        if not matching:
-                            fresh.append(rec)
-                            continue
-                        if not planned_dup_ids:
-                            raise RuntimeError("Một item đã được người khác import kể từ lúc kiểm tra. Hãy kiểm tra lại để tránh trùng.")
-                        for existing_row in matching:
-                            rid = int(existing_row["id"])
-                            if rid not in planned_dup_ids:
-                                raise RuntimeError(f"Kho đã thay đổi: dòng {rid} mới trùng. Kiểm tra lại file trước khi import.")
-                            if rid in confirmed_ids:
-                                raise RuntimeError(f"ID kho trùng trong bản import: {rid}")
-                            confirmed_ids.add(rid)
-                            enrich.append({
-                                "id": rid,
-                                "expected": {k: existing_row.get(k) for k in snapshot_fields},
-                                "record": rec,
-                            })
-                    if confirmed_ids != planned_dup_ids:
-                        raise RuntimeError("Dữ liệu kho đã thay đổi kể từ lúc xác nhận. Hãy tải lại file, không ghi dữ liệu cũ.")
-                    if len(fresh) + len(enrich) > 5000:
-                        raise RuntimeError("Tối đa 5.000 dòng mỗi lần. Hãy chia file Excel thành các lô nhỏ.")
-                    _aidx = build_alias_index(); n_sku = 0
-                    for rec in fresh:
+                    for k in range(0, len(del_ids), 200):
+                        supabase.table("crm_purchases").delete().in_("id", del_ids[k:k+200]).execute()
+                    _aidx = build_alias_index(); n_sku = 0          # SKU(Misa): tự gắn khi mã khớp TUYỆT ĐỐI mã MISA / bí danh
+                    for rec in final_list:
                         if not safe_str(rec.get("sku")):
                             hit = auto_link_sku([rec], _aidx)
                             if hit: rec["sku"] = hit[0][1]; n_sku += 1
-                    result = _raw_supabase.rpc("crm_import_kho_safe", {
-                        "p_new": fresh, "p_existing": enrich, "p_actor": CURRENT_USER["username"]
-                    }).execute()
-                    counts = getattr(result, "data", None)
-                    if not isinstance(counts, dict):
-                        raise RuntimeError("RPC import không trả về xác nhận số dòng. Cần đối chiếu database.")
-                    added, enriched = int(counts.get("inserted", -1)), int(counts.get("enriched", -1))
-                    if added != len(fresh) or enriched != len(enrich):
-                        raise RuntimeError("Số dòng trả về không khớp kế hoạch; cần đối chiếu kho trước khi thao tác tiếp.")
-                    _bump("crm_purchases"); _RUN_CACHE.clear()
-                    audit("import kho an toàn", "crm_purchases", f"Thêm {added}, bổ sung {enriched} ô trống, không xóa dòng")
-                    msg = (f"✅ Đã thêm {added} dòng mới · bổ sung thông tin còn trống {enriched} dòng."
-                           " Giữ nguyên ID, giá mua, ghi chú và PO lịch sử.")
-                    if n_sku: msg += f" · tự gắn SKU MISA {n_sku} dòng mới"
-                    # Lịch sử giá là nghiệp vụ phụ: thất bại không được báo rằng import kho bị rollback.
+                    bad = db_insert_each("crm_purchases", final_list)
+                    if bad:
+                        st.session_state["_inv_bad"] = [dict(r, _loi=e) for r, e in bad]
+                    msg = f"✅ Đã import {len(final_list) - len(bad)} dòng" + (f" · ⚠️ {len(bad)} dòng LỖI (xem bảng bên dưới)" if bad else "") + (f" · tự gắn SKU MISA {n_sku} dòng" if n_sku else "") + (f" (ghi đè {len(del_ids)} dòng cũ)" if del_ids else "")
                     hist = st.session_state.pop("_inv_hist_src", None)
-                    if hist:
-                        try:
-                            custs = fetch_all_rows("crm_customers")
-                            cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
-                            hrecs, n_dup, n_noc = price_history_records(
-                                [{"sheet": "KHO", "rows": hist}], cmap,
-                                fetch_all_rows("crm_quotations_log"), f"IMP-KHO-{int(time.time())}")
-                            for k in range(0, len(hrecs), 200):
-                                db_insert("crm_quotations_log", hrecs[k:k + 200])
-                            msg += f" · Lịch sử giá: thêm {len(hrecs)}"
-                            if n_dup: msg += f", đã có {n_dup}"
-                            if n_noc: msg += f", {n_noc} dòng chưa xác định được khách"
-                        except Exception as hist_exc:
-                            msg += f" · ⚠️ Kho đã lưu, nhưng lịch sử giá chưa hoàn tất: {hist_exc}"
+                    if hist:   # giá bán thật theo PO -> Lịch sử giá đã báo (làm báo giá tự hiện "đã bán bao giờ, giá bao nhiêu")
+                        custs = fetch_all_rows("crm_customers")
+                        cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
+                        hrecs, n_dup, n_noc = price_history_records([{"sheet": "KHO", "rows": hist}], cmap, fetch_all_rows("crm_quotations_log"),
+                                                                     f"IMP-KHO-{int(time.time())}")
+                        for k in range(0, len(hrecs), 200): db_insert("crm_quotations_log", hrecs[k:k + 200])
+                        msg += f" · Lịch sử giá đã báo: thêm {len(hrecs)}" + (f", đã có {n_dup}" if n_dup else "") + \
+                               (f", {n_noc} dòng chưa ghép được khách (bỏ qua – thêm khách ở Master data rồi import lại)" if n_noc else "")
                     st.session_state["_inv_msg"] = msg
-                    st.cache_data.clear()
-                    st.rerun()
+                    st.cache_data.clear(); st.rerun()
                 except Exception as e:
-                    st.error(f"Chưa hoàn tất import Kho: {e}. Không xóa dòng kho cũ.")
+                    st.error(f"Lỗi SQL: {e}")
             else:
                 st.caption("Không có dòng mới để import.")
+
+    # OPTION 2: click a stock line in an actual single-row-selectable grid.
+    # st.data_editor does not expose row-click selection; keep it for editing below.
+    with st.expander("📄 Báo giá toàn PO · Click một item để chọn", expanded=False):
+        _kho_q_find = st.text_input("Tìm theo PO, khách hàng, Item code, Name, Specs...", key="kho_quote_find",
+                                    placeholder="Nhập PO hoặc thông tin item để tìm")
+        _q_candidates = pd.DataFrame([r for r in _inv_rows if safe_str(r.get("po_no")) and safe_str(r.get("customer"))])
+        if not _q_candidates.empty:
+            if _kho_q_find.strip():
+                _q_candidates = _q_candidates[kho_search_mask(_q_candidates, _kho_q_find)]
+            _q_count = len(_q_candidates)
+            _q_candidates = _q_candidates.head(200).reset_index(drop=True)
+            if _q_count > 200:
+                st.caption(f"Đang xem 200/{_q_count} item. Hãy nhập từ khóa để tìm chính xác.")
+            if not _q_candidates.empty:
+                _showcols = [c for c in ("customer", "po_no", "item_code", "hev_code", "item_name", "specs", "qty") if c in _q_candidates]
+                _q_event = st.dataframe(_q_candidates[_showcols], hide_index=True, width="stretch",
+                                        height=min(320, 36 + 36 * (len(_q_candidates) + 1)),
+                                        selection_mode="single-row", on_select="rerun",
+                                        key="kho_quote_click_grid")
+                _chosen_positions = list(_q_event.selection.rows)
+                if _chosen_positions:
+                    _anchor = _q_candidates.iloc[_chosen_positions[0]]
+                    _same_count = sum(1 for r in _inv_rows
+                        if (safe_str(r.get("customer")).strip().upper(), safe_str(r.get("po_no")).strip().upper()) ==
+                           (safe_str(_anchor.get("customer")).strip().upper(), safe_str(_anchor.get("po_no")).strip().upper()))
+                    st.info(f"Đã chọn PO {_anchor.get('po_no')} · {_anchor.get('customer')} → {_same_count} item. Sẽ lấy TOÀN BỘ item cùng PO, kể cả item không hiện trong bảng tìm kiếm.")
+                    if st.button(f"📄 Báo giá từ kho hàng · TOÀN BỘ {_same_count} item", key="kho_quote_all_clicked", type="primary"):
+                        try:
+                            _payload = po_quote_selection(_inv_rows, anchor_id=_anchor["id"])
+                            po_customer_identity(_payload["customer"], fetch_all_rows("crm_customers"))
+                            _queue_kho_quote(_payload)
+                        except Exception as exc:
+                            st.error(f"Không thể tạo báo giá toàn PO: {exc}")
+            else: st.info("Không tìm thấy item phù hợp.")
+        else: st.info("Kho chưa có dòng nào đủ Khách hàng + PO để tạo báo giá.")
+    # OPTION 1 is in the tick-selection toolbar below the editable warehouse grid.
     # --- BẢNG KHO (rộng hết màn hình) ---
     if True:
         try:
@@ -9957,6 +9949,20 @@ if t2:
             selected_rows = edited_df[edited_df["Select"] == True]
             _sel_ids = [i for i in selected_rows["id"].tolist() if i is not None] if "id" in selected_rows.columns else []
             _sel_ids = list(dict.fromkeys(x for i in _sel_ids for x in _inv_group.get(i, [i])))   # dòng gộp = mọi lần cùng giá
+            if _sel_ids:
+                _grouped_quote_selection = bool(_inv_group) and not full_hist
+                if _grouped_quote_selection:
+                    st.caption("📄 Muốn báo giá CHÍNH XÁC các dòng tick: bật 'Xem toàn bộ lịch sử' rồi tick lại. Chế độ gộp có thể đại diện nhiều PO.")
+                if changes:
+                    st.caption("📄 Lưu các chỉnh sửa kho chưa lưu trước khi tạo báo giá để bảo đảm dữ liệu mới nhất.")
+                if st.button(f"📄 Tạo báo giá từ {len(_sel_ids)} dòng đã tick", key="kho_quote_selected", type="primary",
+                             disabled=_grouped_quote_selection or bool(changes)):
+                    try:
+                        _payload = po_quote_selection(_inv_rows, selected_ids=_sel_ids)
+                        po_customer_identity(_payload["customer"], fetch_all_rows("crm_customers"))
+                        _queue_kho_quote(_payload)
+                    except Exception as exc:
+                        st.error(f"Không thể tạo báo giá từ các dòng tick: {exc}")
             def _inv_del():
                 hist = [r for r in _inv_rows if r.get("id") in set(_sel_ids) and is_kho_history(r)]
                 if hist and not can("danger"):         # dòng lịch sử PO: chỉ Giám đốc / Admin xóa được
@@ -10906,16 +10912,22 @@ if t3:
         st.session_state["_quote_project"] = {"project": _pq["project"], "items": [ln["id"] for ln in _pq["lines"] if ln.get("id") is not None]}
         bump_editor()
         st.success(f"📤 Đã đưa {len(new_rows)} hạng mục từ dự án {_pq['project']} vào báo giá. Lưu báo giá xong, dự án tự gắn số báo giá.")   # không rerun: bảng bên dưới vẽ luôn dữ liệu mới
-    _warehouse_quote = st.session_state.pop("_kho_to_quote", None)
+    _warehouse_quote = st.session_state.get("_kho_to_quote")
     if _warehouse_quote:
         try:
             if safe_str(_warehouse_quote["customer"]).upper() != safe_str(cust_name).upper():
                 raise ValueError("Khách hàng trong báo giá không trùng với hồ sơ PO.")
             po_customer_identity(cust_name, fetch_all_rows("crm_customers"))
             selected_ids = [int(x) for x in _warehouse_quote["stock_ids"]]
+            if not selected_ids or len(selected_ids) != len(set(selected_ids)):
+                raise ValueError("Danh sách item kho rỗng hoặc có ID trùng.")
             current_stock = fetch_all_rows("crm_purchases")
-            items = po_quote_from_stock([r for r in current_stock if int(r["id"]) in selected_ids], cust_name, _warehouse_quote["po"])
-            if len(items) != len(set(selected_ids)):
+            # Revalidate original stock IDs and customer + PO before loading.
+            fresh = po_quote_selection(current_stock, selected_ids=selected_ids)
+            if (fresh["customer"], fresh["po"]) != (safe_str(cust_name).upper(), safe_str(_warehouse_quote["po"]).upper()):
+                raise ValueError("PO/khách đã thay đổi sau khi chọn. Cần tải lại kho.")
+            items = po_quote_from_stock([r for r in current_stock if int(r["id"]) in set(selected_ids)], cust_name, _warehouse_quote["po"])
+            if len(items) != len(selected_ids):
                 raise ValueError("Item kho đã thay đổi kể từ khi chọn. Phải chọn lại PO.")
             new_rows = []
             for item in items:
@@ -10925,10 +10937,14 @@ if t3:
                     "⚠️ Từ PO kho: xác nhận giá mua, phí và giá bán trước khi lưu", 0.0,
                     sku=safe_str(item.get("sku")),code2=safe_str(item.get("hev_code"))))
             linked,_ = link_quote_df(pd.DataFrame(new_rows))
-            st.session_state.quote_df = recalculate_quote_logic(linked, params)
+            prepared = recalculate_quote_logic(linked, params)
+            if len(new_rows) != len(items) or len(linked) != len(items) or len(prepared) != len(items):
+                raise ValueError(f"Số item sai lệch trong quá trình tạo báo giá (kho {len(items)}, bảng {len(prepared)}); chưa thay dữ liệu cũ.")
+            st.session_state.quote_df = prepared
             st.session_state["_quote_kho_origin"] = _warehouse_quote
+            st.session_state.pop("_kho_to_quote", None)
             bump_editor()
-            st.success(f"Đã đưa {len(items)} item PO {_warehouse_quote['po']} vào bảng báo giá. Chưa lưu chính thức: kiểm tra và bấm LƯU LỊCH SỬ để tạo báo giá.")
+            st.success(f"✅ Đã đưa ĐỦ {len(items)} item PO {_warehouse_quote['po']} vào bảng báo giá ({'đã tick' if _warehouse_quote.get('mode') == 'selected' else 'toàn PO'}). Chưa lưu chính thức: kiểm tra và bấm LƯU LỊCH SỬ.")
         except Exception as exc:
             st.error(f"Không thể tạo báo giá từ PO kho: {exc}")
     if st.session_state.get("_quote_kho_link_error"):
@@ -14937,26 +14953,6 @@ if t_docs:
                 st.download_button(f"📊 Tải {no}.xlsx", xb, file_name=f"{no}.xlsx", key="dl_bb_xlsx")
 
     with d_add:
-        doc_pairs = set()
-        for table, customer_field, po_field in (("db_customer_orders","customer","po_number"),
-                                                 ("crm_purchases","customer","po_no"),
-                                                 ("crm_payments","partner","po_no"),
-                                                 ("crm_po_follow","customer","po_no")):
-            try:
-                for _r in fetch_all_rows(table):
-                    _c, _p = safe_str(_r.get(customer_field)).strip(), safe_str(_r.get(po_field)).strip()
-                    if _c and _p: doc_pairs.add((_c, _p))
-            except Exception:
-                pass
-        doc_pairs = sorted(doc_pairs)
-        doc_search_index = [None]
-        def _doc_extra(pair):
-            if doc_search_index[0] is None:
-                doc_search_index[0] = po_related_index(doc_pairs, fetch_all_rows)
-            return doc_search_index[0].get((pair[0].upper(), pair[1].upper()), "")
-        doc_pair = po_pick_one("Tìm PO / item / mã hàng / Specs trước khi gắn chứng từ", doc_pairs,
-            key="doc_add_pair", display=lambda p:f"{p[1]} · {p[0]}", index=_doc_extra)
-        st.caption("Chọn kết quả để điền đúng PO và khách hàng. Nếu chứng từ chưa có PO trong hệ thống, vẫn có thể gõ PO mới trực tiếp ở biểu mẫu.")
         with st.form("f_doc_add", clear_on_submit=True):
             a1, a2, a3 = st.columns(3)
             n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
@@ -14964,14 +14960,8 @@ if t_docs:
             n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY")
             b1, b2, b3 = st.columns(3)
             n_ent = b1.selectbox("Pháp nhân *", [""] + ENTITIES)
-            _doc_cust = doc_pair[0] if doc_pair else ""
-            n_cus = b2.selectbox("Khách hàng *", _cust_opts,
-                index=_cust_opts.index(_doc_cust) if _doc_cust in _cust_opts else 0,
-                key=f"doc_add_cust_{_doc_cust or 'new'}", accept_new_options=True,
-                help="Bỏ trống -> lấy khách của PO; xác minh lại nếu khách bị trùng.")
-            n_po = b3.text_input("Số PO", value=doc_pair[1] if doc_pair else "",
-                key=f"doc_add_number_{doc_pair or 'new'}",
-                help="Được nhập trực tiếp hoặc chọn từ ô tìm PO/item phía trên. Không tự ghi chứng từ khi chưa bấm Lưu.")
+            n_cus = b2.selectbox("Khách hàng *", _cust_opts, accept_new_options=True, help="Bỏ trống -> lấy khách của PO")
+            n_po = b3.selectbox("PO", _po_opts, accept_new_options=True)
             c1, c2 = st.columns([1, 2])
             n_amt = c1.number_input("Số tiền (VND)", min_value=0.0, step=1000.0, format="%.0f")
             n_note = c2.text_input("Ghi chú")

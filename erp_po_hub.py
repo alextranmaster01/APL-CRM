@@ -92,6 +92,58 @@ def quote_from_stock(rows: Iterable[Mapping[str, Any]], customer: str, po: str) 
     return result
 
 
+
+def quote_selection_from_stock(all_rows: Iterable[Mapping[str, Any]], *,
+                               selected_ids: Iterable[int] | None = None,
+                               anchor_id: int | None = None) -> dict:
+    """Resolve warehouse quotation selection against original rows, never compact display rows.
+
+    selected_ids: quote exactly checked warehouse records (one customer + PO).
+    anchor_id: quote ALL records sharing the clicked item's customer + PO.
+    """
+    if (selected_ids is None) == (anchor_id is None):
+        raise ValueError('Chọn đúng một phương thức: tick các dòng HOẶC click một dòng của PO.')
+    original = list(all_rows)
+    by_id = {}
+    for row in original:
+        try:
+            row_id = int(row.get('id'))
+        except (ValueError, TypeError):
+            continue
+        if row_id in by_id:
+            raise ValueError('Kho có ID bị trùng; không thể xác định item để báo giá.')
+        by_id[row_id] = row
+    if anchor_id is not None:
+        try:
+            anchor = by_id[int(anchor_id)]
+        except (KeyError, ValueError, TypeError):
+            raise ValueError('Dòng vừa click không còn trong kho; hãy tải lại dữ liệu.') from None
+        customer, po = po_key(anchor.get('customer'), anchor.get('po_no'))
+        if not customer or not po:
+            raise ValueError('Item chưa có đủ Khách hàng + PO. Cần gán khách/PO chính xác trước khi báo giá.')
+        picked = [row for row in original if po_key(row.get('customer'), row.get('po_no')) == (customer, po)]
+        mode = 'all_po'
+    else:
+        try:
+            ids = [int(x) for x in selected_ids]
+        except (ValueError, TypeError):
+            raise ValueError('Danh sách item đã tick chứa ID không hợp lệ.') from None
+        if not ids or len(set(ids)) != len(ids):
+            raise ValueError('Cần tick ít nhất một dòng, không được trùng ID.')
+        if any(i not in by_id for i in ids):
+            raise ValueError('Một số item đã chọn không còn trong kho; hãy tải lại.')
+        chosen = set(ids)
+        picked = [row for row in original if int(row.get('id')) in chosen]
+        pairs = {po_key(row.get('customer'), row.get('po_no')) for row in picked}
+        if len(pairs) != 1:
+            raise ValueError('Các dòng tick phải cùng Khách hàng + Số PO. Bỏ tick PO khác rồi thử lại.')
+        customer, po = next(iter(pairs))
+        if not customer or not po:
+            raise ValueError('Có item chưa có Khách hàng + Số PO; cần bổ sung trước khi báo giá.')
+        mode = 'selected'
+    validated = quote_from_stock(picked, customer, po)
+    return {'customer': customer, 'po': po, 'stock_ids': [int(x['id']) for x in validated], 'mode': mode}
+
 def customer_identity(customer: str, customers: Iterable[Mapping[str, Any]]) -> str:
     matches = [norm(x.get('cust_code')) for x in customers if norm(x.get('short_name')) == norm(customer)]
     codes = set(matches)
