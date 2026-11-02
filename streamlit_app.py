@@ -12823,55 +12823,65 @@ def render_payments():
             _payment_choices = df_pay_active.index.tolist()
             workflow_focus_selection("payment", _payment_choices, "sel_pay_row",
                                      key_fn=lambda i: safe_str(df_pay_active.loc[i, "po_no"]))
-            _pay_index = st.selectbox("PO / khách hàng / hóa đơn cần cập nhật", _payment_choices,
-                format_func=lambda i: f"{safe_str(df_pay_active.loc[i, 'po_no'])} · {safe_str(df_pay_active.loc[i, 'partner'])} · {safe_str(df_pay_active.loc[i, 'invoice_no']) or 'chờ HĐ'}",
-                key="sel_pay_row")
-            row_p = df_pay_active.loc[_pay_index]
-            sel_p = safe_str(row_p.get("po_no"))
-            _payment_conflict = len({safe_str(r.get("partner")).strip().casefold() for r in df_pay.to_dict("records")
-                                     if po_key(r.get("po_no")) == po_key(sel_p)}) > 1
-            if _payment_conflict:
-                st.error("⛔ Số PO này xuất hiện ở nhiều khách hàng. Không thể tự đối chiếu chứng từ/hóa đơn an toàn. Hãy xử lý xung đột trước.")
-            _pay_widget_id = row_p.get("id")
-            _due_preview, term_txt = payment_due_date(row_p.get("partner", ""), datetime.now().date())
-            st.caption(f"Payment term của {row_p.get('partner', '')}: **{term_txt}** (Master Data → Khách hàng)")
-            inv = st.text_input("Số Hóa Đơn", value=safe_str(row_p.get('invoice_no')), key=f"inp_inv_pay_{_pay_widget_id}")
-            inv_date = st.date_input("Ngày xuất hóa đơn", value=parse_date(row_p.get("invoice_date")) or datetime.now().date(), format="DD/MM/YYYY", key=f"inv_date_pay_{_pay_widget_id}")
-            ops_p = ["Đợi xuất hóa đơn", "Đợi thanh toán", PAID_STATUS]
-            st_p = safe_str(row_p.get('payment_status'))
-            new_st_p = st.selectbox("Trạng thái", ops_p, index=ops_p.index(st_p) if st_p in ops_p else 0, key=f"sel_st_pay_{_pay_widget_id}")
-            paid_day=st.date_input("Ngày nhận thanh toán thực tế",value=parse_date(row_p.get("payment_date")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"paid_act_{_pay_widget_id}")
-            st.caption(f"Hạn TT hiện tại: {safe_str(row_p.get('eta_payment')) or '—'}")
-            _pdocs = _docs_po.get(po_key(sel_p), [])
-            st.caption(f"📎 Chứng từ PO: {doc_po_summary(_pdocs)}")
-            _has_inv = lambda no: any(d.get("doc_type") == "Hóa đơn GTGT" and safe_str(d.get("doc_no")).strip() == no for d in _pdocs)
-            inv_f = st.file_uploader("📎 File hoá đơn (PDF / XML) – bắt buộc khi ghi số HĐ mới; tự lưu vào Hóa đơn & Chứng từ",
-                                     accept_multiple_files=True, key=f"inv_file_pay_{_pay_widget_id}")
+            _payment_search_idx = [None]
+            def _payment_search(i):
+                if _payment_search_idx[0] is None:
+                    ids = [(safe_str(r.get("partner")), safe_str(r.get("po_no")))
+                           for r in df_pay_active.to_dict("records")]
+                    _payment_search_idx[0] = po_related_index(ids, fetch_all_rows)
+                r = df_pay_active.loc[i]
+                return po_row_text(r.to_dict()) + " " + _payment_search_idx[0].get(
+                    (safe_str(r.get("partner")).upper(), safe_str(r.get("po_no")).upper()), "")
+            _pay_index = po_pick_one("Tìm PO / khách / mã hàng / hóa đơn",_payment_choices,
+                display=lambda i: f"{safe_str(df_pay_active.loc[i, 'po_no'])} · {safe_str(df_pay_active.loc[i, 'partner'])} · {safe_str(df_pay_active.loc[i, 'invoice_no']) or 'chờ HĐ'}",
+                index=_payment_search,key="sel_pay_row")
+            if _pay_index is not None:
+                row_p = df_pay_active.loc[_pay_index]
+                sel_p = safe_str(row_p.get("po_no"))
+                _payment_conflict = len({safe_str(r.get("partner")).strip().casefold() for r in df_pay.to_dict("records")
+                                         if po_key(r.get("po_no")) == po_key(sel_p)}) > 1
+                if _payment_conflict:
+                    st.error("⛔ Số PO này xuất hiện ở nhiều khách hàng. Không thể tự đối chiếu chứng từ/hóa đơn an toàn. Hãy xử lý xung đột trước.")
+                _pay_widget_id = row_p.get("id")
+                _due_preview, term_txt = payment_due_date(row_p.get("partner", ""), datetime.now().date())
+                st.caption(f"Payment term của {row_p.get('partner', '')}: **{term_txt}** (Master Data → Khách hàng)")
+                inv = st.text_input("Số Hóa Đơn", value=safe_str(row_p.get('invoice_no')), key=f"inp_inv_pay_{_pay_widget_id}")
+                inv_date = st.date_input("Ngày xuất hóa đơn", value=parse_date(row_p.get("invoice_date")) or datetime.now().date(), format="DD/MM/YYYY", key=f"inv_date_pay_{_pay_widget_id}")
+                ops_p = ["Đợi xuất hóa đơn", "Đợi thanh toán", PAID_STATUS]
+                st_p = safe_str(row_p.get('payment_status'))
+                new_st_p = st.selectbox("Trạng thái", ops_p, index=ops_p.index(st_p) if st_p in ops_p else 0, key=f"sel_st_pay_{_pay_widget_id}")
+                paid_day=st.date_input("Ngày nhận thanh toán thực tế",value=parse_date(row_p.get("payment_date")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"paid_act_{_pay_widget_id}")
+                st.caption(f"Hạn TT hiện tại: {safe_str(row_p.get('eta_payment')) or '—'}")
+                _pdocs = _docs_po.get(po_key(sel_p), [])
+                st.caption(f"📎 Chứng từ PO: {doc_po_summary(_pdocs)}")
+                _has_inv = lambda no: any(d.get("doc_type") == "Hóa đơn GTGT" and safe_str(d.get("doc_no")).strip() == no for d in _pdocs)
+                inv_f = st.file_uploader("📎 File hoá đơn (PDF / XML) – bắt buộc khi ghi số HĐ mới; tự lưu vào Hóa đơn & Chứng từ",
+                                         accept_multiple_files=True, key=f"inv_file_pay_{_pay_widget_id}")
 
-            if st.button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay", disabled=_payment_conflict or _pay_widget_id is None):
-                _need_f = new_st_p != "Đợi xuất hóa đơn" and inv.strip() and not _has_inv(inv.strip())
-                if new_st_p != "Đợi xuất hóa đơn" and urgent_waiting(row_p.to_dict()):
-                    st.error("⚡ PO giao gấp – hàng NK chưa về, chưa xuất HĐ được. Hàng về rồi thì mở ở mục ⚡ Giao gấp phía trên.")
-                elif new_st_p != "Đợi xuất hóa đơn" and not inv.strip():
-                    st.error("Nhập Số Hóa Đơn trước khi chuyển sang 'Đợi thanh toán'!")
-                elif _need_f and not inv_f:
-                    st.error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) cho số HĐ này – chưa lưu gì.")
-                elif inv_f and not (_dl := doc_link_po([sel_p], inv_f, "Hóa đơn GTGT", row_p.get("partner", ""), inv.strip(), inv_date,
-                                                       to_float(row_p.get("amount"))))[0]:
-                    st.error(f"☁️ {_dl[1]} – CHƯA lưu, thử lại.")
-                else:
-                    load_p = {"invoice_no": inv.strip(), "payment_status": new_st_p}
-                    if new_st_p != "Đợi xuất hóa đơn":
-                        # Hạn thanh toán = ngày hóa đơn + payment term của khách
-                        load_p["invoice_date"] = inv_date.strftime("%d/%m/%Y")
-                        load_p["eta_payment"] = payment_due_date(row_p.get("partner", ""), inv_date)[0].strftime("%d/%m/%Y")
-                    load_p["payment_date"] = paid_day.strftime("%d/%m/%Y") if new_st_p == PAID_STATUS else ""
-                    db_update("crm_payments", load_p, "id", _pay_widget_id)
-                    st.success("Đã lưu! (Nếu 'Đã nhận', đơn sẽ chuyển sang Tab Lịch Sử)")
-                    time.sleep(1.0)
-                    st.rerun()
+                if st.button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay", disabled=_payment_conflict or _pay_widget_id is None):
+                    _need_f = new_st_p != "Đợi xuất hóa đơn" and inv.strip() and not _has_inv(inv.strip())
+                    if new_st_p != "Đợi xuất hóa đơn" and urgent_waiting(row_p.to_dict()):
+                        st.error("⚡ PO giao gấp – hàng NK chưa về, chưa xuất HĐ được. Hàng về rồi thì mở ở mục ⚡ Giao gấp phía trên.")
+                    elif new_st_p != "Đợi xuất hóa đơn" and not inv.strip():
+                        st.error("Nhập Số Hóa Đơn trước khi chuyển sang 'Đợi thanh toán'!")
+                    elif _need_f and not inv_f:
+                        st.error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) cho số HĐ này – chưa lưu gì.")
+                    elif inv_f and not (_dl := doc_link_po([sel_p], inv_f, "Hóa đơn GTGT", row_p.get("partner", ""), inv.strip(), inv_date,
+                                                           to_float(row_p.get("amount"))))[0]:
+                        st.error(f"☁️ {_dl[1]} – CHƯA lưu, thử lại.")
+                    else:
+                        load_p = {"invoice_no": inv.strip(), "payment_status": new_st_p}
+                        if new_st_p != "Đợi xuất hóa đơn":
+                            # Hạn thanh toán = ngày hóa đơn + payment term của khách
+                            load_p["invoice_date"] = inv_date.strftime("%d/%m/%Y")
+                            load_p["eta_payment"] = payment_due_date(row_p.get("partner", ""), inv_date)[0].strftime("%d/%m/%Y")
+                        load_p["payment_date"] = paid_day.strftime("%d/%m/%Y") if new_st_p == PAID_STATUS else ""
+                        db_update("crm_payments", load_p, "id", _pay_widget_id)
+                        st.success("Đã lưu! (Nếu 'Đã nhận', đơn sẽ chuyển sang Tab Lịch Sử)")
+                        time.sleep(1.0)
+                        st.rerun()
 
-            st.caption("Cần hủy hoặc sửa công nợ? Liên hệ kế toán/quản trị; không xóa riêng dòng thanh toán khỏi PO.")
+                st.caption("Cần hủy hoặc sửa công nợ? Liên hệ kế toán/quản trị; không xóa riêng dòng thanh toán khỏi PO.")
         with c2:
             st.dataframe(df_pay_active.drop(columns=[c for c in ["id", "created_at"] if c in df_pay_active.columns]), width="stretch", hide_index=True)
     else:
@@ -13290,98 +13300,110 @@ if t5:
                 st.markdown('<span class="crm-eyebrow">CẬP NHẬT ĐƠN HÀNG</span>', unsafe_allow_html=True)
                 po_list = df_track_active['po_no'].unique()
                 workflow_focus_selection("tracking", po_list, "sel_po_act")
-                sel_po = st.selectbox("Chọn PO", po_list, key="sel_po_act")
-                curr = df_track_active[df_track_active['po_no'] == sel_po].iloc[0]
-                otype = safe_str(curr.get("order_type"))
-                st.caption(f"Loại **{otype}** · Hạn giao **{curr.get('HẠN GIAO')}** · Tiền {curr.get('TRANG_THAI_TIEN')}")
+                tracking_search = {}
+                for _r in df_track_active.to_dict("records"):
+                    tracking_search.setdefault(safe_str(_r.get("po_no")), []).append(po_row_text(_r))
+                for _r in fetch_all_rows("db_supplier_orders"):
+                    for _k in ("po_number", "customer_po"):
+                        if safe_str(_r.get(_k)) in po_list:
+                            tracking_search.setdefault(safe_str(_r.get(_k)), []).append(po_row_text(_r))
+                for _r in fetch_all_rows("crm_purchases"):
+                    if safe_str(_r.get("po_no")) in po_list:
+                        tracking_search.setdefault(safe_str(_r.get("po_no")), []).append(po_row_text(_r))
+                sel_po = po_pick_one("Tìm PO / item / Specs để cập nhật",po_list,
+                    key="sel_po_act",index=lambda p:" ".join(tracking_search.get(p, [])))
+                if sel_po is not None:
+                    curr = df_track_active[df_track_active['po_no'] == sel_po].iloc[0]
+                    otype = safe_str(curr.get("order_type"))
+                    st.caption(f"Loại **{otype}** · Hạn giao **{curr.get('HẠN GIAO')}** · Tiền {curr.get('TRANG_THAI_TIEN')}")
 
-                # Gợi ý theo workflow
-                if otype == "KH":
-                    _lk = ncc_links(fetch_all_rows("db_supplier_orders"))
-                    kids = df_track[(df_track["order_type"] == "NCC") & df_track["po_no"].apply(lambda n: is_ncc_of(sel_po, n, _lk))]
-                    if not kids.empty:
-                        n_arr = int(kids["status"].isin(["Arrived", "Delivered"]).sum())
-                        st.caption(f"📦 Hàng NCC đã về: {n_arr}/{len(kids)} PO NCC")
-                        if n_arr == len(kids) and curr.get("status") != "Delivered":
-                            st.warning("📦 Hàng đã về đủ → chụp ảnh sản phẩm/tem nhãn rồi GIAO HÀNG cho khách!")
-                    if curr.get('TRANG_THAI_TIEN') == "❌ CHƯA" and curr.get("status") == "Delivered":
-                        st.caption("👉 Đã giao – đơn chỉ kết thúc khi nhận được thanh toán (Hóa đơn & Chứng từ › Thanh toán).")
+                    # Gợi ý theo workflow
+                    if otype == "KH":
+                        _lk = ncc_links(fetch_all_rows("db_supplier_orders"))
+                        kids = df_track[(df_track["order_type"] == "NCC") & df_track["po_no"].apply(lambda n: is_ncc_of(sel_po, n, _lk))]
+                        if not kids.empty:
+                            n_arr = int(kids["status"].isin(["Arrived", "Delivered"]).sum())
+                            st.caption(f"📦 Hàng NCC đã về: {n_arr}/{len(kids)} PO NCC")
+                            if n_arr == len(kids) and curr.get("status") != "Delivered":
+                                st.warning("📦 Hàng đã về đủ → chụp ảnh sản phẩm/tem nhãn rồi GIAO HÀNG cho khách!")
+                        if curr.get('TRANG_THAI_TIEN') == "❌ CHƯA" and curr.get("status") == "Delivered":
+                            st.caption("👉 Đã giao – đơn chỉ kết thúc khi nhận được thanh toán (Hóa đơn & Chứng từ › Thanh toán).")
 
-                # PO NCC: "Chờ đặt hàng" (Waiting cũ gộp vào) · PO khách: "Chờ hàng về" – mỗi loại chỉ 1 trạng thái chờ
-                ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] if otype == "NCC" else ["Waiting", "Delivered"]   # KH: các bước NCC tự tính (po_state_vi)
-                st_now = safe_str(curr.get("status")) or "Ordered"
-                if otype != "NCC": st_now = "Delivered" if st_now == "Delivered" else "Waiting"
-                if otype == "NCC" and st_now == "Waiting": st_now = ORDER_WAIT
-                if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
-                    _h = next((h for r_, h in order_pending([curr]) ), 0.0)
-                    (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(
-                        f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ"
-                        + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + "). Đặt hàng xong bấm nút bên dưới.")
-                    if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
-                        try: confirm_supplier_order(sel_po); st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
-                        except Exception as e: st.error(str(e))
-                new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
-                                      format_func=lambda v, t=otype: track_status_vi(v, t) if t == "NCC" else ("Đã giao" if v == "Delivered" else f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"))
-                new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
-                actual_day=st.date_input("Ngày nhận / giao thực tế",value=parse_date(curr.get("received_on") if otype=="NCC" else curr.get("delivered_on")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"actual_act_{sel_po}")
-                # Bằng chứng giao hàng: file BẤT KỲ (ảnh, biên bản PDF / Word, phiếu xuất kho…) – user 24/10
-                up_imgs = st.file_uploader("📎 Bằng chứng giao hàng (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
-                                           accept_multiple_files=True, key=f"up_img_act_{sel_po}")
-                if has_link(curr.get("proof_image")): st.image(drive_img_url(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
-                if has_link(curr.get("proof_folder")): st.link_button("📂 Bằng chứng đã lưu", curr.get("proof_folder"))
-                if otype == "KH": st.caption(f"📎 Chứng từ PO (trang Hóa đơn & Chứng từ): {doc_po_summary(_docs_po.get(po_key(sel_po), []))}")
+                    # PO NCC: "Chờ đặt hàng" (Waiting cũ gộp vào) · PO khách: "Chờ hàng về" – mỗi loại chỉ 1 trạng thái chờ
+                    ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] if otype == "NCC" else ["Waiting", "Delivered"]   # KH: các bước NCC tự tính (po_state_vi)
+                    st_now = safe_str(curr.get("status")) or "Ordered"
+                    if otype != "NCC": st_now = "Delivered" if st_now == "Delivered" else "Waiting"
+                    if otype == "NCC" and st_now == "Waiting": st_now = ORDER_WAIT
+                    if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
+                        _h = next((h for r_, h in order_pending([curr]) ), 0.0)
+                        (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(
+                            f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ"
+                            + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + "). Đặt hàng xong bấm nút bên dưới.")
+                        if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
+                            try: confirm_supplier_order(sel_po); st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
+                            except Exception as e: st.error(str(e))
+                    new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
+                                          format_func=lambda v, t=otype: track_status_vi(v, t) if t == "NCC" else ("Đã giao" if v == "Delivered" else f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"))
+                    new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
+                    actual_day=st.date_input("Ngày nhận / giao thực tế",value=parse_date(curr.get("received_on") if otype=="NCC" else curr.get("delivered_on")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"actual_act_{sel_po}")
+                    # Bằng chứng giao hàng: file BẤT KỲ (ảnh, biên bản PDF / Word, phiếu xuất kho…) – user 24/10
+                    up_imgs = st.file_uploader("📎 Bằng chứng giao hàng (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
+                                               accept_multiple_files=True, key=f"up_img_act_{sel_po}")
+                    if has_link(curr.get("proof_image")): st.image(drive_img_url(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
+                    if has_link(curr.get("proof_folder")): st.link_button("📂 Bằng chứng đã lưu", curr.get("proof_folder"))
+                    if otype == "KH": st.caption(f"📎 Chứng từ PO (trang Hóa đơn & Chứng từ): {doc_po_summary(_docs_po.get(po_key(sel_po), []))}")
 
-                _qc_ok = qc_confirm([sel_po], f"trk_qc_override_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else True
-                _urg = urgent_box([sel_po], f"trk_urgent_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else False
-                _trk_ambiguous = len({safe_str(r.get("partner")).strip().casefold() for r in df_track.to_dict("records")
-                                      if po_key(r.get("po_no")) == po_key(sel_po)}) > 1
-                if _trk_ambiguous:
-                    st.error("⛔ Trùng số PO giữa nhiều đối tác. Dừng cập nhật và đối chiếu PO trước khi lưu.")
-                if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok or _trk_ambiguous or curr.get("id") is None):
-                    has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
-                    if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
-                        st.error("PO đã chia kiện: cập nhật nhận item trong Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ, không chốt toàn PO tại đây.")
-                    elif otype == "KH" and new_st == "Delivered" and not has_proof:
-                        st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
-                    else:
-                        load = {"status": new_st, "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": new_eta.strftime("%d/%m/%Y")}
-                        if otype=="NCC" and new_st=="Arrived":load["received_on"]=actual_day.isoformat()
-                        if otype=="KH" and new_st=="Delivered":load["delivered_on"]=actual_day.isoformat()
-                        if otype == "NCC" and st_now == ORDER_WAIT and new_st != ORDER_WAIT:   # đổi qua ô chọn cũng ghi ai đặt, lúc nào
-                            load.update(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"), ordered_by=CURRENT_USER["username"])
-                        folder_link = ""
-                        if up_imgs:
-                            folder_link, img_link, names = upload_proof(sel_po, up_imgs)
-                            if img_link: load["proof_image"] = img_link
-                            if names: load["proof_files"] = ", ".join(names)
-                        if folder_link: load["proof_folder"] = folder_link
-                        if up_imgs and not folder_link:
-                            # ảnh chỉ lưu trên Google Drive (DB chỉ giữ link) -> Drive lỗi thì KHÔNG đổi trạng thái, tránh "Delivered" mà mất ảnh
-                            st.error("☁️ Chưa lưu được ảnh lên Google Drive – trạng thái CHƯA đổi. Kiểm tra kết nối Drive rồi thử lại."); st.stop()
-                        if up_imgs and otype == "KH":                       # bằng chứng giao khách -> kho chứng từ
-                            _ok, _err = doc_link_po([sel_po], up_imgs, "Biên bản giao hàng", curr.get("partner", ""))
-                            if _err: st.warning(f"⚠️ {_err}. Vào Hóa đơn & Chứng từ thêm tay.")
-                        db_update("crm_tracking", load, "id", curr["id"])
-                        if otype == "NCC" and new_st in ("Arrived", "Delivered"): urgent_release()     # hàng NK về -> mở HĐ bù PO giao gấp
-                        _old_eta = parse_date(curr.get("eta"))
-                        if new_st != st_now or (_old_eta and _old_eta != new_eta):        # Telegram: chỉ khi trạng thái / hạn THẬT SỰ đổi
-                            _ic = {"Arrived": "📦 Hàng về", "Delivered": "✅ Đã giao", "Shipping": "🚚 Đang vận chuyển", "Waiting": "⏸ Chờ"}.get(new_st, "🔄")
-                            tg_event(f"trk:{sel_po}", f"{_ic} PO <b>{tg_esc(sel_po)}</b> · {tg_esc(curr.get('partner'))}"
-                                     + (f": {tg_esc(st_now)} → <b>{tg_esc(new_st)}</b>" if new_st != st_now else "")
-                                     + (f" · hạn mới {new_eta:%d/%m}" if _old_eta and _old_eta != new_eta else ""), "po")
+                    _qc_ok = qc_confirm([sel_po], f"trk_qc_override_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else True
+                    _urg = urgent_box([sel_po], f"trk_urgent_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else False
+                    _trk_ambiguous = len({safe_str(r.get("partner")).strip().casefold() for r in df_track.to_dict("records")
+                                          if po_key(r.get("po_no")) == po_key(sel_po)}) > 1
+                    if _trk_ambiguous:
+                        st.error("⛔ Trùng số PO giữa nhiều đối tác. Dừng cập nhật và đối chiếu PO trước khi lưu.")
+                    if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok or _trk_ambiguous or curr.get("id") is None):
+                        has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
+                        if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
+                            st.error("PO đã chia kiện: cập nhật nhận item trong Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ, không chốt toàn PO tại đây.")
+                        elif otype == "KH" and new_st == "Delivered" and not has_proof:
+                            st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
+                        else:
+                            load = {"status": new_st, "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": new_eta.strftime("%d/%m/%Y")}
+                            if otype=="NCC" and new_st=="Arrived":load["received_on"]=actual_day.isoformat()
+                            if otype=="KH" and new_st=="Delivered":load["delivered_on"]=actual_day.isoformat()
+                            if otype == "NCC" and st_now == ORDER_WAIT and new_st != ORDER_WAIT:   # đổi qua ô chọn cũng ghi ai đặt, lúc nào
+                                load.update(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"), ordered_by=CURRENT_USER["username"])
+                            folder_link = ""
+                            if up_imgs:
+                                folder_link, img_link, names = upload_proof(sel_po, up_imgs)
+                                if img_link: load["proof_image"] = img_link
+                                if names: load["proof_files"] = ", ".join(names)
+                            if folder_link: load["proof_folder"] = folder_link
+                            if up_imgs and not folder_link:
+                                # ảnh chỉ lưu trên Google Drive (DB chỉ giữ link) -> Drive lỗi thì KHÔNG đổi trạng thái, tránh "Delivered" mà mất ảnh
+                                st.error("☁️ Chưa lưu được ảnh lên Google Drive – trạng thái CHƯA đổi. Kiểm tra kết nối Drive rồi thử lại."); st.stop()
+                            if up_imgs and otype == "KH":                       # bằng chứng giao khách -> kho chứng từ
+                                _ok, _err = doc_link_po([sel_po], up_imgs, "Biên bản giao hàng", curr.get("partner", ""))
+                                if _err: st.warning(f"⚠️ {_err}. Vào Hóa đơn & Chứng từ thêm tay.")
+                            db_update("crm_tracking", load, "id", curr["id"])
+                            if otype == "NCC" and new_st in ("Arrived", "Delivered"): urgent_release()     # hàng NK về -> mở HĐ bù PO giao gấp
+                            _old_eta = parse_date(curr.get("eta"))
+                            if new_st != st_now or (_old_eta and _old_eta != new_eta):        # Telegram: chỉ khi trạng thái / hạn THẬT SỰ đổi
+                                _ic = {"Arrived": "📦 Hàng về", "Delivered": "✅ Đã giao", "Shipping": "🚚 Đang vận chuyển", "Waiting": "⏸ Chờ"}.get(new_st, "🔄")
+                                tg_event(f"trk:{sel_po}", f"{_ic} PO <b>{tg_esc(sel_po)}</b> · {tg_esc(curr.get('partner'))}"
+                                         + (f": {tg_esc(st_now)} → <b>{tg_esc(new_st)}</b>" if new_st != st_now else "")
+                                         + (f" · hạn mới {new_eta:%d/%m}" if _old_eta and _old_eta != new_eta else ""), "po")
 
-                        # KH Delivered -> tự tạo phiếu theo dõi xuất hóa đơn / thanh toán
-                        if new_st == "Delivered" and otype == "KH":
-                            _amt = sum(to_float(o.get("total_price")) for o in fetch_all_rows("db_customer_orders") if po_key(o.get("po_number")) == po_key(sel_po))
-                            _ni = invoice_rows_needed([(sel_po, curr.get("partner", ""), actual_day.strftime("%d/%m/%Y"), _amt)],
-                                                      df_pay.to_dict("records") if not df_pay.empty else [], _urg)
-                            if _ni: db_insert("crm_payments", _ni)
-                            follow_mark_delivered(sel_po, actual_day, load.get("proof_folder", ""), load.get("proof_files", ""))
-                        st.success("Đã lưu!")
-                        time.sleep(0.5)
-                        st.rerun()
+                            # KH Delivered -> tự tạo phiếu theo dõi xuất hóa đơn / thanh toán
+                            if new_st == "Delivered" and otype == "KH":
+                                _amt = sum(to_float(o.get("total_price")) for o in fetch_all_rows("db_customer_orders") if po_key(o.get("po_number")) == po_key(sel_po))
+                                _ni = invoice_rows_needed([(sel_po, curr.get("partner", ""), actual_day.strftime("%d/%m/%Y"), _amt)],
+                                                          df_pay.to_dict("records") if not df_pay.empty else [], _urg)
+                                if _ni: db_insert("crm_payments", _ni)
+                                follow_mark_delivered(sel_po, actual_day, load.get("proof_folder", ""), load.get("proof_files", ""))
+                            st.success("Đã lưu!")
+                            time.sleep(0.5)
+                            st.rerun()
 
-                st.caption("Nếu PO tạo nhầm: vào Quản lý PO → công cụ hồ sơ → Lưu trữ PO. Không xóa riêng Tracking.")
+                    st.caption("Nếu PO tạo nhầm: vào Quản lý PO → công cụ hồ sơ → Lưu trữ PO. Không xóa riêng Tracking.")
 
             with c2:
                 show = df_track_active.drop(columns=[c for c in ["id", "created_at"] if c in df_track_active.columns])
