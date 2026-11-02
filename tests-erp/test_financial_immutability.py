@@ -1,0 +1,45 @@
+"""Golden AST hashes from user-provided 2026-11-01 original ZIP.
+
+Protects calculations and finance-reporting algorithms from accidental changes.
+This does not replace parity or staging tests; it detects altered Python ASTs.
+"""
+from __future__ import annotations
+import ast, hashlib, unittest
+from pathlib import Path
+
+FINANCIAL_GOLDEN_SHA256 = {
+    'cost_overview_data': '108556af0135db79e665c12e6f892758a9da37c6b693575b88e9dc5c4e244dd6',
+    'read_price_history': '33dc3887dbc8623493cc3cb25d041d0ea8fee22753d1b17e484975b1d9ca8057',
+    'price_history_records': '43ccd7c3530eab86424334bf892994d9e6f35653743f6660007177302e82e2d8',
+    'price_history_index': '6e7e6482b0d25dc6d1917ee2676775a548434c7adb8b91890081ad3096462f55',
+    'find_old_price': 'a03a7483973c1af931a9f3e82362dacbf5f9cf883d20b61dd07fd5deb07d28ec',
+    'vat_opt': '7154f5ad48bc8c634acce8532af52cfd4518151c71862378e21daa3d1d027380',
+    'payment_due_date': 'f4657a960f5d95c5195553e5d3335d6559270ef6b7712db403f32f834f16794c',
+    'calc_eta': '2450e1ca7769df3c34724ae1c0742114da97250001b1ee627dad620ecdcc0691',
+    'kho_price': 'd07d20db4c66632cbb2a134bc2a98ce7c9646d93fab709a9cfa3c5fee6c8bbe1',
+    'quote_formula_deps': '8bd3f00373682c7a662e103620fbc8d15ac6cc31a63a646842fd15136e2da886',
+    'quote_formula_values': '6ac4041e346488addd496862c9637d812de0f9984d1afede39182f55fee7007c',
+    'quote_restore_costs': 'fe33361e04e14917b5526fecee273adf6bf34490eaa0f999dc7a3008101928e1',
+    'quote_low_margin_rows': '390c733bbe763cd29128e32f0ff768abfa73c29ce1f27d2f2b33788e17cb1aae',
+    'quote_calculate': '1a561f3a3b419f2ef617d90523be4b5fb22c844c73d0466bbc4900a96aa06fb3',
+    'estimate_after_tax': 'eed88937c912e17b8f75e72193eed7db40eeeb63697b2747bc65009d6c75143f',
+    'is_cell_formula': '8526818898e4c3c77eff9f52705cccb971a8bba90db961a0bf89f591ea7074f1',
+    'eval_cell_formula': '8b5b5da6874200e5cd6668aebba4bc6bdd7b78b1a52b1d8943ee6da8437fa0be',
+    'parse_formula': 'ff2f1d96cf7c8a566199f9ed7b1f7a20aa4af5f034e2c137bf53a7a7346fa7a8',
+    'supplier_pay_plan': '088aa4738be48dd26712a75ea779f728de2878639020ea668757ceb2a9f44fb9',
+    'supplier_po_totals': '8b3610a8a256e4fa28847fa1820f71d5e7e34e26b2a479724c712ca7ea7a0b41',
+    'po_profit_actual': '876b1ab0028b6a613d77abd40c3d2360d6529059f8a64c7735a01bbdf404ed99',
+    'report_data': 'b7f55b9d5c4f9d40ab1d829a5ccb756b99aa591848cc3706f00daaa5320f05e6',
+    'receivable_aging': '55e53c262c8c84a95afcb933145798aeedca85f38237ede83f82ea2696714648',
+ }
+
+class FinancialIntegrityTests(unittest.TestCase):
+    def test_original_financial_functions_ast_unchanged(self):
+        source = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf8")
+        actual = {n.name: hashlib.sha256(ast.dump(n, include_attributes=False).encode()).hexdigest()
+                  for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
+        for name, expected in FINANCIAL_GOLDEN_SHA256.items():
+            with self.subTest(name=name):
+                self.assertEqual(actual.get(name), expected, f"Function changed: {name}")
+
+if __name__ == "__main__": unittest.main()

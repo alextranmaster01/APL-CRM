@@ -31,15 +31,18 @@ export default async function Progress({ searchParams: f }: { searchParams: { ki
       </div>
       {f.ok && <div className="glass border-ok/60 p-4 text-ok">✅ Đã ghi tiến độ và ngày thực tế; cảnh báo đã cập nhật.</div>}
       {f.err && <div className="glass border-bad/60 p-4 text-bad">Chưa lưu tiến độ: {f.err}</div>}
+      <div className="glass p-4 text-sm text-sub">
+        Chốt giao hàng, nhận hàng, xác nhận NCC hoặc thanh toán tại màn hình nghiệp vụ chính để kiểm tra QC, số lượng và chứng từ.
+        <div className="mt-2"><Link href={kind === "payment" ? "/invoices" : row.order_type === "NCC" ? "/tracking" : "/delivery"} className="text-cyan font-semibold">➡️ Mở màn hình xử lý chính</Link></div>
+      </div>
       <form action={saveProgress} className="glass space-y-3 p-4">
         <input type="hidden" name="kind" value={kind} /><input type="hidden" name="id" value={id} />
         <label className="block text-sm text-sub">Tiến độ mới<select name="action" className={`${inputCls} mt-1 block w-full text-ink`}>{Object.entries(acts).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="block text-sm text-sub">Ngày thực tế / hạn mới<input type="date" name="day" defaultValue={today} required className={`${inputCls} mt-1 block text-ink [color-scheme:dark]`} /></label>
         <label className="block text-sm text-sub">Ghi chú / lý do hẹn lại<textarea name="note" rows={2} className={`${inputCls} mt-1 block w-full text-ink`} /></label>
-        <label className="block text-sm text-sub">📎 Ảnh / file bằng chứng (tuỳ chọn)<input type="file" name="files" multiple className="mt-1 block text-xs" /></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm" value="1" />Xác nhận tiến độ và ngày đã nhập chính xác</label>
         <button className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold">💾 Lưu tiến độ mới</button>
-        <p className="text-xs text-sub">Ghi qua cùng hàm và nhật ký với app hiện tại. Đính kèm ảnh bằng chứng giao/nhận vẫn làm ở app hiện tại.</p>
+        <p className="text-xs text-sub">Chỉ cập nhật hạn. Giao hàng, QC, xuất hóa đơn và thanh toán thực hiện qua màn hình nghiệp vụ chính.</p>
       </form>
       {ev.length > 0 && <div className="glass overflow-x-auto p-4"><div className="mb-2 font-semibold">Lịch sử tiến độ</div><table className="w-full text-sm"><tbody>
         {ev.map((e, i) => <tr key={i} className="border-t border-white/5"><td className="py-1.5 pr-3">{fmtDate(e.effective_date)}</td><td className="pr-3">{e.action}</td><td className="pr-3">{e.new_status}</td><td className="pr-3 text-sub">{e.note}</td><td className="text-sub">{e.actor}</td></tr>)}</tbody></table></div>}
