@@ -17,9 +17,9 @@ const greet = (h: number) => (h < 11 ? "Chào buổi sáng" : h < 13 ? "Chào bu
 
 function Kpi({ label, value, unit, note, tone = "text-ok", ico }: { label: string; value: string; unit?: string; note: string; tone?: string; ico: string }) {
   return (
-    <div className="glass lift flex min-h-[13vw] flex-col p-[1.1vw] max-lg:min-h-[180px]">
+    <div className="glass erp-kpi lift flex min-h-[198px] min-w-0 flex-col p-4 xl:min-h-[218px] xl:p-[1.05vw]">
       <div className="text-[clamp(13px,.95vw,20px)] font-semibold text-ink/90">{label}</div>
-      <div className="mt-1 font-display text-[clamp(22px,1.95vw,44px)] font-extrabold leading-tight tracking-tight">{value}{unit && <span className="ml-1 text-[.55em] font-bold text-sub">{unit}</span>}</div>
+      <div className="mt-1 break-words font-display text-[clamp(22px,1.65vw,34px)] font-extrabold leading-tight tracking-tight tabular-nums">{value}{unit && <span className="ml-1 text-[.55em] font-bold text-sub">{unit}</span>}</div>
       <div className={`text-[clamp(12px,.85vw,18px)] font-semibold ${tone}`}>{note}</div>
       <div className="relative mt-auto flex justify-end"><span className="pedestal" /><img src={`/3d/${ico}.png`} alt="" className="ico3d relative h-[clamp(64px,6.2vw,140px)] w-auto" /></div>
     </div>
@@ -41,7 +41,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
   const total = d.status.reduce((a, s) => a + s.value, 0);
   const maxC = Math.max(1, ...d.topCustomers.map((c) => c.value));
   return (
-    <div className="space-y-[1vw]">
+    <div className="space-y-4 lg:space-y-5">
       <section className="flex flex-wrap items-end gap-4 pt-2">
         <div>
           <h1 className="font-display text-[clamp(28px,2.5vw,56px)] font-extrabold tracking-tight [text-shadow:0_2px_18px_rgba(47,155,255,.35)]">{greet(now.getHours())}, {u.full_name} ☀️</h1>
@@ -56,7 +56,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
         </div>
       </section>
 
-      <section className="grid grid-cols-2 gap-[.8vw] md:grid-cols-3 xl:grid-cols-6">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Doanh thu (PO khách)" value={seePrice ? fmtShort(d.revenue) : "🔒"} unit={seePrice ? "VND" : ""} note={`${d.orders} PO`} ico="chart_up" />
         <Kpi label="Chi phí mua (PO NCC)" value={seeCost ? fmtShort(d.cost) : "🔒"} unit={seeCost ? "VND" : ""} note="Theo PO nhà cung cấp" tone="text-sub" ico="package" />
         <Kpi label="Lợi nhuận" value={both ? fmtShort(d.profit) : "🔒"} unit={both ? "VND" : ""} note="Theo bảng chi phí PO" ico="moneybag" />
@@ -65,11 +65,11 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
         <Kpi label="Đơn đang theo dõi" value={String(total)} note="PO khách có tracking" tone="text-cyan" ico="truck" />
       </section>
 
-      <section className="grid gap-[.8vw] xl:grid-cols-[42fr_29fr_29fr]">
-        <div className="glass flex h-[clamp(260px,18vw,420px)] flex-col p-5"><h2 className="mb-2 font-semibold">Xu hướng doanh số <span className="text-sub">(VND, 12 tháng)</span></h2><div className="flex-1"><TrendChart data={d.trend} /></div></div>
-        <div className="glass flex h-[clamp(260px,18vw,420px)] flex-col p-5"><h2 className="mb-2 font-semibold">Trạng thái đơn</h2><div className="flex-1"><StatusDonut data={d.status} total={total} /></div></div>
-        <div className="glass flex h-[clamp(260px,18vw,420px)] flex-col p-5">
-          <h2 className="mb-2 font-semibold">Top khách hàng <span className="text-sub">({PERIODS.find(([k]) => k === p)![1]})</span></h2>
+      <section className="grid gap-3 xl:grid-cols-[42fr_29fr_29fr]">
+        <div className="glass flex h-[clamp(280px,22vw,420px)] min-w-0 flex-col p-4 sm:p-5"><h2 className="erp-panel-title mb-2">Xu hướng doanh số <span className="text-sub">(VND, 12 tháng)</span></h2><div className="flex-1"><TrendChart data={d.trend} /></div></div>
+        <div className="glass flex h-[clamp(280px,22vw,420px)] min-w-0 flex-col p-4 sm:p-5"><h2 className="erp-panel-title mb-2">Trạng thái đơn</h2><div className="flex-1"><StatusDonut data={d.status} total={total} /></div></div>
+        <div className="glass flex h-[clamp(280px,22vw,420px)] min-w-0 flex-col p-4 sm:p-5">
+          <h2 className="erp-panel-title mb-2">Top khách hàng <span className="text-sub">({PERIODS.find(([k]) => k === p)![1]})</span></h2>
           <div className="flex min-h-0 flex-1 items-stretch justify-around gap-2 pb-1">
             {d.topCustomers.length ? d.topCustomers.map((c, i) => (
               <div key={c.name} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1">
@@ -82,16 +82,16 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
         </div>
       </section>
 
-      <section className="grid grid-cols-3 gap-[.8vw] md:grid-cols-6">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
         {[["Báo giá mới", "memo", "/quotes/new"], ["PO khách / NCC", "cart", "/pom"], ["Hàng về & giao", "truck", "/tracking"], ["Hóa đơn & chứng từ", "receipt", "/invoices"], ["Tra kho / giá mua", "package", "/kho"], ["Báo cáo", "chart_up", "/report"]].map(([l, i, h]) => (
-          <Link key={l} href={h} className="glass lift flex flex-col items-center gap-2 py-[1vw] text-center text-[clamp(12px,.9vw,18px)] font-semibold">
+          <Link key={l} href={h} className="glass erp-action lift flex min-h-[106px] flex-col items-center justify-center gap-2 px-2 py-3 text-center text-[clamp(12px,.9vw,17px)] font-semibold">
             <img src={`/3d/${i}.png`} alt="" className="ico3d h-[clamp(40px,3vw,72px)] w-auto" />{l}
           </Link>))}
       </section>
 
-      <section className="grid gap-[.8vw] xl:grid-cols-[58fr_42fr]">
-        <div className="glass p-5">
-          <h2 className="mb-3 font-semibold">Đơn hàng gần đây</h2>
+      <section className="grid gap-3 xl:grid-cols-[58fr_42fr]">
+        <div className="glass min-w-0 p-4 sm:p-5">
+          <h2 className="erp-panel-title mb-3">Đơn hàng gần đây</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="text-left text-xs text-sub"><tr className="border-b border-white/10"><th className="py-2">Số PO</th><th>Khách hàng</th><th>Ngày</th><th className="text-right">Giá trị (VND)</th><th className="pl-4">Trạng thái</th></tr></thead>
@@ -106,8 +106,8 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
             {!d.recentOrders.length && <p className="py-6 text-center text-sm text-sub">Chưa có PO.</p>}
           </div>
         </div>
-        <div className="glass p-5">
-          <h2 className="mb-3 font-semibold">Hoạt động gần đây</h2>
+        <div className="glass min-w-0 p-4 sm:p-5">
+          <h2 className="erp-panel-title mb-3">Hoạt động gần đây</h2>
           <ul className="space-y-1">{d.activities.map((a, i) => (
             <li key={i} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/5">
               <img src={`/3d/${["memo", "cart", "truck", "banknote", "package", "receipt"][i % 6]}.png`} alt="" className="h-9 w-9" />
