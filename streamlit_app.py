@@ -7278,7 +7278,7 @@ def po_timeline(g, outcomes, docs, sup_pays=None):
     return steps
 
 def render_po_profile(groups):
-    with st.expander("▸ HỒ SƠ 1 PO · Nhấn mũi tên để mở / đóng", expanded=False):
+    with st.expander("📄 HỒ SƠ 1 PO · Mở khi cần kiểm tra", expanded=False):
         st.caption("Kiểm tra trạng thái PO từ báo giá đến thu tiền.")
         mine = st.toggle("Chỉ khách của tôi", key="today_po_mine", value=bool(MY_CUSTOMERS), disabled=not MY_CUSTOMERS)
         pool = [g for g in groups if g["source"] != "Kho cũ" and (not mine or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS))]
@@ -8333,7 +8333,7 @@ def render_unified_po_hub(stock_rows=None, default=None):
     if not pairs:
         st.info("Chưa có PO có đủ khách và số PO trong hệ thống.")
         return
-    with st.expander("▸ HỒ SƠ PO THỐNG NHẤT · Nhấn mũi tên để mở / đóng", expanded=bool(st.session_state.get("_pending_unified_po") or st.session_state.get("_pending_hub_search_po"))):
+    with st.expander("🔗 HỒ SƠ PO THỐNG NHẤT · Mở khi cần kiểm tra", expanded=bool(st.session_state.get("_pending_unified_po") or st.session_state.get("_pending_hub_search_po"))):
         st.caption("Tìm PO khi cần kiểm tra hồ sơ; giữ nguyên dữ liệu và liên kết giữa các tab.")
         pending_po = st.session_state.pop("_pending_hub_search_po", None)
         if pending_po:
@@ -8833,8 +8833,9 @@ def render_po_manager():
         except Exception as e: st.error(f"Chưa xóa PO: {e}")
     archived=[r for r in fetch_all_rows("crm_po_archive") if not r.get("restored_at")]
     if archived:
-        aid=st.selectbox("Bản PO đã lưu trữ",[r["id"] for r in archived],format_func=lambda i:next(f"{r['customer']} · {', '.join(r['po_numbers'])}" for r in archived if r['id']==i))
-        if st.button("↩ Khôi phục PO",key="po_manage_restore"):
+        aid=po_pick_one("Tìm PO đã lưu trữ",[r["id"] for r in archived],key="po_archive_pick",
+            display=lambda i:next(f"{r['customer']} · {', '.join(r['po_numbers'])}" for r in archived if r['id']==i))
+        if st.button("↩ Khôi phục PO",key="po_manage_restore",disabled=aid is None):
             try:
                 if not verify_password(pw): raise ValueError("Mật khẩu chưa đúng.")
                 saved_archive = next(r for r in archived if r["id"] == aid)
@@ -12760,7 +12761,10 @@ def render_urgent_wait():
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
                      column_config={"Giá trị": st.column_config.NumberColumn("Giá trị (VND)", format="localized")})
         u1, u2 = st.columns([3, 1], vertical_alignment="bottom")
-        rel = u1.multiselect("Hàng đã về nhưng chưa cập nhật? Chọn PO để mở xuất HĐ", [r["PO"] for r in rows], key="urg_rel")
+        with u1:
+            urg_index = {r["PO"]: " ".join(str(v or "") for v in r.values()) for r in rows}
+            rel = po_pick_many("Tìm PO hàng đã về để mở xuất HĐ", [r["PO"] for r in rows],
+                key="urg_rel", index=lambda p:urg_index.get(p,""))
         if u2.button("✅ Mở xuất HĐ", key="btn_urg_rel", disabled=not rel, width="stretch"):
             for p in urg:
                 if safe_str(p.get("po_no")) in rel: db_update("crm_payments", {"source": URGENT_DONE}, "id", p.get("id"))
@@ -13289,7 +13293,9 @@ if t5:
                     _c = [c for c in safe_str(r.get("note")).split(", ") if c]
                     q1, q2 = st.columns([3, 2])
                     q1.caption(f"AWB **{r.get('awb') or '?'}** · {safe_str(r.get('sender'))[:40]} · {safe_str(r.get('received_at'))[:16]}")
-                    _sel = q2.selectbox("PO NCC", [""] + _c + [p for p in _open if p not in _c], key=f"bill_pick_{r['id']}", label_visibility="collapsed")
+                    with q2:
+                        _sel = po_pick_one("Tìm PO NCC của bill", _c + [p for p in _open if p not in _c],
+                            key=f"bill_pick_{r['id']}")
                     if _sel and safe_str(r.get("awb")) and st.button("Gán", key=f"btn_bill_pick_{r['id']}"):
                         bill_apply(_sel, r["awb"], safe_str(r.get("carrier")) or "DHL", "Email DHL: hàng đã về VN, chờ thông quan", "email")
                         db_update(BILL_INBOX, {"status": "matched", "po_no": _sel, "files": ""}, "id", r["id"]); st.rerun()
@@ -13438,20 +13444,22 @@ if t5:
             with st.popover("⋯ Sửa / xóa thanh toán…"):
                 st.caption("Chỉ sửa trạng thái dòng đã chọn. Không xóa chứng từ hoặc công nợ khỏi lịch sử.")
                 _hist_choices = df_pay_hist.index.tolist()
-                p_hist_idx = st.selectbox("Dòng thanh toán cần sửa", _hist_choices, key="sel_p_hist_edit",
-                    format_func=lambda i: f"{safe_str(df_pay_hist.loc[i, 'po_no'])} · {safe_str(df_pay_hist.loc[i, 'partner'])}")
-                p_hist_row = df_pay_hist.loc[p_hist_idx]
-                p_hist_sel = safe_str(p_hist_row.get("po_no"))
-                c_h1, c_h2 = st.columns(2)
-                with c_h1:
-                    if st.button("Quay lại 'Đợi thanh toán'", key="btn_revert_pay"):
-                        if p_hist_row.get("id") is None:
-                            st.error("Không có ID của dòng công nợ: không thể sửa an toàn.")
-                        else:
-                            db_update("crm_payments", {"payment_status": "Đợi thanh toán", "payment_date": ""}, "id", p_hist_row["id"])
-                        st.rerun()
-                with c_h2:
-                    st.caption("Không hỗ trợ xóa vĩnh viễn công nợ tại Tracking. Nếu hạch toán sai, đối chiếu tại Hóa đơn & Chứng từ.")
+                p_hist_idx = po_pick_one("Tìm PO thanh toán trong lịch sử", _hist_choices, key="sel_p_hist_edit",
+                    display=lambda i:f"{safe_str(df_pay_hist.loc[i, 'po_no'])} · {safe_str(df_pay_hist.loc[i, 'partner'])}",
+                    index=lambda i:po_row_text(df_pay_hist.loc[i].to_dict()))
+                if p_hist_idx is not None:
+                    p_hist_row = df_pay_hist.loc[p_hist_idx]
+                    p_hist_sel = safe_str(p_hist_row.get("po_no"))
+                    c_h1, c_h2 = st.columns(2)
+                    with c_h1:
+                        if st.button("Quay lại 'Đợi thanh toán'", key="btn_revert_pay"):
+                            if p_hist_row.get("id") is None:
+                                st.error("Không có ID của dòng công nợ: không thể sửa an toàn.")
+                            else:
+                                db_update("crm_payments", {"payment_status": "Đợi thanh toán", "payment_date": ""}, "id", p_hist_row["id"])
+                            st.rerun()
+                    with c_h2:
+                        st.caption("Không hỗ trợ xóa vĩnh viễn công nợ tại Tracking. Nếu hạch toán sai, đối chiếu tại Hóa đơn & Chứng từ.")
         else:
             st.caption("Chưa có đơn hàng nào đã hoàn tất thanh toán.")
 # =============================================================================
@@ -14798,8 +14806,14 @@ if t_docs:
         if bb_mode == "Theo PO":
             _open_po = list(dict.fromkeys(safe_str(r.get("po_no")).strip() for r in _follow if safe_str(r.get("status")) != "delivered" and safe_str(r.get("po_no"))))
             _all_po = list(dict.fromkeys(_open_po + _po_opts[1:]))
-            bb_po = st.selectbox("PO (chưa giao lên trước)", [""] + _all_po, key="bb_po", accept_new_options=True,
-                                 format_func=lambda p: p and (p + ("" if p in _open_po else " · đã giao / không có trong đếm ngược")))
+            bb_search = {}
+            for _r in _follow:
+                bb_search.setdefault(safe_str(_r.get("po_no")), []).append(po_row_text(_r))
+            for _r in _orders:
+                bb_search.setdefault(safe_str(_r.get("po_number")), []).append(po_row_text(_r))
+            bb_po = po_pick_one("Tìm PO để tạo biên bản giao hàng",_all_po,key="bb_po",
+                display=lambda p:p + ("" if p in _open_po else " · đã giao / không có trong đếm ngược"),
+                index=lambda p:" ".join(bb_search.get(p, []))) or ""
             if bb_po:
                 bb_cus = next((safe_str(r.get("customer")) for r in _follow if po_key(r.get("po_no")) == po_key(bb_po)), "") or \
                          next((safe_str(o.get("customer")) for o in _orders if po_key(o.get("po_number")) == po_key(bb_po)), "") or \
