@@ -7268,28 +7268,29 @@ def po_timeline(g, outcomes, docs, sup_pays=None):
     return steps
 
 def render_po_profile(groups):
-    sec("HỒ SƠ 1 PO", "Đơn hàng đang ở bước nào", help="Gõ số PO hoặc tên khách. 8 bước từ báo giá đến thu tiền; bấm nút của bước còn thiếu để mở đúng trang xử lý.")
-    mine = st.toggle("Chỉ khách của tôi", key="today_po_mine", value=bool(MY_CUSTOMERS), disabled=not MY_CUSTOMERS)
-    pool = [g for g in groups if g["source"] != "Kho cũ" and (not mine or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS))]
-    pool.sort(key=lambda g: (g["stage"] == "Closed", -(g["date"].toordinal() if g.get("date") else 0)))
-    pick = st.selectbox("PO khách", range(len(pool)), index=None, key="today_po_pick", placeholder="Chọn / gõ số PO hoặc tên khách…",
-                        format_func=lambda i: f"{pool[i]['number']} · {pool[i]['customer']} · {pool[i]['stage']}")
-    if pick is None: return
-    g = pool[pick]
-    try: outcomes = fetch_all_rows("crm_quote_outcomes")
-    except Exception: outcomes = []
-    sup_pays = supplier_pay_rows() if can("pay_supplier") else None
-    steps = po_timeline(g, outcomes, docs_by_po(), sup_pays)
-    color = {"done": UI["accent"], "doing": "#f59e0b", "todo": "#ef4444", "na": "#6b7280"}
-    icon = {"done": "✓", "doing": "◐", "todo": "○", "na": "–"}
-    html = "".join(f'<div style="flex:1;min-width:120px;border-top:3px solid {color[l]};padding:6px 8px">'
-                   f'<div style="font-size:12px;opacity:.75">{i}. {_esc(n)}</div><div style="font-weight:600;color:{color[l]}">{icon[l]} {_esc(t)}</div></div>'
-                   for i, (n, t, l, _) in enumerate(steps, 1))
-    st.markdown(f'<div style="display:flex;flex-wrap:wrap;gap:6px">{html}</div>', unsafe_allow_html=True)
-    if g["alerts"]: st.caption("⚠️ " + " · ".join(g["alerts"]))
-    nxt = next((s for s in steps if s[2] in ("todo", "doing")), None)
-    if nxt and nxt[3] in NAV_PAGES and st.button(f"➡️ Xử lý bước tiếp theo: {nxt[0]} (mở {nxt[3]})", key="today_po_go", type="primary"):
-        st.session_state["_pending_nav"] = nxt[3]; st.rerun()
+    with st.expander("▸ HỒ SƠ 1 PO · Nhấn mũi tên để mở / đóng", expanded=False):
+        st.caption("Kiểm tra trạng thái PO từ báo giá đến thu tiền.")
+        mine = st.toggle("Chỉ khách của tôi", key="today_po_mine", value=bool(MY_CUSTOMERS), disabled=not MY_CUSTOMERS)
+        pool = [g for g in groups if g["source"] != "Kho cũ" and (not mine or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS))]
+        pool.sort(key=lambda g: (g["stage"] == "Closed", -(g["date"].toordinal() if g.get("date") else 0)))
+        pick = st.selectbox("PO khách", range(len(pool)), index=None, key="today_po_pick", placeholder="Chọn / gõ số PO hoặc tên khách…",
+                            format_func=lambda i: f"{pool[i]['number']} · {pool[i]['customer']} · {pool[i]['stage']}")
+        if pick is None: return
+        g = pool[pick]
+        try: outcomes = fetch_all_rows("crm_quote_outcomes")
+        except Exception: outcomes = []
+        sup_pays = supplier_pay_rows() if can("pay_supplier") else None
+        steps = po_timeline(g, outcomes, docs_by_po(), sup_pays)
+        color = {"done": UI["accent"], "doing": "#f59e0b", "todo": "#ef4444", "na": "#6b7280"}
+        icon = {"done": "✓", "doing": "◐", "todo": "○", "na": "–"}
+        html = "".join(f'<div style="flex:1;min-width:120px;border-top:3px solid {color[l]};padding:6px 8px">'
+                       f'<div style="font-size:12px;opacity:.75">{i}. {_esc(n)}</div><div style="font-weight:600;color:{color[l]}">{icon[l]} {_esc(t)}</div></div>'
+                       for i, (n, t, l, _) in enumerate(steps, 1))
+        st.markdown(f'<div style="display:flex;flex-wrap:wrap;gap:6px">{html}</div>', unsafe_allow_html=True)
+        if g["alerts"]: st.caption("⚠️ " + " · ".join(g["alerts"]))
+        nxt = next((s for s in steps if s[2] in ("todo", "doing")), None)
+        if nxt and nxt[3] in NAV_PAGES and st.button(f"➡️ Xử lý bước tiếp theo: {nxt[0]} (mở {nxt[3]})", key="today_po_go", type="primary"):
+            st.session_state["_pending_nav"] = nxt[3]; st.rerun()
 
 def render_today():
     _h = vn_now().hour
@@ -8318,8 +8319,8 @@ def render_unified_po_hub(stock_rows=None, default=None):
     if not pairs:
         st.info("Chưa có PO có đủ khách và số PO trong hệ thống.")
         return
-    with st.container(border=True):
-        st.markdown("**🔗 HỒ SƠ PO THỐNG NHẤT · Bấm PO để xem tất cả thông tin liên quan**")
+    with st.expander("▸ HỒ SƠ PO THỐNG NHẤT · Nhấn mũi tên để mở / đóng", expanded=bool(st.session_state.get("_pending_unified_po") or st.session_state.get("_pending_hub_search_po"))):
+        st.caption("Tìm PO khi cần kiểm tra hồ sơ; giữ nguyên dữ liệu và liên kết giữa các tab.")
         pending_po = st.session_state.pop("_pending_hub_search_po", None)
         if pending_po:
             candidates = [x for x in pairs if x[1] == safe_str(pending_po).upper()]
