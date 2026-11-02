@@ -180,11 +180,15 @@ function matching(po: string, sup: Row[], trk: Row[]) {
   return out;
 }
 
-/** Customer PO with linked workflow must not be renamed by an unreviewed broad cascade. */
+/** ✏️ Cập nhật số PO khách (RPC crm_rename_customer_po – đồng bộ PO khách, NCC, Tracking, chi phí, chứng từ). */
 export async function renamePo(u: User, customer: string, old: string, nw: string, pw: string, ok: boolean) {
   [customer, old, nw] = [customer, old, nw].map(s);
-  if (!customer || !old || !nw) throw new Error("Điền đủ khách hàng, PO cũ và số mới.");
-  // The old crm_rename_customer_po RPC blindly rewrites costs, receipts and documents.
-  // Fail closed. Unlinked warehouse PO has an atomic guarded RPC in Kho.
-  throw new Error("PO khách đã liên kết nghiệp vụ: không được đổi trực tiếp vì có thể làm sai chi phí, NCC, hóa đơn hoặc chứng từ. Chỉ đổi PO kho chưa liên kết tại Kho; PO đã liên kết cần điều chỉnh có phê duyệt và đối chiếu từng chứng từ.");
+  if (!customer || !old || !nw) throw new Error("Điền đủ khách hàng, số PO cũ và số PO final.");
+  const me = await findUser(u.username);
+  if (!ok || !pw || !me || !checkPw(pw, me.pw_hash)) throw new Error("Cần xác nhận và mật khẩu đúng.");
+  if (nw === old) return "Số PO không đổi.";
+  if (MOCK) return `MOCK: ${old} -> ${nw}`;
+  const { error } = await writeDb().rpc("crm_rename_customer_po", { p_customer: customer, p_old: old, p_new: nw }); if (error) throw new Error(error.message);
+  await writeDb().from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "đổi số PO khách (web)", tbl: "db_customer_orders", detail: `${customer}: ${old} -> ${nw}` });
+  return "Đã cập nhật số PO và các liên kết.";
 }
