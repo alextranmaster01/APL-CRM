@@ -9165,6 +9165,10 @@ with st.sidebar:
                     st.caption(_grp)
                 st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}", type="primary" if _p == _nav else "secondary",
                           width="stretch", on_click=_go_page, args=(_p,))
+# Staging-only taskbar: render after navigation and before page content.
+from erp_workspace_taskbar import render_taskbar as _render_workspace_taskbar
+_render_workspace_taskbar(NAV_PAGES, _nav)
+del _render_workspace_taskbar
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
