@@ -30,3 +30,18 @@ jobs:
         run: python -m pip install --disable-pip-version-check pytest
       - name: Check ERP and financial-invariant tests
         run: python -m pytest tests-erp -q
+
+      # A syntax pass alone does not execute Streamlit imports. Reproduce the
+      # Cloud startup path without injecting production or staging secrets.
+      - name: Install Streamlit runtime dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Execute Streamlit startup without credentials
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          at = AppTest.from_file("streamlit_app.py", default_timeout=60).run()
+          errors = [str(x.message) for x in at.exception]
+          if errors:
+              raise RuntimeError("Streamlit startup exception: " + " | ".join(errors))
+          print("STREAMLIT_APPTEST_STARTUP_PASSED (secrets intentionally absent)")
+          PY
