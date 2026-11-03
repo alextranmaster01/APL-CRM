@@ -198,7 +198,7 @@ del _initialize_po_search_helpers
 # 1. CẤU HÌNH & KHỞI TẠO
 # =============================================================================
 APP_VERSION = "APL CRM SYSTEM"
-st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠")
+st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="collapsed")
 # Lần đầu sau khi bật app, nạp thư viện + kết nối mất ~20s -> báo ngay để người dùng không tưởng app treo (xóa khi menu hiện ra)
 _boot = st.empty()
 if not st.session_state.get("_crm_initialized"):
@@ -1005,6 +1005,8 @@ if UI_THEME == "dark":
     # st.html parses style-only HTML directly; st.markdown may render CSS as text.
     # Streamlit 1.52.1 places style-only HTML in the event container (no layout gap).
     st.html(STAGING_GLASS_CSS)
+    from erp_v4_style import V4_STYLE
+    st.html(V4_STYLE)
 
 def _esc(s):
     import html
@@ -9115,52 +9117,94 @@ if MY_CUSTOMERS:
 _notices = [dict(v,_key=k) for k,v in st.session_state.get("_notices", {}).items()]
 _n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn"))
 
-# Thanh đầu trang 1 DÒNG GỌN (user 24/10: menu xuống 2 dòng, nút to, chật): logo · ☰ <trang> ▾ (bấm mới xổ danh sách trang) · 🔔 · 👤
-with st.container(key="crm_header", horizontal=True, vertical_alignment="center", gap="small"):
-    # Search-styled entry point opens an existing, authorized workflow screen.
-    _search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES else "Quản lý PO" if "Quản lý PO" in NAV_PAGES else "Tracking" if "Tracking" in NAV_PAGES else NAV_PAGES[0]
-    with st.container(key="crm_global_search_trigger"):
-        st.button("🔍  Tra cứu khách hàng, mã hàng, PO, vận đơn...", key="crm_search_launch",
-                  on_click=_go_page, args=(_search_page,), help=f"Mở trang tra cứu: {_search_page}")
-    for _k in ("_pending_nav", "main_nav"):                          # trang cũ đã gộp -> trang mới chứa nó
-        if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES: st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
-    if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
-    # ô chọn có mũi tên ▾: bấm mới xổ danh sách trang, chọn xong TỰ ĐÓNG (popover không tự đóng được)
-    _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {NAV_GROUPS.get(p, '')} › {p}", width=280)
-    st.space("stretch")
-    with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
-        if not _notices: st.caption("Không có thông báo.")
-        for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
-            if _n["_key"].startswith("al:") or _n["_key"]=="mine":
-                if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
-                    _al_group = _n["_key"].removeprefix("al:")
-                    st.session_state["_erp_alert_open_group"] = _al_group
-                    st.session_state.pop("_progress_group", None)
-                    st.session_state.pop("_progress_target", None)
-                    st.session_state["_pending_nav"] = "Trung tâm công việc"
-                    st.rerun()
-            elif _n["_key"] == "drive":
-                if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
-                    st.session_state["_erp_alert_open_group"] = "drive"
-                    st.session_state["_pending_nav"] = "Trung tâm công việc"
-                    st.rerun()
-            else:
-                st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
-    _short = (safe_str(CURRENT_USER['full_name']).split() or [CURRENT_USER['username']])[-1]
-    with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
-        st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
-                    f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
-        st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
-        with st.form("f_chpw", clear_on_submit=True):
-            o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
-            if st.form_submit_button("Đổi mật khẩu"):
-                me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
-                if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
-                elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
-                else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
-        if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
-            st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
-        if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
+# V4: one-row header with role-scoped top navigation. Preserve authorization source.
+# The legacy _search_page value is kept for source compatibility, but NO fake search widget is rendered.
+_search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES else "Quản lý PO" if "Quản lý PO" in NAV_PAGES else "Tracking" if "Tracking" in NAV_PAGES else NAV_PAGES[0]
+for _k in ("_pending_nav", "main_nav"):
+    if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES:
+        st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
+if st.session_state.get("_pending_nav") in NAV_PAGES:
+    st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
+if st.session_state.get("main_nav") not in NAV_PAGES:
+    st.session_state["main_nav"] = "Trung tâm công việc" if "Trung tâm công việc" in NAV_PAGES else NAV_PAGES[0]
+_nav = st.session_state["main_nav"]
+if st.session_state.get("_v4_last_page") != _nav:
+    st.session_state["_v4_menu_open"] = False
+    st.session_state["_v4_last_page"] = _nav
+_menu_open = bool(st.session_state.get("_v4_menu_open", False))
+_short = (safe_str(CURRENT_USER["full_name"]).split() or [CURRENT_USER["username"]])[-1]
+with st.container(key="crm_header"):
+    _h_menu, _h_sales, _h_finance, _h_ops, _h_report, _h_title, _h_bell, _h_user = st.columns(
+        [1.65, 1.05, 1.1, 1.0, 1.15, 3.2, .72, 1.1], gap="small", vertical_alignment="center")
+    with _h_menu:
+        if st.button("☰ Danh mục " + ("▴" if _menu_open else "▾"), key="v4_menu_toggle", width="stretch"):
+            st.session_state["_v4_menu_open"] = not _menu_open
+            st.rerun()
+    _top_groups = (
+        ("Sales", ("Báo giá", "Quản lý PO", "Dự án")),
+        ("Finance", ("Hóa đơn & Chứng từ", "Dashboard")),
+        ("Ops", ("Tracking", "Kho hàng", "Giao nhận & sửa chữa")),
+        ("Báo cáo", ("Dashboard", "Việc hôm nay", "Trung tâm công việc")),
+    )
+    for _column, (_group_name, _group_pages) in zip((_h_sales, _h_finance, _h_ops, _h_report), _top_groups):
+        _permitted = [p for p in _group_pages if p in NAV_PAGES]
+        if not _permitted:
+            continue
+        with _column:
+            with st.popover(_group_name + " ▾"):
+                for _p in _permitted:
+                    st.button(_p, key=f"v4_nav_{_group_name}_{ALL_PAGES.index(_p)}",
+                              width="stretch", on_click=_go_page, args=(_p,))
+    with _h_title:
+        st.markdown(f'<div class="v4-head-location">💠 APL CRM / {_esc(_nav)}</div>', unsafe_allow_html=True)
+    with _h_bell:
+        with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
+            if not _notices: st.caption("Không có thông báo.")
+            for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
+                if _n["_key"].startswith("al:") or _n["_key"]=="mine":
+                    if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
+                        _al_group = _n["_key"].removeprefix("al:")
+                        st.session_state["_erp_alert_open_group"] = _al_group
+                        st.session_state.pop("_progress_group", None)
+                        st.session_state.pop("_progress_target", None)
+                        st.session_state["_pending_nav"] = "Trung tâm công việc"
+                        st.rerun()
+                elif _n["_key"] == "drive":
+                    if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
+                        st.session_state["_erp_alert_open_group"] = "drive"
+                        st.session_state["_pending_nav"] = "Trung tâm công việc"
+                        st.rerun()
+                else:
+                    st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
+    with _h_user:
+        with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
+            st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
+                        f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
+            st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
+            with st.form("f_chpw", clear_on_submit=True):
+                o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
+                if st.form_submit_button("Đổi mật khẩu"):
+                    me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
+                    if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
+                    elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
+                    else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
+            if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
+                st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
+            if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
+if _menu_open:
+    with st.container(key="v4_menu_panel"):
+        st.caption("DANH MỤC · Chọn phân hệ để tự thu gọn")
+        _v4_last_grp = None
+        for _p in NAV_PAGES:
+            _v4_grp = NAV_GROUPS.get(_p, "Khác")
+            if _v4_grp != _v4_last_grp:
+                st.caption(_v4_grp.upper())
+                _v4_last_grp = _v4_grp
+            if st.button(_p, key=f"v4_menu_{ALL_PAGES.index(_p)}",
+                         type="primary" if _p == _nav else "secondary", width="stretch"):
+                st.session_state["_v4_menu_open"] = False
+                _go_page(_p)
+                st.rerun()
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
@@ -9242,16 +9286,52 @@ if _nav == "Trung tâm công việc":
         if _erp_shipments is not None and _erp_declarations is not None:
             _erp_alerts = merge_alerts(_erp_alerts,
                                        customs_exceptions(_erp_shipments, _erp_declarations))
-    render_control_center(
-        st=st,
-        user=CURRENT_USER,
-        pages=NAV_PAGES,
-        alerts=_erp_alerts,
-        customer_po_rows=fetch_all_rows("db_customer_orders") if "Quản lý PO" in NAV_PAGES else [],
-        data_errors=tuple(k.removeprefix("_err_") for k in _RUN_CACHE if k.startswith("_err_")),
-        drive_error=_drive_err,
-        my_customers=MY_CUSTOMERS,
+    from erp_v4_home import render_v4_home
+    # Finance values use precisely the same underlying columns as the existing Dashboard.
+    # Optional sources fail closed and never turn an unreadable table into a fake zero.
+    def _v4_rows(table):
+        rows = fetch_all_rows(table)
+        return None if _RUN_CACHE.get("_err_" + table) else rows
+
+    _v4_customer_orders = _v4_rows("db_customer_orders") if (
+        can("see_price") or "Quản lý PO" in NAV_PAGES) else None
+    _v4_history = _v4_rows("crm_shared_history") if can("see_cost") and can("see_price") else None
+    _v4_payments = _v4_rows("crm_payments") if can("see_price") else None
+    _v4_supplier_pay = supplier_pay_rows() if can("pay_supplier") else None
+    _v4_targets = None
+    if can("see_price"):
+        try:
+            _v4_targets = supabase.table("crm_sales_targets").select("year,month,target_vnd").eq(
+                "year", int(vn_now().year)).execute().data or []
+        except Exception:
+            pass   # Forecast is unknown; it must never be invented from Target.
+    _v4_errors = tuple(k.removeprefix("_err_") for k in _RUN_CACHE if k.startswith("_err_"))
+    # Alert bell must still open the exact old control-center group and selected PO.
+    if st.session_state.get("_erp_alert_open_group"):
+        st.session_state["_v4_full_alerts"] = True
+    render_v4_home(
+        st=st, user=CURRENT_USER, pages=NAV_PAGES, alerts=_erp_alerts,
+        customer_orders=_v4_customer_orders, history=_v4_history,
+        payments=_v4_payments, supplier_payments=_v4_supplier_pay,
+        targets=_v4_targets, notices=_notices,
+        drive_error=_drive_err, data_errors=_v4_errors,
+        my_customers=MY_CUSTOMERS, see_price=can("see_price"),
+        see_cost=can("see_cost"), can_pay_supplier=can("pay_supplier"),
+        today=vn_now().date(),
     )
+    # Preserve the proven warning→row→owner flow, without making the home screen
+    # another giant form. Never nest expanders (unsupported by Streamlit).
+    if st.session_state.get("_v4_full_alerts"):
+        st.markdown("### Chi tiết công việc · mở đúng hồ sơ PO")
+        if st.button("▴ Thu gọn danh sách chi tiết", key="v4_close_full_alerts"):
+            st.session_state["_v4_full_alerts"] = False
+            st.rerun()
+        render_control_center(
+            st=st, user=CURRENT_USER, pages=NAV_PAGES, alerts=_erp_alerts,
+            customer_po_rows=_v4_customer_orders or [],
+            data_errors=_v4_errors, drive_error=_drive_err,
+            my_customers=MY_CUSTOMERS,
+        )
 if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
 _iss_tab = contextlib.nullcontext()
 if _nav == "Việc hôm nay":
