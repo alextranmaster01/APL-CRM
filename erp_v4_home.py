@@ -631,8 +631,10 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     ("🛒 PO khách","Quản lý PO", []),
                     ("📦 Đặt NCC","Tracking",["not_ordered","order_soon","late_ncc"]),
                     ("🚚 Đang về","Tracking",["late_ncc","due_soon"]),
+                    ("🛃 Hải quan","Tracking",[]),
                     ("✓ Giao hàng","Tracking",["overdue","follow_overdue","follow_today","ready"]),
                     ("🧾 Hóa đơn","Hóa đơn & Chứng từ",["need_invoice","doc_review"]),
+                    ("💳 Công nợ","Hóa đơn & Chứng từ",[]),
                 ]
                 active = [(label, page, kinds) for label,page,kinds in steps if page in pages]
                 if active:
@@ -643,7 +645,13 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                             with st.container(key=f"v4_flow_step_{i}"):
                                 text = label + (f"\n{count} cảnh báo" if count is not None else "\nXem nghiệp vụ")
                                 if st.button(text+" ↗", key=f"v4_flow_go_{i}", width="stretch"):
-                                    if kinds:
+                                    if label.startswith("🛃"):
+                                        st.session_state["_workflow_focus"] = {"kind":"customs","po":"","customer":""}
+                                        st.session_state["_pending_nav"] = "Tracking"
+                                        st.rerun()
+                                    elif label.startswith("💳"):
+                                        _drill(st,"ar")
+                                    elif kinds:
                                         _drill(st,"workflow",groups=kinds,page=page)
                                     elif page == "Quản lý PO":
                                         _drill(st,"sales",month=month)
