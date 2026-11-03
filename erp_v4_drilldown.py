@@ -186,8 +186,9 @@ def verified_quote_groups(logs, outcomes):
                 continue
             candidate_rev = text(row.get("quote_rev"))
             candidate_no = text(row.get("quote_no"))
+            # Missing revision evidence cannot be copied to every R1/R2 version.
             valid = candidate_rev.casefold() == quote.casefold() if candidate_rev else (
-                re.sub(r"-R\d+$", "", candidate_no, flags=re.IGNORECASE).casefold() == quote_base
+                candidate_no.casefold() == quote.casefold()
             )
             if not valid:
                 continue
