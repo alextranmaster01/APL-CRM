@@ -16,6 +16,24 @@ def open_workspace(page, customer="", po=""):
     st.session_state["_workspace_active"] = wid
     return True
 
+def _switch_workspace(wid):
+    """Button callback runs before the page's main_nav widget is instantiated."""
+    item = st.session_state.get("_workspace_items", {}).get(wid)
+    if not item:
+        return
+    st.session_state["_workspace_active"] = wid
+    st.session_state["main_nav"] = item["page"]
+
+def _close_workspace(wid):
+    """Never remove an unsaved workspace; never touch business records."""
+    items = st.session_state.get("_workspace_items", {})
+    if st.session_state.get("_workspace_dirty", {}).get(wid):
+        st.session_state["_workspace_close_blocked"] = wid
+        return
+    items.pop(wid, None)
+    if st.session_state.get("_workspace_active") == wid:
+        st.session_state["_workspace_active"] = None
+
 def render_taskbar(allowed_pages, current_page):
     st.session_state["_workspace_allowed_pages"] = list(allowed_pages)
     items = st.session_state.setdefault("_workspace_items", {})
@@ -43,27 +61,20 @@ def render_taskbar(allowed_pages, current_page):
                 title = item["page"]
                 if item.get("po"):
                     title += " · " + str(item["po"])[:18]
-                if st.button(title, key="workspace_switch_"+wid,
-                             type="primary" if wid == st.session_state.get("_workspace_active") else "secondary"):
-                    st.session_state["_workspace_active"] = wid
-                    st.session_state["main_nav"] = item["page"]
-                    st.rerun()
+                st.button(title, key="workspace_switch_"+wid,
+                          type="primary" if wid == st.session_state.get("_workspace_active") else "secondary",
+                          on_click=_switch_workspace, args=(wid,))
         with cols[-1]:
             with st.popover("⋯"):
                 for wid, item in list(items.items()):
                     a,b = st.columns([5,1])
                     with a:
-                        if st.button(item["page"] + (" · "+str(item["po"]) if item.get("po") else ""),key="workspace_menu_"+wid):
-                            st.session_state["_workspace_active"] = wid
-                            st.session_state["main_nav"] = item["page"]
-                            st.rerun()
+                        st.button(item["page"] + (" · "+str(item["po"]) if item.get("po") else ""),
+                                  key="workspace_menu_"+wid, on_click=_switch_workspace, args=(wid,))
                     with b:
-                        if st.button("×",key="workspace_close_"+wid,help="Đóng mục khỏi taskbar, không xóa dữ liệu"):
-                            if st.session_state.get("_workspace_dirty",{}).get(wid):
-                                st.warning("Workspace có dữ liệu chưa lưu. Hãy lưu trước khi đóng.")
-                            else:
-                                items.pop(wid,None)
-                                if st.session_state.get("_workspace_active")==wid:
-                                    st.session_state["_workspace_active"]=None
-                                st.rerun()
+                        st.button("×", key="workspace_close_"+wid,
+                                  help="Đóng mục khỏi taskbar, không xóa dữ liệu",
+                                  on_click=_close_workspace, args=(wid,))
+                        if st.session_state.get("_workspace_close_blocked") == wid:
+                            st.warning("Workspace có dữ liệu chưa lưu. Hãy lưu trước khi đóng.")
                 st.caption("Chỉ quản lý cửa sổ; không tự lưu hoặc thay đổi dữ liệu PO.")
