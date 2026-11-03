@@ -274,6 +274,16 @@ V4_STYLE = r"""
   font-size:clamp(12px,.9vw,15px) !important;
   line-height:1.4 !important;font-weight:650 !important;
 }
+[class*="st-key-v4_kpi_card_"] button strong{
+  display:block !important;
+  margin:3px 0 !important;
+  font-size:clamp(20px,1.65vw,30px) !important;
+  line-height:1.11 !important;
+  font-weight:850 !important;
+  letter-spacing:-.65px !important;
+  color:var(--sti-ink) !important;
+  text-shadow:0 0 12px color-mix(in srgb,var(--v4-accent) 50%,transparent) !important;
+}
 [class*="st-key-v4_kpi_card_"] button:hover{
   border-color:var(--v4-accent) !important;
   box-shadow:0 0 25px color-mix(in srgb,var(--v4-accent) 48%,transparent),
