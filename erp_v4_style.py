@@ -1030,5 +1030,173 @@ body:has(.st-key-v4_command_home) .st-key-v4_customer_share button{
  }
 }
 
+
+/* PREMIUM 3D GLASS HOME 2026-11-03 */
+/* The reference is visual direction, never a screenshot background. Only the
+   Home page gets the premium glass scene. All other tabs retain 3D Vercel CSS. */
+body:has(.st-key-v4_command_home) {
+ --premium-glass:linear-gradient(128deg,rgba(183,221,242,.23),rgba(65,117,148,.19) 29%,rgba(14,49,76,.64) 80%);
+ --premium-rim:1px solid rgba(194,231,248,.48);
+ --premium-shadow:inset 0 1px 0 rgba(247,252,255,.48),
+                   inset 0 -1px 0 rgba(29,83,132,.35),
+                   0 14px 29px rgba(1,10,26,.35);
+ --premium-txt:#F6FAFF;--premium-muted:#BED4E3;
+}
+body:has(.st-key-v4_command_home) .stApp {
+ background:
+  radial-gradient(ellipse 600px 560px at 98% 0%,rgba(255,208,141,.34),transparent 72%),
+  radial-gradient(ellipse 930px 630px at 65% -16%,rgba(198,213,220,.27),transparent 74%),
+  radial-gradient(ellipse 850px 530px at 8% -5%,rgba(74,147,213,.28),transparent 73%),
+  linear-gradient(110deg,#0B1B2C 0%,#1B364B 39%,#365163 65%,#726958 100%) !important;
+ background-attachment:fixed !important;
+}
+body:has(.st-key-v4_command_home) .st-key-crm_header {
+ background:linear-gradient(105deg,rgba(13,33,52,.85),rgba(36,65,84,.57)) !important;
+ border:1px solid rgba(206,236,250,.34) !important;
+ border-radius:17px !important;
+ min-height:56px !important;
+ box-shadow:var(--premium-shadow) !important;
+ backdrop-filter:blur(17px) saturate(130%) !important;
+ -webkit-backdrop-filter:blur(17px) saturate(130%) !important;
+}
+body:has(.st-key-v4_command_home) [data-testid="stSidebar"] {
+ background:linear-gradient(180deg,rgba(9,25,43,.98),rgba(16,34,52,.98)) !important;
+ border-right:1px solid rgba(167,217,255,.25) !important;
+ box-shadow:8px 0 20px rgba(0,10,26,.38) !important;
+}
+body:has(.st-key-v4_command_home) .v4-welcome h1 {
+ font-size:clamp(27px,2.1vw,37px) !important;
+ font-weight:800 !important;letter-spacing:-.6px !important;
+ color:#FFFFFF !important;-webkit-text-fill-color:#FFFFFF !important;
+ text-shadow:0 3px 9px rgba(0,12,30,.65) !important;
+}
+body:has(.st-key-v4_command_home) .v4-eyebrow {
+ letter-spacing:2px !important;
+ color:#B7E5FF !important;
+}
+body:has(.st-key-v4_command_home) .v4-muted,body:has(.st-key-v4_command_home) .v4-date {color:#E0EBF2 !important;text-shadow:0 1px 6px rgba(0,12,30,.6);}
+body:has(.st-key-v4_command_home) .st-key-v4_priority,
+body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share,
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+body:has(.st-key-v4_command_home) .st-key-v4_status,
+body:has(.st-key-v4_command_home) .st-key-v4_recent,
+body:has(.st-key-v4_command_home) .st-key-v4_risk,
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts,
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders,
+body:has(.st-key-v4_command_home) .st-key-v4_selected_alert,
+body:has(.st-key-v4_command_home) .st-key-v4_dossier,
+body:has(.st-key-v4_command_home) .st-key-v4_drilldown {
+ background:var(--premium-glass) !important;
+ border:var(--premium-rim) !important;
+ border-radius:17px !important;
+ box-shadow:var(--premium-shadow) !important;
+ backdrop-filter:blur(15px) saturate(125%) !important;
+ -webkit-backdrop-filter:blur(15px) saturate(125%) !important;
+ padding:13px 14px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_command_home h3 {
+ color:#F6FAFF !important;
+ -webkit-text-fill-color:#F6FAFF !important;
+ text-shadow:0 2px 8px rgba(0,14,30,.45) !important;
+ font-size:15px !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{
+ background:linear-gradient(146deg,rgba(205,235,250,.27),rgba(70,122,158,.22) 33%,rgba(9,41,70,.66) 88%) !important;
+ border:1px solid color-mix(in srgb,var(--v4-accent) 55%,rgba(235,248,255,.65)) !important;
+ border-radius:17px !important;
+ box-shadow:inset 0 1px 0 rgba(250,253,255,.55),inset 0 -2px color-mix(in srgb,var(--v4-accent) 65%,transparent),
+ 0 10px 23px rgba(1,12,29,.44),0 0 13px color-mix(in srgb,var(--v4-accent) 29%,transparent) !important;
+ backdrop-filter:blur(13px) saturate(145%) !important;
+ -webkit-backdrop-filter:blur(13px) saturate(145%) !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button:hover {
+ transform:translateY(-3px) !important;
+ box-shadow:inset 0 1px 0 rgba(252,255,255,.72),0 17px 33px rgba(1,11,24,.51),
+ 0 0 24px color-mix(in srgb,var(--v4-accent) 40%,transparent) !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button p {
+ color:#F6FAFF !important;
+ text-shadow:0 1px 4px rgba(0,9,26,.6) !important;
+}
+/* Three-dimensional data glyphs are decorative: all values remain readable. */
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_0 button::after,
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_1 button::after,
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_2 button::after,
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_3 button::after,
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_4 button::after,
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_5 button::after,
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_6 button::after {
+ position:absolute;right:9px;bottom:9px;pointer-events:none;
+ font-size:26px;line-height:1;
+ filter:drop-shadow(0 4px 5px rgba(0,13,40,.5)) drop-shadow(0 0 8px rgba(125,212,255,.4));
+ opacity:.9;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_0 button::after{content:"📈";}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_1 button::after{content:"🪙";}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_2 button::after{content:"📊";}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_3 button::after{content:"📅";}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_4 button::after{content:"📦";}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_5 button::after{content:"💵";}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_6 button::after{content:"⚠";}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_0 button{--v4-accent:#38BFFF;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_1 button{--v4-accent:#FFCC68;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_2 button{--v4-accent:#36E6A4;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_3 button{--v4-accent:#70C9FF;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_4 button{--v4-accent:#F2B26D;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_5 button{--v4-accent:#9EE68B;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_6 button{--v4-accent:#FF6F81;}
+/* Issue must be immediately visible and more prominent than generic data. */
+body:has(.st-key-v4_command_home) .st-key-v4_priority {
+ border-color:rgba(255,196,126,.63) !important;
+ box-shadow:inset 0 1px rgba(251,253,255,.45),0 0 19px rgba(255,170,85,.12),
+ 0 15px 27px rgba(2,9,24,.37) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority h3{color:#FFFFFF !important;}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kanban_"] {
+ background:rgba(8,30,51,.39) !important;
+ border-radius:12px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_workflow [class*="st-key-v4_flow_step_"] button{
+ background:linear-gradient(150deg,
+ color-mix(in srgb,var(--v4-accent) 37%,rgba(42,84,111,.66)),
+ rgba(6,30,52,.75)) !important;
+ border:1px solid color-mix(in srgb,var(--v4-accent) 58%,rgba(236,250,255,.34)) !important;
+ box-shadow:inset 0 1px rgba(255,255,255,.26),0 8px 17px rgba(0,9,27,.34) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button{
+ background:linear-gradient(152deg,
+ color-mix(in srgb,var(--v4-accent) 47%,rgba(70,132,166,.48)),
+ rgba(10,40,64,.8)) !important;
+ border:1px solid color-mix(in srgb,var(--v4-accent) 56%,white) !important;
+ box-shadow:inset 0 1px rgba(255,255,255,.37),0 8px 16px rgba(0,11,32,.35) !important;
+}
+/* Recent real orders use compact rows; never obscure details with ornaments. */
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"]{
+ background:rgba(5,26,45,.46) !important;
+ border-bottom:1px solid rgba(213,234,246,.22) !important;
+ border-radius:7px !important;
+ padding:3px 9px !important;
+ margin-bottom:2px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] p{
+ font-size:12px !important;color:#F6FAFF !important;
+ overflow-wrap:anywhere !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] button{
+ min-height:30px !important;padding:3px 7px !important;
+}
+@media(max-width:1000px){
+ body:has(.st-key-v4_command_home) .st-key-v4_priority,
+ body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders{backdrop-filter:none !important;-webkit-backdrop-filter:none !important;}
+}
+@media(max-width:600px){
+ body:has(.st-key-v4_command_home) .v4-welcome h1{font-size:23px !important;}
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button::after{font-size:18px !important;opacity:.45 !important;}
+ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] p{font-size:11px !important;}
+}
+
 </style>
 """.strip()
