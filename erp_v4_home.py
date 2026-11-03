@@ -504,10 +504,8 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                   if _str((user or {}).get("role")) == "Sales"
                   else actions)
     with st.container(key="v4_command_home"):
-        st.markdown(f'<div class="v4-welcome"><div><span class="v4-eyebrow">APL CRM / SMART COMMAND CENTER</span>'
-                    f'<h1>Xin chào, {short} ☀️</h1>'
-                    f'<span class="v4-muted">Tổng quan điều hành · Chọn công việc để đến đúng phân hệ xử lý</span></div>'
-                    f'<span class="v4-date">{now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="v4-overview-heading"><strong>TỔNG QUAN ĐIỀU HÀNH</strong>'
+                    f'<span>APL CRM · {now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
         # Secondary controls remain available through small, non-expanding popovers.
         with st.container(key="v4_r1_toolbar"):
             search_col, notice_col, task_col, source_col = st.columns([2, 1, 1, 1], gap="small")
@@ -626,84 +624,6 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
 
         # R1: no inline dossier, alert details, or source records.
 
-        # FIRST ROW: visible urgent issues and executable PO workflow; real data only.
-        left, right = st.columns([1.15, 1], gap="small")
-        with left:
-            with st.container(key="v4_priority"):
-                h1, h2 = st.columns([4, 1], vertical_alignment="center")
-                h1.markdown(f"### 🚨 ISSUE & VIỆC GẤP CẦN XỬ LÝ ({len(actions)})")
-                if h2.button("Tất cả →", key="v4_priority_all"):
-                    _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, actions[0], actions) if actions else None
-                labels = (("Quá hạn / khẩn","red"), ("Hôm nay","gold"), ("Sắp đến hạn","blue"))
-                columns = st.columns(3, gap="small")
-                for i, ((label, tone), c) in enumerate(zip(labels, columns)):
-                    with c:
-                        with st.container(key=f"v4_kanban_{tone}"):
-                            st.markdown(f"<div class='v4-kanban-title'>{escape(label)} "
-                                        f"<b>{len(groups[label])}</b></div>", unsafe_allow_html=True)
-                            for j, a in enumerate(groups[label][:2]):
-                                who = _str(a.get("Đối tác")) or "Chưa rõ đối tác"
-                                po = _str(a.get("PO")) or "Chưa rõ PO"
-                                due = _str(a.get("Hạn / tình trạng")) or "Chưa xác minh hạn"
-                                if st.button(f"{po}\n\n{a.get('Công việc')}\n\n{who} · {due} ↗",
-                                             key=f"v4_kb_{i}_{j}", width="stretch"):
-                                    _open_detail(st, a, actions)
-                            if not groups[label]:
-                                st.caption("Chưa có cảnh báo trong nhóm")
-                            if len(groups[label]) > 2:
-                                if st.button(f"+{len(groups[label])-2} việc →", key=f"v4_kb_more_{i}"):
-                                    _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, groups[label][2], actions)
-                missing = len(groups["Cần hoàn thiện"])
-                if missing:
-                    if st.button(f"📄 Cần hoàn thiện hồ sơ / thông tin · {missing} việc →", key="v4_missing_details"):
-                        _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, groups["Cần hoàn thiện"][0], actions)
-        with right:
-            with st.container(key="v4_workflow"):
-                st.markdown("### 🔗 Luồng xử lý PO · Các bước có dữ liệu thật")
-                st.caption("Click bước để xem PO/cảnh báo liên quan; không tự suy diễn tiến độ toàn hệ thống.")
-                steps = [
-                    ("📝 Báo giá","Báo giá", []),
-                    ("🛒 PO khách","Quản lý PO", []),
-                    ("📦 Đặt NCC","Tracking",["not_ordered","order_soon","late_ncc"]),
-                    ("🚚 Đang về","Tracking",["late_ncc","due_soon"]),
-                    ("🛃 Hải quan","Tracking",[]),
-                    ("✓ Giao hàng","Tracking",["overdue","follow_overdue","follow_today","ready"]),
-                    ("🧾 Hóa đơn","Hóa đơn & Chứng từ",["need_invoice","doc_review"]),
-                    ("💳 Công nợ","Hóa đơn & Chứng từ",[]),
-                ]
-                active = [(label, page, kinds) for label,page,kinds in steps if page in pages]
-                if active:
-                    row = st.columns(len(active), gap="small")
-                    for i, (label,page,kinds) in enumerate(active):
-                        count = sum(len((alerts or {}).get(g, [])) for g in kinds) if kinds else None
-                        with row[i]:
-                            with st.container(key=f"v4_flow_step_{i}"):
-                                text = label + (f"\n{count} cảnh báo" if count is not None else "\nXem nghiệp vụ")
-                                if st.button(text+" ↗", key=f"v4_flow_go_{i}", width="stretch"):
-                                    if label.startswith("🛃"):
-                                        st.session_state["_workflow_focus"] = {"kind": "customs", "po": "", "customer": ""}
-                                        st.session_state["_pending_nav"] = "Tracking"
-                                        st.rerun()
-                                    _go(st, page, pages)
-                if valid_sales:
-                    st.caption(f"PO có khách + mã PO trong nguồn bán: {unique_customer_pos(customer_orders)}. "
-                               "Số cảnh báo không đồng nghĩa số PO hoàn thành.")
-                if tracking_rows is not None and "Tracking" in pages:
-                    from erp_v4_drilldown import tracking_groups
-                    _v4_flow_track = tracking_groups(tracking_rows, now)
-                    _all = sum(len(x) for x in _v4_flow_track.values())
-                    _delivered = len(_v4_flow_track["Đã giao"])
-                    if _all:
-                        _pct = 100 * _delivered / _all
-                        st.markdown(
-                            f'<div class="v4-workflow-progress" role="img" aria-label="Đã giao {_delivered} trên {_all} PO">'
-                            f'<span style="width:{_pct:.2f}%"></span></div>',
-                            unsafe_allow_html=True)
-                        st.caption(f"Đã giao theo Tracking: {_delivered}/{_all} PO ({_pct:.0f}%). "
-                                   "Không phải tỷ lệ hoàn thành toàn bộ quy trình.")
-
-        # Selected alert details remain in the owner tab.
-
         # Reference hierarchy: large sales chart, order status, customer share.
         # Premium reference: dominant sales chart, order status, then customers.
         forecast_col, track_col, revenue_col = st.columns([1.58, 1.0, 1.04], gap="small")
@@ -740,7 +660,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     st.caption("Chưa có quyền hoặc dữ liệu doanh số.")
         with forecast_col:
             with st.container(key="v4_fin_trend"):
-                st.markdown("### 📈 Doanh số theo tháng · Actual / Target")
+                st.markdown("### 📈 Doanh số theo tháng")
                 if see_price and valid_sales:
                     actual=monthly
                     target=actual_target(targets or [],now.year)
@@ -760,12 +680,95 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 else:
                     st.caption("Chưa có quyền hoặc số liệu.")
 
+        # PRIORITY ROW: after high-level performance charts, actionable jobs.
+        left, right = st.columns([1.15, 1], gap="small")
+        with left:
+            with st.container(key="v4_priority"):
+                h1, h2 = st.columns([4, 1], vertical_alignment="center")
+                h1.markdown(f"### 🚨 Công việc ưu tiên ({len(actions)})")
+                if h2.button("Tất cả →", key="v4_priority_all"):
+                    _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, actions[0], actions) if actions else None
+                labels = (("Quá hạn / khẩn","red"), ("Hôm nay","gold"), ("Sắp đến hạn","blue"))
+                columns = st.columns(3, gap="small")
+                for i, ((label, tone), c) in enumerate(zip(labels, columns)):
+                    with c:
+                        with st.container(key=f"v4_kanban_{tone}"):
+                            st.markdown(f"<div class='v4-kanban-title'>{escape(label)} "
+                                        f"<b>{len(groups[label])}</b></div>", unsafe_allow_html=True)
+                            for j, a in enumerate(groups[label][:2]):
+                                who = _str(a.get("Đối tác")) or "Chưa rõ đối tác"
+                                po = _str(a.get("PO")) or "Chưa rõ PO"
+                                due = _str(a.get("Hạn / tình trạng")) or "Chưa xác minh hạn"
+                                if st.button(f"{po}\n\n{a.get('Công việc')}\n\n{who} · {due} ↗",
+                                             key=f"v4_kb_{i}_{j}", width="stretch"):
+                                    _open_detail(st, a, actions)
+                            if not groups[label]:
+                                st.caption("Chưa có cảnh báo trong nhóm")
+                            if len(groups[label]) > 2:
+                                if st.button(f"+{len(groups[label])-2} việc →", key=f"v4_kb_more_{i}"):
+                                    _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, groups[label][2], actions)
+                missing = len(groups["Cần hoàn thiện"])
+                if missing:
+                    if st.button(f"📄 Cần hoàn thiện hồ sơ / thông tin · {missing} việc →", key="v4_missing_details"):
+                        _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, groups["Cần hoàn thiện"][0], actions)
+        with right:
+            with st.container(key="v4_workflow"):
+                st.markdown("### 🔗 Luồng xử lý PO")
+                st.caption("Mở đúng phân hệ tương ứng với mỗi bước.")
+                steps = [
+                    ("📝 Báo giá","Báo giá", []),
+                    ("🛒 PO khách","Quản lý PO", []),
+                    ("📦 Đặt NCC","Tracking",["not_ordered","order_soon","late_ncc"]),
+                    ("🚚 Đang về","Tracking",["late_ncc","due_soon"]),
+                    ("🛃 Hải quan","Tracking",[]),
+                    ("✓ Giao hàng","Tracking",["overdue","follow_overdue","follow_today","ready"]),
+                    ("🧾 Hóa đơn","Hóa đơn & Chứng từ",["need_invoice","doc_review"]),
+                    ("💳 Công nợ","Hóa đơn & Chứng từ",[]),
+                ]
+                active = [(label, page, kinds) for label,page,kinds in steps if page in pages]
+                if active:
+                    # Consistent 4-column steps: eight tiny equal-width tiles were unreadable.
+                    for start in range(0, len(active), 4):
+                        subset = active[start:start + 4]
+                        row = st.columns(len(subset), gap="small")
+                        for offset, (label, page, kinds) in enumerate(subset):
+                            i = start + offset
+                            count = sum(len((alerts or {}).get(g, [])) for g in kinds) if kinds else None
+                            with row[offset]:
+                                with st.container(key=f"v4_flow_step_{i}"):
+                                    text = label + (f"\n{count} cảnh báo" if count is not None else "\nMở phân hệ")
+                                    if st.button(text + " ↗", key=f"v4_flow_go_{i}", width="stretch"):
+                                        if label.startswith("🛃"):
+                                            st.session_state["_workflow_focus"] = {"kind": "customs", "po": "", "customer": ""}
+                                            st.session_state["_pending_nav"] = "Tracking"
+                                            st.rerun()
+                                        _go(st, page, pages)
+                if valid_sales:
+                    st.caption(f"PO có khách + mã PO trong nguồn bán: {unique_customer_pos(customer_orders)}. "
+                               "Số cảnh báo không đồng nghĩa số PO hoàn thành.")
+                if tracking_rows is not None and "Tracking" in pages:
+                    from erp_v4_drilldown import tracking_groups
+                    _v4_flow_track = tracking_groups(tracking_rows, now)
+                    _all = sum(len(x) for x in _v4_flow_track.values())
+                    _delivered = len(_v4_flow_track["Đã giao"])
+                    if _all:
+                        _pct = 100 * _delivered / _all
+                        st.markdown(
+                            f'<div class="v4-workflow-progress" role="img" aria-label="Đã giao {_delivered} trên {_all} PO">'
+                            f'<span style="width:{_pct:.2f}%"></span></div>',
+                            unsafe_allow_html=True)
+                        st.caption(f"Đã giao theo Tracking: {_delivered}/{_all} PO ({_pct:.0f}%). "
+                                   "Không phải tỷ lệ hoàn thành toàn bộ quy trình.")
+
+        # Selected alert details remain in the owner tab.
+
+
         # One-screen desktop home: critical information visible, secondary details optional.
         lower_left, lower_right = st.columns([1.45, 1], gap="small")
         with lower_left:
             with st.container(key="v4_recent_orders"):
                 head, more = st.columns([4, 1], vertical_alignment="center")
-                head.markdown("### 📋 Đơn hàng gần đây · hồ sơ liên động")
+                head.markdown("### 📋 Đơn hàng gần đây")
                 if more.button("PO tháng này ↗", key="v4_recent_orders_all",
                                disabled=not (valid_sales and see_price)):
                     _go(st, "Quản lý PO", pages)
