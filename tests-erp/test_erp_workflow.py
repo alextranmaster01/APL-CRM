@@ -158,7 +158,12 @@ class WorkflowTests(unittest.TestCase):
 
     def test_navigation_and_mobile_layout_regression(self):
         py = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text()
-        self.assertIn('"⋯ Báo cáo, dữ liệu và chức năng khác"', py)
+        # Reference design shows every EXISTING role-authorized page in the sidebar,
+        # rather than hiding non-primary pages in the old expander.
+        self.assertIn('for _p in NAV_PAGES:', py)
+        self.assertIn('_sb_group_next = NAV_GROUPS.get(_p, "Khác")', py)
+        self.assertIn('on_click=_go_page, args=(_p,)', py)
+        self.assertNotIn('with st.expander("⋯ Báo cáo, dữ liệu và chức năng khác"', py)
         self.assertIn('workflow_focus_selection("follow",', py)
         self.assertIn('workflow_focus_selection("tracking",', py)
         self.assertIn('workflow_focus_selection("payment",', py)
