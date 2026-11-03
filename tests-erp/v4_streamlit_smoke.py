@@ -34,6 +34,15 @@ datasets = {
     "crm_shared_history": history,
     "crm_payments": payments,
     "crm_tracking": tracking_rows,
+    "crm_quotations_log":[
+        {"customer": CUSTOMER, "quote_no":"V4-QUOTE-001",
+         "item_code":"PART-001", "item_name":"Test component", "qty":1,
+         "date":"2026-11-01", "unit_price":1200}
+    ],
+    "crm_quote_outcomes":[
+        {"customer":CUSTOMER, "quote_no":"V4-QUOTE-001",
+         "quote_rev":"V4-QUOTE-001", "status":"won", "po_no":PO}
+    ],
 }
 render_v4_home(
     st=st, user={"full_name": "V4 Test", "username": "test", "role": "Giám đốc"},
