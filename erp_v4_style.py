@@ -778,5 +778,51 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
   [class*="st-key-v4_kpi_card_"] button p{font-size:10px !important;}
 }
 
+
+/* APPROVED 11-COLUMN HEADER RESPONSIVE OVERRIDE: preserve functional menu/search/bell/account */
+.st-key-crm_header [data-testid="stBaseButton-primary"]{
+  background:linear-gradient(145deg,
+      color-mix(in srgb,var(--sti-cyan) 50%,var(--sti-royal)),
+      var(--sti-royal)) !important;
+  border:1px solid var(--sti-cyan) !important;
+  box-shadow:0 0 15px color-mix(in srgb,var(--sti-cyan) 46%,transparent) !important;
+}
+@media(max-width:1190px){
+  .st-key-crm_header [data-testid="stHorizontalBlock"]{
+    gap:3px !important;flex-wrap:nowrap !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]{
+    min-width:0 !important;order:initial !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+8){
+    display:none !important;flex:0 0 0 !important;width:0 !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1){
+    display:flex !important;flex:0 0 42px !important;width:42px !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2){
+    display:flex !important;flex:1 1 auto !important;width:auto !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+9){
+    display:flex !important;flex:0 0 auto !important;width:auto !important;
+  }
+  .st-key-crm_header button p{font-size:11px !important;}
+}
+@media(max-width:600px){
+  .v4-app-brand{gap:4px;}
+  .v4-brand-icon{font-size:22px;width:23px;}
+  .v4-app-brand b{font-size:12px !important;}
+  .v4-app-brand small{display:none !important;}
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2){
+    flex:1 1 0 !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(11){
+    max-width:71px !important;
+  }
+  body:has(.st-key-v4_command_home) .stMainBlockContainer{
+    padding-left:6px !important;padding-right:6px !important;
+  }
+  .st-key-crm_header{margin-left:-6px !important;margin-right:-6px !important;}
+}
 </style>
 """.strip()
