@@ -815,7 +815,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
 
 
         with st.expander("▾ Thông báo, rủi ro chi tiết và trạng thái hệ thống", expanded=False):
-                activity_col, risk_col, sys_col = st.columns([1, 1, .9], gap="small")
+            activity_col, risk_col, sys_col = st.columns([1, 1, .9], gap="small")
             with sys_col:
                 with st.container(key="v4_status"):
                     st.markdown("### 🛡️ Nguồn dữ liệu / kết nối")
