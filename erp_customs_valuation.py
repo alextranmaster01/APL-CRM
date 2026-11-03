@@ -160,6 +160,7 @@ def render(st, fetch_rows, insert, update, user):
     try:
         batches=fetch_rows(BATCH)
         sources=fetch_rows("db_supplier_orders")
+        customer_sources=fetch_rows("db_customer_orders")
     except Exception as e:
         st.error("Không đọc được dữ liệu Hải quan: "+str(e)[:180]);return
     if not isinstance(batches,list) or not isinstance(sources,list):
@@ -202,6 +203,13 @@ def render(st, fetch_rows, insert, update, user):
                 if str(src.get("id")) in keys:continue
                 try:
                     row=row_from_supplier(src)
+                    # Sale price is verified only by customer + customer PO + item code.
+                    candidates=[r for r in customer_sources if
+                        str(r.get("customer") or "").strip().casefold()==row["customer"].strip().casefold()
+                        and str(r.get("po_number") or "").strip().casefold()==row["customer_po"].strip().casefold()
+                        and str(r.get("item_code") or "").strip().casefold()==row["item_code"].strip().casefold()]
+                    if len(candidates)==1 and candidates[0].get("unit_price") is not None:
+                        row["sale_unit"]=float(D(candidates[0]["unit_price"]))
                     if row["qty"]<=0:continue
                     row["batch_id"]=batch["id"];additions.append(row)
                 except Exception as e:
@@ -238,6 +246,11 @@ def render(st, fetch_rows, insert, update, user):
                             "Item code":line.get("item_code") or "",
                             "Tên hàng":line.get("item_name") or "",
                             "Specs":line.get("specs") or "",
+                            "Part number":line.get("part_number") or "",
+                            "Model":line.get("model") or "",
+                            "Brand":line.get("brand") or "",
+                            "Công dụng":line.get("usage") or "",
+                            "Tình trạng":line.get("condition") or "NEW",
                             "SL":float(D(line.get("qty")) or 0),
                             "Giá mua":float(D(line.get("buy_unit")) or 0) if line.get("buy_unit") is not None else None,
                             "Giá bán":float(D(line.get("sale_unit"))) if line.get("sale_unit") is not None else None,
@@ -299,11 +312,29 @@ def render(st, fetch_rows, insert, update, user):
         try:
             for _,r in edited.iterrows():
                 old=next(x for x in lines if str(x["id"])==str(r["id"]))
-                new={"specs":str(r["Specs"] or ""),"origin":str(r["Xuất xứ"] or ""),
+                new={"specs":str(r["Specs"] or ""),
+                     "part_number":str(r["Part number"] or ""),
+                     "model":str(r["Model"] or ""),
+                     "brand":str(r["Brand"] or ""),
+                     "usage":str(r["Công dụng"] or ""),
+                     "condition":str(r["Tình trạng"] or "NEW"),
+                     "origin":str(r["Xuất xứ"] or ""),
                      "hs_code":str(r["HS Code"] or ""),"review_status":str(r["Trạng thái"] or "UNVERIFIED"),
-                     "declaration_unit":None if pd.isna(r["Đơn giá dự kiến khai"]) else float(r["Đơn giá dự kiến khai"])}
+                     "declaration_unit":None if pd.isna(r["Đơn giá dự kiến khai"]) else float(r["Đơn giá dự kiến khai"]),
+                     "qty":float(r["SL"])}
                 if new["declaration_unit"] is not None and new["declaration_unit"]<0:
                     raise ValueError("Đơn giá khai không thể âm")
+                if D(new["qty"]) is None or D(new["qty"])<=0:
+                    raise ValueError("Số lượng khai phải lớn hơn 0")
+                original=next((x for x in sources if str(x.get("id"))==
+                               str(old.get("source_supplier_line_id"))),None)
+                if original:
+                    maximum=D(original.get("qty")) or Decimal(0)
+                    others=sum((D(x.get("qty")) or Decimal(0)) for x in all_lines
+                               if str(x.get("source_supplier_line_id"))==str(old.get("source_supplier_line_id"))
+                               and str(x.get("id"))!=str(old["id"]))
+                    if D(new["qty"])+others>maximum:
+                        raise ValueError(f"Phân bổ vượt số lượng PO NCC cho {old.get('item_code')}")
                 diff={k:v for k,v in new.items() if str(v)!=str(old.get(k))}
                 if diff:
                     update(LINES,diff,"id",old["id"])
