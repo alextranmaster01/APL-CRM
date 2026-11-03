@@ -1565,5 +1565,46 @@ body:has(.st-key-v4_command_home) .st-key-v4_shortcuts{
  }
 }
 
+
+/* R2 ACTION-FIRST HOME: density restricted to overview, no clipping. */
+body:has(.st-key-v4_command_home) .st-key-v4_priority,
+body:has(.st-key-v4_command_home) .st-key-v4_tracking {
+  min-height:188px !important; height:auto !important; padding:8px 10px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share {
+  min-height:176px !important; height:auto !important; padding:8px 10px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [class*="st-key-v4_kanban_"] button {
+  min-height:37px !important; height:auto !important; white-space:normal !important;
+  text-wrap:wrap !important; font-size:10.5px !important;
+  line-height:1.14 !important; padding:4px 6px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_tracking .v4-donut {
+  width:76px !important; height:76px !important; margin:2px auto 5px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_tracking [data-testid="stButton"] button,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share [data-testid="stButton"] button {
+  min-height:27px !important; height:auto !important; padding:3px 8px !important;
+  font-size:11px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stHorizontalBlock"] {
+  gap:6px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stPopover"] button {
+  min-height:29px !important;
+}
+@media(max-width:1199px){
+ body:has(.st-key-v4_command_home) .st-key-v4_priority,
+ body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+ body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+ body:has(.st-key-v4_command_home) .st-key-v4_customer_share { min-height:0 !important; }
+}
+@media(max-width:690px){
+ body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stColumn"] {
+   min-width:46% !important; flex:1 1 46% !important;
+ }
+}
+
 </style>
 """.strip()
