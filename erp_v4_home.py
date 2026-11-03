@@ -752,11 +752,12 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                         chart["Target"]=[target.get(m,float("nan")) for m in months]
                     st.line_chart(chart,height=112,color=[_approved_color("electric"),_approved_color("gold")]
                                   if "Target" in chart else [_approved_color("electric")])
-                    chosen=st.selectbox("Chọn kỳ để mở PO nguồn",months,index=len(months)-1,
-                                        format_func=lambda m:f"T{m}/{now.year}",key="v4_chart_month")
-                    if st.button(f"Xem PO nguồn T{chosen} →",key="v4_chart_source",width="stretch"):
-                        _drill(st,"sales",month=chosen)
-                    st.caption("Forecast chưa có nguồn xác thực; Target không phải Forecast.")
+                    with st.popover("↗ Mở PO theo tháng", use_container_width=True):
+                        chosen=st.selectbox("Kỳ",months,index=len(months)-1,
+                                            format_func=lambda m:f"T{m}/{now.year}",key="v4_chart_month")
+                        if st.button(f"Mở PO T{chosen} →",key="v4_chart_source",width="stretch"):
+                            _drill(st,"sales",month=chosen)
+                    st.caption("Target là kế hoạch; Forecast chưa có nguồn xác thực.")
                 else:
                     st.caption("Chưa có quyền hoặc số liệu.")
 
