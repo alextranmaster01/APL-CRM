@@ -39,7 +39,7 @@ def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors
     actions = action_queue(alerts, pages)
     by_id = {identity(a): a for a in actions}
     with st.container(key="erp_center"):
-        st.title("Trung tâm công việc")
+        st.title("Trung tâm công việc · Việc cần làm")
         st.caption("Một nơi theo dõi việc cần làm: lọc mức ưu tiên → xem đúng hồ sơ → đến tab xử lý. Màn hình chỉ đọc, không thay đổi dữ liệu.")
         # Quick access is visible without scrolling, and uses only authorized pages.
         _shortcuts = [(page, label) for page, label in QUICK_ACTIONS if page in pages]
