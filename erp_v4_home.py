@@ -456,6 +456,14 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
         if unknown and see_price and valid_sales:
             st.caption(f"⚠️ {unknown} dòng PO chưa có ngày hợp lệ, không cộng vào tháng hiện tại.")
 
+        # An opened source list / PO dossier must appear immediately below the KPIs,
+        # rather than at the bottom of the dashboard where it can look like a dead click.
+        if st.session_state.get("_v4_drill"):
+            _render_drilldown(st,pages,customer_orders,history,payments,supplier_payments,
+                              tracking_rows,alerts,now,see_price,see_cost,can_pay_supplier)
+        if st.session_state.get("_v4_dossier"):
+            _render_dossier(st,pages,fetch_related,see_cost=see_cost,see_price=see_price)
+
         # FIRST ROW: compact actionable kanban + PO workflow, no inert status nodes.
         left, right = st.columns([1.15, 1], gap="small")
         with left:
@@ -669,9 +677,6 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 if not notices:
                     st.caption("Chưa có thông báo phiên làm việc; không phải audit đầy đủ.")
 
-        _render_drilldown(st,pages,customer_orders,history,payments,supplier_payments,
-                          tracking_rows,alerts,now,see_price,see_cost,can_pay_supplier)
-        _render_dossier(st,pages,fetch_related,see_cost=see_cost,see_price=see_price)
         if actions:
             first=actions[0]
             st.info(f"💡 Ưu tiên xác minh: {first['Công việc']} · {first['PO']}. "
