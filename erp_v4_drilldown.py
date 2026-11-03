@@ -45,7 +45,12 @@ def identity_for_row(table, row):
     cols = fields.get(table)
     if cols is None:
         return "", ""
-    return text(row.get(cols[0])), text(row.get(cols[1]))
+    who, po = text(row.get(cols[0])), text(row.get(cols[1]))
+    # Historical cost records have used several explicit PO header names.
+    # A fallback is safe only with the customer key still present.
+    if table == "crm_shared_history" and not po:
+        po = text(row.get("customer_po") or row.get("po_no"))
+    return who, po
 
 
 def display_rows(table, rows, *, year=None, month=None, customer="", po="", max_rows=800):
@@ -121,8 +126,18 @@ def tracking_groups(rows, today=None):
 
 
 def read_only_dossier(customer, po, datasets):
-    """Reuse the exact ERP cross-tab matching contract."""
-    return unified_dossier(customer, po, datasets)
+    """Reuse ERP matching, including explicit multi-PO documents of same customer."""
+    import re
+    result = unified_dossier(customer, po, datasets)
+    desired = po_key(customer, po)
+    existing = result["related"]["crm_documents"]
+    for doc in datasets.get("crm_documents", []) or []:
+        if po_key(doc.get("customer"), po)[0] != desired[0]:
+            continue
+        linked = [po_key(customer, x)[1] for x in re.split(r"[;,]", text(doc.get("po_no")))]
+        if desired[1] in linked and not any(x.get("id") == doc.get("id") for x in existing):
+            existing.append(dict(doc))
+    return result
 
 
 def sanitize_row(row):
