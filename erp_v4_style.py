@@ -1339,5 +1339,48 @@ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders h3::before{
   width:34px !important;height:34px !important;opacity:.38 !important;
  }
 }
+
+/* ONE SCREEN DESKTOP DENSITY 20261103 */
+/* Compact exactly the homepage, not every ERP tab. No hiding content via overflow. */
+@media(min-width:1200px) and (min-height:780px){
+ body:has(.st-key-v4_command_home) .stMainBlockContainer{padding-top:5px !important;padding-bottom:8px !important;}
+ body:has(.st-key-v4_command_home) .v4-welcome{min-height:60px !important;padding:9px 16px !important;margin-bottom:5px !important;}
+ body:has(.st-key-v4_command_home) .v4-welcome h1{font-size:24px !important;margin:0 0 3px !important;}
+ body:has(.st-key-v4_command_home) .v4-muted{font-size:11px !important;}
+ body:has(.st-key-v4_command_home) .st-key-v4_kpi_row [data-testid="stHorizontalBlock"]{gap:7px !important;}
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{
+   min-height:105px !important;height:105px !important;padding:7px 10px 28px !important;
+   border-radius:14px !important;
+ }
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button p{font-size:11px !important;line-height:1.35 !important;}
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button strong{font-size:19px !important;line-height:1.2 !important;}
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button::after{width:32px !important;height:32px !important;right:5px !important;bottom:5px !important;}
+ body:has(.st-key-v4_command_home) .st-key-v4_priority,
+ body:has(.st-key-v4_command_home) .st-key-v4_workflow{min-height:155px !important;padding:8px 10px !important;}
+ body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+ body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+ body:has(.st-key-v4_command_home) .st-key-v4_customer_share{min-height:190px !important;padding:8px 10px !important;}
+ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders,
+ body:has(.st-key-v4_command_home) .st-key-v4_shortcuts{min-height:130px !important;padding:8px 10px !important;}
+ body:has(.st-key-v4_command_home) .st-key-v4_command_home h3{font-size:13px !important;margin:1px 0 4px !important;}
+ body:has(.st-key-v4_command_home) .st-key-v4_priority [data-testid="stButton"] button{
+    font-size:10px !important;min-height:31px !important;padding:3px 6px !important;white-space:normal !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_workflow [data-testid="stButton"] button{
+    font-size:10px !important;min-height:32px !important;padding:3px 4px !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_tracking [data-testid="stButton"] button,
+ body:has(.st-key-v4_command_home) .st-key-v4_customer_share [data-testid="stButton"] button{
+    min-height:28px !important;font-size:11px !important;padding:3px 6px !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_shortcuts [data-testid="stButton"] button{
+    font-size:10px !important;min-height:34px !important;padding:4px !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] button{
+    min-height:24px !important;padding:2px 5px !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] p{font-size:11px !important;margin:0 !important;}
+}
+/* Smaller screens scroll naturally; never shrink text below usable sizes. */
 </style>
 """.strip()
