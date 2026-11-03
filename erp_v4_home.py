@@ -371,15 +371,24 @@ def _render_drilldown(st, pages, customer_orders, history, payments,
             subset = [a for a in actions if not group_names or a.get("_group") in group_names]
             if not subset:
                 st.info("Không có cảnh báo tương ứng trong dữ liệu được phân quyền. Không đồng nghĩa đã hoàn thành toàn bộ PO.")
-            for i, item in enumerate(subset[:100]):
+            page_size = 12
+            total_pages = max(1, (len(subset) + page_size - 1)//page_size)
+            page_number = min(total_pages, max(1, int(st.session_state.get("_v4_row_page",1))))
+            st.caption(f"Trang {page_number}/{total_pages} · {len(subset)} cảnh báo nguồn")
+            for i, item in enumerate(subset[(page_number-1)*page_size:page_number*page_size],
+                                     start=(page_number-1)*page_size):
                 with st.container(key=f"v4_workflow_alert_{i}"):
                     a, b = st.columns([4, 1], vertical_alignment="center")
                     a.caption(f"{item.get('Công việc')} · **{item.get('PO') or 'Không rõ PO'}** · "
                               f"{item.get('Đối tác') or 'Không rõ đối tác'} · {item.get('Hạn / tình trạng') or 'Chưa rõ hạn'}")
                     if b.button("Hồ sơ ↗", key=f"v4_workflow_alert_btn_{i}", width="stretch"):
                         _open_detail(st, item, actions)
-            if len(subset) > 100:
-                st.caption(f"Hiển thị 100/{len(subset)}; dùng bộ lọc chi tiết để tìm chính xác.")
+            if total_pages > 1:
+                prev, nxt = st.columns(2)
+                if prev.button("← Trang trước",key="v4_flow_prev",disabled=page_number<=1):
+                    st.session_state["_v4_row_page"]=page_number-1;st.rerun()
+                if nxt.button("Trang sau →",key="v4_flow_next",disabled=page_number>=total_pages):
+                    st.session_state["_v4_row_page"]=page_number+1;st.rerun()
             page = str(request.get("page") or "")
             if page in pages and st.button(f"Đến nơi xử lý: {page} →", key="v4_workflow_owner"):
                 _go(st, page, pages)
@@ -569,8 +578,9 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             with st.container(key="v4_my_today"):
                 st.markdown("### 👤 Việc của tôi hôm nay")
                 mine = {_str(x).casefold() for x in (my_customers or ())}
-                if _str((user or {}).get("role")) == "Sales" and mine:
-                    my_actions = [a for a in actions if _str(a.get("Đối tác")).casefold() in mine]
+                if _str((user or {}).get("role")) == "Sales":
+                    # Unavailable assignments must not mean *all* customers belong to Sales.
+                    my_actions = [a for a in actions if _str(a.get("Đối tác")).casefold() in mine] if mine else []
                 else:
                     my_actions = actions
                 for i, a in enumerate(my_actions[:5]):
@@ -580,7 +590,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 if not my_actions:
                     st.caption("Chưa có cảnh báo xác minh thuộc phạm vi này.")
                 if _str((user or {}).get("role")) == "Sales" and not mine:
-                    st.caption("Chưa xác minh khách hàng được phân công; hiện danh sách theo quyền.")
+                    st.caption("Không có danh sách phân công được xác minh; không tự nhận việc của khách hàng khác.")
         with tcol:
             with st.container(key="v4_tracking"):
                 st.markdown("### 🚚 Tracking / Giao hàng")
