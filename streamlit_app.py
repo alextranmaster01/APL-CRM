@@ -9265,6 +9265,16 @@ if _nav == "Việc hôm nay":
     else: render_today()
 if _nav == "Dashboard" and "Báo cáo quản trị" in _role_pages:
     with st.expander("📈 Báo cáo quản trị – tuần / tháng / quý / năm, lãi dự kiến vs thực tế", expanded=False): render_report()
+# Staging Dashboard: lazily reveal sections without nesting Streamlit expanders.
+def _dashboard_fold(label, key):
+    state_key = f"_dash_fold_{key}"
+    opened = bool(st.session_state.get(state_key, False))
+    if st.button(("▴  " if opened else "▾  ") + label,
+                 key=f"dash_fold_btn_{key}", width="stretch", type="secondary"):
+        st.session_state[state_key] = not opened
+        st.rerun()
+    return opened
+
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -9309,17 +9319,28 @@ if t1:
             "Who": df[who_col].apply(safe_str) if who_col in df.columns else "",
             "item_code": df["item_code"].apply(safe_str) if "item_code" in df.columns else "",
         })
-        out["date"] = out["date"].apply(lambda d: d or datetime.now().date())
-        out["Year"] = out["date"].apply(lambda d: str(d.year))
-        out["Month"] = out["date"].apply(lambda d: d.strftime("%Y-%m"))
+        # Do not silently allocate an undated PO to today's/month's revenue.
+        out["Year"] = out["date"].apply(lambda d: str(d.year) if d else "Chưa rõ")
+        out["Month"] = out["date"].apply(lambda d: d.strftime("%Y-%m") if d else "Chưa rõ")
         return out
 
     rev = _prep(db_cust_po, "order_date", "total_price", "customer")
     cost = _prep(db_supp_po, "order_date", "total_vnd", "supplier")
-    prof = _prep(db_hist, "date", "profit_vnd", "customer")
+    # The profit numerator and margin denominator must have identical row scope.
+    # Stock-only PO revenue does not imply a verified after-fee cost/profit.
+    _valid_hist = db_hist.iloc[0:0]
+    if not db_hist.empty and {"date", "profit_vnd", "total_price_vnd"}.issubset(db_hist.columns):
+        _valid_hist = db_hist[
+            db_hist["date"].apply(parse_date).notna()
+            & db_hist["profit_vnd"].notna()
+            & db_hist["total_price_vnd"].notna()
+            & db_hist["total_price_vnd"].apply(to_float).gt(0)
+        ].copy()
+    prof = _prep(_valid_hist, "date", "profit_vnd", "customer")
+    profit_base = _prep(_valid_hist, "date", "total_price_vnd", "customer")
 
     rev_all = rev.copy()      # doanh số theo PO mọi năm (cho phần mục tiêu doanh số)
-    years = sorted(set(rev["Year"]) | set(cost["Year"]) | set(prof["Year"]), reverse=True)
+    years = sorted((y for y in set(rev["Year"]) | set(cost["Year"]) | set(prof["Year"]) if y.isdigit() and len(y) == 4), reverse=True)
     _yc = st.columns([1, 6], vertical_alignment="bottom")
     sel_year = _yc[0].selectbox("Năm", ["Tất cả"] + years, key="dash_year")
     _yc[1].checkbox("Tính cả doanh số từ Kho hàng", value=True, key="dash_kho",
@@ -9327,27 +9348,39 @@ if t1:
                          + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else "")
                          + (f" Bỏ {kho_sales_orders.dups} dòng Kho trùng." if USE_KHO and getattr(kho_sales_orders, "dups", 0) else ""))
     if sel_year != "Tất cả":
-        rev, cost, prof = rev[rev["Year"] == sel_year], cost[cost["Year"] == sel_year], prof[prof["Year"] == sel_year]
+        rev, cost, prof, profit_base = (df[df["Year"] == sel_year] for df in (rev, cost, prof, profit_base))
 
+    _unknown_dates = {name: int((df["Year"] == "Chưa rõ").sum()) for name, df in
+                      (("PO khách", rev_all), ("PO NCC", _prep(db_supp_po, "order_date", "total_vnd", "supplier")))}
+    if sel_year == "Tất cả" and any(_unknown_dates.values()):
+        st.caption("⚠️ PO thiếu/ngày không hợp lệ: " + " · ".join(f"{name} {n} dòng" for name, n in _unknown_dates.items() if n)
+                   + ". Tính vào tổng Tất cả, không gán vào tháng hiện tại.")
     revenue_total = rev["Amount"].sum()
     cost_total = cost["Amount"].sum()
-    profit_total = prof["Amount"].sum() if not prof.empty else revenue_total - cost_total
+    profit_total = prof["Amount"].sum() if not prof.empty else None
+    margin_base = profit_base["Amount"].sum()
+    margin_pct = (profit_total / margin_base * 100) if profit_total is not None and margin_base > 0 else None
 
     # --- 3. KPI CARDS ---
     def kpi(col, label, value, note, tone=""):
         ico = next((i for k, i in (("Doanh thu", "chart_up"), ("Chi phí", "package"), ("Lợi nhuận", "moneybag"), ("Biên", "target")) if label.startswith(k)), "coin")
         col.markdown(f'<div class="crm-kpi"><span class="ico" style="background-image:{ico3d(ico)}"></span><span class="lbl">{label}</span><span class="val">{value}</span>'
                      f'<span class="note {tone}">{note}</span></div>', unsafe_allow_html=True)
-    margin_pct = profit_total / revenue_total * 100 if revenue_total else 0
     SEE_COST, SEE_PRICE = can("see_cost"), can("see_price")      # Kế toán: không giá vốn/lãi · Admin: không giá bán/lãi
     LOCK = "🔒"
     c1, c2, c3, c4 = st.columns(4)
     kpi(c1, "Doanh thu (PO khách)", fmt_num(revenue_total) if SEE_PRICE else LOCK, f"{len(rev)} dòng hàng" if SEE_PRICE else "Không có quyền xem giá bán")
     kpi(c2, "Chi phí mua hàng (PO NCC)", fmt_num(cost_total) if SEE_COST else LOCK, f"{len(cost)} dòng hàng" if SEE_COST else "Không có quyền xem giá vốn")
     if SEE_COST and SEE_PRICE:
-        kpi(c3, "Lợi nhuận sau phí", fmt_num(profit_total), "Theo bảng chi phí PO", "good" if profit_total > 0 else "bad" if profit_total < 0 else "")
-        kpi(c4, "Biên lợi nhuận", f"{margin_pct:.1f}%", "Lợi nhuận / doanh thu",
-            "good" if margin_pct >= 15 else "warn" if margin_pct >= 10 else "bad" if revenue_total else "")
+        kpi(c3, "Lợi nhuận sau phí", fmt_num(profit_total) if profit_total is not None else "—",
+            f"Ước tính · {len(prof)} dòng đủ doanh số và chi phí" if profit_total is not None else "Chưa đủ dữ liệu chi phí",
+            "good" if profit_total is not None and profit_total > 0 else "bad" if profit_total is not None and profit_total < 0 else "")
+        kpi(c4, "Biên lợi nhuận", f"{margin_pct:.1f}%" if margin_pct is not None else "—",
+            f"Trên {fmt_num(margin_base)} VND từ bảng chi phí" if margin_pct is not None else "Chưa có doanh số và lợi nhuận cùng nguồn",
+            "good" if margin_pct is not None and margin_pct >= 15 else "warn" if margin_pct is not None and margin_pct >= 10 else "bad" if margin_pct is not None else "")
+        if kho_rev:
+            st.caption("ⓘ Biên lợi nhuận là ước tính trên các dòng có doanh số và lợi nhuận trong bảng chi phí, "
+                       "KHÔNG phải biên của toàn bộ doanh số Kho hoặc tất cả PO. PO chưa có chi phí không được suy đoán lãi.")
     else:
         kpi(c3, "Lợi nhuận sau phí", LOCK, "Không có quyền xem"); kpi(c4, "Biên lợi nhuận", LOCK, "Không có quyền xem")
 
@@ -9530,36 +9563,39 @@ if t1:
                                         "Loại chính": p["top_cat"]} for p in prov]), hide_index=True, width="stretch")
 
     if SEE_PRICE:
-        with st.container(key="card_territory"): render_territory()
+        if _dashboard_fold("03 · KHU VỰC & LOẠI HÀNG", "territory"):
+            with st.container(key="card_territory"): render_territory()
         # --- TỶ LỆ TRÚNG BÁO GIÁ: mỗi item của bản mới nhất mỗi báo giá = 1 lượt; trúng = có PO khách, trượt = đánh dấu kèm lý do ---
-        with st.container(key="card_winrate"):
-            sec("05 · TỶ LỆ TRÚNG BÁO GIÁ", "Báo giá → PO",
-                help="Mỗi item trong bản MỚI NHẤT của mỗi báo giá = 1 lượt. Trúng = item đã vào PO khách (lưu PO từ báo giá / khớp báo giá). "
-                     "Trượt = đánh dấu ở Báo giá › Lịch sử (kèm lý do). Tỷ lệ trúng = trúng / (trúng + trượt), chưa tính item đang chờ PO.")
-            try: _oc_all = fetch_all_rows("crm_quote_outcomes")
-            except Exception: _oc_all = []
-            _logs_all = fetch_all_rows("crm_quotations_log")
-            render_winrate_cleanup(_logs_all, _oc_all)
-            _wr_by = st.radio("Theo", ["Khách hàng", "Loại hàng", "Người báo giá"], horizontal=True, key="wr_by", label_visibility="collapsed")
-            _wr = win_rate_table(_logs_all, _oc_all, {"Khách hàng": "customer", "Loại hàng": "category", "Người báo giá": "created_by"}[_wr_by])
-            if not _wr: st.caption("Chưa có báo giá nào.")
-            else:
-                _tot = {k: sum(r[k] for r in _wr) for k in ("Báo", "Trúng", "Trượt", "Chờ PO")}
-                _done = _tot["Trúng"] + _tot["Trượt"]
-                kc = st.columns(4)
-                for col, (lbl, val) in zip(kc, [("Item đã báo", f"{_tot['Báo']:,}"), ("Trúng", f"{_tot['Trúng']:,}"), ("Trượt", f"{_tot['Trượt']:,}"),
-                                                ("Tỷ lệ trúng", f"{_tot['Trúng'] / _done * 100:.1f}%" if _done else "–")]):
-                    col.markdown(f'<div class="crm-kpi"><div class="lbl">{lbl}</div><div class="val">{val}</div></div>', unsafe_allow_html=True)
-                _dfw = pd.DataFrame(_wr).rename(columns={"customer": "Khách hàng", "category": "Loại hàng", "created_by": "Người báo giá"})
-                _dfw["Giá trị trúng"] = _dfw["Giá trị trúng"].apply(local_fmt_vnd if "local_fmt_vnd" in globals() else fmt_num)
-                st.dataframe(_dfw, hide_index=True, width="stretch", height=min(420, 38 + 35 * (len(_dfw) + 1)),
-                             column_config={"Tỷ lệ trúng": st.column_config.ProgressColumn("Tỷ lệ trúng", min_value=0, max_value=100, format="%.1f%%")})
-                _lost = collections.Counter(safe_str(o.get("reason")) or "(không ghi)" for o in _oc_all if safe_str(o.get("status")) == "lost")
-                if _lost:
-                    st.caption("Lý do trượt: " + " · ".join(f"{k} **{v}**" for k, v in _lost.most_common()))
+        if _dashboard_fold("05 · TỶ LỆ TRÚNG BÁO GIÁ", "winrate"):
+            with st.container(key="card_winrate"):
+                sec("05 · TỶ LỆ TRÚNG BÁO GIÁ", "Báo giá → PO",
+                    help="Mỗi item trong bản MỚI NHẤT của mỗi báo giá = 1 lượt. Trúng = item đã vào PO khách (lưu PO từ báo giá / khớp báo giá). "
+                         "Trượt = đánh dấu ở Báo giá › Lịch sử (kèm lý do). Tỷ lệ trúng = trúng / (trúng + trượt), chưa tính item đang chờ PO.")
+                try: _oc_all = fetch_all_rows("crm_quote_outcomes")
+                except Exception: _oc_all = []
+                _logs_all = fetch_all_rows("crm_quotations_log")
+                render_winrate_cleanup(_logs_all, _oc_all)
+                _wr_by = st.radio("Theo", ["Khách hàng", "Loại hàng", "Người báo giá"], horizontal=True, key="wr_by", label_visibility="collapsed")
+                _wr = win_rate_table(_logs_all, _oc_all, {"Khách hàng": "customer", "Loại hàng": "category", "Người báo giá": "created_by"}[_wr_by])
+                if not _wr: st.caption("Chưa có báo giá nào.")
+                else:
+                    _tot = {k: sum(r[k] for r in _wr) for k in ("Báo", "Trúng", "Trượt", "Chờ PO")}
+                    _done = _tot["Trúng"] + _tot["Trượt"]
+                    kc = st.columns(4)
+                    for col, (lbl, val) in zip(kc, [("Item đã báo", f"{_tot['Báo']:,}"), ("Trúng", f"{_tot['Trúng']:,}"), ("Trượt", f"{_tot['Trượt']:,}"),
+                                                    ("Tỷ lệ trúng", f"{_tot['Trúng'] / _done * 100:.1f}%" if _done else "–")]):
+                        col.markdown(f'<div class="crm-kpi"><div class="lbl">{lbl}</div><div class="val">{val}</div></div>', unsafe_allow_html=True)
+                    _dfw = pd.DataFrame(_wr).rename(columns={"customer": "Khách hàng", "category": "Loại hàng", "created_by": "Người báo giá"})
+                    _dfw["Giá trị trúng"] = _dfw["Giá trị trúng"].apply(local_fmt_vnd if "local_fmt_vnd" in globals() else fmt_num)
+                    st.dataframe(_dfw, hide_index=True, width="stretch", height=min(420, 38 + 35 * (len(_dfw) + 1)),
+                                 column_config={"Tỷ lệ trúng": st.column_config.ProgressColumn("Tỷ lệ trúng", min_value=0, max_value=100, format="%.1f%%")})
+                    _lost = collections.Counter(safe_str(o.get("reason")) or "(không ghi)" for o in _oc_all if safe_str(o.get("status")) == "lost")
+                    if _lost:
+                        st.caption("Lý do trượt: " + " · ".join(f"{k} **{v}**" for k, v in _lost.most_common()))
         # --- DOANH SỐ THEO SALES (người phụ trách khách VÀO NGÀY PO) ---
-        with st.container(key="card_sales"):
-            render_sales_dashboard(sales_rows, None if sel_year == "Tất cả" else sel_year)
+        if _dashboard_fold("06 · DOANH SỐ THEO SALES", "sales"):
+            with st.container(key="card_sales"):
+                render_sales_dashboard(sales_rows, None if sel_year == "Tất cả" else sel_year)
 
     # --- 5. CHARTS ---
     sec("04 · BIỂU ĐỒ", "Doanh số, chi phí & cơ cấu")
