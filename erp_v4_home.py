@@ -265,9 +265,11 @@ def _render_dossier(st, pages, fetch_related, see_cost=False, see_price=False):
             st.rerun()
         if c2.button("🚚 Mở Tracking", key="v4_dossier_track", disabled="Tracking" not in pages):
             _go(st, "Tracking", pages, {"PO": po, "Đối tác": customer, "_target_kind": "follow"})
-        if c3.button("🧾 Chứng từ / công nợ", key="v4_dossier_fin", disabled="Hóa đơn & Chứng từ" not in pages):
-            st.session_state["_pending_unified_po"] = (customer, po)
-            _go(st, "Hóa đơn & Chứng từ", pages, {"PO": po, "Đối tác": customer})
+        if c3.button("🧾 Chứng từ / công nợ", key="v4_dossier_fin",
+                     disabled="Hóa đơn & Chứng từ" not in pages):
+            # Open the already pair-filtered evidence in-place, not a generic tab.
+            st.session_state["_v4_dossier_focus"] = "finance"
+            st.rerun()
         for table, rows in report["related"].items():
             if table not in datasets or not rows:
                 continue
@@ -283,7 +285,10 @@ def _render_dossier(st, pages, fetch_related, see_cost=False, see_price=False):
                         word in k.casefold() for word in ("unit_price", "total_price",
                                                          "selling_price", "amount", "revenue"))}
                 clean.append(row)
-            with st.expander(f"{table} · {len(clean)} dòng", expanded=False):
+            focus_finance = st.session_state.get("_v4_dossier_focus") == "finance"
+            with st.expander(f"{table} · {len(clean)} dòng",
+                             expanded=focus_finance and table in
+                             ("crm_documents", "crm_payments", "crm_supplier_payments")):
                 st.dataframe(pd.DataFrame(clean), width="stretch", hide_index=True)
 
 
