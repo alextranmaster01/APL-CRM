@@ -198,7 +198,7 @@ del _initialize_po_search_helpers
 # 1. CẤU HÌNH & KHỞI TẠO
 # =============================================================================
 APP_VERSION = "APL CRM SYSTEM"
-st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="expanded")
 # Lần đầu sau khi bật app, nạp thư viện + kết nối mất ~20s -> báo ngay để người dùng không tưởng app treo (xóa khi menu hiện ra)
 _boot = st.empty()
 if not st.session_state.get("_crm_initialized"):
@@ -9134,63 +9134,71 @@ if st.session_state.get("_v4_last_page") != _nav:
 _menu_open = bool(st.session_state.get("_v4_menu_open", False))
 _short = (safe_str(CURRENT_USER["full_name"]).split() or [CURRENT_USER["username"]])[-1]
 with st.container(key="crm_header"):
-    _h_menu, _h_sales, _h_finance, _h_ops, _h_report, _h_title, _h_bell, _h_user = st.columns(
-        [1.65, 1.05, 1.1, 1.0, 1.15, 3.2, .72, 1.1], gap="small", vertical_alignment="center")
+    _h_menu, _h_brand, _h_home, _h_sales, _h_finance, _h_ops, _h_report, _h_system, _h_search, _h_bell, _h_user = st.columns(
+        [.42, 1.45, 1.20, .92, 1.05, .82, 1.05, 1.12, .43, .55, 1.14], gap="small", vertical_alignment="center")
     with _h_menu:
-        if st.button("☰ Danh mục " + ("▴" if _menu_open else "▾"), key="v4_menu_toggle", width="stretch"):
+        if st.button("☰", key="v4_menu_toggle", help="Danh mục · Mở/đóng", width="stretch"):
             st.session_state["_v4_menu_open"] = not _menu_open
             st.rerun()
+    with _h_brand:
+        st.markdown('<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>ERP · Trading · Service</small></span></div>', unsafe_allow_html=True)
+    with _h_home:
+        if "Trung tâm công việc" in NAV_PAGES:
+            st.button("⌂  Trang chủ", key="v4_nav_home", type="primary" if _nav == "Trung tâm công việc" else "secondary",
+                      width="stretch", on_click=_go_page, args=("Trung tâm công việc",))
     _top_groups = (
-        ("Sales", ("Báo giá", "Quản lý PO", "Dự án")),
-        ("Finance", ("Hóa đơn & Chứng từ", "Dashboard")),
-        ("Ops", ("Tracking", "Kho hàng", "Giao nhận & sửa chữa")),
-        ("Báo cáo", ("Dashboard", "Việc hôm nay", "Trung tâm công việc")),
+        (_h_sales, "🛒 Sales", ("Báo giá","Quản lý PO","Dự án")),
+        (_h_finance, "▤ Finance", ("Hóa đơn & Chứng từ","Dashboard")),
+        (_h_ops, "🚚 Ops", ("Tracking","Kho hàng","Giao nhận & sửa chữa")),
+        (_h_report, "▥ Báo cáo", ("Dashboard","Việc hôm nay")),
+        (_h_system, "⚙ Hệ thống", ("Master data","Issue","Người dùng")),
     )
-    for _column, (_group_name, _group_pages) in zip((_h_sales, _h_finance, _h_ops, _h_report), _top_groups):
+    for _column, _group_name, _group_pages in _top_groups:
         _permitted = [p for p in _group_pages if p in NAV_PAGES]
-        if not _permitted:
-            continue
+        if not _permitted: continue
         with _column:
-            with st.popover(_group_name + " ▾"):
+            with st.popover(_group_name):
                 for _p in _permitted:
                     st.button(_p, key=f"v4_nav_{_group_name}_{ALL_PAGES.index(_p)}",
                               width="stretch", on_click=_go_page, args=(_p,))
-    with _h_title:
-        st.markdown(f'<div class="v4-head-location">💠 APL CRM / {_esc(_nav)}</div>', unsafe_allow_html=True)
+    with _h_search:
+        if "Kho hàng" in NAV_PAGES and st.button("⌕",key="v4_top_po_search",help="Tìm PO, mã hàng, khách hàng trong Kho",width="stretch"):
+            st.session_state["_pending_nav"] = "Kho hàng"
+            st.rerun()
     with _h_bell:
-        with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
-            if not _notices: st.caption("Không có thông báo.")
-            for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
-                if _n["_key"].startswith("al:") or _n["_key"]=="mine":
-                    if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
-                        _al_group = _n["_key"].removeprefix("al:")
-                        st.session_state["_erp_alert_open_group"] = _al_group
-                        st.session_state.pop("_progress_group", None)
-                        st.session_state.pop("_progress_target", None)
-                        st.session_state["_pending_nav"] = "Trung tâm công việc"
-                        st.rerun()
-                elif _n["_key"] == "drive":
-                    if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
-                        st.session_state["_erp_alert_open_group"] = "drive"
-                        st.session_state["_pending_nav"] = "Trung tâm công việc"
-                        st.rerun()
-                else:
-                    st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
+    with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
+        if not _notices: st.caption("Không có thông báo.")
+        for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
+            if _n["_key"].startswith("al:") or _n["_key"]=="mine":
+                if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
+                    _al_group = _n["_key"].removeprefix("al:")
+                    st.session_state["_erp_alert_open_group"] = _al_group
+                    st.session_state.pop("_progress_group", None)
+                    st.session_state.pop("_progress_target", None)
+                    st.session_state["_pending_nav"] = "Trung tâm công việc"
+                    st.rerun()
+            elif _n["_key"] == "drive":
+                if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
+                    st.session_state["_erp_alert_open_group"] = "drive"
+                    st.session_state["_pending_nav"] = "Trung tâm công việc"
+                    st.rerun()
+            else:
+                st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
     with _h_user:
-        with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
-            st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
-                        f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
-            st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
-            with st.form("f_chpw", clear_on_submit=True):
-                o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
-                if st.form_submit_button("Đổi mật khẩu"):
-                    me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
-                    if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
-                    elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
-                    else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
-            if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
-                st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
-            if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
+    with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
+        st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
+                    f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
+        st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
+        with st.form("f_chpw", clear_on_submit=True):
+            o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
+            if st.form_submit_button("Đổi mật khẩu"):
+                me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
+                if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
+                elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
+                else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
+        if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
+            st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
+        if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 if _menu_open:
     with st.container(key="v4_menu_panel"):
         st.caption("DANH MỤC · Chọn phân hệ để tự thu gọn")
