@@ -53,7 +53,7 @@ def identity_for_row(table, row):
     return who, po
 
 
-def display_rows(table, rows, *, year=None, month=None, customer="", po="", max_rows=800):
+def display_rows(table, rows, *, year=None, month=None, customer="", po="", max_rows=None):
     """Return verified, scoped detail records; no fuzzy PO-only matching."""
     if table not in {"db_customer_orders", "crm_shared_history", "crm_payments",
                      "crm_supplier_payments", "crm_tracking", "crm_documents"}:
@@ -70,7 +70,7 @@ def display_rows(table, rows, *, year=None, month=None, customer="", po="", max_
             if d is None or d.year != year or (month is not None and d.month != month):
                 continue
         result.append(dict(r))
-        if len(result) >= max_rows:
+        if max_rows is not None and len(result) >= max_rows:
             break
     return result
 
