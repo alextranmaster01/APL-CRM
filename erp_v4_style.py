@@ -812,6 +812,10 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
     display:flex !important;flex:0 0 auto !important;width:auto !important;
   }
   .st-key-crm_header button p{font-size:11px !important;}
+  /* Override the older 11-column rule with equal selector specificity. */
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2):nth-child(2){
+    display:flex !important;flex:0 0 110px !important;width:110px !important;
+  }
 }
 @media(max-width:600px){
   .v4-app-brand{gap:4px;}
