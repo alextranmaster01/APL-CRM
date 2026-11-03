@@ -198,7 +198,7 @@ del _initialize_po_search_helpers
 # 1. CẤU HÌNH & KHỞI TẠO
 # =============================================================================
 APP_VERSION = "APL CRM SYSTEM"
-st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠")
+st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="collapsed")
 # Lần đầu sau khi bật app, nạp thư viện + kết nối mất ~20s -> báo ngay để người dùng không tưởng app treo (xóa khi menu hiện ra)
 _boot = st.empty()
 if not st.session_state.get("_crm_initialized"):
@@ -1005,6 +1005,96 @@ if UI_THEME == "dark":
     # st.html parses style-only HTML directly; st.markdown may render CSS as text.
     # Streamlit 1.52.1 places style-only HTML in the event container (no layout gap).
     st.html(STAGING_GLASS_CSS)
+
+# Global compact shell — presentation only, staging.  Width/height fixed by content,
+# never by parent flex-grow; exceptions are scoped to the shared header and menu.
+st.html(r"""<style id="apl-compact-nav-staging">
+.st-key-crm_header{
+  height:auto !important; min-height:0 !important; max-height:none !important;
+  padding:5px 10px !important; margin:0 0 6px !important; border-radius:14px !important;
+}
+.st-key-crm_header [data-testid="stVerticalBlock"]{
+  gap:0 !important; min-height:0 !important;
+}
+.st-key-crm_header [data-testid="stHorizontalBlock"]{
+  display:flex !important; flex-direction:row !important;
+  flex-wrap:nowrap !important; align-items:center !important;
+  gap:8px !important; min-height:0 !important;
+}
+.st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]{
+  order:initial !important; min-height:0 !important;
+  min-width:0 !important; width:auto !important;
+  align-self:center !important; display:flex !important;
+}
+.st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1){
+  flex:0 0 clamp(130px, 10.8vw, 186px) !important;
+}
+.st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2){
+  flex:1 1 auto !important;
+}
+.st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3){
+  flex:0 0 auto !important; width:auto !important;
+}
+.st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(4){
+  flex:0 0 auto !important; width:auto !important;
+}
+.st-key-crm_header button{
+  min-height:36px !important; max-height:40px !important;
+  padding:4px 11px !important;
+}
+.st-key-crm_header .stButton button{white-space:nowrap !important;}
+.st-key-crm_header [data-testid="stPopover"] button{white-space:nowrap !important;}
+.crm-header-context{
+  display:flex; align-items:center; min-height:36px; gap:9px;
+  line-height:1.3; overflow:hidden; white-space:nowrap;
+  font-size:13px; color:#C3D2E2;
+}
+.crm-header-brand{font-weight:800; letter-spacing:.2px; color:#F6FAFF;}
+.crm-header-divider{opacity:.42;}
+.crm-header-page{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.st-key-crm_nav_menu{
+  max-width:350px !important; max-height:min(65vh,400px) !important;
+  overflow-y:auto !important; overscroll-behavior:contain;
+  padding:9px 12px !important; margin:0 0 9px !important;
+  border:1px solid rgba(189,235,255,.26) !important;
+  border-radius:14px !important;
+  background:linear-gradient(140deg,rgba(30,54,78,.94),rgba(10,22,38,.97)) !important;
+  box-shadow:0 12px 30px rgba(0,12,30,.26) !important;
+}
+.st-key-crm_nav_menu [data-testid="stVerticalBlock"]{gap:4px !important;}
+.st-key-crm_nav_menu button{
+  min-height:32px !important; padding:4px 10px !important;
+  justify-content:flex-start !important; text-align:left !important;
+}
+.st-key-crm_nav_menu [data-testid="stCaptionContainer"]{margin-top:6px !important;}
+@media (max-width:768px){
+  .st-key-crm_header {padding:4px 6px !important; margin-bottom:5px !important;}
+  .st-key-crm_header [data-testid="stHorizontalBlock"] {
+    flex-wrap:nowrap !important; gap:4px !important; min-width:0 !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    min-width:0 !important; order:initial !important; display:flex !important;
+    flex:0 0 auto !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1){
+    width:116px !important; flex:0 0 116px !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2){
+    width:auto !important; flex:1 1 0 !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3){
+    width:auto !important; flex:0 0 auto !important;
+  }
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(4){
+    width:auto !important; flex:0 0 auto !important;
+  }
+  .st-key-crm_header button {padding:4px 6px !important; font-size:12px !important;}
+  .crm-header-context {min-height:36px; gap:0; font-size:12px;}
+  .crm-header-brand,.crm-header-divider {display:none;}
+  .crm-header-page {max-width:100%;}
+  .st-key-crm_nav_menu {max-width:min(95vw,350px) !important;}
+}
+</style>""")
 
 def _esc(s):
     import html
@@ -7588,8 +7678,9 @@ def ico3d_css(keys):
     return "<style>" + "".join(f".st-key-{k}{{--ico:{ico3d(v)}}}" for k, v in keys.items()) + "</style>"
 
 def _go_page(p):
-    """Nút chuyển trang (menu trái / thao tác nhanh): đặt ô ☰ main_nav trước khi vẽ lại – không thêm lần chạy lại."""
+    """Chuyển trang trong phạm vi quyền sẵn có; thu menu sau khi chọn."""
     st.session_state["main_nav"] = p
+    st.session_state["_crm_nav_open"] = False
 
 def workflow_focus_selection(kind, options, widget_key, key_fn=lambda x: x):
     """Preselect the linked PO once, then release control to the user.
@@ -9115,52 +9206,77 @@ if MY_CUSTOMERS:
 _notices = [dict(v,_key=k) for k,v in st.session_state.get("_notices", {}).items()]
 _n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn"))
 
-# Thanh đầu trang 1 DÒNG GỌN (user 24/10: menu xuống 2 dòng, nút to, chật): logo · ☰ <trang> ▾ (bấm mới xổ danh sách trang) · 🔔 · 👤
-with st.container(key="crm_header", horizontal=True, vertical_alignment="center", gap="small"):
-    # Search-styled entry point opens an existing, authorized workflow screen.
-    _search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES else "Quản lý PO" if "Quản lý PO" in NAV_PAGES else "Tracking" if "Tracking" in NAV_PAGES else NAV_PAGES[0]
-    with st.container(key="crm_global_search_trigger"):
-        st.button("🔍  Tra cứu khách hàng, mã hàng, PO, vận đơn...", key="crm_search_launch",
-                  on_click=_go_page, args=(_search_page,), help=f"Mở trang tra cứu: {_search_page}")
-    for _k in ("_pending_nav", "main_nav"):                          # trang cũ đã gộp -> trang mới chứa nó
-        if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES: st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
-    if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
-    # ô chọn có mũi tên ▾: bấm mới xổ danh sách trang, chọn xong TỰ ĐÓNG (popover không tự đóng được)
-    _nav = st.selectbox("Trang", NAV_PAGES, key="main_nav", label_visibility="collapsed", format_func=lambda p: f"☰  {NAV_GROUPS.get(p, '')} › {p}", width=280)
-    st.space("stretch")
-    with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
-        if not _notices: st.caption("Không có thông báo.")
-        for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
-            if _n["_key"].startswith("al:") or _n["_key"]=="mine":
-                if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
-                    _al_group = _n["_key"].removeprefix("al:")
-                    st.session_state["_erp_alert_open_group"] = _al_group
-                    st.session_state.pop("_progress_group", None)
-                    st.session_state.pop("_progress_target", None)
-                    st.session_state["_pending_nav"] = "Trung tâm công việc"
-                    st.rerun()
-            elif _n["_key"] == "drive":
-                if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
-                    st.session_state["_erp_alert_open_group"] = "drive"
-                    st.session_state["_pending_nav"] = "Trung tâm công việc"
-                    st.rerun()
-            else:
-                st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
-    _short = (safe_str(CURRENT_USER['full_name']).split() or [CURRENT_USER['username']])[-1]
-    with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
-        st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
-                    f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
-        st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
-        with st.form("f_chpw", clear_on_submit=True):
-            o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
-            if st.form_submit_button("Đổi mật khẩu"):
-                me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
-                if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
-                elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
-                else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
-        if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
-            st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
-        if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
+# Thanh điều hướng chung: một hàng cố định, không nhúng search hoặc spacer.
+# Giữ main_nav là khóa session (không còn là widget selectbox) để các tab và taskbar tiếp tục liên động.
+for _k in ("_pending_nav", "main_nav"):
+    if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES:
+        st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
+if st.session_state.get("_pending_nav") in NAV_PAGES:
+    st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
+    st.session_state["_crm_nav_open"] = False
+if st.session_state.get("main_nav") not in NAV_PAGES:
+    st.session_state["main_nav"] = "Trung tâm công việc" if "Trung tâm công việc" in NAV_PAGES else NAV_PAGES[0]
+_nav = st.session_state["main_nav"]
+_nav_expanded = bool(st.session_state.get("_crm_nav_open", False))
+_short = (safe_str(CURRENT_USER["full_name"]).split() or [CURRENT_USER["username"]])[-1]
+with st.container(key="crm_header"):
+    _hdr_menu, _hdr_location, _hdr_alert, _hdr_account = st.columns([1.3, 6.8, .65, 1.2],
+        vertical_alignment="center", gap="small")
+    with _hdr_menu:
+        if st.button("☰  Danh mục " + ("▴" if _nav_expanded else "▾"),
+                     key="crm_nav_toggle", width="stretch", help="Ẩn hoặc hiện danh sách chức năng"):
+            st.session_state["_crm_nav_open"] = not _nav_expanded
+            st.rerun()
+    with _hdr_location:
+        st.markdown(f'<div class="crm-header-context"><span class="crm-header-brand">APL CRM</span>'
+                    f'<span class="crm-header-divider">/</span><span class="crm-header-page">{_esc(_nav)}</span></div>',
+                    unsafe_allow_html=True)
+    with _hdr_alert:
+        with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
+            if not _notices: st.caption("Không có thông báo.")
+            for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
+                if _n["_key"].startswith("al:") or _n["_key"]=="mine":
+                    if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
+                        _al_group = _n["_key"].removeprefix("al:")
+                        st.session_state["_erp_alert_open_group"] = _al_group
+                        st.session_state.pop("_progress_group", None)
+                        st.session_state.pop("_progress_target", None)
+                        st.session_state["_pending_nav"] = "Trung tâm công việc"
+                        st.rerun()
+                elif _n["_key"] == "drive":
+                    if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
+                        st.session_state["_erp_alert_open_group"] = "drive"
+                        st.session_state["_pending_nav"] = "Trung tâm công việc"
+                        st.rerun()
+                else:
+                    st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
+    with _hdr_account:
+        with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
+            st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
+                        f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
+            st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
+            with st.form("f_chpw", clear_on_submit=True):
+                o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
+                if st.form_submit_button("Đổi mật khẩu"):
+                    me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
+                    if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
+                    elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
+                    else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
+            if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
+                st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
+            if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
+if _nav_expanded:
+    with st.container(key="crm_nav_menu"):
+        st.caption("DANH MỤC · CHỌN TRANG ĐỂ TỰ THU GỌN")
+        _crm_menu_group = None
+        for _p in NAV_PAGES:
+            _crm_next_group = NAV_GROUPS.get(_p, "Khác")
+            if _crm_next_group != _crm_menu_group:
+                _crm_menu_group = _crm_next_group
+                st.caption(_crm_menu_group.upper())
+            st.button(_p, key=f"crm_nav_item_{ALL_PAGES.index(_p)}",
+                      type="primary" if _p == _nav else "secondary",
+                      width="stretch", on_click=_go_page, args=(_p,))
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
