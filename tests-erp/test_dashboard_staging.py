@@ -101,5 +101,49 @@ class DashboardNavigationTests(unittest.TestCase):
         self.assertIn('if t6:', SRC)
         self.assertIn('if t7:', SRC)
 
+
+class DashboardFoldBehaviorTests(unittest.TestCase):
+    def test_toggle_open_close_and_keep_sections_independent(self):
+        function_node = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == "_dashboard_fold")
+        program = ast.Module(body=[function_node], type_ignores=[])
+
+        class RerunSignal(Exception):
+            pass
+
+        class FakeStreamlit:
+            def __init__(self):
+                self.session_state = {}
+                self.clicked = set()
+                self.labels = []
+            def button(self, label, *, key, **kwargs):
+                self.labels.append((label, key))
+                return key in self.clicked
+            def rerun(self):
+                raise RerunSignal()
+
+        fake = FakeStreamlit()
+        env = {"st": fake}
+        exec(compile(program, "<dashboard-fold>", "exec"), env)
+        fold = env["_dashboard_fold"]
+        self.assertFalse(fold("03 · KHU VỰC", "territory"))
+        self.assertFalse(fold("05 · TỶ LỆ TRÚNG", "winrate"))
+        self.assertIn("▾", fake.labels[-1][0])
+
+        fake.clicked = {"dash_fold_btn_winrate"}
+        with self.assertRaises(RerunSignal):
+            fold("05 · TỶ LỆ TRÚNG", "winrate")
+        fake.clicked.clear()
+        self.assertTrue(fold("05 · TỶ LỆ TRÚNG", "winrate"))
+        self.assertIn("▴", fake.labels[-1][0])
+        self.assertFalse(fold("03 · KHU VỰC", "territory"))
+        self.assertFalse(fold("06 · SALES", "sales"))
+
+        fake.clicked = {"dash_fold_btn_winrate"}
+        with self.assertRaises(RerunSignal):
+            fold("05 · TỶ LỆ TRÚNG", "winrate")
+        fake.clicked.clear()
+        self.assertFalse(fold("05 · TỶ LỆ TRÚNG", "winrate"))
+        self.assertFalse(fake.session_state["_dash_fold_winrate"])
+
 if __name__ == "__main__":
     unittest.main()
