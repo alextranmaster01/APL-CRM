@@ -755,9 +755,15 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 quick=[("📝 Tạo báo giá","Báo giá"),("🛒 Mở hồ sơ PO","Quản lý PO"),
                        ("📦 Kho hàng","Kho hàng"),("🚚 Giao hàng","Tracking"),
                        ("🧾 Chứng từ","Hóa đơn & Chứng từ"),("📊 Báo cáo","Dashboard")]
-                for i,(label,page) in enumerate((x for x in quick if x[1] in pages)):
-                    if st.button(label+" ↗",key=f"v4_quick_{i}",width="stretch"):
-                        _go(st,page,pages)
+                permitted_quick = [(label,page) for label,page in quick if page in pages]
+                for start in range(0,len(permitted_quick),3):
+                    row = st.columns(3,gap="small")
+                    for j,((label,page),col) in enumerate(zip(permitted_quick[start:start+3],row)):
+                        i=start+j
+                        with col:
+                            with st.container(key=f"v4_quick_tile_{i}"):
+                                if st.button(label+" ↗",key=f"v4_quick_{i}",width="stretch"):
+                                    _go(st,page,pages)
 
 
         with st.expander("👤 Việc của tôi hôm nay · xem nhiệm vụ được phân quyền", expanded=False):
