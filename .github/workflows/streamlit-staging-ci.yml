@@ -57,3 +57,41 @@ jobs:
           print("STI_THEME_NO_VISIBLE_CSS_LEAK_PASSED")
           print("STREAMLIT_APPTEST_STARTUP_PASSED (secrets intentionally absent)")
           PY
+
+      - name: Validate V4 widget drilldowns through real Streamlit AppTest
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+
+          def check(at, phase):
+              errors = [str(e.message) for e in at.exception]
+              if errors:
+                  raise RuntimeError(phase + " failed: " + " | ".join(errors))
+              return at
+
+          def keys(at):
+              return {b.key for b in at.button}
+
+          p = "tests-erp/v4_streamlit_smoke.py"
+          at = check(AppTest.from_file(p, default_timeout=60).run(), "initial V4")
+          assert "v4_kpi_go_0" in keys(at), "Missing clickable Sales KPI"
+          assert "v4_kb_1_0" in keys(at), "Missing clickable today alert"
+          assert "v4_track_group_0" in keys(at), "Missing clickable tracking status"
+
+          at = check(at.button(key="v4_kpi_go_0").click().run(), "KPI → source rows")
+          assert "v4_drill_open_0" in keys(at), "KPI did not expose exact source records"
+
+          at = check(at.button(key="v4_drill_open_0").click().run(), "source → dossier")
+          assert "v4_dossier_hub" in keys(at), "No unified PO dossier drilldown"
+
+          at = check(at.button(key="v4_dossier_hub").click().run(), "dossier → warehouse")
+          assert at.session_state["_pending_unified_po"] == ("V4-TEST-CUSTOMER", "V4-TEST-PO-001")
+          assert at.session_state["_pending_nav"] == "Kho hàng"
+
+          at2 = check(AppTest.from_file(p, default_timeout=60).run(), "new V4 alert session")
+          at2 = check(at2.button(key="v4_kb_1_0").click().run(), "kanban → selected PO")
+          assert at2.session_state["_erp_group"] == "follow_today"
+          assert at2.session_state.get("_v4_full_alerts")
+          assert at2.session_state.get("_v4_selected_action")
+          print("V4_REAL_STREAMLIT_WIDGET_DRILLDOWN_PASSED")
+          PY
