@@ -96,3 +96,25 @@ def test_backup_reference_is_an_ancestor_of_the_running_branch():
     upstream = subprocess.run(["git", "merge-base", "--is-ancestor", BACKUP_SHA, "HEAD"],
                               cwd=ROOT, check=False)
     assert upstream.returncode == 0, "Required full-code backup must be retained in history"
+
+
+def test_theme_uses_style_only_html_not_markdown_raw_css():
+    """Regression for screenshot 2026-11-03: CSS was printed as giant text block."""
+    import runpy
+    theme = runpy.run_path(str(ROOT / "streamlit_glass_theme.py"))["STAGING_GLASS_CSS"]
+    assert 'st.html(STAGING_GLASS_CSS)' in SOURCE
+    assert 'st.markdown(STAGING_GLASS_CSS' not in SOURCE
+    assert theme.count("<style") == 2
+    assert theme.count("</style>") == 2
+    assert theme.startswith("<style ")
+    assert theme.rstrip().endswith("</style>")
+    assert len(theme) > 14000
+    assert "sti-ui-layout-20261103" in theme
+    assert "data:image/svg+xml" in theme
+    assert "onload=" not in theme
+    assert "<script" not in theme
+
+def test_business_source_is_only_changed_in_theme_renderer():
+    """The previous theme-load invocation must be the only change in this fix."""
+    assert SOURCE.count("st.html(STAGING_GLASS_CSS)") == 1
+    assert SOURCE.count('from streamlit_glass_theme import STAGING_GLASS_CSS') == 1
