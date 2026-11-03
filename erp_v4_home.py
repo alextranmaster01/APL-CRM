@@ -716,7 +716,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
         with st.container(key="v4_recent_orders"):
             head, more = st.columns([4, 1], vertical_alignment="center")
             head.markdown("### 📋 Đơn hàng gần đây · hồ sơ liên động")
-            if more.button("Xem tất cả PO ↗", key="v4_recent_orders_all",
+            if more.button("PO tháng này ↗", key="v4_recent_orders_all",
                            disabled=not (valid_sales and see_price)):
                 _drill(st, "sales", month=month)
             if valid_sales and see_price:
