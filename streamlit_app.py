@@ -9318,6 +9318,7 @@ if _nav == "Trung tâm công việc":
             "crm_po_files": "Quản lý PO" in NAV_PAGES,
             "crm_supplier_payments": can("pay_supplier"),
             "crm_quote_outcomes": "Báo giá" in NAV_PAGES,
+            "crm_quotations_log": "Báo giá" in NAV_PAGES,
             "crm_payments": "Hóa đơn & Chứng từ" in NAV_PAGES and can("see_price"),
             "crm_tracking": "Tracking" in NAV_PAGES,
         }
