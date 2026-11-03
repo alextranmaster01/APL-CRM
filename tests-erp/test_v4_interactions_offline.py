@@ -8,6 +8,21 @@ class Rerun(Exception):
     pass
 
 
+@pytest.fixture(autouse=True)
+def _fake_pandas_for_ui_only(monkeypatch):
+    """Pure UI tests run before runtime dependencies are installed in CI."""
+    import importlib.util
+    import types, sys
+    if importlib.util.find_spec("pandas") is None:
+        class DataFrame:
+            def __init__(self, rows=None, *args, **kwargs):
+                self.rows = rows
+                self.columns = list(rows.keys()) if isinstance(rows, dict) else []
+            def set_index(self, *args, **kwargs):
+                return self
+        monkeypatch.setitem(sys.modules, "pandas", types.SimpleNamespace(DataFrame=DataFrame))
+
+
 class MockStreamlit:
     def __init__(self, click=None):
         self.session_state={}
