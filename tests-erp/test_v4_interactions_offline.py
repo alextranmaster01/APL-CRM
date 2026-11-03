@@ -41,6 +41,10 @@ class MockStreamlit:
         return self
     def expander(self,*args,**kwargs):
         return self
+    def popover(self,*args,**kwargs):
+        return self
+    def text_input(self,*args,**kwargs):
+        return ""
     def columns(self,spec,**kwargs):
         return [self]*(spec if isinstance(spec,int) else len(spec))
     def button(self,label,*args,**kw):
@@ -99,139 +103,125 @@ def render(st):
 def test_home_smoke_all_primary_cards_and_widgets_render():
     st=MockStreamlit()
     render(st)
-    keys={x[1] for x in st.seen}
+    keys={key for kind,key in st.seen if kind == "button"}
     assert {f"v4_kpi_go_{i}" for i in range(6)}.issubset(keys)
-    assert {"v4_kb_1_0","v4_my_task_0","v4_track_group_0","v4_risk_0",
-            "v4_customer_0","v4_chart_source"}.issubset(keys)
-
-
-@pytest.mark.parametrize("index,kind",[(0,"sales"),(1,"profit"),(2,"profit"),
-                                       (3,"ar"),(4,"ap"),(5,"gap")])
-def test_click_finance_kpi_opens_real_scoped_detail(index,kind):
-    st=MockStreamlit(click=f"v4_kpi_go_{index}")
-    with pytest.raises(Rerun):
-        render(st)
-    assert st.session_state["_v4_drill"]["kind"]==kind
-
-
-def test_sales_drill_can_open_composite_po_dossier():
-    st=MockStreamlit(click="v4_kpi_go_0")
-    with pytest.raises(Rerun):
-        render(st)
-    st.click="v4_drill_open_0"
-    with pytest.raises(Rerun):
-        render(st)
-    assert st.session_state["_v4_dossier"]=={"customer":"A","po":"PO-1"}
+    assert {"v4_kb_1_0", "v4_my_task_0", "v4_track_group_0",
+            "v4_customer_0", "v4_chart_source", "v4_recent_po_open_0"}.issubset(keys)
     assert "_v4_drill" not in st.session_state
+    assert st.session_state["_v4_full_alerts"] is False
 
 
-def test_customer_bar_drills_to_specific_customer():
-    st=MockStreamlit(click="v4_customer_0")
+def _click(key, **changes):
+    st=MockStreamlit(click=key)
     with pytest.raises(Rerun):
-        render(st)
-    assert st.session_state["_v4_drill"]=={"kind":"sales","customer":"A","month":11}
+        render_v4_home(**{**BASE, "st": st, **changes})
+    assert "_v4_drill" not in st.session_state
+    assert "_v4_dossier" not in st.session_state
+    assert not st.session_state["_v4_full_alerts"]
+    return st
 
 
-def test_selected_kanban_alert_opens_right_record():
-    st=MockStreamlit(click="v4_kb_1_0")
-    with pytest.raises(Rerun):
-        render(st)
-    assert st.session_state["_v4_selected_action"]
-    assert st.session_state["_erp_group"]=="follow_today"
-    assert st.session_state["_v4_full_alerts"] is True
+@pytest.mark.parametrize("index,owner", [
+    (0, "Quản lý PO"), (1, "Dashboard"), (2, "Dashboard"),
+    (3, "Hóa đơn & Chứng từ"), (4, "Hóa đơn & Chứng từ"),
+])
+def test_finance_kpis_open_real_owning_tab(index, owner):
+    st=_click(f"v4_kpi_go_{index}")
+    assert st.session_state["_pending_nav"] == owner
 
 
-def test_workflow_click_preserves_source_group_to_filtered_list():
-    st=MockStreamlit(click="v4_flow_go_2")
-    with pytest.raises(Rerun):
-        render(st)
-    assert st.session_state["_v4_drill"]["kind"]=="workflow"
-    assert "not_ordered" in st.session_state["_v4_drill"]["groups"]
+def test_unverified_cash_kpi_is_disabled_not_fabricated():
+    st=MockStreamlit(click="v4_kpi_go_5")
+    render(st)
+    assert "_pending_nav" not in st.session_state
 
 
-def test_dossier_direct_link_sets_exact_customer_po():
-    st=MockStreamlit(click="v4_kpi_go_0")
-    with pytest.raises(Rerun):
-        render(st)
-    st.click="v4_drill_open_0"
-    with pytest.raises(Rerun):
-        render(st)
-    def get_related(table):
-        if table=="db_customer_orders":
-            return BASE["customer_orders"]
-        if table=="crm_payments":
-            return BASE["payments"]
-        return []
-    st.click="v4_dossier_hub"
-    args={**BASE,"st":st,"fetch_related":get_related}
-    with pytest.raises(Rerun):
-        render_v4_home(**args)
+def test_recent_po_opens_composite_hub_not_inline_detail():
+    st=_click("v4_recent_po_open_0")
     assert st.session_state["_pending_unified_po"]==("A","PO-1")
     assert st.session_state["_pending_nav"]=="Kho hàng"
 
 
-# Acceptance matrix: 500 distinct input/click variants across five contracts.
-# Each scenario invokes the real V4 renderer and asserts the resulting navigation state.
-@pytest.mark.parametrize("case",range(100))
-def test_acceptance_500_kpi_drill_contract(case):
-    index=case%6
-    kinds=("sales","profit","profit","ar","ap","gap")
-    st=MockStreamlit(click=f"v4_kpi_go_{index}")
-    args={**BASE,"st":st,"user":{"full_name":f"ROLE-{case}","role":"Giám đốc","username":"test"}}
-    with pytest.raises(Rerun):
-        render_v4_home(**args)
-    assert st.session_state["_v4_drill"]["kind"]==kinds[index]
-    assert st.session_state["_v4_drill"]["month"]==11
-    assert st.session_state["_v4_row_page"]==1
+def test_customer_ranking_opens_po_owner_not_inline_dossier():
+    st=_click("v4_customer_0")
+    assert st.session_state["_pending_nav"]=="Quản lý PO"
 
 
-@pytest.mark.parametrize("case",range(100))
-def test_acceptance_500_customer_bar_opens_exact_customer(case):
+def test_kanban_alert_opens_owner_and_preserves_exact_record():
+    st=_click("v4_kb_1_0")
+    assert st.session_state["_pending_nav"]=="Tracking"
+    focus=st.session_state["_workflow_focus"]
+    assert focus["po"]=="PO-1"
+    assert focus["customer"]=="A"
+    assert focus["kind"]=="follow"
+    assert focus["group"]=="follow_today"
+
+
+def test_workflow_opens_owner_without_inline_table():
+    st=_click("v4_flow_go_2")
+    assert st.session_state["_pending_nav"]=="Tracking"
+
+
+# 600 deterministic interaction scenarios validating the new R1 contract.
+# These checks use actual Python renderer and mocked Streamlit controls only;
+# browser pixels, live credentials and database mutations are out of scope.
+@pytest.mark.parametrize("case", range(100))
+def test_acceptance_600_kpi_goes_to_verified_owner(case):
+    index=case % 5
+    owner=("Quản lý PO","Dashboard","Dashboard","Hóa đơn & Chứng từ",
+           "Hóa đơn & Chứng từ")[index]
+    st=_click(f"v4_kpi_go_{index}",
+              user={"full_name":f"ROLE-{case}","role":"Giám đốc","username":"test"})
+    assert st.session_state["_pending_nav"]==owner
+
+
+@pytest.mark.parametrize("case", range(100))
+def test_acceptance_600_customer_bar_no_detail_on_home(case):
     who=f"CUSTOMER-{case:03d}"
-    row={"customer":who,"po_number":f"PO-{case}","order_date":"2026-11-03","total_price":100+case}
-    st=MockStreamlit(click="v4_customer_0")
-    with pytest.raises(Rerun):
-        render_v4_home(**{**BASE,"st":st,"customer_orders":[row]})
-    assert st.session_state["_v4_drill"]=={"kind":"sales","customer":who,"month":11}
+    row={"customer":who,"po_number":f"PO-{case}","order_date":"2026-11-03",
+         "total_price":100+case}
+    st=_click("v4_customer_0",customer_orders=[row])
+    assert st.session_state["_pending_nav"]=="Quản lý PO"
 
 
-@pytest.mark.parametrize("case",range(100))
-def test_acceptance_500_workflow_routes_have_real_destination(case):
+@pytest.mark.parametrize("case", range(100))
+def test_acceptance_600_workflow_routes_to_real_module(case):
     index=case%6
-    st=MockStreamlit(click=f"v4_flow_go_{index}")
-    with pytest.raises(Rerun):
-        render(st)
-    if index==0:
-        assert st.session_state["_v4_drill"]["kind"]=="quotes"
-    else:
-        assert st.session_state["_v4_drill"]["kind"] in {"sales","workflow"}
-        if index>=2:
-            assert st.session_state["_v4_drill"]["groups"]
-            assert st.session_state["_v4_drill"]["page"] in PAGES
+    st=_click(f"v4_flow_go_{index}")
+    expected=("Báo giá","Quản lý PO","Tracking","Tracking","Tracking","Tracking")[index]
+    assert st.session_state["_pending_nav"]==expected
 
 
-@pytest.mark.parametrize("case",range(100))
-def test_acceptance_500_sales_assignment_never_assumes_every_customer(case):
+@pytest.mark.parametrize("case", range(100))
+def test_acceptance_600_sales_assignment_respects_customer_scope(case):
     is_mine=case%2==0
     st=MockStreamlit()
-    args={**BASE,"st":st,"user":{"full_name":"TEST SALE","username":"sales","role":"Sales"},
-          "my_customers":("A",) if is_mine else (),
-          "see_cost":False,"can_pay_supplier":False}
-    render_v4_home(**args)
+    render_v4_home(**{**BASE,"st":st,
+        "user":{"full_name":"TEST SALE","username":"sales","role":"Sales"},
+        "my_customers":("A",) if is_mine else (),
+        "see_cost":False,"can_pay_supplier":False})
     buttons={key for kind,key in st.seen if kind=="button"}
     assert ("v4_my_task_0" in buttons) == is_mine
 
 
-@pytest.mark.parametrize("case",range(100))
-def test_acceptance_500_alert_click_preserves_po_identity(case):
+@pytest.mark.parametrize("case", range(100))
+def test_acceptance_600_alert_goes_to_correct_po_and_customer(case):
     po=f"INDIVIDUAL-PO-{case:03d}"
     customer=f"CUSTOMER-{case%13}"
-    st=MockStreamlit(click="v4_kb_1_0")
     alerts={"follow_today":[{"PO":po,"Đối tác":customer,"Hạn":"03/11/2026",
                              "__target_kind":"follow","__target_id":case+1}]}
-    with pytest.raises(Rerun):
-        render_v4_home(**{**BASE,"st":st,"alerts":alerts})
-    assert st.session_state["_erp_group"]=="follow_today"
-    assert st.session_state["_v4_full_alerts"]
-    assert st.session_state["_v4_selected_action"]
-    assert st.session_state["_erp_page"]==1
+    st=_click("v4_kb_1_0",alerts=alerts)
+    focus=st.session_state["_workflow_focus"]
+    assert st.session_state["_pending_nav"]=="Tracking"
+    assert (focus["po"],focus["customer"],focus["kind"])==(po,customer,"follow")
+
+
+@pytest.mark.parametrize("case", range(100))
+def test_acceptance_600_recent_po_composite_identity(case):
+    who=f"CLIENT-{case:03d}"
+    po=f"SHARED-PO-{case%11:02d}"
+    orders=[{"customer":who,"po_number":po,"order_date":"2026-11-03","total_price":100},
+            {"customer":"OTHER","po_number":po,"order_date":"2026-10-01","total_price":900}]
+    st=_click("v4_recent_po_open_0",customer_orders=orders)
+    assert st.session_state["_pending_unified_po"]==(who,po)
+    assert st.session_state["_pending_nav"]=="Kho hàng"
