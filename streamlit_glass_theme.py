@@ -221,4 +221,4 @@ STAGING_GLASS_CSS = r"""
  .crm-kpi:hover,[class*="st-key-dash_action_"] button:hover {transform:none !important;}
 }
 </style>
-"""
+""".strip()
