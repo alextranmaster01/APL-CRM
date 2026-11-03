@@ -162,3 +162,30 @@ def test_source_layers_never_write_business_data():
         s=(ROOT/p).read_text(encoding="utf-8")
         for token in ("db_insert(", "db_update(", "db_delete(", ".insert(", ".update(", ".delete(", ".rpc("):
             assert token not in s, f"{p}: {token}"
+
+
+@pytest.mark.parametrize("i",range(100))
+def test_quote_revision_customer_po_links_require_exact_evidence(i):
+    from erp_v4_drilldown import verified_quote_groups
+    customer=f"CLIENT-{i}"
+    quote=f"QUOTE-{i}"
+    logs=[
+        {"customer":customer,"quote_no":quote,"item_code":"A"},
+        {"customer":customer,"quote_no":quote+"-R1","item_code":"B"},
+        {"customer":customer,"quote_no":quote+"-R2","item_code":"C"},
+        {"customer":"OTHER","quote_no":quote+"-R1","item_code":"D"},
+    ]
+    won=[
+        {"customer":customer,"quote_no":quote,"quote_rev":quote+"-R1",
+         "status":"won","po_no":f"PO-{i}-A, PO-{i}-B"},
+        {"customer":"OTHER","quote_no":quote,"quote_rev":quote+"-R1",
+         "status":"won","po_no":f"FOREIGN-{i}"},
+        {"customer":customer,"quote_no":quote,"status":"lost",
+         "po_no":f"INVALID-{i}"},
+    ]
+    result=verified_quote_groups(logs,won)
+    by={(x["customer"],x["quote_no"]):x for x in result}
+    assert by[(customer,quote)]["linked_pos"]==[]
+    assert by[(customer,quote+"-R1")]["linked_pos"]==[f"PO-{i}-A",f"PO-{i}-B"]
+    assert by[(customer,quote+"-R2")]["linked_pos"]==[]
+    assert by[("OTHER",quote+"-R1")]["linked_pos"]==[f"FOREIGN-{i}"]
