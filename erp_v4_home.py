@@ -168,6 +168,7 @@ def _sparkline(values):
 
 def _drill(st, kind, **filters):
     st.session_state["_v4_drill"] = {"kind": kind, **filters}
+    st.session_state["_v4_row_page"] = 1
     st.session_state.pop("_v4_dossier", None)
     st.rerun()
 
@@ -189,9 +190,11 @@ def _render_record_list(st, *, title, records, table, pages, year=None, month=No
     if not records:
         st.info("Không có bản ghi phù hợp trong nguồn được xác minh.")
         return
-    if len(records) > 150:
-        st.caption("Đang hiển thị 150 dòng đầu; hãy lọc khách hàng hoặc kỳ để mở đúng PO.")
-    for i, row in enumerate(records[:150]):
+    size = 12
+    pages_count = max(1, (len(records) + size - 1)//size)
+    page = max(1, min(int(st.session_state.get("_v4_row_page",1)), pages_count))
+    st.caption(f"Trang {page}/{pages_count} · {len(records)} dòng. Bấm Chi tiết để mở đúng hồ sơ PO.")
+    for i, row in enumerate(records[(page-1)*size:page*size],start=(page-1)*size):
         who, po = identity_for_row(table, row)
         detail = sanitize_row(row)
         with st.container(key=f"v4_drill_item_{i}"):
@@ -207,6 +210,12 @@ def _render_record_list(st, *, title, records, table, pages, year=None, month=No
                         st.session_state["_v4_source_row"] = detail
                         st.session_state["_v4_source_table"] = table
                         st.rerun()
+    if pages_count > 1:
+        p, n = st.columns(2)
+        if p.button("← Trang trước",key="v4_rows_prev",disabled=page<=1):
+            st.session_state["_v4_row_page"]=page-1;st.rerun()
+        if n.button("Trang sau →",key="v4_rows_next",disabled=page>=pages_count):
+            st.session_state["_v4_row_page"]=page+1;st.rerun()
     if st.session_state.get("_v4_source_table") == table and st.session_state.get("_v4_source_row"):
         with st.expander("Bằng chứng nguồn chưa nối được PO", expanded=True):
             st.warning("Không đủ (khách hàng, số PO) để mở hồ sơ thống nhất; không được tự ghép theo PO.")
@@ -347,7 +356,7 @@ def _render_drilldown(st, pages, customer_orders, history, payments,
                 st.warning("Không có quyền xem hoặc chưa đọc được dữ liệu Tracking.")
             else:
                 group = str(request.get("group") or "")
-                by = tracking_groups(tracking_rows)
+                by = tracking_groups(tracking_rows, now)
                 records = by.get(group, []) if group else sum(by.values(), [])
                 _render_record_list(st, title="Trạng thái " + (group or "tất cả"),
                                     records=records, table="crm_tracking", pages=pages)
@@ -564,7 +573,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 st.markdown("### 🚚 Tracking / Giao hàng")
                 if "Tracking" in pages and tracking_rows is not None:
                     from erp_v4_drilldown import tracking_groups
-                    by = tracking_groups(tracking_rows)
+                    by = tracking_groups(tracking_rows, now)
                     n = sum(len(v) for v in by.values())
                     sizes = [len(by[k]) * 100 / n if n else 0 for k in ("Đã giao","Đang giao","Chờ giao","Quá hạn")]
                     s1 = sizes[0]; s2=s1+sizes[1]; s3=s2+sizes[2]
