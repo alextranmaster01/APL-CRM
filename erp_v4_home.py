@@ -497,6 +497,47 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     f'<h1>Xin chào, {short} ☀️</h1>'
                     f'<span class="v4-muted">Cơ hội mới mỗi ngày · Điều hành kinh doanh và xử lý vấn đề ngay tại đây</span></div>'
                     f'<span class="v4-date">{now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
+        # Unified search without fake UI: exact customer + PO composite key is
+        # mandatory before a dossier can be opened. Never show unauthorized rows.
+        if "Kho hàng" in pages and see_price:
+            query = st.text_input(
+                "Tìm toàn hệ thống",
+                key="v4_home_global_search",
+                placeholder="🔎  Tìm mã PO, khách hàng, mã hàng liên quan…",
+                label_visibility="collapsed",
+                help="Tìm trong PO khách có quyền xem; click kết quả để mở hồ sơ liên động."
+            ).strip()
+            if query:
+                if not valid_sales:
+                    st.warning("Chưa đọc được dữ liệu PO; không thể xác minh kết quả tìm kiếm.")
+                else:
+                    q = query.casefold()
+                    found, seen = [], set()
+                    from erp_v4_drilldown import identity_for_row
+                    for row in customer_orders:
+                        who, po = identity_for_row("db_customer_orders", row)
+                        if not who or not po:
+                            continue
+                        if q not in who.casefold() and q not in po.casefold() and not any(
+                            q in _str(row.get(field)).casefold()
+                            for field in ("item_code", "item_name", "part_number")
+                        ):
+                            continue
+                        key = (who.casefold(), po.casefold())
+                        if key not in seen:
+                            seen.add(key)
+                            found.append((who, po))
+                        if len(found) >= 20:
+                            break
+                    with st.container(key="v4_search_results"):
+                        st.caption(f"{len(found)} hồ sơ khớp đầu tiên (tối đa 20) · chọn để mở PO")
+                        if not found:
+                            st.info("Không tìm thấy PO phù hợp trong nguồn dữ liệu đã xác minh.")
+                        for i, (who, po) in enumerate(found):
+                            c1, c2 = st.columns([5, 1], vertical_alignment="center")
+                            c1.caption(f"**{escape(po)}** · {escape(who)}")
+                            if c2.button("Mở ↗", key=f"v4_search_po_{i}", width="stretch"):
+                                _dossier(st, who, po)
         if errors:
             st.error("Chưa đọc đủ dữ liệu: " + ", ".join(sorted(errors)) +
                      ". Không coi nguồn trống vì lỗi là đã hoàn thành.")
