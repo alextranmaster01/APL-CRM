@@ -78,3 +78,22 @@ def test_v4_is_read_only_and_does_not_invent_forecast():
     assert "Forecast chưa có nguồn xác thực" in src
     assert "Cash Gap 30 ngày" in src
     assert "cash_flow" not in src
+
+
+def test_v4_paint_must_resolve_from_original_zip_only():
+    """V4 may change geometry but must not invent a new theme or chart color."""
+    import re
+    from pathlib import Path
+    from streamlit_glass_theme import STAGING_GLASS_CSS
+    from erp_v4_home import _approved_color
+    root = Path(__file__).resolve().parents[1]
+    style = (root / "erp_v4_style.py").read_text(encoding="utf-8")
+    assert not re.findall(r"#[0-9A-Fa-f]{3,8}\\b", style)
+    assert not re.findall(r"rgba?\\(", style)
+    tokens = set(re.findall(r"var\\((--sti-[a-z-]+)\\)", style))
+    source_tokens = set(re.findall(r"(--sti-[a-z-]+):", STAGING_GLASS_CSS))
+    assert tokens and tokens.issubset(source_tokens)
+    assert _approved_color("cyan") == "#58D5FF"
+    assert _approved_color("electric") == "#2F9BFF"
+    assert _approved_color("gold") == "#F4C46A"
+    assert "st.html(STAGING_GLASS_CSS)" in (root / "streamlit_app.py").read_text(encoding="utf-8")
