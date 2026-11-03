@@ -9166,39 +9166,39 @@ with st.container(key="crm_header"):
             st.session_state["_pending_nav"] = "Kho hàng"
             st.rerun()
     with _h_bell:
-    with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
-        if not _notices: st.caption("Không có thông báo.")
-        for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
-            if _n["_key"].startswith("al:") or _n["_key"]=="mine":
-                if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
-                    _al_group = _n["_key"].removeprefix("al:")
-                    st.session_state["_erp_alert_open_group"] = _al_group
-                    st.session_state.pop("_progress_group", None)
-                    st.session_state.pop("_progress_target", None)
-                    st.session_state["_pending_nav"] = "Trung tâm công việc"
-                    st.rerun()
-            elif _n["_key"] == "drive":
-                if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
-                    st.session_state["_erp_alert_open_group"] = "drive"
-                    st.session_state["_pending_nav"] = "Trung tâm công việc"
-                    st.rerun()
-            else:
-                st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
+        with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
+            if not _notices: st.caption("Không có thông báo.")
+            for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
+                if _n["_key"].startswith("al:") or _n["_key"]=="mine":
+                    if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
+                        _al_group = _n["_key"].removeprefix("al:")
+                        st.session_state["_erp_alert_open_group"] = _al_group
+                        st.session_state.pop("_progress_group", None)
+                        st.session_state.pop("_progress_target", None)
+                        st.session_state["_pending_nav"] = "Trung tâm công việc"
+                        st.rerun()
+                elif _n["_key"] == "drive":
+                    if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
+                        st.session_state["_erp_alert_open_group"] = "drive"
+                        st.session_state["_pending_nav"] = "Trung tâm công việc"
+                        st.rerun()
+                else:
+                    st.markdown(f'<div class="crm-notice"><span class="crm-ndot {_n["level"]}"></span><span>{_esc(_n["text"])}</span></div>', unsafe_allow_html=True)
     with _h_user:
-    with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
-        st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
-                    f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
-        st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
-        with st.form("f_chpw", clear_on_submit=True):
-            o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
-            if st.form_submit_button("Đổi mật khẩu"):
-                me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
-                if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
-                elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
-                else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
-        if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
-            st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
-        if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
+        with st.popover(f"👤 {_short}", help=f"{CURRENT_USER['full_name']} · {CURRENT_USER['role']}"):
+            st.markdown(f'<div class="crm-status" style="justify-content:flex-start;height:auto"><span class="crm-dot{" warn" if _drive_err else ""}"></span>'
+                        f'Supabase online · Drive {"lỗi" if _drive_err else "online"} · {datetime.now():%d/%m/%Y}</div>', unsafe_allow_html=True)
+            st.caption(f"**{CURRENT_USER['full_name']}** · đăng nhập **{CURRENT_USER['username']}** · vai trò **{CURRENT_USER['role']}**")
+            with st.form("f_chpw", clear_on_submit=True):
+                o, n1, n2 = (st.text_input(x, type="password") for x in ("Mật khẩu hiện tại", "Mật khẩu mới (≥ 8 ký tự)", "Nhập lại mật khẩu mới"))
+                if st.form_submit_button("Đổi mật khẩu"):
+                    me = next((x for x in (load_users() or []) if x.get("username") == CURRENT_USER["username"]), None)
+                    if not me or not check_pw(o, me.get("pw_hash")): st.error("Mật khẩu hiện tại không đúng.")
+                    elif len(n1) < 8 or n1 != n2: st.error("Mật khẩu mới cần ≥ 8 ký tự và nhập lại phải giống.")
+                    else: db_update("crm_users", {"pw_hash": hash_pw(n1)}, "username", me["username"]); audit("đổi mật khẩu"); st.success("Đã đổi mật khẩu.")
+            if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
+                st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
+            if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 if _menu_open:
     with st.container(key="v4_menu_panel"):
         st.caption("DANH MỤC · Chọn phân hệ để tự thu gọn")
