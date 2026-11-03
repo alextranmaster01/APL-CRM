@@ -9131,17 +9131,15 @@ _nav = st.session_state["main_nav"]
 if st.session_state.get("_v4_last_page") != _nav:
     st.session_state["_v4_menu_open"] = False
     st.session_state["_v4_last_page"] = _nav
-_menu_open = bool(st.session_state.get("_v4_menu_open", False))
+# R1: top navigation and native sidebar are sufficient; remove redundant hamburger.
+_menu_open = False
+st.session_state["_v4_menu_open"] = False
 _short = (safe_str(CURRENT_USER["full_name"]).split() or [CURRENT_USER["username"]])[-1]
 with st.container(key="crm_header"):
-    _h_menu, _h_brand, _h_home, _h_sales, _h_finance, _h_ops, _h_report, _h_system, _h_search, _h_bell, _h_user = st.columns(
-        [.42, 1.45, 1.20, .92, 1.05, .82, 1.05, 1.12, .43, .55, 1.14], gap="small", vertical_alignment="center")
-    with _h_menu:
-        if st.button("☰", key="v4_menu_toggle", help="Danh mục · Mở/đóng", width="stretch"):
-            st.session_state["_v4_menu_open"] = not _menu_open
-            st.rerun()
+    _h_brand, _h_home, _h_sales, _h_finance, _h_ops, _h_report, _h_system, _h_search, _h_bell, _h_user = st.columns(
+        [1.47, 1.10, .90, 1.02, .81, 1.02, 1.08, .42, .52, 1.10], gap="small", vertical_alignment="center")
     with _h_brand:
-        st.markdown('<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>ERP · Trading · Service</small></span></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>Xin chào, {_esc(_short)}</small></span></div>', unsafe_allow_html=True)
     with _h_home:
         if "Trung tâm công việc" in NAV_PAGES:
             st.button("⌂  Trang chủ", key="v4_nav_home", type="primary" if _nav == "Trung tâm công việc" else "secondary",
@@ -9199,20 +9197,6 @@ with st.container(key="crm_header"):
             if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
                 st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
-if _menu_open:
-    with st.container(key="v4_menu_panel"):
-        st.caption("DANH MỤC · Chọn phân hệ để tự thu gọn")
-        _v4_last_grp = None
-        for _p in NAV_PAGES:
-            _v4_grp = NAV_GROUPS.get(_p, "Khác")
-            if _v4_grp != _v4_last_grp:
-                st.caption(_v4_grp.upper())
-                _v4_last_grp = _v4_grp
-            if st.button(_p, key=f"v4_menu_{ALL_PAGES.index(_p)}",
-                         type="primary" if _p == _nav else "secondary", width="stretch"):
-                st.session_state["_v4_menu_open"] = False
-                _go_page(_p)
-                st.rerun()
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
