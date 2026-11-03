@@ -35,7 +35,12 @@ ORIGINAL = {key: assignment(BEFORE, key) for key in SNAPSHOT_NAMES}
 CURRENT = {key: assignment(TREE, key) for key in SNAPSHOT_NAMES}
 PAGES = ast.literal_eval(CURRENT["ALL_PAGES"])
 ORDER = ast.literal_eval(CURRENT["NAV_ORDER"])
-ROLES = ast.literal_eval(CURRENT["ROLE_PAGES"])
+_role_ast = CURRENT["ROLE_PAGES"]
+assert isinstance(_role_ast, ast.Dict)
+ROLES = {
+    ast.literal_eval(k): (PAGES if isinstance(v, ast.Name) and v.id == "ALL_PAGES" else ast.literal_eval(v))
+    for k, v in zip(_role_ast.keys, _role_ast.values)
+}
 MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 ORIGINAL_DEFS, CURRENT_DEFS = defs(BEFORE), defs(TREE)
 
