@@ -97,3 +97,32 @@ def test_v4_paint_must_resolve_from_original_zip_only():
     assert _approved_color("electric") == "#2F9BFF"
     assert _approved_color("gold") == "#F4C46A"
     assert "st.html(STAGING_GLASS_CSS)" in (root / "streamlit_app.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", range(100))
+def test_click_v4_alert_opens_exact_po_on_correct_paginated_page(case):
+    from erp_v4_home import _open_detail
+    from erp_alert_ui import identity, PAGE_SIZE
+    from erp_workflow import action_queue
+    customer = "CUSTOMER-" + str(case)
+    alerts = {"follow_overdue": [
+        {"PO": f"PO-{i:04d}", "Đối tác": customer, "__target_kind": "follow", "__target_id": i}
+        for i in range(30)]}
+    actions = action_queue(alerts, {"Tracking"})
+    item = actions[case % 30]
+    class Fake:
+        def __init__(self):
+            self.session_state = {"erp_find_task": "old-filter"}
+            self.reruns = 0
+        def rerun(self):
+            self.reruns += 1
+    st = Fake()
+    _open_detail(st, item, actions)
+    same_group = [a for a in actions if a["_group"] == item["_group"]]
+    expected_index = next(i for i, a in enumerate(same_group) if identity(a) == identity(item))
+    assert st.session_state["_erp_selected"] == identity(item)
+    assert st.session_state["_erp_page"] == expected_index // PAGE_SIZE + 1
+    assert st.session_state["_erp_find_task"] == ""
+    assert st.session_state["_erp_only_mine"] is False
+    assert st.session_state["_v4_full_alerts"] is True
+    assert st.reruns == 1
