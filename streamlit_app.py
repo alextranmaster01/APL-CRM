@@ -563,8 +563,8 @@ PALETTE = {
 }
 # Theme gốc (giống .streamlit/config.toml) – nếu máy chủ thiếu file config.toml (dễ sót khi upload GitHub vì thư mục .streamlit bị ẩn)
 # thì app tự đặt theme này để các ô nhập / bảng / popover cũng tối dịu như nền.
-THEME_OPTS = {"base": "dark", "primaryColor": "#1479FF", "backgroundColor": "#0A1626", "secondaryBackgroundColor": "#101E30",
-              "textColor": "#F6FAFF", "borderColor": "#45698D", "showWidgetBorder": True, "dataframeBorderColor": "#1E3352",
+THEME_OPTS = {"base": "dark", "primaryColor": "#2F9BFF", "backgroundColor": "#0A1626", "secondaryBackgroundColor": "#152740",
+              "textColor": "#EAF2FB", "borderColor": "#284466", "showWidgetBorder": True, "dataframeBorderColor": "#1E3352",
               "dataframeHeaderBackgroundColor": "#101E30", "linkColor": "#8FD0FF", "baseRadius": "12px", "buttonRadius": "10px",
               "baseFontSize": 14}
 
@@ -9166,7 +9166,7 @@ with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
                 'stroke-width="1.6"><rect x="7" y="7" width="14" height="14" rx="2"></rect><rect x="11" y="11" width="6" height="6"></rect>'
                 '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg></span>'
-                '<span class="crm-brand-txt">STI <b>CRM</b></span></div>', unsafe_allow_html=True)
+                '<span class="crm-brand-txt">APL <b>CRM</b></span></div>', unsafe_allow_html=True)
     st.markdown(ico3d_css({f"sb_nav_{ALL_PAGES.index(p)}": NAV_ICONS[p] for p in NAV_PAGES if p in NAV_ICONS}), unsafe_allow_html=True)
     # Reference navigation: real, role-authorized tabs only; same callbacks.
     st.caption("WORKSPACE · DANH MỤC")
@@ -9366,16 +9366,17 @@ if t1:
 
     # --- 3. KPI CARDS ---
     def kpi(col, label, value, note, tone=""):
-        ico = next((i for k, i in (("Doanh thu", "chart_up"), ("Chi phí", "package"), ("Lợi nhuận", "moneybag"), ("Biên", "target")) if label.startswith(k)), "coin")
+        ico = next((i for k, i in (("Doanh thu", "chart_up"), ("Chi phí", "package"), ("Lợi nhuận", "moneybag"), ("Biên", "target"), ("Phải thu", "calendar"), ("Đơn đang", "truck")) if label.startswith(k)), "coin")
         col.markdown(f'<div class="crm-kpi"><span class="ico" style="background-image:{ico3d(ico)}"></span><span class="lbl">{label}</span><span class="val">{value}</span>'
                      f'<span class="note {tone}">{note}</span></div>', unsafe_allow_html=True)
     SEE_COST, SEE_PRICE = can("see_cost"), can("see_price")      # Kế toán: không giá vốn/lãi · Admin: không giá bán/lãi
     LOCK = "🔒"
-    c1, c2, c3, c4 = st.columns(4)
-    kpi(c1, "Doanh thu (PO khách)", fmt_num(revenue_total) if SEE_PRICE else LOCK, f"{len(rev)} dòng hàng" if SEE_PRICE else "Không có quyền xem giá bán")
-    kpi(c2, "Chi phí mua hàng (PO NCC)", fmt_num(cost_total) if SEE_COST else LOCK, f"{len(cost)} dòng hàng" if SEE_COST else "Không có quyền xem giá vốn")
+    # ZIP page.tsx has six display-only KPIs; keep current formulas and role gates.
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
+    kpi(c1, "Doanh thu (PO khách)", fmt_short(revenue_total) if SEE_PRICE else LOCK, f"VND · {len(rev)} dòng hàng" if SEE_PRICE else "Không có quyền xem giá bán")
+    kpi(c2, "Chi phí mua hàng (PO NCC)", fmt_short(cost_total) if SEE_COST else LOCK, f"VND · {len(cost)} dòng hàng" if SEE_COST else "Không có quyền xem giá vốn")
     if SEE_COST and SEE_PRICE:
-        kpi(c3, "Lợi nhuận sau phí", fmt_num(profit_total) if profit_total is not None else "—",
+        kpi(c3, "Lợi nhuận sau phí", fmt_short(profit_total) if profit_total is not None else "—",
             f"Ước tính · {len(prof)} dòng đủ doanh số và chi phí" if profit_total is not None else "Chưa đủ dữ liệu chi phí",
             "good" if profit_total is not None and profit_total > 0 else "bad" if profit_total is not None and profit_total < 0 else "")
         kpi(c4, "Biên lợi nhuận", f"{margin_pct:.1f}%" if margin_pct is not None else "—",
@@ -9386,6 +9387,28 @@ if t1:
                        "KHÔNG phải biên của toàn bộ doanh số Kho hoặc tất cả PO. PO chưa có chi phí không được suy đoán lãi.")
     else:
         kpi(c3, "Lợi nhuận sau phí", LOCK, "Không có quyền xem"); kpi(c4, "Biên lợi nhuận", LOCK, "Không có quyền xem")
+
+    # Additional ZIP KPI displays are read-only and fail closed if a source is missing.
+    # AR matches the ZIP's unpaid-payment definition, without changing payment workflows.
+    if SEE_PRICE:
+        try:
+            _ar_records = fetch_all_rows("crm_payments")
+            _unpaid_records = [r for r in _ar_records if safe_str(r.get("payment_status")) != "Đã nhận thanh toán"]
+            _ar_total = sum(to_float(r.get("amount")) for r in _unpaid_records)
+            kpi(c5, "Phải thu (chưa TT)", fmt_short(_ar_total), f"VND · {len(_unpaid_records)} khoản", "warn")
+        except Exception:
+            kpi(c5, "Phải thu (chưa TT)", "—", "Không đọc được dữ liệu")
+    else:
+        kpi(c5, "Phải thu (chưa TT)", LOCK, "Không có quyền xem")
+
+    if "Tracking" in NAV_PAGES:
+        try:
+            _tracked_rows = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) != "NCC"]
+            kpi(c6, "Đơn đang theo dõi", f"{len(_tracked_rows):,}", "Dòng Tracking khách hàng")
+        except Exception:
+            kpi(c6, "Đơn đang theo dõi", "—", "Không đọc được Tracking")
+    else:
+        kpi(c6, "Đơn đang theo dõi", LOCK, "Không có quyền xem Tracking")
 
 
     # Reference layout: real ERP charts, status and top customers above secondary analysis.
