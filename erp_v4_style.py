@@ -779,7 +779,7 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
 }
 
 
-/* APPROVED 10-COLUMN HEADER RESPONSIVE OVERRIDE: R1 removes hamburger.
+/* APPROVED 9-COLUMN HEADER RESPONSIVE OVERRIDE: R1 removes hamburger and top search.
    Keep native Streamlit sidebar access; never hide bell or signed-in identity. */
 .st-key-crm_header [data-testid="stBaseButton-primary"]{
   background:linear-gradient(145deg,
@@ -825,7 +825,7 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2){
     display:none !important;flex:0 0 0 !important;width:0 !important;
   }
-  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(10){
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(9){
     max-width:76px !important;
   }
   body:has(.st-key-v4_command_home) .stMainBlockContainer{
@@ -1603,6 +1603,87 @@ body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stPopover"
 @media(max-width:690px){
  body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stColumn"] {
    min-width:46% !important; flex:1 1 46% !important;
+ }
+}
+
+
+/* R1 / EQUAL PRIORITY CARDS + CONTENT-SAFE FOLDS 2026-11-03.
+   Extend content naturally; only the currently opened section occupies space. */
+body:has(.st-key-v4_command_home) .st-key-v4_priority [data-testid="stHorizontalBlock"]:has([class*="st-key-v4_kanban_"]){
+  align-items:stretch !important;height:auto !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [data-testid="stColumn"]:has([class*="st-key-v4_kanban_"]){
+  min-width:0 !important;display:flex !important;flex-direction:column !important;
+  align-self:stretch !important;height:auto !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [data-testid="stColumn"]:has([class*="st-key-v4_kanban_"]) > [data-testid="stVerticalBlock"]{
+  flex:1 1 auto !important;height:100% !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [class*="st-key-v4_kanban_"]{
+  box-sizing:border-box !important;
+  display:flex !important;flex-direction:column !important;
+  min-height:192px !important;width:100% !important;
+  height:100% !important;max-height:none !important;
+  overflow:visible !important;padding:7px 8px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority .v4-kanban-title{
+  min-height:31px !important;flex-shrink:0 !important;
+  padding:5px 3px 9px !important;margin:0 0 9px !important;
+  line-height:1.35 !important;white-space:normal !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [class*="st-key-v4_kanban_"] [data-testid="stButton"]{
+  min-width:0 !important;width:100% !important;height:auto !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [class*="st-key-v4_kanban_"] button{
+  width:100% !important;height:auto !important;max-height:none !important;
+  min-height:48px !important;overflow:visible !important;
+  white-space:normal !important;padding:7px 9px !important;
+  align-items:flex-start !important;text-align:left !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [class*="st-key-v4_kanban_"] button p{
+  white-space:pre-wrap !important;overflow:visible !important;
+  text-overflow:clip !important;overflow-wrap:anywhere !important;
+  line-height:1.38 !important;margin:0 !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [class*="st-key-v4_kanban_"] [data-testid="stCaptionContainer"]{
+  padding:8px 4px !important;min-height:37px !important;align-self:stretch !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority{
+  min-height:0 !important;height:auto !important;
+  max-height:none !important;overflow:visible !important;
+}
+[class*="st-key-erp_section_btn_"] button{
+  width:100% !important;min-height:39px !important;height:auto !important;
+  max-height:none !important;display:flex !important;
+  justify-content:flex-start !important;text-align:left !important;
+  white-space:normal !important;
+  background:color-mix(in srgb,var(--sti-navy) 86%,var(--sti-royal)) !important;
+  border:1px solid color-mix(in srgb,var(--sti-cyan) 32%,transparent) !important;
+  border-radius:12px !important;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--sti-ice) 18%,transparent) !important;
+}
+[class*="st-key-erp_section_btn_"] button p{
+  font-size:12.5px !important;font-weight:650 !important;
+  white-space:pre-wrap !important;overflow-wrap:anywhere !important;
+}
+.stMainBlockContainer{scroll-padding-bottom:112px !important;}
+@media(max-width:700px){
+ body:has(.st-key-v4_command_home) .st-key-v4_priority [data-testid="stHorizontalBlock"]:has([class*="st-key-v4_kanban_"]){
+  flex-wrap:wrap !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_priority [data-testid="stColumn"]:has([class*="st-key-v4_kanban_"]){
+  flex:1 1 100% !important;min-width:100% !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_priority [class*="st-key-v4_kanban_"]{
+  min-height:0 !important;height:auto !important;
+ }
+}
+@media(max-width:1190px){
+ .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+7){
+  display:none !important;
+ }
+ .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+8){
+  display:flex !important;
  }
 }
 
