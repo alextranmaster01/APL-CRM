@@ -9305,6 +9305,26 @@ if _nav == "Trung tâm công việc":
                 "year", int(vn_now().year)).execute().data or []
         except Exception:
             pass   # Forecast is unknown; it must never be invented from Target.
+    _v4_tracking = _v4_rows("crm_tracking") if "Tracking" in NAV_PAGES else None
+    # Lazy, read-only role-checked source for the unified PO dossier. The entire
+    # PO is scoped to (customer, number); missing sources are never treated as empty.
+    def _v4_fetch_related(table):
+        allowed = {
+            "crm_purchases": "Kho hàng" in NAV_PAGES,
+            "db_customer_orders": "Quản lý PO" in NAV_PAGES or can("see_price"),
+            "db_supplier_orders": "Quản lý PO" in NAV_PAGES,
+            "crm_po_follow": "Tracking" in NAV_PAGES,
+            "crm_documents": "Hóa đơn & Chứng từ" in NAV_PAGES,
+            "crm_po_files": "Quản lý PO" in NAV_PAGES,
+            "crm_supplier_payments": can("pay_supplier"),
+            "crm_quote_outcomes": "Báo giá" in NAV_PAGES,
+            "crm_payments": "Hóa đơn & Chứng từ" in NAV_PAGES and can("see_price"),
+            "crm_tracking": "Tracking" in NAV_PAGES,
+        }
+        if not allowed.get(table, False):
+            return None
+        return _v4_rows(table)
+
     _v4_errors = tuple(k.removeprefix("_err_") for k in _RUN_CACHE if k.startswith("_err_"))
     # Alert bell must still open the exact old control-center group and selected PO.
     if st.session_state.get("_erp_alert_open_group"):
@@ -9317,7 +9337,8 @@ if _nav == "Trung tâm công việc":
         drive_error=_drive_err, data_errors=_v4_errors,
         my_customers=MY_CUSTOMERS, see_price=can("see_price"),
         see_cost=can("see_cost"), can_pay_supplier=can("pay_supplier"),
-        today=vn_now().date(),
+        today=vn_now().date(), tracking_rows=_v4_tracking,
+        fetch_related=_v4_fetch_related,
     )
     # Preserve the proven warning→row→owner flow, without making the home screen
     # another giant form. Never nest expanders (unsupported by Streamlit).
