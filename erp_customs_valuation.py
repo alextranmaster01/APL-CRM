@@ -123,13 +123,6 @@ def spreadsheet_bytes(batch, rows, approved=False):
         missing=[k for k in needed if r.get(k) is None or str(r.get(k)).strip()==""]
         if missing or r.get("review_status")!="VERIFIED":
             qa.append([i,r.get("supplier_po"),r.get("item_code"),", ".join(missing or ["Status unverified"])])
-    src=wb.create_sheet("INTERNAL RECONCILIATION")
-    src.append(["Supplier PO","Item code","BUY","BUY Currency","SALE","SALE Currency",
-                "Formula","Reference Unit","Declaration Unit","Status"])
-    for r in rows:
-        src.append([clean_excel(r.get(k)) for k in
-                    ("supplier_po","item_code","buy_unit","buy_currency","sale_unit","sale_currency",
-                     "formula","reference_unit","declaration_unit","review_status")])
     inf=wb.create_sheet("EXPORT INFO")
     for pair in (("Batch",batch.get("batch_code")),("Status",batch.get("status")),
                  ("Version",batch.get("version")),("Approved export",str(approved)),
@@ -182,9 +175,7 @@ def render(st, fetch_rows, insert, update, user):
             code="IMP-"+datetime.now(timezone.utc).strftime("%Y%m%d")+"-"+uuid4().hex[:6].upper()
             try:
                 insert(BATCH,[{"batch_code":code,"created_by":actor,"updated_by":actor}])
-                insert(AUDIT,[{"batch_id":_find_batch_id(st,fetch_rows,code),"actor":actor,
-                                "action":"CREATE_BATCH","details":{}}])
-                st.session_state["customs_value_batch"]=code
+                st.success(f"Đã tạo lô {code}. Chọn lô trong danh sách để tiếp tục.")
                 st.rerun()
             except Exception as e:
                 st.error("Không thể lưu lô mới: "+str(e)[:180])
@@ -322,10 +313,33 @@ def render(st, fetch_rows, insert, update, user):
             st.success("Đã lưu chỉnh sửa.");st.rerun()
         except Exception as e:
             st.error("Lưu chưa hoàn tất: "+str(e)[:180])
+    # Approval is explicitly restricted to the director; no formula auto-approval.
+    director=(user or {}).get("role")=="Giám đốc"
+    if editable and director:
+        if st.button("✅ Phê duyệt hồ sơ gửi khai thuê",key="customs_val_approve"):
+            fresh=fetch_rows(LINES)
+            relevant=[r for r in fresh if str(r.get("batch_id"))==str(batch["id"])]
+            required=("specs","origin","hs_code","declaration_unit","declaration_currency","evidence")
+            missing=[r.get("item_code") or r.get("id") for r in relevant
+                     if any(r.get(k) is None or str(r.get(k)).strip()=="" for k in required)
+                     or r.get("review_status")!="VERIFIED"]
+            if missing:
+                st.error("Chưa thể duyệt. Thiếu thông tin hoặc chưa xác minh: "+", ".join(map(str,missing[:8])))
+            else:
+                try:
+                    update(BATCH,{"status":"APPROVED","updated_by":actor,
+                                  "updated_at":datetime.now(timezone.utc).isoformat()},"id",batch["id"])
+                    insert(AUDIT,[{"batch_id":batch["id"],"actor":actor,
+                                   "action":"APPROVE_FOR_BROKER","details":{"line_count":len(relevant)}}])
+                    st.success("Đã phê duyệt hồ sơ; xuất lại Excel sau khi làm mới dữ liệu.")
+                    st.rerun()
+                except Exception as e:
+                    st.error("Chưa thể phê duyệt: "+str(e)[:180])
     st.divider()
     valid=all(r.get("review_status")=="VERIFIED" and r.get("declaration_unit") is not None
               and r.get("specs") and r.get("origin") and r.get("hs_code") for r in lines)
-    st.caption("File gửi khai thuê không chứa sheet đối chiếu nội bộ. Các giá trị chưa duyệt có dấu DRAFT.")
+    st.caption("File khai thuê chỉ gồm thông tin hàng, kiểm tra thiếu và thông tin xuất. "
+               "Không gửi giá mua, giá bán hay công thức nội bộ. Hồ sơ chưa duyệt có dấu DRAFT.")
     try:
         data=spreadsheet_bytes(batch,lines,approved=status=="APPROVED" and valid)
         st.download_button("⬇ Export Excel · Hồ sơ Hải quan",data=data,
