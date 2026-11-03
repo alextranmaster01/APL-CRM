@@ -155,3 +155,45 @@ def safe_dossier_view(d):
         "related": related,
         "unresolved_counts": {table: len(rows) for table, rows in d["unresolved"].items()},
     }
+
+
+def verified_quote_groups(logs, outcomes):
+    """Quote -> item lines -> customer PO links, without PO-number-only inference.
+
+    A won outcome may reference multiple customer POs, so split its PO list
+    and require exact customer identity. Quote revisions do not create
+    fictional PO links for an unrelated customer.
+    """
+    import re
+    groups = {}
+    for row in logs or ():
+        customer, quote = text(row.get("customer")), text(row.get("quote_no"))
+        if not customer or not quote:
+            continue
+        key = (customer.casefold(), quote.casefold())
+        block = groups.setdefault(key, {
+            "customer": customer, "quote_no": quote, "items": [], "linked_pos": []
+        })
+        block["items"].append(dict(row))
+    for item in groups.values():
+        cust, quote = item["customer"], item["quote_no"]
+        quote_base = re.sub(r"-R\d+$", "", quote, flags=re.IGNORECASE).casefold()
+        pairs = {}
+        for row in outcomes or ():
+            if text(row.get("customer")).casefold() != cust.casefold():
+                continue
+            if text(row.get("status")).casefold() != "won":
+                continue
+            candidate_rev = text(row.get("quote_rev"))
+            candidate_no = text(row.get("quote_no"))
+            valid = candidate_rev.casefold() == quote.casefold() if candidate_rev else (
+                re.sub(r"-R\d+$", "", candidate_no, flags=re.IGNORECASE).casefold() == quote_base
+            )
+            if not valid:
+                continue
+            for po in re.split(r"[,;]", text(row.get("po_no"))):
+                po = po.strip()
+                if po:
+                    pairs[po_key(cust, po)] = po
+        item["linked_pos"] = sorted(pairs.values(), key=str.casefold)
+    return sorted(groups.values(), key=lambda g: (g["customer"].casefold(), g["quote_no"].casefold()))
