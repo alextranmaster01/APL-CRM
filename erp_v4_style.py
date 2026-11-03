@@ -1295,5 +1295,49 @@ body:has(.st-key-v4_command_home) .st-key-v4_search_results{
  }
 }
 
+
+/* APPROVED PREMIUM REAL 3D ICON ASSETS 20261103 */
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{position:relative !important;overflow:hidden !important}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button::after{
+ content:"" !important;display:block !important;
+ position:absolute !important;right:7px !important;bottom:8px !important;
+ width:59px !important;height:59px !important;
+ background-repeat:no-repeat !important;
+ background-position:center center !important;
+ background-size:contain !important;pointer-events:none !important;
+ filter:drop-shadow(0px 7px 5px rgba(0,12,30,.5)) !important;opacity:.89 !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_0 button::after{background-image:url('/app/static/3d/chart.png') !important}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_1 button::after{background-image:url('/app/static/3d/coin.png') !important}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_2 button::after{background-image:url('/app/static/3d/receipt.png') !important}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_3 button::after{background-image:url('/app/static/3d/card.png') !important}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_4 button::after{background-image:url('/app/static/3d/package.png') !important}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_5 button::after{background-image:url('/app/static/3d/banknote.png') !important}
+body:has(.st-key-v4_command_home) .st-key-v4_priority h3::before{
+ content:"";width:27px;height:27px;display:inline-block;vertical-align:middle;
+ margin-right:7px;background:url('/app/static/3d/bug.png') center/contain no-repeat;
+ filter:drop-shadow(0 2px 6px rgba(255,93,111,.4));
+}
+body:has(.st-key-v4_command_home) .st-key-v4_workflow h3::before{
+ content:"";width:25px;height:25px;display:inline-block;vertical-align:middle;
+ margin-right:7px;background:url('/app/static/3d/cart.png') center/contain no-repeat;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_tracking h3::before{
+ content:"";width:25px;height:25px;display:inline-block;vertical-align:middle;
+ margin-right:7px;background:url('/app/static/3d/truck.png') center/contain no-repeat;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend h3::before{
+ content:"";width:25px;height:25px;display:inline-block;vertical-align:middle;
+ margin-right:7px;background:url('/app/static/3d/chart_up.png') center/contain no-repeat;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders h3::before{
+ content:"";width:25px;height:25px;display:inline-block;vertical-align:middle;
+ margin-right:7px;background:url('/app/static/3d/memo.png') center/contain no-repeat;
+}
+@media(max-width:700px){
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button::after{
+  width:34px !important;height:34px !important;opacity:.38 !important;
+ }
+}
 </style>
 """.strip()
