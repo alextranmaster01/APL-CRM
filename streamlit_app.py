@@ -9115,10 +9115,11 @@ _n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn"))
 
 # Thanh đầu trang 1 DÒNG GỌN (user 24/10: menu xuống 2 dòng, nút to, chật): logo · ☰ <trang> ▾ (bấm mới xổ danh sách trang) · 🔔 · 👤
 with st.container(key="crm_header", horizontal=True, vertical_alignment="center", gap="small"):
-    st.markdown(f'<div class="crm-brand"><span class="crm-logo"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
-                'stroke-width="1.6"><rect x="7" y="7" width="14" height="14" rx="2"></rect><rect x="11" y="11" width="6" height="6"></rect>'
-                '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg></span><span class="crm-brand-txt">APL <b>CRM</b></span></div>',
-                unsafe_allow_html=True, width="content")
+    # Search-styled entry point opens an existing, authorized workflow screen.
+    _search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES else "Quản lý PO" if "Quản lý PO" in NAV_PAGES else "Tracking" if "Tracking" in NAV_PAGES else NAV_PAGES[0]
+    with st.container(key="crm_global_search_trigger"):
+        st.button("🔍  Tra cứu khách hàng, mã hàng, PO, vận đơn...", key="crm_search_launch",
+                  on_click=_go_page, args=(_search_page,), help=f"Mở trang tra cứu: {_search_page}")
     for _k in ("_pending_nav", "main_nav"):                          # trang cũ đã gộp -> trang mới chứa nó
         if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES: st.session_state[_k] = NAV_MERGED[st.session_state[_k]]
     if st.session_state.get("_pending_nav") in NAV_PAGES: st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
@@ -9163,27 +9164,21 @@ with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
                 'stroke-width="1.6"><rect x="7" y="7" width="14" height="14" rx="2"></rect><rect x="11" y="11" width="6" height="6"></rect>'
                 '<path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4"></path></svg></span>'
-                '<span class="crm-brand-txt">APL <b>CRM</b></span></div>', unsafe_allow_html=True)
+                '<span class="crm-brand-txt">STI <b>CRM</b></span></div>', unsafe_allow_html=True)
     st.markdown(ico3d_css({f"sb_nav_{ALL_PAGES.index(p)}": NAV_ICONS[p] for p in NAV_PAGES if p in NAV_ICONS}), unsafe_allow_html=True)
-    # Chỉ những tác vụ thường xuyên xuất hiện ngay. Không xóa trang cũ hay quyền truy cập.
-    _primary_pages = ("Trung tâm công việc", "Báo giá", "Quản lý PO", "Tracking", "Hóa đơn & Chứng từ", "Kho hàng")
-    st.caption("CHỌN VIỆC CẦN LÀM")
+    # Reference navigation: real, role-authorized tabs only; same callbacks.
+    st.caption("WORKSPACE · DANH MỤC")
     if "Kho hàng" in NAV_PAGES and st.button("🔗 Tìm hồ sơ PO (mọi nghiệp vụ)",key="sb_hub_search",width="stretch"):
         st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
+    _sb_group = None
     for _p in NAV_PAGES:
-        if _p in _primary_pages:
-            st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}", type="primary" if _p == _nav else "secondary",
-                      width="stretch", on_click=_go_page, args=(_p,))
-    _more = [p for p in NAV_PAGES if p not in _primary_pages]
-    if _more:
-        with st.expander("⋯ Báo cáo, dữ liệu và chức năng khác", expanded=_nav in _more):
-            _grp = None
-            for _p in _more:
-                if NAV_GROUPS.get(_p) != _grp:
-                    _grp = NAV_GROUPS.get(_p)
-                    st.caption(_grp)
-                st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}", type="primary" if _p == _nav else "secondary",
-                          width="stretch", on_click=_go_page, args=(_p,))
+        _sb_group_next = NAV_GROUPS.get(_p, "Khác")
+        if _sb_group != _sb_group_next:
+            _sb_group = _sb_group_next
+            st.markdown(f'<div class="crm-sbgrp">{_esc(_sb_group)}</div>', unsafe_allow_html=True)
+        st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}",
+                  type="primary" if _p == _nav else "secondary",
+                  width="stretch", on_click=_go_page, args=(_p,))
 # Staging-only taskbar: render after navigation and before page content.
 from erp_workspace_taskbar import render_taskbar as _render_workspace_taskbar
 _render_workspace_taskbar(NAV_PAGES, _nav)
@@ -9280,9 +9275,15 @@ def _dashboard_fold(label, key):
 if t1:
     # --- 1. HEADER & ADMIN RESET ---
     c_h1, c_h2 = st.columns([3, 1.2], vertical_alignment="bottom")
-    _q = (datetime.now().month - 1) // 3 + 1
-    c_h1.markdown(f'<div class="crm-sec"><span class="crm-eyebrow" style="color:{UI["dim"]}">Q{_q} · {datetime.now().year} · TỔNG QUAN</span>'
-                  '<h1 style="margin:0;padding:0">Tổng quan kinh doanh</h1></div>', unsafe_allow_html=True)
+    _q = (vn_now().month - 1) // 3 + 1
+    _name = _esc(safe_str(CURRENT_USER.get("full_name") or CURRENT_USER.get("username")))
+    _hour = vn_now().hour
+    _hello = "Good Morning" if _hour < 11 else "Good Afternoon" if _hour < 18 else "Good Evening"
+    c_h1.markdown(f'<div class="crm-hero"><span class="sti-eyebrow">Q{_q} · {vn_now().year} · STI CRM DASHBOARD</span>'
+                  f'<h1>{_hello}, {_name} ☀️</h1>'
+                  '<div class="sti-greeting-sub">Tổng quan kinh doanh và công việc · dữ liệu trực tiếp từ ERP</div></div>',
+                  unsafe_allow_html=True)
+    c_h2.markdown(f'<div class="sti-date-pill">📅 <b>{vn_now():%d/%m/%Y}</b> · {vn_now():%H:%M}</div>', unsafe_allow_html=True)
     with c_h2.container(horizontal=True, horizontal_alignment="right", gap="small"):
         if st.button("↻ Làm mới dữ liệu", help="Đọc lại dữ liệu mới nhất từ Supabase"): st.cache_data.clear(); _RUN_CACHE.clear(); st.rerun()
         with st.popover("⋯ Quản trị", help="Quản trị và sao lưu an toàn"):
