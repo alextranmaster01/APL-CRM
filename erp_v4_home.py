@@ -494,8 +494,8 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
     ap = sum(_num(r.get("amount_vnd_est")) for r in ap_rows) if supplier_payments is not None else None
     with st.container(key="v4_command_home"):
         st.markdown(f'<div class="v4-welcome"><div><span class="v4-eyebrow">APL CRM / SMART COMMAND CENTER</span>'
-                    f'<h1>Chào mừng, {short} 👋</h1>'
-                    f'<span class="v4-muted">Theo dõi kinh doanh · Issue ưu tiên · Hồ sơ PO liên động</span></div>'
+                    f'<h1>Xin chào, {short} ☀️</h1>'
+                    f'<span class="v4-muted">Cơ hội mới mỗi ngày · Điều hành kinh doanh và xử lý vấn đề ngay tại đây</span></div>'
                     f'<span class="v4-date">{now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
         if errors:
             st.error("Chưa đọc đủ dữ liệu: " + ", ".join(sorted(errors)) +
@@ -514,7 +514,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             ("⬡", "Kế hoạch trả NCC", _fmt(ap) if can_pay_supplier and ap is not None else "🔒" if not can_pay_supplier else "—",
              "Dự tính chưa trả · VND", "purple", "ap"),
             ("▣", "Tiền mặt", "—", "Chưa có số dư tiền được đối chiếu", "aqua", "gap"),
-            ("⚠", "Cash Gap 30 ngày", "—", "Chưa đủ mô hình dòng tiền", "red", "gap"),
+            
         ]
         with st.container(key="v4_kpi_row"):
             cols = st.columns(len(kpis), gap="small")
@@ -546,7 +546,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
         if st.session_state.get("_v4_dossier"):
             _render_dossier(st,pages,fetch_related,see_cost=see_cost,see_price=see_price)
 
-        # FIRST ROW: compact actionable kanban + PO workflow, no inert status nodes.
+        # FIRST ROW: visible urgent issues and executable PO workflow; real data only.
         left, right = st.columns([1.15, 1], gap="small")
         with left:
             with st.container(key="v4_priority"):
@@ -656,11 +656,12 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 if not is_customer_po:
                     st.caption("Chưa xác minh được mã PO khách thuộc đối tác này; không tự ghép hồ sơ NCC với khách.")
 
-        # Match the approved reference exactly: three operational tiles, then four utility tiles.
-        track_col, revenue_col, forecast_col = st.columns([1.12, 1.12, 1.42], gap="small")
+        # Reference hierarchy: large sales chart, order status, customer share.
+        # Premium reference: dominant sales chart, order status, then customers.
+        forecast_col, track_col, revenue_col = st.columns([1.58, 1.0, 1.04], gap="small")
         with track_col:
             with st.container(key="v4_tracking"):
-                st.markdown("### 🚚 Tracking / Giao hàng")
+                st.markdown("### 📦 Trạng thái đơn hàng")
                 if "Tracking" in pages and tracking_rows is not None:
                     from erp_v4_drilldown import tracking_groups
                     by = tracking_groups(tracking_rows, now)
@@ -677,7 +678,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     st.caption("Nguồn Tracking không khả dụng hoặc không có quyền.")
         with revenue_col:
             with st.container(key="v4_customer_share"):
-                st.markdown("### 📊 Doanh số theo khách hàng")
+                st.markdown("### 🏆 Khách hàng theo doanh số")
                 if see_price and valid_sales:
                     top = customer_revenue(customer_orders,now.year,month)[:5]
                     if top:
@@ -691,7 +692,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     st.caption("Chưa có quyền hoặc dữ liệu doanh số.")
         with forecast_col:
             with st.container(key="v4_fin_trend"):
-                st.markdown("### 📈 Xu hướng Actual / Target")
+                st.markdown("### 📈 Doanh số theo tháng · Actual / Target")
                 if see_price and valid_sales:
                     actual=monthly
                     target=actual_target(targets or [],now.year)
@@ -745,7 +746,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             else:
                 st.caption("Không có quyền xem hoặc nguồn đơn hàng chưa xác minh được.")
 
-        sys_col, activity_col, risk_col, quick_col = st.columns([1.03, 1.22, 1.07, 1.08], gap="small")
+        quick_col, activity_col, risk_col, sys_col = st.columns([1.12, 1.18, 1.18, .96], gap="small")
         with sys_col:
             with st.container(key="v4_status"):
                 st.markdown("### 🛡️ Nguồn dữ liệu / kết nối")
