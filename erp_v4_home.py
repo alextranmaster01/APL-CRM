@@ -495,7 +495,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
     with st.container(key="v4_command_home"):
         st.markdown(f'<div class="v4-welcome"><div><span class="v4-eyebrow">APL CRM / SMART COMMAND CENTER</span>'
                     f'<h1>Chào mừng, {short} 👋</h1>'
-                    f'<span class="v4-muted">Việc cần xử lý · Dòng tiền · Đơn hàng · Giao nhận</span></div>'
+                    f'<span class="v4-muted">Theo dõi kinh doanh · Issue ưu tiên · Hồ sơ PO liên động</span></div>'
                     f'<span class="v4-date">{now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
         if errors:
             st.error("Chưa đọc đủ dữ liệu: " + ", ".join(sorted(errors)) +
@@ -551,7 +551,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
         with left:
             with st.container(key="v4_priority"):
                 h1, h2 = st.columns([4, 1], vertical_alignment="center")
-                h1.markdown(f"### 🎯 Công việc ưu tiên ({len(actions)})")
+                h1.markdown(f"### 🚨 ISSUE & VIỆC GẤP CẦN XỬ LÝ ({len(actions)})")
                 if h2.button("Tất cả →", key="v4_priority_all"):
                     st.session_state["_v4_full_alerts"] = True
                     st.rerun()
@@ -709,6 +709,41 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     st.caption("Forecast chưa có nguồn xác thực; Target không phải Forecast.")
                 else:
                     st.caption("Chưa có quyền hoặc số liệu.")
+
+        # PREMIUM_3D_HOME_REAL_ORDERS_20261103
+        # Source-backed recent PO list; never use demo records from the image.
+        # Every row opens the composite (customer, PO) dossier, not a PO-only lookup.
+        with st.container(key="v4_recent_orders"):
+            head, more = st.columns([4, 1], vertical_alignment="center")
+            head.markdown("### 📋 Đơn hàng gần đây · hồ sơ liên động")
+            if more.button("Xem tất cả PO ↗", key="v4_recent_orders_all",
+                           disabled=not (valid_sales and see_price)):
+                _drill(st, "sales", month=month)
+            if valid_sales and see_price:
+                from erp_v4_drilldown import identity_for_row
+                po_latest = {}
+                for row in customer_orders:
+                    who, po = identity_for_row("db_customer_orders", row)
+                    if not who or not po:
+                        continue
+                    d = _day(row.get("order_date"))
+                    key = (who.casefold(), po.casefold())
+                    rank = (d.toordinal() if d else -1, po.casefold())
+                    if key not in po_latest or rank > po_latest[key][0]:
+                        po_latest[key] = (rank, who, po)
+                recent = sorted(po_latest.values(), key=lambda rec: rec[0], reverse=True)[:6]
+                if recent:
+                    for index, (_, who, po) in enumerate(recent):
+                        with st.container(key=f"v4_recent_po_row_{index}"):
+                            info, open_col = st.columns([5, 1], vertical_alignment="center")
+                            info.markdown(f"**{escape(po)}** · {escape(who)}")
+                            if open_col.button("Hồ sơ ↗", key=f"v4_recent_po_open_{index}",
+                                               width="stretch"):
+                                _dossier(st, who, po)
+                else:
+                    st.caption("Chưa có PO với đủ mã khách hàng và mã PO để liên kết an toàn.")
+            else:
+                st.caption("Không có quyền xem hoặc nguồn đơn hàng chưa xác minh được.")
 
         sys_col, activity_col, risk_col, quick_col = st.columns([1.03, 1.22, 1.07, 1.08], gap="small")
         with sys_col:
