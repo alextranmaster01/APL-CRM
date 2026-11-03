@@ -93,5 +93,13 @@ jobs:
           assert at2.session_state["_erp_group"] == "follow_today"
           assert at2.session_state["_v4_full_alerts"]
           assert at2.session_state["_v4_selected_action"]
+
+          at3 = check(AppTest.from_file(p, default_timeout=60).run(), "new quotation session")
+          at3 = check(at3.button(key="v4_flow_go_0").click().run(), "workflow → quote list")
+          assert "v4_quote_select_0" in keys(at3), "Quote stage did not show linked quote rows"
+          at3 = check(at3.button(key="v4_quote_select_0").click().run(), "quote → item details")
+          assert "v4_quote_po_0_0" in keys(at3), "Won quote has no verified linked PO"
+          at3 = check(at3.button(key="v4_quote_po_0_0").click().run(), "quote → customer PO dossier")
+          assert "v4_dossier_hub" in keys(at3), "Quote PO link did not open unified dossier"
           print("V4_REAL_STREAMLIT_WIDGET_DRILLDOWN_PASSED")
           PY
