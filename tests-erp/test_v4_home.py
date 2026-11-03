@@ -118,11 +118,11 @@ def test_click_v4_alert_opens_exact_po_on_correct_paginated_page(case):
             self.reruns += 1
     st = Fake()
     _open_detail(st, item, actions)
-    same_group = [a for a in actions if a["_group"] == item["_group"]]
-    expected_index = next(i for i, a in enumerate(same_group) if identity(a) == identity(item))
-    assert st.session_state["_erp_selected"] == identity(item)
-    assert st.session_state["_erp_page"] == expected_index // PAGE_SIZE + 1
-    assert st.session_state["_erp_find_task"] == ""
-    assert st.session_state["_erp_only_mine"] is False
-    assert st.session_state["_v4_full_alerts"] is True
+    # An alert must open the exact owner with the same immutable PO identity.
+    assert st.session_state["_pending_nav"] == "Tracking"
+    assert st.session_state["_workflow_focus"]["po"] == item["PO"]
+    assert st.session_state["_workflow_focus"]["customer"] == item["Đối tác"]
+    assert st.session_state["_workflow_focus"]["kind"] == "follow"
+    assert st.session_state["_workflow_focus"]["group"] == "follow_overdue"
+    assert "_v4_drill" not in st.session_state
     assert st.reruns == 1
