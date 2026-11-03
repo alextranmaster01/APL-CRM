@@ -26,13 +26,16 @@ def test_r1_home_has_six_actual_or_explicitly_unverified_kpis():
     assert '"Tiền mặt", "—"' in HOME
 
 
-def test_r1_home_grid_is_kpi_then_analytics_then_actions_then_recent():
-    assert 'left, right = st.columns([1.15, 1], gap="small")' in HOME
-    assert 'forecast_col, track_col, revenue_col = st.columns([1.58, 1.0, 1.04], gap="small")' in HOME
-    assert 'lower_left, lower_right = st.columns([1.45, 1], gap="small")' in HOME
+def test_r2_home_puts_critical_work_above_analytics_and_hides_secondary_navigation():
+    assert 'priority_col, tracking_col = st.columns([1.72, 1], gap="small")' in HOME
+    assert 'analytics_col, customer_col = st.columns([1.72, 1], gap="small")' in HOME
+    assert HOME.index("priority_col, tracking_col") < HOME.index("analytics_col, customer_col")
+    assert 'with nav_col:' in HOME
+    assert 'with st.popover("🧭 Lối tắt ↗", use_container_width=True):' in HOME
+    assert 'with st.expander("🔗 Luồng xử lý PO", expanded=False):' in HOME
+    assert 'with st.expander("📋 PO gần đây", expanded=False):' in HOME
+    assert 'with st.expander("⚡ Thao tác nhanh", expanded=False):' in HOME
     assert 'row = st.columns(len(subset), gap="small")' in HOME
-    assert HOME.index("# Reference hierarchy:") < HOME.index("# PRIORITY ROW:")
-    assert HOME.index("# PRIORITY ROW:") < HOME.index("# One-screen desktop home:")
     assert 'for start in range(0,len(permitted_quick),3):' in HOME
 
 
