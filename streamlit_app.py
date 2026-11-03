@@ -9496,6 +9496,72 @@ if t1:
             else:
                 st.caption("Chưa có PO khách hàng.")
 
+
+    # Row of actual workflow shortcuts, not tabs invented from the screenshot.
+    _dash_actions = [(page, title, icon) for page, title, icon in [
+        ("Báo giá", "Báo giá mới", "memo"),
+        ("Quản lý PO", "Quản lý PO", "cart"),
+        ("Kho hàng", "Kho hàng", "package"),
+        ("Tracking", "Tracking", "truck"),
+        ("Hóa đơn & Chứng từ", "Chứng từ", "receipt"),
+        ("Trung tâm công việc", "Công việc", "target"),
+    ] if page in NAV_PAGES]
+    if _dash_actions:
+        st.markdown(ico3d_css({f"dash_action_{ALL_PAGES.index(page)}": icon for page, _, icon in _dash_actions}), unsafe_allow_html=True)
+        with st.container(key="sti_dashboard_actions", horizontal=True, gap="small"):
+            for _page, _title, _icon in _dash_actions:
+                st.button(_title, key=f"dash_action_{ALL_PAGES.index(_page)}",
+                          on_click=_go_page, args=(_page,), width="stretch")
+    # Real, read-only PO/activity panels. Never show screenshot demo orders or amounts.
+    _dash_l1, _dash_l2, _dash_l3 = st.columns([1.50, 1.03, 1.14], gap="small")
+    with _dash_l1:
+        with st.container(key="card_dash_recent_orders"):
+            st.markdown('<div class="sti-panel-h">PO khách hàng gần đây</div>', unsafe_allow_html=True)
+            _seen_po, _recent_po = set(), []
+            for _row in sorted(sales_rows, key=lambda row: str(parse_date(row.get("order_date")) or ""), reverse=True):
+                _cust = safe_str(_row.get("customer"))
+                _po_num = safe_str(_row.get("po_no") or _row.get("po_number"))
+                if not _po_num or (_cust, _po_num) in _seen_po:
+                    continue
+                _seen_po.add((_cust, _po_num))
+                _date = parse_date(_row.get("order_date"))
+                _recent_po.append({"Số PO": _po_num, "Khách hàng": _cust,
+                                   "Ngày PO": _date.strftime("%d/%m/%Y") if _date else "Chưa rõ"})
+                if len(_recent_po) == 6:
+                    break
+            if _recent_po:
+                st.dataframe(pd.DataFrame(_recent_po), hide_index=True, width="stretch", height=240)
+            else:
+                st.caption("Chưa có PO khách hàng.")
+            if "Quản lý PO" in NAV_PAGES:
+                st.button("Xem hồ sơ PO →", key="dash_recent_open_po", on_click=_go_page, args=("Quản lý PO",))
+    with _dash_l2:
+        with st.container(key="card_dash_tracking"):
+            st.markdown('<div class="sti-panel-h">Hàng về / Tracking</div>', unsafe_allow_html=True)
+            if "Tracking" in NAV_PAGES:
+                _dash_ship = cached_alerts() or {}
+                st.markdown('<div class="sti-panel-meta">Đếm theo nhóm cảnh báo hiện có</div>', unsafe_allow_html=True)
+                st.metric("Sẵn sàng giao", len(_dash_ship.get("ready", [])), border=False)
+                st.metric("Sắp đến hạn", len(_dash_ship.get("due_soon", [])), border=False)
+                st.metric("Quá hạn", len(_dash_ship.get("overdue", [])), border=False)
+                st.button("Mở Tracking →", key="dash_tracking_open", on_click=_go_page, args=("Tracking",))
+            else:
+                st.caption("Vai trò hiện tại không có quyền truy cập Tracking.")
+    with _dash_l3:
+        with st.container(key="card_dash_activity"):
+            st.markdown('<div class="sti-panel-h">Hoạt động / cảnh báo mới</div>', unsafe_allow_html=True)
+            if _notices:
+                for _message in _notices[:5]:
+                    _txt = _esc(safe_str(_message.get("text")))
+                    _level = _message.get("level")
+                    _color = "#F45D67" if _level == "bad" else "#FFB547" if _level == "warn" else "#58D5FF"
+                    st.markdown(f'<div style="font-size:12px;line-height:1.45;padding:8px 0;border-bottom:1px solid rgba(189,235,255,.14)">'
+                                f'<span style="color:{_color}">●</span> {_txt}</div>', unsafe_allow_html=True)
+            else:
+                st.caption("Chưa có thông báo mới.")
+            if "Trung tâm công việc" in NAV_PAGES:
+                st.button("Xem tất cả →", key="dash_activity_work", on_click=_go_page, args=("Trung tâm công việc",))
+
     _kr = [o for o in kho_rev if sel_year == "Tất cả" or (parse_date(o["order_date"]) and str(parse_date(o["order_date"]).year) == sel_year)]
     if _kr and SEE_PRICE:
         with st.expander(f"🏢 Doanh số từ Kho theo pháp nhân & khách ({len(_kr)} dòng)", expanded=False):
