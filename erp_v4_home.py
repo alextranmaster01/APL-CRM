@@ -185,9 +185,9 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             ("Cash Gap 30 ngày", "—", "Chưa có mô hình dòng tiền kiểm chứng", "red"),
         ]
         with st.container(key="v4_kpi_row"):
-            cols = st.columns(3, gap="small")
+            cols = st.columns(len(kpis), gap="small")
             for i, (label, value, note, color) in enumerate(kpis):
-                with cols[i % 3]:
+                with cols[i]:
                     st.markdown(f'<div class="v4-kpi v4-{color}"><small>{escape(label)}</small>'
                                 f'<strong>{escape(value)}</strong><span>{escape(note)}</span></div>', unsafe_allow_html=True)
         if unknown and see_price and valid_sales:
