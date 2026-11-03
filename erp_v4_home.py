@@ -454,7 +454,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             for i, ((ico, label, value, note, tone, kind), col) in enumerate(zip(kpis, cols)):
                 with col:
                     with st.container(key=f"v4_kpi_card_{i}"):
-                        if st.button(f"{ico}  {label}\n\n{value}\n\n{note}  ↗",
+                        if st.button(f"{ico}  {label}\n\n**{value}**\n\n{note}  ↗",
                                      key=f"v4_kpi_go_{i}", width="stretch",
                                      help="Xem danh sách bản ghi nguồn, sau đó mở hồ sơ PO liên động"):
                             _drill(st, kind, month=month)
