@@ -1198,5 +1198,102 @@ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_re
  body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] p{font-size:11px !important;}
 }
 
+
+/* PREMIUM HOME LAYOUT REBUILD 2026-11-03 */
+/* Scope strictly to Home. This is a real layout rebuild, not the old neon V4
+   dashboard with a different background. No image of a dashboard is used. */
+body:has(.st-key-v4_command_home) .stMainBlockContainer {
+ padding-top:12px !important;
+ padding-left:18px !important;
+ padding-right:18px !important;
+}
+body:has(.st-key-v4_command_home) .v4-welcome{
+ min-height:103px !important;
+ padding:19px 23px 14px !important;
+ margin-bottom:12px !important;
+ border-radius:18px !important;
+ background:linear-gradient(94deg,rgba(9,35,57,.34),rgba(221,191,146,.13) 80%,rgba(255,224,174,.08)) !important;
+ border:1px solid rgba(231,245,255,.20) !important;
+ box-shadow:inset 0 1px rgba(255,255,255,.20),0 15px 35px rgba(0,13,31,.20) !important;
+}
+body:has(.st-key-v4_command_home) .v4-welcome h1{
+ font-size:clamp(27px,2.35vw,40px) !important;
+ line-height:1.17 !important;
+ margin:5px 0 7px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_row [data-testid="stHorizontalBlock"]{
+ gap:11px !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{
+ min-height:162px !important;height:162px !important;
+ justify-content:flex-start !important;
+ padding:18px 15px 46px !important;
+ border-radius:19px !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button p{
+ font-size:clamp(12px,1.05vw,16px) !important;
+ line-height:1.7 !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button strong{
+ font-size:clamp(22px,1.7vw,32px) !important;
+ line-height:1.4 !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button::after{
+ font-size:34px !important;
+ right:15px !important;
+ bottom:14px !important;
+}
+/* Reference chart first, then order status and customer ranking. */
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend{
+ min-height:300px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share{
+ min-height:300px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend [data-testid="stVegaLiteChart"]{
+ min-height:155px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority,
+body:has(.st-key-v4_command_home) .st-key-v4_workflow {
+ min-height:245px !important;
+}
+/* Search is real Streamlit input; keep enough contrast on the bright glass. */
+body:has(.st-key-v4_command_home) .st-key-v4_command_home [data-testid="stTextInput"] input {
+ min-height:42px !important;
+ border:1px solid rgba(203,238,255,.52) !important;
+ border-radius:16px !important;
+ background:rgba(9,27,44,.74) !important;
+ color:#FFFFFF !important;
+ box-shadow:inset 0 1px rgba(255,255,255,.15),0 5px 16px rgba(0,8,25,.19) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_search_results{
+ background:linear-gradient(145deg,rgba(18,49,73,.96),rgba(12,37,57,.94)) !important;
+ border:1px solid rgba(183,227,249,.54) !important;
+ border-radius:14px !important;
+ padding:10px 14px !important;
+}
+@media(max-width:1100px){
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{
+   min-height:133px !important;height:auto !important;padding:10px 10px 37px !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_priority,
+ body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+ body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+ body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+ body:has(.st-key-v4_command_home) .st-key-v4_customer_share{
+  min-height:0 !important;
+ }
+}
+@media(max-width:650px){
+ body:has(.st-key-v4_command_home) .v4-welcome{
+  padding:12px !important;min-height:0 !important;
+ }
+ body:has(.st-key-v4_command_home) .v4-welcome h1{font-size:22px !important;}
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button::after{
+  font-size:18px !important;opacity:.32 !important;
+ }
+}
+
 </style>
 """.strip()
