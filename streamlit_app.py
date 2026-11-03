@@ -9385,6 +9385,117 @@ if t1:
     else:
         kpi(c3, "Lợi nhuận sau phí", LOCK, "Không có quyền xem"); kpi(c4, "Biên lợi nhuận", LOCK, "Không có quyền xem")
 
+
+    # Reference layout: real ERP charts, status and top customers above secondary analysis.
+    _dash_c1, _dash_c2, _dash_c3 = st.columns([1.60, 1.00, 1.11], gap="small")
+    with _dash_c1:
+        with st.container(key="card_dash_sales_trend"):
+            # --- 5. CHARTS ---
+            sec("04 · BIỂU ĐỒ", "Doanh số, chi phí & cơ cấu")
+            if not SEE_PRICE: rev = rev.iloc[0:0]          # ẩn theo quyền: không vẽ phần không được xem
+            if not SEE_COST: cost = cost.iloc[0:0]
+            if not (SEE_COST and SEE_PRICE): prof = prof.iloc[0:0]
+            if rev.empty and cost.empty:
+                st.caption("Chưa có dữ liệu PO để vẽ biểu đồ. Hãy lưu PO Khách hàng / PO Nhà cung cấp ở tab QUẢN LÝ PO.")
+            else:
+                # Chỉ vẽ biểu đồ đang chọn (st.tabs vẽ cả 4 mỗi lần bấm -> chậm ~1-2s)
+                _CH = ["Doanh số theo tháng", "Theo năm", "Chi phí mua theo NCC", "Cơ cấu"]
+                _ch = st.radio("Biểu đồ", _CH, horizontal=True, key="dash_chart", label_visibility="collapsed")
+                if _ch == _CH[0]:
+                    if not rev.empty:
+                        chart_data = rev.groupby(["Month", "Who"])["Amount"].sum().reset_index()
+                        line_data = rev.groupby("Month")["Amount"].sum().reset_index()
+                        bar = alt.Chart(chart_data).mark_bar().encode(
+                            x=alt.X("Month:N", title="Tháng"), y=alt.Y("Amount:Q", title="Doanh thu (VND)"),
+                            color=alt.Color("Who:N", title="Khách hàng"),
+                            tooltip=["Month", alt.Tooltip("Who", title="Khách hàng"), alt.Tooltip("Amount", format=",.0f")])
+                        line = alt.Chart(line_data).mark_line(color=UI["warn"], point=True).encode(x="Month:N", y="Amount:Q")
+                        txt = alt.Chart(line_data).mark_text(dy=-10, color=UI["warn"], font="IBM Plex Mono").encode(x="Month:N", y="Amount:Q", text=alt.Text("Amount:Q", format=",.0f"))
+                        st.altair_chart(bar + line + txt, width="stretch")
+                    else: st.caption("Chưa có doanh thu.")
+                if _ch == _CH[1]:
+                    yr = pd.concat([
+                        rev.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Doanh thu"),
+                        cost.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Chi phí mua"),
+                        prof.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Lợi nhuận")], ignore_index=True)
+                    if not yr.empty:
+                        st.altair_chart(alt.Chart(yr).mark_bar().encode(
+                            x=alt.X("Year:N", title="Năm"), xOffset="Loại:N", y=alt.Y("Amount:Q", title="VND"),
+                            color=alt.Color("Loại:N", scale=alt.Scale(domain=["Doanh thu", "Chi phí mua", "Lợi nhuận"], range=[UI["accent"], UI["bad"], UI["warn"]])),
+                            tooltip=["Year", "Loại", alt.Tooltip("Amount", format=",.0f")]), width="stretch")
+                        pv = yr.pivot_table(index="Year", columns="Loại", values="Amount", aggfunc="sum").fillna(0)
+                        st.dataframe(pv.map(fmt_num), width="stretch")
+                if _ch == _CH[2]:
+                    if not cost.empty:
+                        cd = cost.groupby(["Month", "Who"])["Amount"].sum().reset_index()
+                        st.altair_chart(alt.Chart(cd).mark_bar().encode(
+                            x=alt.X("Month:N", title="Tháng"), y=alt.Y("Amount:Q", title="Chi phí mua (VND)"),
+                            color=alt.Color("Who:N", title="Nhà cung cấp"),
+                            tooltip=["Month", alt.Tooltip("Who", title="NCC"), alt.Tooltip("Amount", format=",.0f")]), width="stretch")
+                        tb = cost.groupby(["Year", "Who"])["Amount"].sum().reset_index().rename(columns={"Who": "Nhà cung cấp", "Amount": "Chi phí (VND)"})
+                        tb["Chi phí (VND)"] = tb["Chi phí (VND)"].apply(fmt_num)
+                        st.dataframe(tb, width="stretch", hide_index=True)
+                    else: st.caption("Chưa có PO nhà cung cấp.")
+                if _ch == _CH[3]:
+                    def pie(df_src, title):
+                        agg = df_src.groupby("Who")["Amount"].sum().reset_index()
+                        agg = agg[agg["Amount"] > 0]
+                        if agg.empty: st.caption(f"{title}: chưa có dữ liệu"); return
+                        agg["Percent"] = (agg["Amount"] / agg["Amount"].sum() * 100).round(1)
+                        base = alt.Chart(agg).encode(theta=alt.Theta("Amount:Q", stack=True))
+                        st.write(f"**{title}**")
+                        st.altair_chart(base.mark_arc(outerRadius=110).encode(
+                            color=alt.Color("Who:N", title=""), tooltip=["Who", alt.Tooltip("Amount", format=",.0f"), "Percent"]), width="stretch")
+                    type_map = {clean_key(r.get("item_code")): safe_str(r.get("type")) or "Other" for r in db_items.to_dict("records")} if not db_items.empty else {}
+                    p1, p2, p3 = st.columns(3)
+                    with p1: pie(rev, "Doanh thu theo Khách hàng")
+                    with p2: pie(rev.assign(Who=rev["item_code"].apply(lambda x: type_map.get(clean_key(x), "Other"))), "Doanh thu theo Loại SP")
+                    with p3: pie(cost, "Chi phí theo NCC")
+
+    with _dash_c2:
+        with st.container(key="card_dash_order_status"):
+            st.markdown('<div class="sti-panel-h">Trạng thái xử lý PO</div>', unsafe_allow_html=True)
+            if "Tracking" in NAV_PAGES:
+                _dash_alerts = cached_alerts() or {}
+                _dash_status = pd.DataFrame([
+                    {"Nhóm": "Chờ NCC", "Số cảnh báo": len(_dash_alerts.get("not_ordered", []))},
+                    {"Nhóm": "Sắp hạn", "Số cảnh báo": len(_dash_alerts.get("due_soon", []))},
+                    {"Nhóm": "Sẵn sàng giao", "Số cảnh báo": len(_dash_alerts.get("ready", []))},
+                    {"Nhóm": "Quá hạn", "Số cảnh báo": len(_dash_alerts.get("overdue", []))},
+                ])
+                _dash_n = int(_dash_status["Số cảnh báo"].sum())
+                st.markdown(f'<div class="sti-alert-count">{_dash_n:,}</div><div class="sti-panel-meta">Lượt cảnh báo theo nhóm · PO có thể trùng nhóm</div>', unsafe_allow_html=True)
+                if _dash_n:
+                    _arc = alt.Chart(_dash_status[_dash_status["Số cảnh báo"] > 0]).mark_arc(innerRadius=47, outerRadius=74).encode(
+                        theta=alt.Theta("Số cảnh báo:Q"),
+                        color=alt.Color("Nhóm:N", scale=alt.Scale(
+                            domain=["Chờ NCC","Sắp hạn","Sẵn sàng giao","Quá hạn"],
+                            range=["#58D5FF","#F4C46A","#26D991","#F45D67"]), title=None),
+                        tooltip=["Nhóm","Số cảnh báo"])
+                    st.altair_chart(_arc.properties(height=175), width="stretch")
+                else:
+                    st.caption("Không có cảnh báo trong bốn nhóm.")
+                st.button("Xem Tracking →", key="dash_status_tracking", on_click=_go_page, args=("Tracking",))
+            else:
+                st.caption("Vai trò này không được xem Tracking.")
+    with _dash_c3:
+        with st.container(key="card_dash_top_customers"):
+            st.markdown('<div class="sti-panel-h">Top khách hàng · doanh số</div>', unsafe_allow_html=True)
+            if SEE_PRICE and not rev.empty:
+                _top = rev[rev["Who"].astype(str).str.strip() != ""].groupby("Who", as_index=False)["Amount"].sum().nlargest(5, "Amount")
+                if not _top.empty:
+                    _top_chart = alt.Chart(_top).mark_bar(cornerRadiusEnd=6).encode(
+                        y=alt.Y("Who:N", sort="-x", title=None, axis=alt.Axis(labelLimit=130)),
+                        x=alt.X("Amount:Q", title=None),
+                        color=alt.value("#2F9BFF"),
+                        tooltip=[alt.Tooltip("Who:N",title="Khách hàng"),alt.Tooltip("Amount:Q",title="Doanh số VND",format=",.0f")])
+                    st.altair_chart(_top_chart.properties(height=228), width="stretch")
+                else: st.caption("Chưa có doanh số PO hợp lệ.")
+            elif not SEE_PRICE:
+                st.caption("🔒 Không có quyền xem doanh số.")
+            else:
+                st.caption("Chưa có PO khách hàng.")
+
     _kr = [o for o in kho_rev if sel_year == "Tất cả" or (parse_date(o["order_date"]) and str(parse_date(o["order_date"]).year) == sel_year)]
     if _kr and SEE_PRICE:
         with st.expander(f"🏢 Doanh số từ Kho theo pháp nhân & khách ({len(_kr)} dòng)", expanded=False):
@@ -9598,67 +9709,6 @@ if t1:
             with st.container(key="card_sales"):
                 render_sales_dashboard(sales_rows, None if sel_year == "Tất cả" else sel_year)
 
-    # --- 5. CHARTS ---
-    sec("04 · BIỂU ĐỒ", "Doanh số, chi phí & cơ cấu")
-    if not SEE_PRICE: rev = rev.iloc[0:0]          # ẩn theo quyền: không vẽ phần không được xem
-    if not SEE_COST: cost = cost.iloc[0:0]
-    if not (SEE_COST and SEE_PRICE): prof = prof.iloc[0:0]
-    if rev.empty and cost.empty:
-        st.caption("Chưa có dữ liệu PO để vẽ biểu đồ. Hãy lưu PO Khách hàng / PO Nhà cung cấp ở tab QUẢN LÝ PO.")
-    else:
-        # Chỉ vẽ biểu đồ đang chọn (st.tabs vẽ cả 4 mỗi lần bấm -> chậm ~1-2s)
-        _CH = ["Doanh số theo tháng", "Theo năm", "Chi phí mua theo NCC", "Cơ cấu"]
-        _ch = st.radio("Biểu đồ", _CH, horizontal=True, key="dash_chart", label_visibility="collapsed")
-        if _ch == _CH[0]:
-            if not rev.empty:
-                chart_data = rev.groupby(["Month", "Who"])["Amount"].sum().reset_index()
-                line_data = rev.groupby("Month")["Amount"].sum().reset_index()
-                bar = alt.Chart(chart_data).mark_bar().encode(
-                    x=alt.X("Month:N", title="Tháng"), y=alt.Y("Amount:Q", title="Doanh thu (VND)"),
-                    color=alt.Color("Who:N", title="Khách hàng"),
-                    tooltip=["Month", alt.Tooltip("Who", title="Khách hàng"), alt.Tooltip("Amount", format=",.0f")])
-                line = alt.Chart(line_data).mark_line(color=UI["warn"], point=True).encode(x="Month:N", y="Amount:Q")
-                txt = alt.Chart(line_data).mark_text(dy=-10, color=UI["warn"], font="IBM Plex Mono").encode(x="Month:N", y="Amount:Q", text=alt.Text("Amount:Q", format=",.0f"))
-                st.altair_chart(bar + line + txt, width="stretch")
-            else: st.caption("Chưa có doanh thu.")
-        if _ch == _CH[1]:
-            yr = pd.concat([
-                rev.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Doanh thu"),
-                cost.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Chi phí mua"),
-                prof.groupby("Year")["Amount"].sum().reset_index().assign(Loại="Lợi nhuận")], ignore_index=True)
-            if not yr.empty:
-                st.altair_chart(alt.Chart(yr).mark_bar().encode(
-                    x=alt.X("Year:N", title="Năm"), xOffset="Loại:N", y=alt.Y("Amount:Q", title="VND"),
-                    color=alt.Color("Loại:N", scale=alt.Scale(domain=["Doanh thu", "Chi phí mua", "Lợi nhuận"], range=[UI["accent"], UI["bad"], UI["warn"]])),
-                    tooltip=["Year", "Loại", alt.Tooltip("Amount", format=",.0f")]), width="stretch")
-                pv = yr.pivot_table(index="Year", columns="Loại", values="Amount", aggfunc="sum").fillna(0)
-                st.dataframe(pv.map(fmt_num), width="stretch")
-        if _ch == _CH[2]:
-            if not cost.empty:
-                cd = cost.groupby(["Month", "Who"])["Amount"].sum().reset_index()
-                st.altair_chart(alt.Chart(cd).mark_bar().encode(
-                    x=alt.X("Month:N", title="Tháng"), y=alt.Y("Amount:Q", title="Chi phí mua (VND)"),
-                    color=alt.Color("Who:N", title="Nhà cung cấp"),
-                    tooltip=["Month", alt.Tooltip("Who", title="NCC"), alt.Tooltip("Amount", format=",.0f")]), width="stretch")
-                tb = cost.groupby(["Year", "Who"])["Amount"].sum().reset_index().rename(columns={"Who": "Nhà cung cấp", "Amount": "Chi phí (VND)"})
-                tb["Chi phí (VND)"] = tb["Chi phí (VND)"].apply(fmt_num)
-                st.dataframe(tb, width="stretch", hide_index=True)
-            else: st.caption("Chưa có PO nhà cung cấp.")
-        if _ch == _CH[3]:
-            def pie(df_src, title):
-                agg = df_src.groupby("Who")["Amount"].sum().reset_index()
-                agg = agg[agg["Amount"] > 0]
-                if agg.empty: st.caption(f"{title}: chưa có dữ liệu"); return
-                agg["Percent"] = (agg["Amount"] / agg["Amount"].sum() * 100).round(1)
-                base = alt.Chart(agg).encode(theta=alt.Theta("Amount:Q", stack=True))
-                st.write(f"**{title}**")
-                st.altair_chart(base.mark_arc(outerRadius=110).encode(
-                    color=alt.Color("Who:N", title=""), tooltip=["Who", alt.Tooltip("Amount", format=",.0f"), "Percent"]), width="stretch")
-            type_map = {clean_key(r.get("item_code")): safe_str(r.get("type")) or "Other" for r in db_items.to_dict("records")} if not db_items.empty else {}
-            p1, p2, p3 = st.columns(3)
-            with p1: pie(rev, "Doanh thu theo Khách hàng")
-            with p2: pie(rev.assign(Who=rev["item_code"].apply(lambda x: type_map.get(clean_key(x), "Other"))), "Doanh thu theo Loại SP")
-            with p3: pie(cost, "Chi phí theo NCC")
 # --- TAB 2: KHO HÀNG (FINAL FIX: FORCE TYPE CASTING) ---
 if t2:
     _inv_rows = fetch_all_rows("crm_purchases")
