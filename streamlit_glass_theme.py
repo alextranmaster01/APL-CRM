@@ -118,4 +118,4 @@ STAGING_GLASS_CSS = r"""
 .st-key-crm_global_search_trigger button p {color:#C3D2E2 !important;white-space:nowrap !important;overflow:hidden;text-overflow:ellipsis;font-size:13px !important;}
 .st-key-main_nav {min-width:160px !important;max-width:300px !important;}
 </style>
-""
+"""
