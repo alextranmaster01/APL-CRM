@@ -603,7 +603,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                         with st.container(key=f"v4_kanban_{tone}"):
                             st.markdown(f"<div class='v4-kanban-title'>{escape(label)} "
                                         f"<b>{len(groups[label])}</b></div>", unsafe_allow_html=True)
-                            for j, a in enumerate(groups[label][:3]):
+                            for j, a in enumerate(groups[label][:2]):
                                 who = _str(a.get("Đối tác")) or "Chưa rõ đối tác"
                                 po = _str(a.get("PO")) or "Chưa rõ PO"
                                 due = _str(a.get("Hạn / tình trạng")) or "Chưa xác minh hạn"
@@ -612,8 +612,8 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                     _open_detail(st, a, actions)
                             if not groups[label]:
                                 st.caption("Chưa có cảnh báo trong nhóm")
-                            if len(groups[label]) > 3:
-                                if st.button(f"+{len(groups[label])-3} việc →", key=f"v4_kb_more_{i}"):
+                            if len(groups[label]) > 2:
+                                if st.button(f"+{len(groups[label])-2} việc →", key=f"v4_kb_more_{i}"):
                                     _drill(st, "workflow", groups=[g for g in (
                                         {"Quá hạn / khẩn": ("overdue","follow_overdue","late_ncc","pay_overdue","not_ordered","supplier_pay_overdue"),
                                          "Hôm nay": ("follow_today",),
@@ -750,7 +750,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                         "Actual":[actual[m] for m in months]}).set_index("Tháng")
                     if target:
                         chart["Target"]=[target.get(m,float("nan")) for m in months]
-                    st.line_chart(chart,height=145,color=[_approved_color("electric"),_approved_color("gold")]
+                    st.line_chart(chart,height=112,color=[_approved_color("electric"),_approved_color("gold")]
                                   if "Target" in chart else [_approved_color("electric")])
                     chosen=st.selectbox("Chọn kỳ để mở PO nguồn",months,index=len(months)-1,
                                         format_func=lambda m:f"T{m}/{now.year}",key="v4_chart_month")
@@ -760,81 +760,43 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 else:
                     st.caption("Chưa có quyền hoặc số liệu.")
 
-        # PREMIUM_3D_HOME_REAL_ORDERS_20261103
-        # Source-backed recent PO list; never use demo records from the image.
-        # Every row opens the composite (customer, PO) dossier, not a PO-only lookup.
-        with st.container(key="v4_recent_orders"):
-            head, more = st.columns([4, 1], vertical_alignment="center")
-            head.markdown("### 📋 Đơn hàng gần đây · hồ sơ liên động")
-            if more.button("PO tháng này ↗", key="v4_recent_orders_all",
-                           disabled=not (valid_sales and see_price)):
-                _drill(st, "sales", month=month)
-            if valid_sales and see_price:
-                from erp_v4_drilldown import identity_for_row
-                po_latest = {}
-                for row in customer_orders:
-                    who, po = identity_for_row("db_customer_orders", row)
-                    if not who or not po:
-                        continue
-                    d = _day(row.get("order_date"))
-                    key = (who.casefold(), po.casefold())
-                    rank = (d.toordinal() if d else -1, po.casefold())
-                    if key not in po_latest or rank > po_latest[key][0]:
-                        po_latest[key] = (rank, who, po)
-                recent = sorted(po_latest.values(), key=lambda rec: rec[0], reverse=True)[:6]
-                if recent:
-                    for index, (_, who, po) in enumerate(recent):
-                        with st.container(key=f"v4_recent_po_row_{index}"):
-                            info, open_col = st.columns([5, 1], vertical_alignment="center")
-                            info.markdown(f"**{escape(po)}** · {escape(who)}")
-                            if open_col.button("Hồ sơ ↗", key=f"v4_recent_po_open_{index}",
-                                               width="stretch"):
-                                _dossier(st, who, po)
+        # One-screen desktop home: critical information visible, secondary details optional.
+        lower_left, lower_right = st.columns([1.45, 1], gap="small")
+        with lower_left:
+            with st.container(key="v4_recent_orders"):
+                head, more = st.columns([4, 1], vertical_alignment="center")
+                head.markdown("### 📋 Đơn hàng gần đây · hồ sơ liên động")
+                if more.button("PO tháng này ↗", key="v4_recent_orders_all",
+                               disabled=not (valid_sales and see_price)):
+                    _drill(st, "sales", month=month)
+                if valid_sales and see_price:
+                    from erp_v4_drilldown import identity_for_row
+                    po_latest = {}
+                    for row in customer_orders:
+                        who, po = identity_for_row("db_customer_orders", row)
+                        if not who or not po:
+                            continue
+                        d = _day(row.get("order_date"))
+                        key = (who.casefold(), po.casefold())
+                        rank = (d.toordinal() if d else -1, po.casefold())
+                        if key not in po_latest or rank > po_latest[key][0]:
+                            po_latest[key] = (rank, who, po)
+                    recent = sorted(po_latest.values(), key=lambda rec: rec[0], reverse=True)[:3]
+                    if recent:
+                        for index, (_, who, po) in enumerate(recent):
+                            with st.container(key=f"v4_recent_po_row_{index}"):
+                                info, open_col = st.columns([5, 1], vertical_alignment="center")
+                                info.markdown(f"**{escape(po)}** · {escape(who)}")
+                                if open_col.button("Hồ sơ ↗", key=f"v4_recent_po_open_{index}",
+                                                   width="stretch"):
+                                    _dossier(st, who, po)
+                    else:
+                        st.caption("Chưa có PO với đủ mã khách hàng và mã PO để liên kết an toàn.")
                 else:
-                    st.caption("Chưa có PO với đủ mã khách hàng và mã PO để liên kết an toàn.")
-            else:
-                st.caption("Không có quyền xem hoặc nguồn đơn hàng chưa xác minh được.")
-
-        quick_col, activity_col, risk_col, sys_col = st.columns([1.12, 1.18, 1.18, .96], gap="small")
-        with sys_col:
-            with st.container(key="v4_status"):
-                st.markdown("### 🛡️ Nguồn dữ liệu / kết nối")
-                if st.button("🗃 Supabase · "+"Chưa đủ nguồn" if errors else "🗃 Supabase · Đọc dữ liệu",key="v4_src_db",width="stretch"):
-                    _drill(st,"status")
-                if st.button("☁️ Drive · "+"Lỗi xác thực" if drive_error else "☁️ Drive · Chưa thấy lỗi",key="v4_src_drive",width="stretch"):
-                    _drill(st,"status")
-                st.caption("Cảnh báo lỗi nguồn không được diễn giải là hồ sơ đầy đủ.")
-        with activity_col:
-            with st.container(key="v4_recent"):
-                st.markdown("### 🕘 Thông báo mới")
-                for i,m in enumerate(list(notices or ())[:4]):
-                    txt=_str(m.get("text") if isinstance(m,dict) else m)
-                    if st.button(f"• {txt[:130]} ↗",key=f"v4_notice_{i}",width="stretch"):
-                        gr=_str(m.get("_key") if isinstance(m,dict) else "")
-                        if gr.startswith("al:"):
-                            _drill(st,"risk",groups=[gr.removeprefix("al:")])
-                        else:
-                            _drill(st,"activity")
-                if not notices:
-                    st.caption("Chưa có thông báo phiên làm việc; không phải audit đầy đủ.")
-
-        with risk_col:
-            with st.container(key="v4_risk"):
-                st.markdown("### 🚨 Cảnh báo & rủi ro")
-                risks = [
-                    ("PO giao quá hạn", ("overdue","follow_overdue")),
-                    ("Công nợ cần thu", ("pay_overdue","pay_soon")),
-                    ("Thiếu chứng từ", ("doc_review","need_invoice")),
-                    ("Đặt NCC / thanh toán", ("not_ordered","supplier_pay_overdue")),
-                ]
-                for i,(label,kinds) in enumerate(risks):
-                    count=sum(len((alerts or {}).get(g,[])) for g in kinds)
-                    if st.button(f"⚠ {label} · {count} →",key=f"v4_risk_{i}",width="stretch"):
-                        _drill(st,"risk",groups=kinds,page="Tracking" if i==0 else "Hóa đơn & Chứng từ")
-                if st.button("Cash Gap: chưa xác minh →",key="v4_risk_gap",width="stretch"):
-                    _drill(st,"gap")
-
-        with quick_col:
+                    st.caption("Không có quyền xem hoặc nguồn đơn hàng chưa xác minh được.")
+    
+    
+        with lower_right:
             with st.container(key="v4_shortcuts"):
                 st.markdown("### ⚡ Thao tác nhanh")
                 quick=[("📝 Tạo báo giá","Báo giá"),("🛒 Mở hồ sơ PO","Quản lý PO"),
@@ -851,6 +813,48 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                     _go(st,page,pages)
 
 
+
+        with st.expander("▾ Thông báo, rủi ro chi tiết và trạng thái hệ thống", expanded=False):
+                activity_col, risk_col, sys_col = st.columns([1, 1, .9], gap="small")
+            with sys_col:
+                with st.container(key="v4_status"):
+                    st.markdown("### 🛡️ Nguồn dữ liệu / kết nối")
+                    if st.button("🗃 Supabase · "+"Chưa đủ nguồn" if errors else "🗃 Supabase · Đọc dữ liệu",key="v4_src_db",width="stretch"):
+                        _drill(st,"status")
+                    if st.button("☁️ Drive · "+"Lỗi xác thực" if drive_error else "☁️ Drive · Chưa thấy lỗi",key="v4_src_drive",width="stretch"):
+                        _drill(st,"status")
+                    st.caption("Cảnh báo lỗi nguồn không được diễn giải là hồ sơ đầy đủ.")
+            with activity_col:
+                with st.container(key="v4_recent"):
+                    st.markdown("### 🕘 Thông báo mới")
+                    for i,m in enumerate(list(notices or ())[:4]):
+                        txt=_str(m.get("text") if isinstance(m,dict) else m)
+                        if st.button(f"• {txt[:130]} ↗",key=f"v4_notice_{i}",width="stretch"):
+                            gr=_str(m.get("_key") if isinstance(m,dict) else "")
+                            if gr.startswith("al:"):
+                                _drill(st,"risk",groups=[gr.removeprefix("al:")])
+                            else:
+                                _drill(st,"activity")
+                    if not notices:
+                        st.caption("Chưa có thông báo phiên làm việc; không phải audit đầy đủ.")
+    
+            with risk_col:
+                with st.container(key="v4_risk"):
+                    st.markdown("### 🚨 Cảnh báo & rủi ro")
+                    risks = [
+                        ("PO giao quá hạn", ("overdue","follow_overdue")),
+                        ("Công nợ cần thu", ("pay_overdue","pay_soon")),
+                        ("Thiếu chứng từ", ("doc_review","need_invoice")),
+                        ("Đặt NCC / thanh toán", ("not_ordered","supplier_pay_overdue")),
+                    ]
+                    for i,(label,kinds) in enumerate(risks):
+                        count=sum(len((alerts or {}).get(g,[])) for g in kinds)
+                        if st.button(f"⚠ {label} · {count} →",key=f"v4_risk_{i}",width="stretch"):
+                            _drill(st,"risk",groups=kinds,page="Tracking" if i==0 else "Hóa đơn & Chứng từ")
+                    if st.button("Cash Gap: chưa xác minh →",key="v4_risk_gap",width="stretch"):
+                        _drill(st,"gap")
+    
+    
         with st.expander("👤 Việc của tôi hôm nay · xem nhiệm vụ được phân quyền", expanded=False):
             with st.container(key="v4_my_today"):
                 st.markdown("### 👤 Việc của tôi hôm nay")
@@ -868,8 +872,5 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     st.caption("Chưa có cảnh báo xác minh thuộc phạm vi này.")
                 if _str((user or {}).get("role")) == "Sales" and not mine:
                     st.caption("Không có danh sách phân công được xác minh; không tự nhận việc của khách hàng khác.")
-        if actions:
-            first=actions[0]
-            st.info(f"💡 Ưu tiên xác minh: {first['Công việc']} · {first['PO']}. "
-                    "Mở thẻ tương ứng để xem dữ liệu nguồn và bước xử lý.")
+
     return actions
