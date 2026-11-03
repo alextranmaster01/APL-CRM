@@ -7269,8 +7269,21 @@ def render_shipments(customs=False):
         summary.append({'Mã kiện / Bill':package['bill_no'],'Logo':join('has_logo'),'Khai báo (PO)':join('customs_method'),'Kênh vận chuyển':package['carrier'],'PO khách':join('customer_po'),'Khách':join('customer'),'PO NCC':join('po_number'),'NCC':join('supplier'),
                         'Ngày gửi':package.get('dispatched_on'),'Dự kiến nhận':package.get('eta'),'Tiến độ':SHIPMENT_STATUS.get(package.get('status'),package.get('status')),
                         'Phần chưa nhận':SHIPMENT_PHASES.get(package.get('phase'),''),'Đơn vị khai báo':package.get('customs_provider'),'Số hóa đơn HQ':package.get('invoice_no'),'Ngày hóa đơn':package.get('invoice_date')})
-    if summary:st.dataframe(pd.DataFrame(summary),hide_index=True,width='stretch')
-    else:st.info('Chưa có kiện hàng. Tạo kiện từ PO NCC đã đặt trong Tracking.')
+    if summary:
+        # Compact overview: wide secondary columns are available on demand.
+        # An explicit row-aware height keeps at least the first full rows visible.
+        view_cols = ('Mã kiện / Bill', 'Kênh vận chuyển', 'PO khách',
+                     'Khách', 'Ngày gửi', 'Dự kiến nhận', 'Tiến độ', 'Phần chưa nhận')
+        frame = pd.DataFrame(summary)
+        st.dataframe(frame[list(view_cols)], hide_index=True, width='stretch',
+                     height=min(440, max(178, 43 + 36 * len(summary))),
+                     key='shipments_overview_grid')
+        with st.expander('▾ Chi tiết kiện hàng · tất cả cột / đối tác / hóa đơn HQ', expanded=False):
+            st.dataframe(frame, hide_index=True, width='stretch',
+                         height=min(530, max(178, 43 + 36 * len(summary))),
+                         key='shipments_complete_grid')
+    else:
+        st.info('Chưa có kiện hàng. Tạo kiện từ PO NCC đã đặt trong Tracking.')
     with st.expander('Đối chiếu PO khách → PO NCC → Bill',expanded=False):
         mapping={}
         for order in orders:
@@ -7331,7 +7344,15 @@ def render_shipments(customs=False):
     df=pd.DataFrame(detail)
     if all_received:
         df['Chọn nhận']=True;df['Tổng nhận sau cập nhật']=df["Q'ty"]
-    updated=st.data_editor(df,hide_index=True,width='stretch',disabled=[c for c in df if c not in ('Chọn nhận','Tổng nhận sau cập nhật')],column_config={'id':None},key=f'{prefix}_receive_{selected_id}_{package["version"]}_{all_received}')
+    updated=st.data_editor(
+        df,hide_index=True,width='stretch',
+        height=min(520, max(190, 44 + len(detail) * 36)),
+        column_order=('Chọn nhận','Item code','Item name','Specs',"Q'ty",'Đã nhận',
+                      'Tổng nhận sau cập nhật','PO khách','PO NCC','Logo',
+                      'Khai báo (PO)','Ngày nhận gần nhất'),
+        disabled=[c for c in df if c not in ('Chọn nhận','Tổng nhận sau cập nhật')],
+        column_config={'id':None},
+        key=f'{prefix}_receive_{selected_id}_{package["version"]}_{all_received}')
     st.caption('Tick item để nhận đủ item đó; nếu nhận một phần, nhập tổng SL đã nhận sau cập nhật. Không tick thì giữ pending. Không giảm lịch sử đã nhận.')
     _decl=[safe_str(by_order.get(l['supplier_order_id'],{}).get('customs_method')) for l in current]   # chưa chọn -> lấy theo PO khách
     _decl=safe_str(package.get('customs_provider')) or max(set(d for d in _decl if d) or {''},key=_decl.count)
@@ -9136,8 +9157,8 @@ _menu_open = False
 st.session_state["_v4_menu_open"] = False
 _short = (safe_str(CURRENT_USER["full_name"]).split() or [CURRENT_USER["username"]])[-1]
 with st.container(key="crm_header"):
-    _h_brand, _h_home, _h_sales, _h_finance, _h_ops, _h_report, _h_system, _h_search, _h_bell, _h_user = st.columns(
-        [1.47, 1.10, .90, 1.02, .81, 1.02, 1.08, .42, .52, 1.10], gap="small", vertical_alignment="center")
+    _h_brand, _h_home, _h_sales, _h_finance, _h_ops, _h_report, _h_system, _h_bell, _h_user = st.columns(
+        [1.47, 1.13, .94, 1.07, .87, 1.05, 1.12, .57, 1.18], gap="small", vertical_alignment="center")
     with _h_brand:
         st.markdown(f'<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>Xin chào, {_esc(_short)}</small></span></div>', unsafe_allow_html=True)
     with _h_home:
@@ -9159,10 +9180,6 @@ with st.container(key="crm_header"):
                 for _p in _permitted:
                     st.button(_p, key=f"v4_nav_{_group_name}_{ALL_PAGES.index(_p)}",
                               width="stretch", on_click=_go_page, args=(_p,))
-    with _h_search:
-        if "Kho hàng" in NAV_PAGES and st.button("⌕",key="v4_top_po_search",help="Tìm PO, mã hàng, khách hàng trong Kho",width="stretch"):
-            st.session_state["_pending_nav"] = "Kho hàng"
-            st.rerun()
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
             if not _notices: st.caption("Không có thông báo.")
@@ -9367,6 +9384,21 @@ def _dashboard_fold(label, key):
     opened = bool(st.session_state.get(state_key, False))
     if st.button(("▴  " if opened else "▾  ") + label,
                  key=f"dash_fold_btn_{key}", width="stretch", type="secondary"):
+        st.session_state[state_key] = not opened
+        st.rerun()
+    return opened
+
+# R1 section headers use buttons instead of nested expanders. This preserves
+# existing expander/form widgets inside operational modules and avoids hidden
+# updates or duplicate widget keys.
+def _erp_section_fold(label, key, expanded=False):
+    state_key = "_erp_section_" + key
+    if state_key not in st.session_state:
+        st.session_state[state_key] = bool(expanded)
+    opened = bool(st.session_state[state_key])
+    if st.button(("▴  " if opened else "▾  ") + label,
+                 key="erp_section_btn_" + key, width="stretch",
+                 type="secondary"):
         st.session_state[state_key] = not opened
         st.rerun()
     return opened
@@ -13763,20 +13795,28 @@ if t5:
                    _tk_labels[2] if _focus.get("kind") == "customs" else
                    _tk_labels[1] if _focus.get("kind") == "tracking" else None)
     t5_0, t5_1, t5_ship, t5_3 = st.tabs(_tk_labels, default=_tk_default)
-    with t5_ship:   # 1 chỗ cho kiện hàng: nhận hàng + số HĐ HQ + tờ khai ECUS (quyền Invoice(HQ)) + QC
-        render_shipments()
+    with t5_ship:   # Each operational section is independently collapsible; no nested expanders.
+        _customs_focus = _focus.get("kind") == "customs"
+        if _erp_section_fold("📦 Kiện hàng & nhận hàng", "tracking_shipments",
+                             expanded=_customs_focus or bool(st.session_state.get("ship_selected"))):
+            render_shipments()
         if "Invoice(HQ)" in _role_pages:
-            st.divider()
-            render_customs_decl()
-            st.divider()
-            try:
-                from erp_customs_valuation import render as render_customs_valuation
-                with st.expander("📦 BẢNG GIÁ KHAI NHẬP KHẨU · Formula Bar / PO / Excel", expanded=False):
+            if _erp_section_fold("📑 Tờ khai hải quan (ECUS)", "tracking_ecus",
+                                 expanded=_customs_focus):
+                render_customs_decl()
+            if _erp_section_fold("📦 Bảng giá khai nhập khẩu · Formula Bar / PO / Excel",
+                                 "tracking_customs_valuation"):
+                try:
+                    from erp_customs_valuation import render as render_customs_valuation
                     render_customs_valuation(st, fetch_all_rows, db_insert, db_update, st.session_state.get("auth_user"))
-            except Exception as _val_err:
-                st.error("Không mở được bảng giá Hải quan: " + str(_val_err)[:200])
-        render_qc()
-    with t5_0: render_po_follow()
+                except Exception as _val_err:
+                    st.error("Không mở được bảng giá Hải quan: " + str(_val_err)[:200])
+        if _erp_section_fold("🧪 Kiểm tra chất lượng (QC)", "tracking_qc"):
+            render_qc()
+    with t5_0:
+        if _erp_section_fold("⏱️ Danh sách PO đến hạn / đếm ngược", "tracking_follow",
+                             expanded=_focus.get("kind") == "follow"):
+            render_po_follow()
 
     def sv_fetch_data(table_name):
         try: return pd.DataFrame(fetch_all_rows(table_name))
