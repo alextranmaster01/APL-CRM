@@ -875,5 +875,117 @@ body:has(.st-key-v4_command_home) [class*="st-key-v4_quick_tile_"] button:focus-
   outline:2px solid var(--sti-cyan) !important;
   outline-offset:2px !important;
 }
+
+/* MASTER CONCEPT V4 2026-11-03 | visual-only fidelity pass */
+/* These overrides read the uploaded master prompt. The original 3D glass
+   material and interactions remain in streamlit_glass_theme.py. */
+:root {
+  --sti-midnight:#031327;
+  --sti-navy:#041D38;
+  --sti-royal:#0068DF;
+  --sti-electric:#009DFF;
+  --sti-cyan:#00D9FF;
+  --sti-ice:#F2F8FF;
+  --sti-ok:#00F598;
+  --sti-warn:#FFC928;
+  --sti-bad:#FF496E;
+  --sti-ink:#F2F8FF;
+  --sti-sub:#A6BED3;
+  --v4-magenta:#FF65D6;
+  --v4-violet:#B65CFF;
+  --v4-aqua:#00D9FF;
+  --v4-green:#00F598;
+  --v4-yellow:#FFC928;
+  --v4-crimson:#FF496E;
+  --sti-glass:linear-gradient(145deg,rgba(16,90,130,.30),rgba(5,39,70,.72) 58%,rgba(4,29,56,.82));
+  --sti-border:1px solid rgba(18,97,141,.85);
+  --sti-shadow:inset 0 1px 0 rgba(170,235,255,.21),inset 0 -2px 0 rgba(0,104,223,.17),0 15px 30px -12px rgba(0,3,18,.78),0 0 20px -12px rgba(0,217,255,.32);
+}
+.stApp {
+  background:radial-gradient(940px 510px at 10% -8%,rgba(0,104,223,.24),transparent 65%),
+  radial-gradient(780px 440px at 95% 2%,rgba(0,217,255,.11),transparent 65%),
+  radial-gradient(800px 520px at 68% 115%,rgba(0,157,255,.08),transparent 70%),
+  linear-gradient(180deg,#031327,#041D38 56%,#031327) !important;
+  background-attachment:fixed !important;
+}
+[data-testid="stSidebar"]{
+  background:linear-gradient(180deg,#03162C,#041D38 67%,#031327) !important;
+  border-right:1px solid rgba(18,97,141,.73) !important;
+  box-shadow:8px 0 32px rgba(0,5,23,.53),inset -1px 0 rgba(0,217,255,.09) !important;
+}
+[data-testid="stSidebar"][aria-expanded="true"]{
+  min-width:216px !important;max-width:216px !important;
+}
+.st-key-crm_header{
+  min-height:56px !important;
+  background:linear-gradient(100deg,rgba(4,24,47,.97),rgba(4,29,56,.95),rgba(4,24,47,.97)) !important;
+  border-bottom:1px solid rgba(0,217,255,.34) !important;
+  box-shadow:inset 0 1px rgba(255,255,255,.07),0 9px 23px rgba(0,5,22,.43) !important;
+}
+.st-key-crm_header .stButton button[kind="primary"],
+.st-key-crm_header [data-testid="stBaseButton-primary"]{
+  background:linear-gradient(145deg,rgba(0,217,255,.39),rgba(0,104,223,.68)) !important;
+  border-color:rgba(0,217,255,.78) !important;
+  box-shadow:0 0 15px rgba(0,217,255,.23),inset 0 1px rgba(255,255,255,.3) !important;
+}
+.v4-app-brand b{font-size:20px !important;color:#F2F8FF !important;}
+.v4-brand-icon{color:#00D9FF !important;text-shadow:0 0 14px rgba(0,217,255,.75) !important;}
+.v4-welcome h1{font-size:clamp(24px,1.7vw,28px) !important;}
+.v4-muted,.v4-date{color:#A6BED3 !important;}
+.st-key-v4_priority,.st-key-v4_workflow,.st-key-v4_my_today,
+.st-key-v4_tracking,.st-key-v4_customer_share,.st-key-v4_fin_trend,
+.st-key-v4_recent,.st-key-v4_risk,.st-key-v4_selected_alert,
+.st-key-v4_dossier,.st-key-v4_drilldown,.st-key-v4_status,
+.st-key-v4_shortcuts {
+  background:linear-gradient(155deg,rgba(14,72,109,.55),rgba(5,39,70,.91) 54%,rgba(4,29,56,.95)) !important;
+  border:1px solid rgba(18,97,141,.84) !important;
+  border-radius:15px !important;
+  box-shadow:inset 0 1px rgba(165,237,255,.17),inset 0 -1px rgba(0,104,223,.23),0 14px 26px -13px rgba(0,4,25,.88),0 0 16px -12px rgba(0,217,255,.38) !important;
+}
+[class*="st-key-v4_kpi_card_"] button{
+  border-radius:15px !important;
+  background:linear-gradient(145deg,rgba(30,105,147,.55),rgba(5,39,70,.91) 62%,rgba(4,29,56,.96)) !important;
+  box-shadow:inset 0 1px rgba(235,250,255,.30),inset 0 -2px rgba(0,157,255,.32),0 14px 23px -12px rgba(0,5,25,.88),0 0 20px -11px rgba(0,217,255,.36) !important;
+}
+[class*="st-key-v4_kpi_card_"] button:hover,
+.st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button:hover{
+  transform:perspective(850px) rotateX(3deg) translateY(-3px) !important;
+  box-shadow:inset 0 1px rgba(235,250,255,.4),0 17px 30px -12px rgba(0,4,20,.88),0 0 20px rgba(0,217,255,.19) !important;
+}
+.v4-kpi.v4-violet{border-bottom-color:#FF65D6 !important;}
+.v4-kpi.v4-purple{border-bottom-color:#B65CFF !important;}
+.v4-kpi.v4-green{border-bottom-color:#00F598 !important;}
+.v4-kpi.v4-red{border-bottom-color:#FF496E !important;}
+.st-key-v4_quick_tile_1{--v4-accent:#B65CFF;}
+.st-key-v4_quick_tile_3{--v4-accent:#FFC928;}
+.st-key-v4_quick_tile_4{--v4-accent:#FF65D6;}
+.st-key-v4_risk button{border-left-color:#FF496E !important;}
+.st-key-v4_sidebar_status{
+  background:linear-gradient(145deg,rgba(0,245,152,.13),rgba(4,29,56,.87)) !important;
+  border:1px solid rgba(0,245,152,.44) !important;
+}
+@media (min-width:1200px){
+  body:has(.st-key-v4_command_home) .stMainBlockContainer{
+    padding-left:15px !important;padding-right:15px !important;
+  }
+  body:has(.st-key-v4_command_home) .st-key-v4_priority,
+  body:has(.st-key-v4_command_home) .st-key-v4_workflow{min-height:205px !important;}
+}
+@media(max-width:900px){
+  [data-testid="stSidebar"][aria-expanded="true"]{
+    min-width:min(216px,85vw) !important;max-width:min(216px,85vw) !important;
+  }
+  .st-key-crm_header{min-height:0 !important;}
+  .v4-app-brand b{font-size:15px !important;}
+  .v4-welcome h1{font-size:20px !important;}
+  [class*="st-key-v4_kpi_card_"] button:hover{transform:none !important;}
+}
+@media(prefers-reduced-motion:reduce){
+  [class*="st-key-v4_kpi_card_"] button,
+  .st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button{
+    transition:none !important;transform:none !important;
+  }
+}
+
 </style>
 """.strip()
