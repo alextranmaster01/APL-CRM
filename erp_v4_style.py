@@ -876,245 +876,150 @@ body:has(.st-key-v4_command_home) [class*="st-key-v4_quick_tile_"] button:focus-
   outline-offset:2px !important;
 }
 
-/* MASTER CONCEPT V4 2026-11-03 | visual-only fidelity pass */
-/* These overrides read the uploaded master prompt. The original 3D glass
-   material and interactions remain in streamlit_glass_theme.py. */
-:root {
-  --sti-midnight:#031327;
-  --sti-navy:#041D38;
-  --sti-royal:#0068DF;
-  --sti-electric:#009DFF;
-  --sti-cyan:#00D9FF;
-  --sti-ice:#F2F8FF;
-  --sti-ok:#00F598;
-  --sti-warn:#FFC928;
-  --sti-bad:#FF496E;
-  --sti-ink:#F2F8FF;
-  --sti-sub:#A6BED3;
-  --v4-magenta:#FF65D6;
-  --v4-violet:#B65CFF;
-  --v4-aqua:#00D9FF;
-  --v4-green:#00F598;
-  --v4-yellow:#FFC928;
-  --v4-crimson:#FF496E;
-  --sti-glass:linear-gradient(145deg,rgba(16,90,130,.30),rgba(5,39,70,.72) 58%,rgba(4,29,56,.82));
-  --sti-border:1px solid rgba(18,97,141,.85);
-  --sti-shadow:inset 0 1px 0 rgba(170,235,255,.21),inset 0 -2px 0 rgba(0,104,223,.17),0 15px 30px -12px rgba(0,3,18,.78),0 0 20px -12px rgba(0,217,255,.32);
-}
-.stApp {
-  background:radial-gradient(940px 510px at 10% -8%,rgba(0,104,223,.24),transparent 65%),
-  radial-gradient(780px 440px at 95% 2%,rgba(0,217,255,.11),transparent 65%),
-  radial-gradient(800px 520px at 68% 115%,rgba(0,157,255,.08),transparent 70%),
-  linear-gradient(180deg,#031327,#041D38 56%,#031327) !important;
-  background-attachment:fixed !important;
-}
-[data-testid="stSidebar"]{
-  background:linear-gradient(180deg,#03162C,#041D38 67%,#031327) !important;
-  border-right:1px solid rgba(18,97,141,.73) !important;
-  box-shadow:8px 0 32px rgba(0,5,23,.53),inset -1px 0 rgba(0,217,255,.09) !important;
-}
-[data-testid="stSidebar"][aria-expanded="true"]{
-  min-width:216px !important;max-width:216px !important;
-}
-.st-key-crm_header{
-  min-height:56px !important;
-  background:linear-gradient(100deg,rgba(4,24,47,.97),rgba(4,29,56,.95),rgba(4,24,47,.97)) !important;
-  border-bottom:1px solid rgba(0,217,255,.34) !important;
-  box-shadow:inset 0 1px rgba(255,255,255,.07),0 9px 23px rgba(0,5,22,.43) !important;
-}
-.st-key-crm_header .stButton button[kind="primary"],
-.st-key-crm_header [data-testid="stBaseButton-primary"]{
-  background:linear-gradient(145deg,rgba(0,217,255,.39),rgba(0,104,223,.68)) !important;
-  border-color:rgba(0,217,255,.78) !important;
-  box-shadow:0 0 15px rgba(0,217,255,.23),inset 0 1px rgba(255,255,255,.3) !important;
-}
-.v4-app-brand b{font-size:20px !important;color:#F2F8FF !important;}
-.v4-brand-icon{color:#00D9FF !important;text-shadow:0 0 14px rgba(0,217,255,.75) !important;}
-.v4-welcome h1{font-size:clamp(24px,1.7vw,28px) !important;}
-.v4-muted,.v4-date{color:#A6BED3 !important;}
-.st-key-v4_priority,.st-key-v4_workflow,.st-key-v4_my_today,
-.st-key-v4_tracking,.st-key-v4_customer_share,.st-key-v4_fin_trend,
-.st-key-v4_recent,.st-key-v4_risk,.st-key-v4_selected_alert,
-.st-key-v4_dossier,.st-key-v4_drilldown,.st-key-v4_status,
-.st-key-v4_shortcuts {
-  background:linear-gradient(155deg,rgba(14,72,109,.55),rgba(5,39,70,.91) 54%,rgba(4,29,56,.95)) !important;
-  border:1px solid rgba(18,97,141,.84) !important;
-  border-radius:15px !important;
-  box-shadow:inset 0 1px rgba(165,237,255,.17),inset 0 -1px rgba(0,104,223,.23),0 14px 26px -13px rgba(0,4,25,.88),0 0 16px -12px rgba(0,217,255,.38) !important;
-}
-[class*="st-key-v4_kpi_card_"] button{
-  border-radius:15px !important;
-  background:linear-gradient(145deg,rgba(30,105,147,.55),rgba(5,39,70,.91) 62%,rgba(4,29,56,.96)) !important;
-  box-shadow:inset 0 1px rgba(235,250,255,.30),inset 0 -2px rgba(0,157,255,.32),0 14px 23px -12px rgba(0,5,25,.88),0 0 20px -11px rgba(0,217,255,.36) !important;
-}
-[class*="st-key-v4_kpi_card_"] button:hover,
-.st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button:hover{
-  transform:perspective(850px) rotateX(3deg) translateY(-3px) !important;
-  box-shadow:inset 0 1px rgba(235,250,255,.4),0 17px 30px -12px rgba(0,4,20,.88),0 0 20px rgba(0,217,255,.19) !important;
-}
-.v4-kpi.v4-violet{border-bottom-color:#FF65D6 !important;}
-.v4-kpi.v4-purple{border-bottom-color:#B65CFF !important;}
-.v4-kpi.v4-green{border-bottom-color:#00F598 !important;}
-.v4-kpi.v4-red{border-bottom-color:#FF496E !important;}
-.st-key-v4_quick_tile_1{--v4-accent:#B65CFF;}
-.st-key-v4_quick_tile_3{--v4-accent:#FFC928;}
-.st-key-v4_quick_tile_4{--v4-accent:#FF65D6;}
-.st-key-v4_risk button{border-left-color:#FF496E !important;}
-.st-key-v4_sidebar_status{
-  background:linear-gradient(145deg,rgba(0,245,152,.13),rgba(4,29,56,.87)) !important;
-  border:1px solid rgba(0,245,152,.44) !important;
-}
-@media (min-width:1200px){
-  body:has(.st-key-v4_command_home) .stMainBlockContainer{
-    padding-left:15px !important;padding-right:15px !important;
-  }
-  body:has(.st-key-v4_command_home) .st-key-v4_priority,
-  body:has(.st-key-v4_command_home) .st-key-v4_workflow{min-height:205px !important;}
-}
-@media(max-width:900px){
-  [data-testid="stSidebar"][aria-expanded="true"]{
-    min-width:min(216px,85vw) !important;max-width:min(216px,85vw) !important;
-  }
-  .st-key-crm_header{min-height:0 !important;}
-  .v4-app-brand b{font-size:15px !important;}
-  .v4-welcome h1{font-size:20px !important;}
-  [class*="st-key-v4_kpi_card_"] button:hover{transform:none !important;}
-}
-@media(prefers-reduced-motion:reduce){
-  [class*="st-key-v4_kpi_card_"] button,
-  .st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button{
-    transition:none !important;transform:none !important;
-  }
-}
 
-
-/* MASTER V4 SATURATED HOLOGRAPHIC NEON - 2026-11-03 */
-/* Strong saturated 3D glass: visual only. Neon lives on edges, cards and actions,
-   not across text or underlying data tables. No new sample data or fake status. */
-.st-key-v4_command_home {
- --v4-glow-cyan:0 0 21px rgba(0,217,255,.45);
- --v4-glow-green:0 0 21px rgba(0,245,152,.44);
- --v4-glow-pink:0 0 21px rgba(255,101,214,.43);
+/* CONCEPT V4 HOME-ONLY PALETTE - 20261103.
+   Do not set :root or unscoped .stApp/.sidebar colors: other pages must
+   inherit the original streamlit_glass_theme.py design untouched. */
+body:has(.st-key-v4_command_home) {
+ --v4-concept-bg:#031327;--v4-concept-secondary:#041D38;
+ --v4-concept-sidebar:#03162C;--v4-concept-header:#04182F;
+ --v4-concept-card:#052746;--v4-concept-card-hi:#07365A;
+ --v4-concept-overlay:#0B4565;--v4-concept-border:#12618D;
+ --v4-concept-cyan:#00D9FF;--v4-concept-blue:#009DFF;
+ --v4-concept-deep:#0068DF;--v4-concept-green:#00F598;
+ --v4-concept-emerald:#00D77B;--v4-concept-purple:#B65CFF;
+ --v4-concept-pink:#FF65D6;--v4-concept-amber:#FFC928;
+ --v4-concept-red:#FF496E;--v4-concept-text:#F2F8FF;
+ --v4-concept-muted:#A6BED3;
+ --v4-magenta:#FF65D6;--v4-violet:#B65CFF;
+ --v4-aqua:#00D9FF;--v4-green:#00F598;
+ --v4-yellow:#FFC928;--v4-crimson:#FF496E;
+ --sti-ink:#F2F8FF;--sti-sub:#A6BED3;
+ --sti-cyan:#00D9FF;--sti-electric:#009DFF;
+ --sti-royal:#0068DF;--sti-ok:#00F598;
+ --sti-warn:#FFC928;--sti-bad:#FF496E;
+ --sti-navy:#041D38;--sti-midnight:#031327;
+ --sti-glass:linear-gradient(145deg,#07365A,#052746 68%,#041D38);
+ --sti-border:1px solid #12618D;
+ --sti-shadow:inset 0 1px 0 rgba(155,229,255,.16),0 12px 24px rgba(0,6,22,.34);
 }
 body:has(.st-key-v4_command_home) .stApp{
- background:
- radial-gradient(680px 390px at 1% -5%,rgba(0,157,255,.26),transparent 65%),
- radial-gradient(580px 440px at 93% 0%,rgba(0,217,255,.17),transparent 70%),
- radial-gradient(610px 360px at 71% 100%,rgba(182,92,255,.12),transparent 70%),
- linear-gradient(180deg,#031327 0%,#041D38 51%,#031327 100%) !important;
+ background:#031327 !important;
+ background-image:none !important;
+ background-attachment:initial !important;
+}
+body:has(.st-key-v4_command_home) [data-testid="stAppViewContainer"],
+body:has(.st-key-v4_command_home) [data-testid="stMain"]{background:transparent !important;}
+body:has(.st-key-v4_command_home) [data-testid="stSidebar"]{
+ background:#03162C !important;background-image:none !important;
+ border-right:1px solid #12618D !important;
+ box-shadow:none !important;
+}
+body:has(.st-key-v4_command_home) [data-testid="stSidebar"][aria-expanded="true"]{
+ min-width:216px !important;max-width:216px !important;
 }
 body:has(.st-key-v4_command_home) .st-key-crm_header{
- border-bottom:1px solid rgba(0,217,255,.76) !important;
- box-shadow:inset 0 1px rgba(200,245,255,.16),
- 0 0 20px rgba(0,217,255,.21),0 12px 25px rgba(0,5,25,.62) !important;
+ min-height:56px !important;
+ background:#04182F !important;background-image:none !important;
+ border:0 !important;border-bottom:1px solid #12618D !important;
+ border-radius:0 !important;
+ box-shadow:none !important;
 }
-body:has(.st-key-v4_command_home) [data-testid="stSidebar"]{
- border-right:1px solid rgba(0,157,255,.75) !important;
- box-shadow:inset -1px 0 rgba(0,217,255,.24),10px 0 26px rgba(0,6,30,.60) !important;
-}
-body:has(.st-key-v4_command_home) [class*="st-key-sb_nav_"] button[kind="primary"],
-body:has(.st-key-v4_command_home) [class*="st-key-sb_nav_"] [data-testid="stBaseButton-primary"]{
- background:linear-gradient(105deg,rgba(0,157,255,.46),rgba(0,104,223,.34)) !important;
+body:has(.st-key-v4_command_home) .st-key-crm_header .stButton button[kind="primary"],
+body:has(.st-key-v4_command_home) .st-key-crm_header [data-testid="stBaseButton-primary"]{
+ background:linear-gradient(145deg,#009DFF,#0068DF) !important;
  border:1px solid #00D9FF !important;
- box-shadow:inset 0 1px rgba(235,251,255,.36),0 0 21px rgba(0,217,255,.42) !important;
+ box-shadow:0 0 12px rgba(0,217,255,.34) !important;
 }
+body:has(.st-key-v4_command_home) .v4-app-brand b{color:#F2F8FF !important;font-size:20px !important;}
+body:has(.st-key-v4_command_home) .v4-brand-icon{color:#00D9FF !important;}
+body:has(.st-key-v4_command_home) .v4-welcome h1{font-size:clamp(24px,1.7vw,28px) !important;color:#F2F8FF !important;}
+body:has(.st-key-v4_command_home) .v4-muted,body:has(.st-key-v4_command_home) .v4-date{color:#A6BED3 !important;}
+/* Concept glass blue, without legacy glass overlays on the home panels. */
 body:has(.st-key-v4_command_home) .st-key-v4_priority,
 body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+body:has(.st-key-v4_command_home) .st-key-v4_my_today,
 body:has(.st-key-v4_command_home) .st-key-v4_tracking,
 body:has(.st-key-v4_command_home) .st-key-v4_customer_share,
 body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
-body:has(.st-key-v4_command_home) .st-key-v4_status,
 body:has(.st-key-v4_command_home) .st-key-v4_recent,
 body:has(.st-key-v4_command_home) .st-key-v4_risk,
-body:has(.st-key-v4_command_home) .st-key-v4_shortcuts{
- background:linear-gradient(148deg,rgba(11,69,101,.87) 0%,rgba(7,54,90,.89) 35%,rgba(5,39,70,.97) 83%) !important;
- border:1px solid rgba(0,157,255,.73) !important;
- box-shadow:inset 0 1px rgba(192,246,255,.30),inset 0 -2px rgba(0,104,223,.26),
- 0 16px 32px -13px rgba(0,3,19,.93),0 0 19px rgba(0,157,255,.15) !important;
+body:has(.st-key-v4_command_home) .st-key-v4_selected_alert,
+body:has(.st-key-v4_command_home) .st-key-v4_dossier,
+body:has(.st-key-v4_command_home) .st-key-v4_drilldown,
+body:has(.st-key-v4_command_home) .st-key-v4_status,
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts {
+ background:linear-gradient(135deg,#07365A 0%,#052746 46%,#041D38 100%) !important;
+ border:1px solid #12618D !important;
+ border-radius:15px !important;
+ box-shadow:inset 0 1px 0 rgba(184,238,255,.16),
+ 0 12px 24px rgba(0,5,25,.32) !important;
+ backdrop-filter:none !important;-webkit-backdrop-filter:none !important;
 }
-body:has(.st-key-v4_command_home) .st-key-v4_priority:hover,
-body:has(.st-key-v4_command_home) .st-key-v4_workflow:hover,
-body:has(.st-key-v4_command_home) .st-key-v4_tracking:hover,
-body:has(.st-key-v4_command_home) .st-key-v4_shortcuts:hover{
- border-color:rgba(0,217,255,.90) !important;
- box-shadow:inset 0 1px rgba(225,251,255,.39),0 18px 35px -13px rgba(0,3,19,.95),
- 0 0 24px rgba(0,217,255,.29) !important;
-}
-/* Seven role/metric KPI cards. Keep foreground high contrast, make each
-   card hue materially visible over its glass, with a controlled neon glow. */
-.st-key-v4_kpi_card_0{--v4-accent:#00D9FF !important;}
-.st-key-v4_kpi_card_1{--v4-accent:#FF65D6 !important;}
-.st-key-v4_kpi_card_2{--v4-accent:#00F598 !important;}
-.st-key-v4_kpi_card_3{--v4-accent:#009DFF !important;}
-.st-key-v4_kpi_card_4{--v4-accent:#B65CFF !important;}
-.st-key-v4_kpi_card_5{--v4-accent:#00D9FF !important;}
-.st-key-v4_kpi_card_6{--v4-accent:#FF496E !important;}
+/* Bright concept KPI colors, genuinely colored fills, not gray-blue
+   legacy glass. Buttons are real operational drilldowns. */
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_0{--v4-accent:#00D9FF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_1{--v4-accent:#FF65D6 !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_2{--v4-accent:#00F598 !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_3{--v4-accent:#009DFF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_4{--v4-accent:#B65CFF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_5{--v4-accent:#00D9FF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_card_6{--v4-accent:#FF496E !important;}
 body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{
- border:1px solid color-mix(in srgb,var(--v4-accent) 95%,white) !important;
- background:
- radial-gradient(ellipse 145% 110% at 0% 0%,
- color-mix(in srgb,var(--v4-accent) 46%,transparent),transparent 69%),
- linear-gradient(145deg,
- color-mix(in srgb,var(--v4-accent) 34%,#07365A) 0%,
- color-mix(in srgb,var(--v4-accent) 18%,#052746) 47%,
- #041D38 100%) !important;
- box-shadow:inset 0 1px rgba(239,253,255,.51),inset 0 -3px 0 color-mix(in srgb,var(--v4-accent) 77%,transparent),
- 0 15px 28px -10px rgba(0,4,24,.86),
- 0 0 23px color-mix(in srgb,var(--v4-accent) 48%,transparent) !important;
+ background:linear-gradient(145deg,
+ color-mix(in srgb,var(--v4-accent) 50%,#07365A),
+ color-mix(in srgb,var(--v4-accent) 16%,#052746) 58%,#041D38) !important;
+ border:1px solid var(--v4-accent) !important;
+ box-shadow:inset 0 1px rgba(239,253,255,.28),inset 0 -2px var(--v4-accent),
+ 0 0 18px color-mix(in srgb,var(--v4-accent) 37%,transparent) !important;
+ backdrop-filter:none !important;-webkit-backdrop-filter:none !important;
 }
 body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button:hover{
- transform:perspective(850px) rotateX(4deg) translateY(-4px) !important;
- box-shadow:inset 0 1px rgba(244,254,255,.58),
- 0 19px 33px -10px rgba(0,3,17,.96),
- 0 0 32px color-mix(in srgb,var(--v4-accent) 65%,transparent) !important;
+ transform:translateY(-3px) !important;
+ box-shadow:0 0 25px color-mix(in srgb,var(--v4-accent) 60%,transparent),
+ 0 13px 26px rgba(0,5,25,.48) !important;
 }
-.st-key-v4_flow_step_0{--v4-accent:#00D9FF !important;}
-.st-key-v4_flow_step_1{--v4-accent:#B65CFF !important;}
-.st-key-v4_flow_step_2{--v4-accent:#FF65D6 !important;}
-.st-key-v4_flow_step_3{--v4-accent:#009DFF !important;}
-.st-key-v4_flow_step_4{--v4-accent:#00F598 !important;}
-.st-key-v4_flow_step_5{--v4-accent:#00D77B !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_flow_step_0{--v4-accent:#00D9FF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_flow_step_1{--v4-accent:#B65CFF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_flow_step_2{--v4-accent:#FF65D6 !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_flow_step_3{--v4-accent:#009DFF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_flow_step_4{--v4-accent:#00F598 !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_flow_step_5{--v4-accent:#00D77B !important;}
 body:has(.st-key-v4_command_home) [class*="st-key-v4_flow_step_"] button{
- border:1px solid color-mix(in srgb,var(--v4-accent) 90%,white) !important;
- background:linear-gradient(145deg,
- color-mix(in srgb,var(--v4-accent) 55%,#07365A),
- color-mix(in srgb,var(--v4-accent) 23%,#041D38) 63%,#031327) !important;
- box-shadow:inset 0 1px rgba(232,253,255,.37),
- 0 0 21px color-mix(in srgb,var(--v4-accent) 43%,transparent) !important;
+ background:linear-gradient(135deg,
+ color-mix(in srgb,var(--v4-accent) 57%,#052746),#041D38) !important;
+ border:1px solid var(--v4-accent) !important;
+ box-shadow:0 0 14px color-mix(in srgb,var(--v4-accent) 40%,transparent) !important;
 }
-.st-key-v4_quick_tile_0{--v4-accent:#00F598 !important;}
-.st-key-v4_quick_tile_1{--v4-accent:#B65CFF !important;}
-.st-key-v4_quick_tile_2{--v4-accent:#009DFF !important;}
-.st-key-v4_quick_tile_3{--v4-accent:#FFC928 !important;}
-.st-key-v4_quick_tile_4{--v4-accent:#FF65D6 !important;}
-.st-key-v4_quick_tile_5{--v4-accent:#0068DF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_quick_tile_0{--v4-accent:#00D77B !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_quick_tile_1{--v4-accent:#B65CFF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_quick_tile_2{--v4-accent:#009DFF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_quick_tile_3{--v4-accent:#FFC928 !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_quick_tile_4{--v4-accent:#FF65D6 !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_quick_tile_5{--v4-accent:#0068DF !important;}
 body:has(.st-key-v4_command_home) .st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button{
- background:linear-gradient(145deg,
- color-mix(in srgb,var(--v4-accent) 73%,#07365A) 0%,
- color-mix(in srgb,var(--v4-accent) 41%,#041D38) 61%,
- #031327 100%) !important;
- border:1px solid color-mix(in srgb,var(--v4-accent) 95%,white) !important;
- box-shadow:inset 0 1px rgba(239,253,255,.48),inset 0 -2px color-mix(in srgb,var(--v4-accent) 72%,transparent),
- 0 0 22px color-mix(in srgb,var(--v4-accent) 55%,transparent) !important;
-}
-body:has(.st-key-v4_command_home) .st-key-v4_risk button{
- border-left:3px solid #FF496E !important;
- background:linear-gradient(90deg,rgba(255,73,110,.29),rgba(5,39,70,.9)) !important;
- box-shadow:inset 0 1px rgba(255,200,212,.17),0 0 11px rgba(255,73,110,.12) !important;
+ background:linear-gradient(135deg,
+ color-mix(in srgb,var(--v4-accent) 78%,#07365A),
+ color-mix(in srgb,var(--v4-accent) 34%,#041D38)) !important;
+ border:1px solid var(--v4-accent) !important;
+ box-shadow:0 0 18px color-mix(in srgb,var(--v4-accent) 44%,transparent) !important;
 }
 body:has(.st-key-v4_command_home) .st-key-v4_tracking .v4-donut{
- filter:drop-shadow(0 0 11px rgba(0,217,255,.48)) saturate(1.3);
+ filter:drop-shadow(0 0 8px rgba(0,217,255,.32)) saturate(1.2);
+}
+body:has(.st-key-v4_command_home) .st-key-v4_risk button{
+ background:linear-gradient(90deg,rgba(255,73,110,.23),#052746) !important;
+ border-left:3px solid #FF496E !important;
 }
 body:has(.st-key-v4_command_home) .st-key-v4_customer_share button{
- background:linear-gradient(90deg,rgba(0,157,255,.65),rgba(182,92,255,.26) 80%,rgba(5,39,70,.86)) !important;
- box-shadow:0 0 15px rgba(0,157,255,.25) !important;
+ background:linear-gradient(90deg,#0068DF,#07365A) !important;
 }
-body:has(.st-key-v4_command_home) .v4-kpi strong,
-body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button strong{
- color:#F2F8FF !important;
- text-shadow:0 1px 8px rgba(0,217,255,.27) !important;
-}
+/* Restore non-home original theme variables: everything above is guarded by
+   :has(.st-key-v4_command_home) and no business widgets are reimplemented. */
 @media(max-width:900px){
+ body:has(.st-key-v4_command_home) [data-testid="stSidebar"][aria-expanded="true"]{
+  min-width:min(216px,85vw) !important;max-width:min(216px,85vw) !important;
+ }
  body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button:hover{
   transform:none !important;
  }
