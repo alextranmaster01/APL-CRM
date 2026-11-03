@@ -1,0 +1,141 @@
+"""V4 drilldown: read-only, role-gated record grouping and PO dossier.
+
+Navigation never guesses that identical PO numbers refer to the same customer.
+"""
+from __future__ import annotations
+from collections import defaultdict
+from datetime import date, datetime
+from typing import Iterable, Mapping
+from erp_po_hub import dossier as unified_dossier, po_key
+
+
+def text(v):
+    return str(v or "").strip()
+
+
+def number(v):
+    try:
+        return float(str(v or "0").replace(",", ""))
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def parse_day(v):
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text(v)[:10], fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def identity_for_row(table, row):
+    fields = {
+        "db_customer_orders": ("customer", "po_number"),
+        "crm_shared_history": ("customer", "po_number"),
+        "crm_payments": ("partner", "po_no"),
+        "crm_supplier_payments": ("customer", "customer_po"),
+        "crm_tracking": ("partner", "po_no"),
+        "crm_documents": ("customer", "po_no"),
+    }
+    cols = fields.get(table)
+    if cols is None:
+        return "", ""
+    return text(row.get(cols[0])), text(row.get(cols[1]))
+
+
+def display_rows(table, rows, *, year=None, month=None, customer="", po="", max_rows=800):
+    """Return verified, scoped detail records; no fuzzy PO-only matching."""
+    if table not in {"db_customer_orders", "crm_shared_history", "crm_payments",
+                     "crm_supplier_payments", "crm_tracking", "crm_documents"}:
+        return []
+    result = []
+    for r in rows or ():
+        who, number_po = identity_for_row(table, r)
+        if customer and po and po_key(who, number_po) != po_key(customer, po):
+            continue
+        if customer and not po and po_key(who, "x")[0] != po_key(customer, "x")[0]:
+            continue
+        if year is not None and table in ("db_customer_orders", "crm_shared_history"):
+            d = parse_day(r.get("order_date") if table == "db_customer_orders" else r.get("date"))
+            if d is None or d.year != year or (month is not None and d.month != month):
+                continue
+        result.append(dict(r))
+        if len(result) >= max_rows:
+            break
+    return result
+
+
+def customer_revenue(rows: Iterable[Mapping], year, month):
+    totals = defaultdict(float)
+    for row in rows or ():
+        d = parse_day(row.get("order_date"))
+        who = text(row.get("customer"))
+        if d is not None and (d.year, d.month) == (year, month) and who:
+            totals[who] += number(row.get("total_price"))
+    return sorted(totals.items(), key=lambda r: (-r[1], r[0].casefold()))
+
+
+def tracking_groups(rows):
+    """Deduplicate customer PO statuses, preserve a single latest source row."""
+    groups = {}
+    for row in rows or ():
+        if text(row.get("order_type")).upper() not in {"KH", "CUSTOMER"}:
+            continue
+        customer, po = identity_for_row("crm_tracking", row)
+        key = po_key(customer, po)
+        if not all(key):
+            continue
+        candidate = dict(row)
+        previous = groups.get(key)
+        # Prefer the largest ID when both IDs are comparable; otherwise source order.
+        if previous is None:
+            groups[key] = candidate
+        else:
+            try:
+                newest = float(candidate.get("id"))
+                older = float(previous.get("id"))
+            except (TypeError, ValueError):
+                newest, older = 1.0, 0.0
+            if newest >= older:
+                groups[key] = candidate
+    by = {"Đã giao": [], "Đang giao": [], "Chờ giao": [], "Quá hạn": []}
+    for row in groups.values():
+        status = text(row.get("status")).casefold()
+        due = parse_day(row.get("eta"))
+        if status == "delivered":
+            grp = "Đã giao"
+        elif due and due < date.today():
+            grp = "Quá hạn"
+        elif status in {"shipping", "shipped", "in transit", "in_transit"}:
+            grp = "Đang giao"
+        else:
+            grp = "Chờ giao"
+        by[grp].append(row)
+    return by
+
+
+def read_only_dossier(customer, po, datasets):
+    """Reuse the exact ERP cross-tab matching contract."""
+    return unified_dossier(customer, po, datasets)
+
+
+def sanitize_row(row):
+    """Hide operational/auth secrets even in an authorized dossier."""
+    banned = {"pw_hash", "token_hash", "password", "secret", "refresh_token",
+              "access_token", "api_key", "client_secret", "authorization"}
+    return {k: v for k, v in row.items() if k.casefold() not in banned}
+
+
+def safe_dossier_view(d):
+    related = {table: [sanitize_row(r) for r in records]
+               for table, records in d["related"].items()}
+    return {
+        "customer": d["customer"], "po": d["po"],
+        "related": related,
+        "unresolved_counts": {table: len(rows) for table, rows in d["unresolved"].items()},
+    }
