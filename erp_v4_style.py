@@ -1506,7 +1506,8 @@ body:has(.st-key-v4_command_home) .st-key-v4_shortcuts [class*="st-key-v4_quick_
 /* R1 / HARMONIZED OVERVIEW: small section marker, no greeting box in content. */
 body:has(.st-key-v4_command_home) .stMainBlockContainer {
   padding-top:1px !important;
-  padding-bottom:12px !important;
+  /* Reserve space for the fixed Smart Workspace taskbar; never hide the last PO. */
+  padding-bottom:62px !important;
 }
 body:has(.st-key-v4_command_home) .v4-overview-heading{
   display:flex;align-items:center;justify-content:space-between;
