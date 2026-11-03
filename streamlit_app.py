@@ -273,6 +273,19 @@ def _auto_row_height(df, cfg, max_lines=None):
             if max_lines and lines >= max_lines: return 16+20*max_lines
     return 16 + 20 * lines
 
+
+def kho_grid_geometry(wrap, row_count):
+    """Bound stock row height; one long cell must never inflate every warehouse row.
+
+    Stock uses Streamlit's uniform-row editor. Two/three wrapped text lines fit
+    into 68px; an existing row-detail popover displays exceptionally long cells.
+    Ten standard wrapped rows fit within the 720px grid scrolling viewport.
+    """
+    row_height = 68 if wrap else 36
+    count = max(1, int(row_count))
+    height = min(720, 38 + row_height * (min(count, 10) + 1))
+    return row_height, height
+
 def grid_column_pages(df, cfg, order=None, budget=1040):
     """One continuous grid: compact widths, no pagination or hidden column groups."""
     columns = [c for c in (list(order) if order is not None else list(df.columns)) if c in df and (c not in cfg or cfg[c] is not None)]
@@ -395,10 +408,16 @@ def _wrap_rows(fn):
                 config["pinned"] = c in leading
             kw["column_config"], kw["column_order"] = cfg, visible
             kw["width"] = "stretch"
-            rh = _auto_row_height(df[visible], cfg) if visible and len(df) else 36
-            image_height=64 if any((cfg.get(c,{}).get("type_config") or {}).get("type")=="image" for c in visible) else 0
-            # Streamlit enables text wrapping only above 4rem (~64px).
-            kw["row_height"] = max(68 if rh>36 else 34,image_height,rh)
+            if str(kw.get("key") or "").startswith("data_editor_inventory_"):
+                # Warehouse density is explicitly user-controlled. Avoid scanning
+                # thousands of records for the single longest cell and then
+                # applying that outlier's height to EVERY row.
+                kw["row_height"] = max(36, min(68, int(kw.get("row_height") or 68)))
+            else:
+                rh = _auto_row_height(df[visible], cfg) if visible and len(df) else 36
+                image_height=64 if any((cfg.get(c,{}).get("type_config") or {}).get("type")=="image" for c in visible) else 0
+                # Keep the existing row sizing of all other tabs untouched.
+                kw["row_height"] = max(68 if rh>36 else 34,image_height,rh)
             result = fn(data, *a, **kw)
             if changes and isinstance(result,pd.DataFrame) and len(result)==len(df):
                 result=result.astype(object).copy()
@@ -10031,8 +10050,8 @@ if t2:
             full_cols = _vc2.toggle("Đủ cột", key="inv_full", disabled=fit_cols,
                                     help="Hiện thêm: tổng tiền RMB, giá mua VND, tổng VND, leadtime, ghi chú")
             inv_wrap = _vc2.toggle("↵ Xuống dòng", value=True, key="inv_wrap",
-                                   help="Bật: chữ dài tự xuống dòng như Excel (mỗi dòng cao ~3 hàng chữ). Tắt: 1 hàng chữ / dòng, xem được nhiều dòng hơn")
-            _rh = 72 if inv_wrap else 35
+                                   help="Bật: dòng cao 68px, chữ tự xuống khoảng 2–3 dòng. Nội dung dài hơn xem ở '📖 Xem đủ nội dung dòng'. Tắt: 1 dòng cao 36px.")
+            _rh, _grid_height = kho_grid_geometry(inv_wrap, len(df_pur))
             # user 25/10: bỏ cột type (đã có ở báo giá); Nguồn ảnh dời ra cuối bên phải
             extra_cols = ["total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd", "leadtime", "note", "image_auto"]
             _main = [f for f, _ in KHO_FORM]
@@ -10083,7 +10102,7 @@ if t2:
                 df_pur,
                 column_config=column_config, column_order=col_order,
                 width="stretch",
-                height=min(680, 38 + _rh * (len(df_pur) + 1)), row_height=_rh,
+                height=_grid_height, row_height=_rh,
                 hide_index=True,
                 key=f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}"
             )
