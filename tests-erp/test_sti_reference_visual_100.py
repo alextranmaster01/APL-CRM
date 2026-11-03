@@ -73,6 +73,9 @@ def test_100_role_safe_reference_ui_regressions(case):
 
     # Dashboard is read-only for new image-inspired panels, and source KPI logic remains.
     assert SOURCE.count('margin_pct = (profit_total / margin_base * 100)') == 1
+    assert 'c1, c2, c3, c4, c5, c6 = st.columns(6)' in SOURCE
+    assert 'if SEE_PRICE:' in SOURCE
+    assert 'if "Tracking" in NAV_PAGES:' in SOURCE
     assert 'kpi(c1, "Doanh thu (PO khách)"' in SOURCE
     assert 'kpi(c4, "Biên lợi nhuận"' in SOURCE
     assert 'key="card_dash_sales_trend"' in SOURCE
@@ -86,7 +89,7 @@ def test_100_role_safe_reference_ui_regressions(case):
     assert 'if "Tracking" in NAV_PAGES:' in SOURCE
 
     # Reference CSS applies to Streamlit, not Vercel, without changing table behavior.
-    assert 'sti-ui-layout-20261103' in CSS
+    assert 'sti-zip-vercel-glass-20261101' in CSS
     assert 'backdrop-filter:none !important' in CSS
     assert '[data-testid="stDataEditor"]' in CSS
     assert '@media (max-width:768px)' in CSS
@@ -104,12 +107,12 @@ def test_theme_uses_style_only_html_not_markdown_raw_css():
     theme = runpy.run_path(str(ROOT / "streamlit_glass_theme.py"))["STAGING_GLASS_CSS"]
     assert 'st.html(STAGING_GLASS_CSS)' in SOURCE
     assert 'st.markdown(STAGING_GLASS_CSS' not in SOURCE
-    assert theme.count("<style") == 2
-    assert theme.count("</style>") == 2
+    assert theme.count("<style") == 1
+    assert theme.count("</style>") == 1
     assert theme.startswith("<style ")
     assert theme.rstrip().endswith("</style>")
-    assert len(theme) > 14000
-    assert "sti-ui-layout-20261103" in theme
+    assert len(theme) > 10000
+    assert "sti-zip-vercel-glass-20261101" in theme
     assert "data:image/svg+xml" in theme
     assert "onload=" not in theme
     assert "<script" not in theme
@@ -118,3 +121,28 @@ def test_business_source_is_only_changed_in_theme_renderer():
     """The previous theme-load invocation must be the only change in this fix."""
     assert SOURCE.count("st.html(STAGING_GLASS_CSS)") == 1
     assert SOURCE.count('from streamlit_glass_theme import STAGING_GLASS_CSS') == 1
+
+
+def test_zip_vercel_material_tokens_and_streamlit_safe_selectors():
+    """Visual regression against canonical color/material values in the supplied ZIP."""
+    assert "rgba(210,230,245,.16)" in CSS
+    assert "rgba(45,75,105,.18)" in CSS
+    assert "blur(24px) saturate(150%)" in CSS
+    assert "rgba(225,245,255,.22)" in CSS
+    assert "15.3vw" in CSS
+    for token in ("#101E30", "#0A1626", "#1479FF", "#2F9BFF",
+                  "#58D5FF", "#BDEBFF", "#E8C89D", "#F4C46A",
+                  "#26D991", "#FFB547", "#F45D67", "#F6FAFF", "#C3D2E2"):
+        assert token in CSS
+    assert "transform:none !important;backdrop-filter:none !important" in CSS
+    assert "sti-zip-vercel-glass-20261101" in CSS
+
+def test_native_widget_config_matches_zip_theme():
+    import tomllib
+    with (ROOT / ".streamlit/config.toml").open("rb") as fh:
+        cfg = tomllib.load(fh)["theme"]
+    assert cfg["primaryColor"] == "#2F9BFF"
+    assert cfg["backgroundColor"] == "#0A1626"
+    assert cfg["secondaryBackgroundColor"] == "#152740"
+    assert cfg["textColor"] == "#EAF2FB"
+    assert cfg["borderColor"] == "#284466"
