@@ -987,5 +987,143 @@ body:has(.st-key-v4_command_home) [class*="st-key-v4_quick_tile_"] button:focus-
   }
 }
 
+
+/* MASTER V4 SATURATED HOLOGRAPHIC NEON - 2026-11-03 */
+/* Strong saturated 3D glass: visual only. Neon lives on edges, cards and actions,
+   not across text or underlying data tables. No new sample data or fake status. */
+.st-key-v4_command_home {
+ --v4-glow-cyan:0 0 21px rgba(0,217,255,.45);
+ --v4-glow-green:0 0 21px rgba(0,245,152,.44);
+ --v4-glow-pink:0 0 21px rgba(255,101,214,.43);
+}
+body:has(.st-key-v4_command_home) .stApp{
+ background:
+ radial-gradient(680px 390px at 1% -5%,rgba(0,157,255,.26),transparent 65%),
+ radial-gradient(580px 440px at 93% 0%,rgba(0,217,255,.17),transparent 70%),
+ radial-gradient(610px 360px at 71% 100%,rgba(182,92,255,.12),transparent 70%),
+ linear-gradient(180deg,#031327 0%,#041D38 51%,#031327 100%) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-crm_header{
+ border-bottom:1px solid rgba(0,217,255,.76) !important;
+ box-shadow:inset 0 1px rgba(200,245,255,.16),
+ 0 0 20px rgba(0,217,255,.21),0 12px 25px rgba(0,5,25,.62) !important;
+}
+body:has(.st-key-v4_command_home) [data-testid="stSidebar"]{
+ border-right:1px solid rgba(0,157,255,.75) !important;
+ box-shadow:inset -1px 0 rgba(0,217,255,.24),10px 0 26px rgba(0,6,30,.60) !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-sb_nav_"] button[kind="primary"],
+body:has(.st-key-v4_command_home) [class*="st-key-sb_nav_"] [data-testid="stBaseButton-primary"]{
+ background:linear-gradient(105deg,rgba(0,157,255,.46),rgba(0,104,223,.34)) !important;
+ border:1px solid #00D9FF !important;
+ box-shadow:inset 0 1px rgba(235,251,255,.36),0 0 21px rgba(0,217,255,.42) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority,
+body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share,
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+body:has(.st-key-v4_command_home) .st-key-v4_status,
+body:has(.st-key-v4_command_home) .st-key-v4_recent,
+body:has(.st-key-v4_command_home) .st-key-v4_risk,
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts{
+ background:linear-gradient(148deg,rgba(11,69,101,.87) 0%,rgba(7,54,90,.89) 35%,rgba(5,39,70,.97) 83%) !important;
+ border:1px solid rgba(0,157,255,.73) !important;
+ box-shadow:inset 0 1px rgba(192,246,255,.30),inset 0 -2px rgba(0,104,223,.26),
+ 0 16px 32px -13px rgba(0,3,19,.93),0 0 19px rgba(0,157,255,.15) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority:hover,
+body:has(.st-key-v4_command_home) .st-key-v4_workflow:hover,
+body:has(.st-key-v4_command_home) .st-key-v4_tracking:hover,
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts:hover{
+ border-color:rgba(0,217,255,.90) !important;
+ box-shadow:inset 0 1px rgba(225,251,255,.39),0 18px 35px -13px rgba(0,3,19,.95),
+ 0 0 24px rgba(0,217,255,.29) !important;
+}
+/* Seven role/metric KPI cards. Keep foreground high contrast, make each
+   card hue materially visible over its glass, with a controlled neon glow. */
+.st-key-v4_kpi_card_0{--v4-accent:#00D9FF !important;}
+.st-key-v4_kpi_card_1{--v4-accent:#FF65D6 !important;}
+.st-key-v4_kpi_card_2{--v4-accent:#00F598 !important;}
+.st-key-v4_kpi_card_3{--v4-accent:#009DFF !important;}
+.st-key-v4_kpi_card_4{--v4-accent:#B65CFF !important;}
+.st-key-v4_kpi_card_5{--v4-accent:#00D9FF !important;}
+.st-key-v4_kpi_card_6{--v4-accent:#FF496E !important;}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{
+ border:1px solid color-mix(in srgb,var(--v4-accent) 95%,white) !important;
+ background:
+ radial-gradient(ellipse 145% 110% at 0% 0%,
+ color-mix(in srgb,var(--v4-accent) 46%,transparent),transparent 69%),
+ linear-gradient(145deg,
+ color-mix(in srgb,var(--v4-accent) 34%,#07365A) 0%,
+ color-mix(in srgb,var(--v4-accent) 18%,#052746) 47%,
+ #041D38 100%) !important;
+ box-shadow:inset 0 1px rgba(239,253,255,.51),inset 0 -3px 0 color-mix(in srgb,var(--v4-accent) 77%,transparent),
+ 0 15px 28px -10px rgba(0,4,24,.86),
+ 0 0 23px color-mix(in srgb,var(--v4-accent) 48%,transparent) !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button:hover{
+ transform:perspective(850px) rotateX(4deg) translateY(-4px) !important;
+ box-shadow:inset 0 1px rgba(244,254,255,.58),
+ 0 19px 33px -10px rgba(0,3,17,.96),
+ 0 0 32px color-mix(in srgb,var(--v4-accent) 65%,transparent) !important;
+}
+.st-key-v4_flow_step_0{--v4-accent:#00D9FF !important;}
+.st-key-v4_flow_step_1{--v4-accent:#B65CFF !important;}
+.st-key-v4_flow_step_2{--v4-accent:#FF65D6 !important;}
+.st-key-v4_flow_step_3{--v4-accent:#009DFF !important;}
+.st-key-v4_flow_step_4{--v4-accent:#00F598 !important;}
+.st-key-v4_flow_step_5{--v4-accent:#00D77B !important;}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_flow_step_"] button{
+ border:1px solid color-mix(in srgb,var(--v4-accent) 90%,white) !important;
+ background:linear-gradient(145deg,
+ color-mix(in srgb,var(--v4-accent) 55%,#07365A),
+ color-mix(in srgb,var(--v4-accent) 23%,#041D38) 63%,#031327) !important;
+ box-shadow:inset 0 1px rgba(232,253,255,.37),
+ 0 0 21px color-mix(in srgb,var(--v4-accent) 43%,transparent) !important;
+}
+.st-key-v4_quick_tile_0{--v4-accent:#00F598 !important;}
+.st-key-v4_quick_tile_1{--v4-accent:#B65CFF !important;}
+.st-key-v4_quick_tile_2{--v4-accent:#009DFF !important;}
+.st-key-v4_quick_tile_3{--v4-accent:#FFC928 !important;}
+.st-key-v4_quick_tile_4{--v4-accent:#FF65D6 !important;}
+.st-key-v4_quick_tile_5{--v4-accent:#0068DF !important;}
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button{
+ background:linear-gradient(145deg,
+ color-mix(in srgb,var(--v4-accent) 73%,#07365A) 0%,
+ color-mix(in srgb,var(--v4-accent) 41%,#041D38) 61%,
+ #031327 100%) !important;
+ border:1px solid color-mix(in srgb,var(--v4-accent) 95%,white) !important;
+ box-shadow:inset 0 1px rgba(239,253,255,.48),inset 0 -2px color-mix(in srgb,var(--v4-accent) 72%,transparent),
+ 0 0 22px color-mix(in srgb,var(--v4-accent) 55%,transparent) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_risk button{
+ border-left:3px solid #FF496E !important;
+ background:linear-gradient(90deg,rgba(255,73,110,.29),rgba(5,39,70,.9)) !important;
+ box-shadow:inset 0 1px rgba(255,200,212,.17),0 0 11px rgba(255,73,110,.12) !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_tracking .v4-donut{
+ filter:drop-shadow(0 0 11px rgba(0,217,255,.48)) saturate(1.3);
+}
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share button{
+ background:linear-gradient(90deg,rgba(0,157,255,.65),rgba(182,92,255,.26) 80%,rgba(5,39,70,.86)) !important;
+ box-shadow:0 0 15px rgba(0,157,255,.25) !important;
+}
+body:has(.st-key-v4_command_home) .v4-kpi strong,
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button strong{
+ color:#F2F8FF !important;
+ text-shadow:0 1px 8px rgba(0,217,255,.27) !important;
+}
+@media(max-width:900px){
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button:hover{
+  transform:none !important;
+ }
+}
+@media(prefers-reduced-motion:reduce){
+ body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button:hover{
+  transform:none !important;
+ }
+}
+
 </style>
 """.strip()
