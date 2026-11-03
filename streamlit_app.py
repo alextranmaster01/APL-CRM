@@ -13781,7 +13781,16 @@ if t5:
     t5_0, t5_1, t5_ship, t5_3 = st.tabs(_tk_labels, default=_tk_default)
     with t5_ship:   # 1 chỗ cho kiện hàng: nhận hàng + số HĐ HQ + tờ khai ECUS (quyền Invoice(HQ)) + QC
         render_shipments()
-        if "Invoice(HQ)" in _role_pages: st.divider(); render_customs_decl()
+        if "Invoice(HQ)" in _role_pages:
+            st.divider()
+            render_customs_decl()
+            st.divider()
+            try:
+                from erp_customs_valuation import render as render_customs_valuation
+                with st.expander("📦 BẢNG GIÁ KHAI NHẬP KHẨU · Formula Bar / PO / Excel", expanded=False):
+                    render_customs_valuation(st, fetch_all_rows, db_insert, db_update, st.session_state.get("auth_user"))
+            except Exception as _val_err:
+                st.error("Không mở được bảng giá Hải quan: " + str(_val_err)[:200])
         render_qc()
     with t5_0: render_po_follow()
 
