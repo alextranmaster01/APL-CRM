@@ -88,9 +88,9 @@ def test_v4_paint_must_resolve_from_original_zip_only():
     from erp_v4_home import _approved_color
     root = Path(__file__).resolve().parents[1]
     style = (root / "erp_v4_style.py").read_text(encoding="utf-8")
-    assert not re.findall(r"#[0-9A-Fa-f]{3,8}\\b", style)
-    assert not re.findall(r"rgba?\\(", style)
-    tokens = set(re.findall(r"var\\((--sti-[a-z-]+)\\)", style))
+    assert not re.findall(r"#[0-9A-Fa-f]{3,8}\b", style)
+    assert not re.findall(r"rgba?\(", style)
+    tokens = set(re.findall(r"var\((--sti-[a-z-]+)\)", style))
     source_tokens = set(re.findall(r"(--sti-[a-z-]+):", STAGING_GLASS_CSS))
     assert tokens and tokens.issubset(source_tokens)
     assert _approved_color("cyan") == "#58D5FF"
