@@ -1,0 +1,344 @@
+"""APL CRM — customs import valuation worksheet (STAGING).
+No alteration of supplier or customer PO values; proposal != customs declaration.
+Server-side authenticated role context inherited from existing Streamlit app.
+"""
+from __future__ import annotations
+import ast
+import io
+import operator
+import re
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from datetime import datetime, timezone
+from uuid import uuid4
+
+BATCH = "crm_customs_valuation_batches"
+LINES = "crm_customs_valuation_lines"
+AUDIT = "crm_customs_valuation_audit"
+_ALLOWED = {"BUY", "SALE", "RATE", "QTY", "FX", "FREIGHT", "INSURANCE"}
+_OPS = {ast.Add:operator.add, ast.Sub:operator.sub, ast.Mult:operator.mul, ast.Div:operator.truediv}
+SAFE_FIELDS = ("item_code","item_name","part_number","model","brand","specs","material",
+               "usage","origin","condition","hs_code","qty","uom","buy_unit","buy_currency",
+               "sale_unit","sale_currency","formula","reference_unit","declaration_unit",
+               "declaration_currency","fx_rate","net_kg","gross_kg","invoice_no","package_no","evidence")
+
+
+def D(value):
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        x=Decimal(str(value).replace(",",""))
+        if not x.is_finite():
+            raise ValueError("Non-finite numeric")
+        return x
+    except (InvalidOperation,ValueError) as e:
+        raise ValueError(f"Số không hợp lệ: {value}") from e
+
+
+def calc_formula(formula, values):
+    """Tiny Excel-style AST interpreter. Never eval/exec, no arbitrary functions."""
+    text=(formula or "").strip().upper()
+    if not text.startswith("=") or len(text)>220:
+        raise ValueError("Công thức phải bắt đầu bằng = và tối đa 220 ký tự")
+    text=re.sub(r"(\d+(?:\.\d+)?)%",lambda m:"("+m.group(1)+"/100)",text[1:])
+    try: tree=ast.parse(text,mode="eval")
+    except SyntaxError as e: raise ValueError("Cú pháp công thức không hợp lệ") from e
+    steps=[0]
+    def walk(node,depth=0):
+        steps[0]+=1
+        if depth>15 or steps[0]>80:
+            raise ValueError("Công thức quá phức tạp")
+        if isinstance(node,ast.Expression): return walk(node.body,depth+1)
+        if isinstance(node,ast.Constant) and type(node.value) in (float,int):
+            return Decimal(str(node.value))
+        if isinstance(node,ast.Name) and node.id in _ALLOWED:
+            x=D(values.get(node.id))
+            if x is None: raise ValueError(f"Thiếu giá trị {node.id}")
+            return x
+        if isinstance(node,ast.UnaryOp) and isinstance(node.op,(ast.USub,ast.UAdd)):
+            val=walk(node.operand,depth+1)
+            return -val if isinstance(node.op,ast.USub) else val
+        if isinstance(node,ast.BinOp) and type(node.op) in _OPS:
+            a,b=walk(node.left,depth+1),walk(node.right,depth+1)
+            if isinstance(node.op,ast.Div) and b==0: raise ValueError("Chia cho 0")
+            return _OPS[type(node.op)](a,b)
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
+            name=node.func.id
+            args=[walk(x,depth+1) for x in node.args]
+            if name=="MIN" and args: return min(args)
+            if name=="MAX" and args: return max(args)
+            if name=="ROUND" and len(args)==2:
+                places=int(args[1])
+                if places<-6 or places>8: raise ValueError("ROUND: số chữ số ngoài giới hạn")
+                return args[0].quantize(Decimal(1).scaleb(-places),rounding=ROUND_HALF_UP)
+        raise ValueError("Công thức chứa hàm, tên hoặc thao tác không được phép")
+    ans=walk(tree)
+    if not ans.is_finite() or abs(ans)>Decimal("1e16"):
+        raise ValueError("Kết quả nằm ngoài giới hạn")
+    return ans
+
+
+def values_for(row,rate,freight=0,insurance=0):
+    return {"BUY":row.get("buy_unit"),"SALE":row.get("sale_unit"),"RATE":rate,
+            "QTY":row.get("qty"),"FX":row.get("fx_rate"),
+            "FREIGHT":freight,"INSURANCE":insurance}
+
+
+def row_from_supplier(source):
+    qty=D(source.get("qty")) or Decimal(0)
+    buy=D(source.get("buying_price_rmb"))
+    sale=None
+    return dict(source_supplier_line_id=source.get("id"),supplier_po=str(source.get("po_number") or ""),
+        customer_po=str(source.get("customer_po") or ""),customer=str(source.get("customer") or ""),
+        supplier=str(source.get("supplier") or ""),item_code=str(source.get("item_code") or ""),
+        item_name=str(source.get("item_name") or ""),specs=str(source.get("specs") or ""),
+        qty=float(qty),uom="PCS",buy_unit=float(buy) if buy is not None else None,
+        buy_currency="RMB",sale_unit=sale,sale_currency="VND",
+        formula="=BUY",review_status="UNVERIFIED",declaration_currency="RMB")
+
+
+def spreadsheet_bytes(batch, rows, approved=False):
+    from openpyxl import Workbook
+    from openpyxl.styles import PatternFill, Font, Alignment
+    from openpyxl.utils import get_column_letter
+    wb=Workbook(); ws=wb.active;ws.title="CUSTOMS DATA"
+    cols=[("Supplier PO","supplier_po"),("Customer PO","customer_po"),("Supplier","supplier"),
+      ("Item code","item_code"),("Item name","item_name"),("Part number","part_number"),
+      ("Model","model"),("Brand","brand"),("Detailed specifications","specs"),
+      ("Material","material"),("Function / Usage","usage"),("Condition","condition"),
+      ("Country of Origin","origin"),("HS Code - verify","hs_code"),("Quantity","qty"),
+      ("Unit","uom"),("Proposed declaration unit value","declaration_unit"),
+      ("Declaration currency","declaration_currency"),("Invoice number","invoice_no"),
+      ("AWB / Package","package_no"),("Net weight kg","net_kg"),("Gross weight kg","gross_kg"),
+      ("Evidence","evidence")]
+    ws.append([x[0] for x in cols]+["Declaration total"])
+    for r in rows:
+        line=[r.get(field) for _,field in cols]
+        qty=D(r.get("qty"));price=D(r.get("declaration_unit"))
+        total=qty*price if qty is not None and price is not None else None
+        ws.append([clean_excel(v) for v in line]+[float(total) if total is not None else None])
+    qa=wb.create_sheet("VALIDATION")
+    qa.append(["Line","PO NCC","Item code","Needs review"])
+    needed=("specs","origin","hs_code","qty","declaration_unit","declaration_currency")
+    for i,r in enumerate(rows,2):
+        missing=[k for k in needed if r.get(k) is None or str(r.get(k)).strip()==""]
+        if missing or r.get("review_status")!="VERIFIED":
+            qa.append([i,r.get("supplier_po"),r.get("item_code"),", ".join(missing or ["Status unverified"])])
+    src=wb.create_sheet("INTERNAL RECONCILIATION")
+    src.append(["Supplier PO","Item code","BUY","BUY Currency","SALE","SALE Currency",
+                "Formula","Reference Unit","Declaration Unit","Status"])
+    for r in rows:
+        src.append([clean_excel(r.get(k)) for k in
+                    ("supplier_po","item_code","buy_unit","buy_currency","sale_unit","sale_currency",
+                     "formula","reference_unit","declaration_unit","review_status")])
+    inf=wb.create_sheet("EXPORT INFO")
+    for pair in (("Batch",batch.get("batch_code")),("Status",batch.get("status")),
+                 ("Version",batch.get("version")),("Approved export",str(approved)),
+                 ("Exported UTC",datetime.now(timezone.utc).isoformat()),
+                 ("Note","DRAFT — NOT FOR FILING" if not approved else "APPROVED FOR BROKER REVIEW")):
+        inf.append(pair)
+    for sheet in wb:
+        sheet.freeze_panes="A2";sheet.auto_filter.ref=sheet.dimensions
+        for cell in sheet[1]:
+            cell.fill=PatternFill("solid",fgColor="10355B")
+            cell.font=Font(color="FFFFFF",bold=True)
+            cell.alignment=Alignment(wrap_text=True,vertical="center")
+        sheet.row_dimensions[1].height=34
+        for col in sheet.columns:
+            letter=get_column_letter(col[0].column)
+            width=min(48,max(14,max(len(str(c.value or "")) for c in list(col)[:100])+3))
+            sheet.column_dimensions[letter].width=width
+            for c in col[1:]: c.alignment=Alignment(wrap_text=True,vertical="top")
+    out=io.BytesIO();wb.save(out);return out.getvalue()
+
+
+def clean_excel(value):
+    # prevent spreadsheet formula injection in content coming from suppliers/POs
+    if isinstance(value,str) and value.lstrip().startswith(("=","+","-","@")):
+        return "'"+value
+    return value
+
+
+def render(st, fetch_rows, insert, update, user):
+    """Integrated inside the existing authorized Invoice(HQ)/Tracking tab."""
+    import pandas as pd
+    st.markdown("### 🧾 Bảng giá nhập khẩu · Formula Bar")
+    st.caption("Dữ liệu lấy từ PO NCC; dữ liệu nhập, công thức và giá dự kiến lưu độc lập trong Supabase. "
+               "Không thay trị giá ECUS hoặc giá mua gốc.")
+    try:
+        batches=fetch_rows(BATCH)
+        sources=fetch_rows("db_supplier_orders")
+    except Exception as e:
+        st.error("Không đọc được dữ liệu Hải quan: "+str(e)[:180]);return
+    if not isinstance(batches,list) or not isinstance(sources,list):
+        st.error("Nguồn dữ liệu chưa sẵn sàng.");return
+    actor=str((user or {}).get("username") or (user or {}).get("full_name") or "unknown")
+    bleft,bright=st.columns([3,1])
+    with bleft:
+        choices={str(b.get("batch_code")):b for b in batches}
+        selected=st.selectbox("Lô nhập khẩu đã lưu",["— Chọn lô —"]+sorted(choices,reverse=True),
+                              key="customs_value_batch")
+    with bright:
+        if st.button("➕ Tạo lô mới",key="customs_value_new",width="stretch"):
+            code="IMP-"+datetime.now(timezone.utc).strftime("%Y%m%d")+"-"+uuid4().hex[:6].upper()
+            try:
+                insert(BATCH,[{"batch_code":code,"created_by":actor,"updated_by":actor}])
+                insert(AUDIT,[{"batch_id":_find_batch_id(st,fetch_rows,code),"actor":actor,
+                                "action":"CREATE_BATCH","details":{}}])
+                st.session_state["customs_value_batch"]=code
+                st.rerun()
+            except Exception as e:
+                st.error("Không thể lưu lô mới: "+str(e)[:180])
+    batch=choices.get(selected)
+    if not batch:
+        st.info("Tạo hoặc chọn một lô để lấy item từ PO NCC, lưu công thức và xuất Excel.")
+        return
+    status=batch.get("status") or "DRAFT"
+    st.caption(f"Trạng thái: {status} · Phiên bản: {batch.get('version',1)} · "
+               f"Mã lô: {batch.get('batch_code')}")
+    editable=status in ("DRAFT","REVIEW")
+    if editable:
+        distinct=sorted({str(r.get("po_number") or "") for r in sources if r.get("po_number")})
+        po=st.selectbox("Chọn PO NCC để lấy item",["— Chọn PO NCC —"]+distinct,
+                         key="customs_value_po")
+        if st.button("📥 Thêm tất cả item PO vào lô",key="customs_value_import",
+                     disabled=po=="— Chọn PO NCC —"):
+            existing=fetch_rows(LINES)
+            keys={str(x.get("source_supplier_line_id")) for x in existing
+                  if str(x.get("batch_id"))==str(batch["id"])}
+            additions=[]
+            for src in sources:
+                if str(src.get("po_number"))!=po:continue
+                if str(src.get("id")) in keys:continue
+                try:
+                    row=row_from_supplier(src)
+                    if row["qty"]<=0:continue
+                    row["batch_id"]=batch["id"];additions.append(row)
+                except Exception as e:
+                    st.warning(f"Bỏ dòng nguồn id={src.get('id')}: {str(e)[:100]}")
+            if additions:
+                try:
+                    insert(LINES,additions)
+                    insert(AUDIT,[{"batch_id":batch["id"],"actor":actor,
+                                   "action":"IMPORT_PO_LINES","details":{"source_po":po,"count":len(additions)}}])
+                    st.success(f"Đã lưu {len(additions)} item từ PO {po}")
+                    st.rerun()
+                except Exception as e:
+                    st.error("Lỗi lưu dòng Hải quan: "+str(e)[:200])
+            else:st.info("Không có item mới đủ số lượng hợp lệ.")
+    try:
+        all_lines=fetch_rows(LINES)
+    except Exception as e:
+        st.error("Không đọc được dòng Hải quan: "+str(e)[:200]);return
+    lines=[x for x in all_lines if str(x.get("batch_id"))==str(batch["id"])]
+    if not lines:
+        st.info("Lô chưa có item. Hãy chọn PO NCC rồi thêm các dòng.");return
+    st.markdown("**ƒx · Công thức áp dụng cột Giá tham chiếu**")
+    f1,f2,f3=st.columns([5,1.5,1.5])
+    formula=f1.text_input("Formula",value="=BUY",key="customs_value_formula",
+                 help="Ví dụ =BUY, =BUY*95%, =SALE*90%, =ROUND(BUY*RATE,2)")
+    rate=f2.number_input("RATE",min_value=0.,max_value=10.,value=0.95,step=0.01,
+                         key="customs_value_rate")
+    apply_scope=f3.selectbox("Phạm vi",["Toàn bộ dòng","Dòng đã tick"],key="customs_value_scope")
+    st.caption("BUY (giá mua RMB), SALE (giá bán VND), QTY, RATE, FX; "
+               "không trộn giá khác đồng tiền nếu chưa quy đổi.")
+    edited_rows=[]
+    for line in lines:
+        edited_rows.append({"Chọn":False,"id":line["id"],"PO NCC":line.get("supplier_po") or "",
+                            "Item code":line.get("item_code") or "",
+                            "Tên hàng":line.get("item_name") or "",
+                            "Specs":line.get("specs") or "",
+                            "SL":float(D(line.get("qty")) or 0),
+                            "Giá mua":float(D(line.get("buy_unit")) or 0) if line.get("buy_unit") is not None else None,
+                            "Giá bán":float(D(line.get("sale_unit"))) if line.get("sale_unit") is not None else None,
+                            "Giá tham chiếu":float(D(line.get("reference_unit"))) if line.get("reference_unit") is not None else None,
+                            "Đơn giá dự kiến khai":float(D(line.get("declaration_unit"))) if line.get("declaration_unit") is not None else None,
+                            "HS Code":line.get("hs_code") or "",
+                            "Xuất xứ":line.get("origin") or "",
+                            "Trạng thái":line.get("review_status") or "UNVERIFIED"})
+    frame=pd.DataFrame(edited_rows)
+    edited=st.data_editor(frame,hide_index=True,width="stretch",
+                          disabled=["id","PO NCC","Item code","Tên hàng","Giá mua","Giá bán","Giá tham chiếu"],
+                          key="customs_value_editor",num_rows="fixed")
+    updates={}
+    if st.button("ƒx Apply → Preview",key="customs_value_apply",disabled=not editable):
+        errors=[]
+        for _,r in edited.iterrows():
+            if apply_scope=="Dòng đã tick" and not bool(r["Chọn"]):continue
+            row=next(x for x in lines if str(x["id"])==str(r["id"]))
+            try:
+                if "BUY" in formula.upper() and row.get("buy_unit") is None:
+                    raise ValueError("Chưa có giá mua NCC")
+                if "SALE" in formula.upper() and row.get("sale_unit") is None:
+                    raise ValueError("Chưa có giá bán đã đối chiếu")
+                calculated=calc_formula(formula,values_for(row,rate))
+                updates[str(r["id"])]=str(calculated)
+            except Exception as e:
+                errors.append(f"{r['Item code']}: {e}")
+        if errors:
+            st.error("Không Apply vì có lỗi: "+"; ".join(errors[:5]))
+        elif not updates:st.warning("Chưa có dòng nào được chọn.")
+        else:
+            st.session_state["customs_val_preview"]={"batch_id":str(batch["id"]),
+                                                       "formula":formula,"values":updates}
+            st.rerun()
+    pending=st.session_state.get("customs_val_preview") or {}
+    if pending.get("batch_id")==str(batch["id"]) and pending.get("values"):
+        with st.container(border=True):
+            st.markdown("**Preview trước khi ghi database**")
+            st.dataframe(pd.DataFrame([{"Item":next((x.get("item_code") for x in lines
+                        if str(x["id"])==key),""),
+                        "Reference Unit":val,"Formula":pending["formula"]}
+                        for key,val in pending["values"].items()]),
+                         hide_index=True,width="stretch")
+            if st.button("💾 Save công thức & giá tham chiếu",key="customs_value_save_formula",
+                         disabled=not editable,type="primary"):
+                try:
+                    for lid,value in pending["values"].items():
+                        update(LINES,{"formula":pending["formula"],"reference_unit":value,
+                                      "updated_at":datetime.now(timezone.utc).isoformat()},"id",lid)
+                    insert(AUDIT,[{"batch_id":batch["id"],"actor":actor,
+                                   "action":"FORMULA_APPLY","details":pending}])
+                    st.session_state.pop("customs_val_preview",None)
+                    st.success("Đã lưu công thức và giá tham chiếu vào database.")
+                    st.rerun()
+                except Exception as e:
+                    st.error("Lỗi Save; kiểm tra từng dòng trước khi thử lại: "+str(e)[:200])
+    if st.button("💾 Lưu chỉnh sửa thông số / giá khai dự kiến",key="customs_value_save_rows",
+                 disabled=not editable):
+        try:
+            for _,r in edited.iterrows():
+                old=next(x for x in lines if str(x["id"])==str(r["id"]))
+                new={"specs":str(r["Specs"] or ""),"origin":str(r["Xuất xứ"] or ""),
+                     "hs_code":str(r["HS Code"] or ""),"review_status":str(r["Trạng thái"] or "UNVERIFIED"),
+                     "declaration_unit":None if pd.isna(r["Đơn giá dự kiến khai"]) else float(r["Đơn giá dự kiến khai"])}
+                if new["declaration_unit"] is not None and new["declaration_unit"]<0:
+                    raise ValueError("Đơn giá khai không thể âm")
+                diff={k:v for k,v in new.items() if str(v)!=str(old.get(k))}
+                if diff:
+                    update(LINES,diff,"id",old["id"])
+                    insert(AUDIT,[{"batch_id":batch["id"],"line_id":old["id"],
+                        "actor":actor,"action":"EDIT_LINE",
+                        "details":{"changed_fields":list(diff)}}])
+            st.success("Đã lưu chỉnh sửa.");st.rerun()
+        except Exception as e:
+            st.error("Lưu chưa hoàn tất: "+str(e)[:180])
+    st.divider()
+    valid=all(r.get("review_status")=="VERIFIED" and r.get("declaration_unit") is not None
+              and r.get("specs") and r.get("origin") and r.get("hs_code") for r in lines)
+    st.caption("File gửi khai thuê không chứa sheet đối chiếu nội bộ. Các giá trị chưa duyệt có dấu DRAFT.")
+    try:
+        data=spreadsheet_bytes(batch,lines,approved=status=="APPROVED" and valid)
+        st.download_button("⬇ Export Excel · Hồ sơ Hải quan",data=data,
+            file_name=f"APL_CUSTOMS_{batch['batch_code']}_v{batch.get('version',1)}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="customs_value_export")
+    except Exception as e:
+        st.error("Không thể tạo Excel: "+str(e)[:180])
+
+
+def _find_batch_id(st,fetch_rows,code):
+    rows=fetch_rows(BATCH)
+    match=next((x for x in rows if x.get("batch_code")==code),None)
+    if not match:
+        raise RuntimeError("Chưa đọc được batch ID mới sau khi tạo")
+    return match["id"]
