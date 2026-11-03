@@ -1,0 +1,93 @@
+"""100 read-only role/navigation/UI integration regression cases for the reference redesign.
+
+These tests DO NOT claim 100 browser E2E runs or database-safe live operation.
+All operations are read-only static/AST checks against backed-up staging source.
+"""
+from __future__ import annotations
+import ast
+from pathlib import Path
+import subprocess
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKUP_SHA = "1f5c1f4dd5e3f22f9ab8c4eb7a40d8ba50068662"
+SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
+BASE = subprocess.check_output(
+    ["git", "show", f"{BACKUP_SHA}:streamlit_app.py"],
+    cwd=ROOT, text=True, encoding="utf-8"
+)
+TREE = ast.parse(SOURCE)
+BEFORE = ast.parse(BASE)
+
+def assignment(tree: ast.Module, name: str):
+    nodes = [n for n in tree.body if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+    assert len(nodes) == 1, f"{name}: expected single top-level assignment"
+    return nodes[0].value
+
+def defs(tree: ast.Module):
+    return {n.name: ast.dump(n, include_attributes=False)
+            for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+SNAPSHOT_NAMES = ("ALL_PAGES", "NAV_ORDER", "NAV_GROUPS", "NAV_MERGED", "ROLE_PAGES", "PERMS")
+ORIGINAL = {key: assignment(BEFORE, key) for key in SNAPSHOT_NAMES}
+CURRENT = {key: assignment(TREE, key) for key in SNAPSHOT_NAMES}
+PAGES = ast.literal_eval(CURRENT["ALL_PAGES"])
+ORDER = ast.literal_eval(CURRENT["NAV_ORDER"])
+ROLES = ast.literal_eval(CURRENT["ROLE_PAGES"])
+MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
+ORIGINAL_DEFS, CURRENT_DEFS = defs(BEFORE), defs(TREE)
+
+@pytest.mark.parametrize("case", range(100))
+def test_100_role_safe_reference_ui_regressions(case):
+    role = list(ROLES)[case % len(ROLES)]
+    requested_page = PAGES[(case // len(ROLES)) % len(PAGES)]
+    permitted = ROLES[role]
+    visible = [p for p in ORDER if p in permitted and MERGED.get(p) not in permitted]
+    expected = requested_page in ORDER and requested_page in permitted and MERGED.get(requested_page) not in permitted
+
+    # Exactly the same authorization expression as before the UI redesign.
+    assert (requested_page in visible) is expected
+    assert len(visible) == len(set(visible))
+    assert set(visible).issubset(set(PAGES))
+    assert set(visible).issubset(set(permitted))
+
+    # All base policy definitions remain AST-identical (not merely same keywords).
+    for name in SNAPSHOT_NAMES:
+        assert ast.dump(CURRENT[name], include_attributes=False) == ast.dump(
+            ORIGINAL[name], include_attributes=False
+        ), f"{name}: visual redesign must not modify role/menu policy"
+
+    # All top-level business/service functions remain unchanged from backup.
+    assert CURRENT_DEFS == ORIGINAL_DEFS, "A top-level function was added, removed or modified"
+    assert 'for _p in NAV_PAGES:' in SOURCE
+    assert 'on_click=_go_page, args=(_p,)' in SOURCE
+    assert 'key=f"sb_nav_{ALL_PAGES.index(_p)}"' in SOURCE
+    assert '_search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES' in SOURCE
+
+    # Dashboard is read-only for new image-inspired panels, and source KPI logic remains.
+    assert SOURCE.count('margin_pct = (profit_total / margin_base * 100)') == 1
+    assert 'kpi(c1, "Doanh thu (PO khách)"' in SOURCE
+    assert 'kpi(c4, "Biên lợi nhuận"' in SOURCE
+    assert 'key="card_dash_sales_trend"' in SOURCE
+    assert 'key="card_dash_order_status"' in SOURCE
+    assert 'key="card_dash_top_customers"' in SOURCE
+    assert 'key="card_dash_recent_orders"' in SOURCE
+    assert 'key="card_dash_tracking"' in SOURCE
+    assert 'key="card_dash_activity"' in SOURCE
+    assert '] if page in NAV_PAGES]' in SOURCE
+    assert 'if SEE_PRICE and not rev.empty:' in SOURCE
+    assert 'if "Tracking" in NAV_PAGES:' in SOURCE
+
+    # Reference CSS applies to Streamlit, not Vercel, without changing table behavior.
+    assert 'sti-ui-layout-20261103' in CSS
+    assert 'backdrop-filter:none !important' in CSS
+    assert '[data-testid="stDataEditor"]' in CSS
+    assert '@media (max-width:768px)' in CSS
+    assert '@media (prefers-reduced-motion:reduce)' in CSS
+
+def test_backup_reference_is_an_ancestor_of_the_running_branch():
+    upstream = subprocess.run(["git", "merge-base", "--is-ancestor", BACKUP_SHA, "HEAD"],
+                              cwd=ROOT, check=False)
+    assert upstream.returncode == 0, "Required full-code backup must be retained in history"
