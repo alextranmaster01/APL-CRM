@@ -91,7 +91,7 @@ jobs:
           at2 = check(AppTest.from_file(p, default_timeout=60).run(), "new V4 alert session")
           at2 = check(at2.button(key="v4_kb_1_0").click().run(), "kanban → selected PO")
           assert at2.session_state["_erp_group"] == "follow_today"
-          assert at2.session_state.get("_v4_full_alerts")
-          assert at2.session_state.get("_v4_selected_action")
+          assert at2.session_state["_v4_full_alerts"]
+          assert at2.session_state["_v4_selected_action"]
           print("V4_REAL_STREAMLIT_WIDGET_DRILLDOWN_PASSED")
           PY
