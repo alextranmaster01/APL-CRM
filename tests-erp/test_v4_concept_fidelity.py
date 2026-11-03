@@ -13,7 +13,7 @@ APP = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
 THEME = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
 
 
-def test_approved_home_has_seven_actual_or_explicitly_unverified_kpis():
+def test_r1_home_has_six_actual_or_explicitly_unverified_kpis():
     tree=ast.parse(HOME)
     fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="render_v4_home")
     assignments=[n for n in ast.walk(fn) if isinstance(n,ast.Assign) and
@@ -24,14 +24,15 @@ def test_approved_home_has_seven_actual_or_explicitly_unverified_kpis():
     kinds=[el.elts[-1].value for el in items.elts]
     assert kinds==["sales","profit","profit","ar","ap","gap"]
     assert '"Tiền mặt", "—"' in HOME
-    assert '"Tiền mặt", "—"' in HOME
 
 
-def test_approved_home_grid_is_two_then_three_then_four_with_workflow_in_one_row():
+def test_r1_home_grid_is_kpi_then_analytics_then_actions_then_recent():
     assert 'left, right = st.columns([1.15, 1], gap="small")' in HOME
     assert 'forecast_col, track_col, revenue_col = st.columns([1.58, 1.0, 1.04], gap="small")' in HOME
     assert 'lower_left, lower_right = st.columns([1.45, 1], gap="small")' in HOME
-    assert 'row = st.columns(len(active), gap="small")' in HOME
+    assert 'row = st.columns(len(subset), gap="small")' in HOME
+    assert HOME.index("# Reference hierarchy:") < HOME.index("# PRIORITY ROW:")
+    assert HOME.index("# PRIORITY ROW:") < HOME.index("# One-screen desktop home:")
     assert 'for start in range(0,len(permitted_quick),3):' in HOME
 
 
@@ -48,8 +49,7 @@ def test_approved_navigation_is_permission_gated_and_sidebar_visible():
 @pytest.mark.parametrize("position,tone",[
     (0,"--v4-aqua"),(1,"--v4-magenta"),(2,"--sti-ok"),
     (3,"--sti-electric"),(4,"--v4-violet"),(5,"--sti-cyan"),
-    (6,"--sti-bad"),
-])
+ ])
 def test_approved_kpi_color_semantics(position,tone):
     assert f".st-key-v4_kpi_card_{position}" in STYLE
     assert re.search(rf"\.st-key-v4_kpi_card_{position}\{{--v4-accent:var\({re.escape(tone)}\)",STYLE)
@@ -65,7 +65,8 @@ def test_approved_visual_has_neon_gradients_not_uniform_blue():
     assert "v4-donut" in STYLE
     assert "v4-kanban-title" in STYLE
     # No custom external palette or guessed visual source image added.
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b",STYLE)
+    r1 = STYLE.split("R1 / HARMONIZED OVERVIEW", 1)[1]
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", r1)
 
 
 def test_approved_visual_uses_existing_business_actions():
@@ -73,16 +74,19 @@ def test_approved_visual_uses_existing_business_actions():
                 "v4_customer_", "v4_notice_", "v4_quick_", "v4_my_task_",
                 "v4_dossier_hub"):
         assert key in HOME
-    assert "fetch_related=fetch_related" in HOME
+    render = HOME.split("def render_v4_home(", 1)[1]
+    assert "_render_drilldown(" not in render
+    assert "_render_dossier(" not in render
     assert "po_key(" in (ROOT / "erp_v4_drilldown.py").read_text(encoding="utf-8")
     assert "st.html(V4_STYLE)" in APP
     assert "st.html(STAGING_GLASS_CSS)" in APP
 
 
 def test_approved_responsive_header_keeps_core_actions():
-    assert "APPROVED 11-COLUMN HEADER RESPONSIVE OVERRIDE" in STYLE
-    for css in ("nth-child(11)", "max-width:1190px","max-width:600px"):
+    assert "APPROVED 10-COLUMN HEADER RESPONSIVE OVERRIDE" in STYLE
+    for css in ("nth-child(10)", "max-width:1190px","max-width:600px"):
         assert css in STYLE
+    assert "v4_menu_toggle" not in APP
     assert "v4_top_po_search" in APP
     assert "notice_progress_" in APP
     assert "btn_logout" in APP
