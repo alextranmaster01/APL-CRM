@@ -824,5 +824,56 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
   }
   .st-key-crm_header{margin-left:-6px !important;margin-right:-6px !important;}
 }
+
+/* V4 FIDELITY PASS 2026-11-03 — CSS only; no business/data changes.
+   Scope every correction to the command center to protect other ERP tabs. */
+@media (min-width:1191px) {
+  body:has(.st-key-v4_command_home) .st-key-v4_kpi_row [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    min-width:0 !important;
+  }
+  body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button {
+    overflow:hidden !important;
+  }
+  body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button p {
+    overflow-wrap:anywhere !important;
+    white-space:normal !important;
+  }
+}
+/* Keep source details and action labels readable on narrow screens.
+   Horizontal scrolling is confined to data grids, never the whole page. */
+@media (max-width:1190px) {
+  body:has(.st-key-v4_command_home) .st-key-crm_header {
+    max-width:100% !important;
+  }
+  body:has(.st-key-v4_command_home) .st-key-crm_header [data-testid="stHorizontalBlock"] {
+    min-width:0 !important;
+  }
+  body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button p,
+  body:has(.st-key-v4_command_home) [class*="st-key-v4_quick_tile_"] button p {
+    white-space:normal !important;
+    overflow-wrap:anywhere !important;
+  }
+}
+@media (max-width:600px) {
+  body:has(.st-key-v4_command_home) .v4-welcome {
+    flex-wrap:wrap !important;
+    align-items:flex-start !important;
+  }
+  body:has(.st-key-v4_command_home) .v4-welcome h1 {
+    line-height:1.15 !important;
+  }
+  body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button {
+    min-width:0 !important;
+    height:auto !important;
+    min-height:92px !important;
+  }
+}
+/* Keyboard and touch accessibility for clickable drilldowns. */
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button:focus-visible,
+body:has(.st-key-v4_command_home) [class*="st-key-v4_flow_step_"] button:focus-visible,
+body:has(.st-key-v4_command_home) [class*="st-key-v4_quick_tile_"] button:focus-visible {
+  outline:2px solid var(--sti-cyan) !important;
+  outline-offset:2px !important;
+}
 </style>
 """.strip()
