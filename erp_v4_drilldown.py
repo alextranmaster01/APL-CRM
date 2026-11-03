@@ -80,8 +80,9 @@ def customer_revenue(rows: Iterable[Mapping], year, month):
     return sorted(totals.items(), key=lambda r: (-r[1], r[0].casefold()))
 
 
-def tracking_groups(rows):
+def tracking_groups(rows, today=None):
     """Deduplicate customer PO statuses, preserve a single latest source row."""
+    today = today or date.today()
     groups = {}
     for row in rows or ():
         if text(row.get("order_type")).upper() not in {"KH", "CUSTOMER"}:
@@ -109,7 +110,7 @@ def tracking_groups(rows):
         due = parse_day(row.get("eta"))
         if status == "delivered":
             grp = "Đã giao"
-        elif due and due < date.today():
+        elif due and due < today:
             grp = "Quá hạn"
         elif status in {"shipping", "shipped", "in transit", "in_transit"}:
             grp = "Đang giao"
