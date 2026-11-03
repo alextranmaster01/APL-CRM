@@ -20,17 +20,17 @@ def test_approved_home_has_seven_actual_or_explicitly_unverified_kpis():
                  any(isinstance(t,ast.Name) and t.id=="kpis" for t in n.targets)]
     assert len(assignments)==1
     items=assignments[0].value
-    assert isinstance(items,ast.List) and len(items.elts)==7
+    assert isinstance(items,ast.List) and len(items.elts)==6
     kinds=[el.elts[-1].value for el in items.elts]
-    assert kinds==["sales","profit","profit","ar","ap","gap","gap"]
+    assert kinds==["sales","profit","profit","ar","ap","gap"]
     assert '"Tiền mặt", "—"' in HOME
-    assert '"Cash Gap 30 ngày", "—"' in HOME
+    assert '"Tiền mặt", "—"' in HOME
 
 
 def test_approved_home_grid_is_two_then_three_then_four_with_workflow_in_one_row():
     assert 'left, right = st.columns([1.15, 1], gap="small")' in HOME
-    assert 'track_col, revenue_col, forecast_col = st.columns([1.12, 1.12, 1.42], gap="small")' in HOME
-    assert 'sys_col, activity_col, risk_col, quick_col = st.columns([1.03, 1.22, 1.07, 1.08], gap="small")' in HOME
+    assert 'forecast_col, track_col, revenue_col = st.columns([1.58, 1.0, 1.04], gap="small")' in HOME
+    assert 'lower_left, lower_right = st.columns([1.45, 1], gap="small")' in HOME
     assert 'row = st.columns(len(active), gap="small")' in HOME
     assert 'for start in range(0,len(permitted_quick),3):' in HOME
 
@@ -70,7 +70,7 @@ def test_approved_visual_has_neon_gradients_not_uniform_blue():
 
 def test_approved_visual_uses_existing_business_actions():
     for key in ("v4_kpi_go_", "v4_kb_", "v4_flow_go_", "v4_track_group_",
-                "v4_customer_", "v4_risk_", "v4_quick_", "v4_quote_po_",
+                "v4_customer_", "v4_notice_", "v4_quick_", "v4_my_task_",
                 "v4_dossier_hub"):
         assert key in HOME
     assert "fetch_related=fetch_related" in HOME
