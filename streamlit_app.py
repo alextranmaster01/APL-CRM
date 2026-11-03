@@ -9233,6 +9233,11 @@ with st.sidebar:
         st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}",
                   type="primary" if _p == _nav else "secondary",
                   width="stretch", on_click=_go_page, args=(_p,))
+    with st.container(key="v4_sidebar_status"):
+        st.markdown("**● Tình trạng hệ thống**")
+        st.caption("☁ Google Drive · " + ("Lỗi kết nối" if _drive_err else "Chưa phát hiện lỗi kết nối"))
+        st.caption("▣ Supabase · xem trạng thái từng nguồn dữ liệu")
+        st.caption(f"🔔 {len(_notices)} thông báo / cảnh báo theo quyền")
 # Staging-only taskbar: render after navigation and before page content.
 from erp_workspace_taskbar import render_taskbar as _render_workspace_taskbar
 _render_workspace_taskbar(NAV_PAGES, _nav)
