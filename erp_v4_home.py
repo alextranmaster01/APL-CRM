@@ -19,7 +19,7 @@ def _approved_color(token):
     return match.group(1)
 
 from erp_workflow import action_queue
-from erp_alert_ui import identity, bucket_for
+from erp_alert_ui import identity, bucket_for, PAGE_SIZE
 
 
 def _str(v):
@@ -138,11 +138,18 @@ def _go(st, page, pages, action=None):
     st.rerun()
 
 
-def _open_detail(st, action):
-    st.session_state["_erp_selected"] = identity(action)
-    st.session_state["_erp_group"] = _str(action.get("_group"))
-    st.session_state["_erp_bucket"] = bucket_for(_str(action.get("_group")))
-    st.session_state["_erp_page"] = 1
+def _open_detail(st, action, actions):
+    """Open exactly the selected alert, including beyond first page and old filters."""
+    key = identity(action)
+    group = _str(action.get("_group"))
+    same_group = [a for a in actions if _str(a.get("_group")) == group]
+    index = next((i for i, a in enumerate(same_group) if identity(a) == key), 0)
+    st.session_state["_erp_selected"] = key
+    st.session_state["_erp_group"] = group
+    st.session_state["_erp_bucket"] = bucket_for(group)
+    st.session_state["_erp_page"] = index // PAGE_SIZE + 1
+    st.session_state["_erp_find_task"] = ""
+    st.session_state["_erp_only_mine"] = False
     st.session_state["_v4_full_alerts"] = True
     st.rerun()
 
@@ -231,7 +238,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                             st.markdown(f"<div class='v4-task'><b>{label}</b><small>{po} · {partner} · {due}</small></div>", unsafe_allow_html=True)
                         with y:
                             if st.button("Xem →", key=f"v4_task_view_{i}", width="stretch"):
-                                _open_detail(st, item)
+                                _open_detail(st, item, actions)
                 if len(rows) > 4:
                     st.caption(f"Và {len(rows)-4} việc khác trong nhóm.")
                 if st.button("Xem tất cả công việc và hồ sơ PO →", key="v4_all_alerts", width="stretch"):
