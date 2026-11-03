@@ -1382,5 +1382,116 @@ body:has(.st-key-v4_command_home) .st-key-v4_recent_orders h3::before{
  body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] p{font-size:11px !important;margin:0 !important;}
 }
 /* Smaller screens scroll naturally; never shrink text below usable sizes. */
+
+/* ================== THEME-R1 / OVERVIEW-ONLY 2026-11-03 ==================
+   One-screen desktop overview following approved 3D Glass palette.
+   No global widget/theme overrides; every selector is scoped to home. */
+body:has(.st-key-v4_command_home) .stMainBlockContainer {
+  padding:7px 13px 20px !important;
+  max-width:100% !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_command_home [data-testid="stVerticalBlock"]{
+  gap:.32rem !important;
+}
+body:has(.st-key-v4_command_home) .v4-welcome{
+  min-height:62px !important; padding:9px 16px !important;
+  margin:0 0 4px !important; border-radius:15px !important;
+}
+body:has(.st-key-v4_command_home) .v4-welcome h1{
+  font-size:clamp(20px,1.75vw,29px) !important;
+  margin:2px 0 3px !important; line-height:1.15 !important;
+}
+body:has(.st-key-v4_command_home) .v4-welcome .v4-muted{font-size:11px !important}
+body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar{
+  position:relative !important; overflow:visible !important;
+  padding:0 !important; margin:0 0 2px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stHorizontalBlock"]{
+  align-items:center !important; gap:7px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stPopover"] button{
+  min-height:30px !important; max-height:34px !important;
+  border:1px solid rgba(189,235,255,.30) !important;
+  border-radius:12px !important;
+  background:linear-gradient(130deg,rgba(30,68,102,.74),rgba(13,30,50,.88)) !important;
+  box-shadow:inset 0 1px rgba(255,255,255,.22),0 4px 12px rgba(0,10,30,.19) !important;
+  padding:4px 10px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stPopover"] button p{
+  font-size:11px !important;color:var(--sti-ink) !important;
+  overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_kpi_row [data-testid="stHorizontalBlock"]{
+  gap:7px !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button{
+  min-height:110px !important; height:110px !important;
+  padding:9px 10px 30px !important; border-radius:16px !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button p{
+  font-size:11px !important;line-height:1.32 !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button strong{
+  font-size:clamp(18px,1.40vw,25px) !important;line-height:1.14 !important;
+}
+body:has(.st-key-v4_command_home) [class*="st-key-v4_kpi_card_"] button::after{
+  width:37px !important;height:37px !important;right:7px !important;bottom:6px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority,
+body:has(.st-key-v4_command_home) .st-key-v4_workflow{
+  min-height:174px !important;padding:8px 10px !important;margin-bottom:3px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority [data-testid="stButton"] button{
+  min-height:36px !important;padding:4px 6px !important;font-size:10.5px !important;
+  white-space:normal !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_workflow [class*="st-key-v4_flow_step_"] button{
+  min-height:48px !important;height:auto !important;
+  padding:5px 3px !important;font-size:10px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share{
+  min-height:202px !important;padding:9px 11px !important;margin-bottom:3px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders,
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts{
+  min-height:114px !important;padding:9px 11px !important;margin-bottom:3px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_command_home h3{
+  font-size:13px !important;line-height:1.15 !important;margin:0 0 4px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders [class*="st-key-v4_recent_po_row_"] button{
+  min-height:26px !important;padding:2px 5px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts [class*="st-key-v4_quick_tile_"] button{
+  min-height:32px !important;padding:3px 4px !important;
+  font-size:10.5px !important;
+}
+/* Keep the home readable on smaller displays; scrolling is safer than clipping actions. */
+@media(max-width:1199px){
+ body:has(.st-key-v4_command_home) .st-key-v4_priority,
+ body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+ body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+ body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+ body:has(.st-key-v4_command_home) .st-key-v4_customer_share{
+  min-height:0 !important;
+ }
+}
+@media(max-width:690px){
+ body:has(.st-key-v4_command_home) .stMainBlockContainer{
+  padding:6px 7px 35px !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stHorizontalBlock"]{
+  flex-wrap:wrap !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stColumn"]{
+  min-width:47% !important;flex:1 1 47% !important;
+ }
+ body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stPopover"] button{
+  min-height:38px !important;max-height:none !important;
+ }
+}
+
 </style>
 """.strip()
