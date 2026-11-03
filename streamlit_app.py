@@ -1002,7 +1002,9 @@ st.markdown(re.sub(r"#[0-9A-Fa-f]{6}\b", lambda m: PALETTE[UI_THEME].get(m.group
 # changing widgets, KPI bindings, permissions, calculations or workflows.
 if UI_THEME == "dark":
     from streamlit_glass_theme import STAGING_GLASS_CSS
-    st.markdown(STAGING_GLASS_CSS, unsafe_allow_html=True)
+    # st.html parses style-only HTML directly; st.markdown may render CSS as text.
+    # Streamlit 1.52.1 places style-only HTML in the event container (no layout gap).
+    st.html(STAGING_GLASS_CSS)
 
 def _esc(s):
     import html
