@@ -202,7 +202,7 @@ def test_acceptance_500_workflow_routes_have_real_destination(case):
     with pytest.raises(Rerun):
         render(st)
     if index==0:
-        assert st.session_state["_pending_nav"]=="Báo giá"
+        assert st.session_state["_v4_drill"]["kind"]=="quotes"
     else:
         assert st.session_state["_v4_drill"]["kind"] in {"sales","workflow"}
         if index>=2:
