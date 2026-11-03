@@ -779,7 +779,8 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
 }
 
 
-/* APPROVED 11-COLUMN HEADER RESPONSIVE OVERRIDE: preserve functional menu/search/bell/account */
+/* APPROVED 10-COLUMN HEADER RESPONSIVE OVERRIDE: R1 removes hamburger.
+   Keep native Streamlit sidebar access; never hide bell or signed-in identity. */
 .st-key-crm_header [data-testid="stBaseButton-primary"]{
   background:linear-gradient(145deg,
       color-mix(in srgb,var(--sti-cyan) 50%,var(--sti-royal)),
@@ -787,37 +788,41 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
   border:1px solid var(--sti-cyan) !important;
   box-shadow:0 0 15px color-mix(in srgb,var(--sti-cyan) 46%,transparent) !important;
 }
+.st-key-crm_header .v4-app-brand small {
+  font-size:10px !important;letter-spacing:0 !important;
+  color:var(--sti-ice) !important;font-weight:500 !important;
+}
 @media(max-width:1190px){
   .st-key-crm_header [data-testid="stHorizontalBlock"]{
-    gap:3px !important;flex-wrap:nowrap !important;
+    gap:4px !important; flex-wrap:nowrap !important;
   }
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]{
     min-width:0 !important;order:initial !important;
   }
-  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+8){
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+7){
     display:none !important;flex:0 0 0 !important;width:0 !important;
   }
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1){
-    display:flex !important;flex:0 0 42px !important;width:42px !important;
+    display:flex !important;flex:1 1 130px !important;width:auto !important;
   }
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2){
-    display:flex !important;flex:1 1 auto !important;width:auto !important;
+    display:flex !important;flex:0 0 110px !important;width:110px !important;
   }
-  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+9){
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+8){
     display:flex !important;flex:0 0 auto !important;width:auto !important;
   }
   .st-key-crm_header button p{font-size:11px !important;}
 }
 @media(max-width:600px){
   .v4-app-brand{gap:4px;}
-  .v4-brand-icon{font-size:22px;width:23px;}
-  .v4-app-brand b{font-size:12px !important;}
+  .v4-brand-icon{font-size:21px;width:22px;}
+  .v4-app-brand b{font-size:13px !important;}
   .v4-app-brand small{display:none !important;}
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2){
-    flex:1 1 0 !important;
+    display:none !important;flex:0 0 0 !important;width:0 !important;
   }
-  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(11){
-    max-width:71px !important;
+  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(10){
+    max-width:76px !important;
   }
   body:has(.st-key-v4_command_home) .stMainBlockContainer{
     padding-left:6px !important;padding-right:6px !important;
@@ -1490,6 +1495,68 @@ body:has(.st-key-v4_command_home) .st-key-v4_shortcuts [class*="st-key-v4_quick_
  }
  body:has(.st-key-v4_command_home) .st-key-v4_r1_toolbar [data-testid="stPopover"] button{
   min-height:38px !important;max-height:none !important;
+ }
+}
+
+
+/* R1 / HARMONIZED OVERVIEW: small section marker, no greeting box in content. */
+body:has(.st-key-v4_command_home) .stMainBlockContainer {
+  padding-top:1px !important;
+  padding-bottom:12px !important;
+}
+body:has(.st-key-v4_command_home) .v4-overview-heading{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:8px;min-height:22px;margin:0 0 2px;padding:0 3px;
+  background:none !important;border:0 !important;box-shadow:none !important;
+  color:var(--sti-ink);
+}
+body:has(.st-key-v4_command_home) .v4-overview-heading strong{
+  font-size:11px;font-weight:800;letter-spacing:.7px;
+  color:var(--sti-ice);
+}
+body:has(.st-key-v4_command_home) .v4-overview-heading span{
+  font-size:10px;color:var(--sti-sub);white-space:nowrap;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_command_home [data-testid="stVerticalBlock"]{
+  gap:.27rem !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share{
+  min-height:192px !important;margin-bottom:2px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_priority,
+body:has(.st-key-v4_command_home) .st-key-v4_workflow{
+  min-height:178px !important;margin-bottom:2px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_workflow [class*="st-key-v4_flow_step_"] button{
+  min-height:38px !important;height:auto !important;max-height:none !important;
+  padding:4px 5px !important;line-height:1.1 !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_workflow [data-testid="stHorizontalBlock"]{
+  gap:5px !important;
+}
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders,
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts{
+  min-height:102px !important;margin-bottom:1px !important;
+}
+/* Dense presentation must never clip a job or turn a record into a picture. */
+body:has(.st-key-v4_command_home) .st-key-v4_priority,
+body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+body:has(.st-key-v4_command_home) .st-key-v4_customer_share,
+body:has(.st-key-v4_command_home) .st-key-v4_recent_orders,
+body:has(.st-key-v4_command_home) .st-key-v4_shortcuts{
+  height:auto !important;max-height:none !important;overflow:visible !important;
+}
+@media(max-width:1199px){
+ body:has(.st-key-v4_command_home) .st-key-v4_priority,
+ body:has(.st-key-v4_command_home) .st-key-v4_workflow,
+ body:has(.st-key-v4_command_home) .st-key-v4_fin_trend,
+ body:has(.st-key-v4_command_home) .st-key-v4_tracking,
+ body:has(.st-key-v4_command_home) .st-key-v4_customer_share{
+  min-height:0 !important;
  }
 }
 
