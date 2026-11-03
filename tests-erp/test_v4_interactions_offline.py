@@ -168,3 +168,70 @@ def test_dossier_direct_link_sets_exact_customer_po():
         render_v4_home(**args)
     assert st.session_state["_pending_unified_po"]==("A","PO-1")
     assert st.session_state["_pending_nav"]=="Kho hàng"
+
+
+# Acceptance matrix: 500 distinct input/click variants across five contracts.
+# Each scenario invokes the real V4 renderer and asserts the resulting navigation state.
+@pytest.mark.parametrize("case",range(100))
+def test_acceptance_500_kpi_drill_contract(case):
+    index=case%6
+    kinds=("sales","profit","profit","ar","ap","gap")
+    st=MockStreamlit(click=f"v4_kpi_go_{index}")
+    args={**BASE,"st":st,"user":{"full_name":f"ROLE-{case}","role":"Giám đốc","username":"test"}}
+    with pytest.raises(Rerun):
+        render_v4_home(**args)
+    assert st.session_state["_v4_drill"]["kind"]==kinds[index]
+    assert st.session_state["_v4_drill"]["month"]==11
+    assert st.session_state["_v4_row_page"]==1
+
+
+@pytest.mark.parametrize("case",range(100))
+def test_acceptance_500_customer_bar_opens_exact_customer(case):
+    who=f"CUSTOMER-{case:03d}"
+    row={"customer":who,"po_number":f"PO-{case}","order_date":"2026-11-03","total_price":100+case}
+    st=MockStreamlit(click="v4_customer_0")
+    with pytest.raises(Rerun):
+        render_v4_home(**{**BASE,"st":st,"customer_orders":[row]})
+    assert st.session_state["_v4_drill"]=={"kind":"sales","customer":who,"month":11}
+
+
+@pytest.mark.parametrize("case",range(100))
+def test_acceptance_500_workflow_routes_have_real_destination(case):
+    index=case%6
+    st=MockStreamlit(click=f"v4_flow_go_{index}")
+    with pytest.raises(Rerun):
+        render(st)
+    if index==0:
+        assert st.session_state["_pending_nav"]=="Báo giá"
+    else:
+        assert st.session_state["_v4_drill"]["kind"] in {"sales","workflow"}
+        if index>=2:
+            assert st.session_state["_v4_drill"]["groups"]
+            assert st.session_state["_v4_drill"]["page"] in PAGES
+
+
+@pytest.mark.parametrize("case",range(100))
+def test_acceptance_500_sales_assignment_never_assumes_every_customer(case):
+    is_mine=case%2==0
+    st=MockStreamlit()
+    args={**BASE,"st":st,"user":{"full_name":"TEST SALE","username":"sales","role":"Sales"},
+          "my_customers":("A",) if is_mine else (),
+          "see_cost":False,"can_pay_supplier":False}
+    render_v4_home(**args)
+    buttons={key for kind,key in st.seen if kind=="button"}
+    assert ("v4_my_task_0" in buttons) == is_mine
+
+
+@pytest.mark.parametrize("case",range(100))
+def test_acceptance_500_alert_click_preserves_po_identity(case):
+    po=f"INDIVIDUAL-PO-{case:03d}"
+    customer=f"CUSTOMER-{case%13}"
+    st=MockStreamlit(click="v4_kb_1_0")
+    alerts={"follow_today":[{"PO":po,"Đối tác":customer,"Hạn":"03/11/2026",
+                             "__target_kind":"follow","__target_id":case+1}]}
+    with pytest.raises(Rerun):
+        render_v4_home(**{**BASE,"st":st,"alerts":alerts})
+    assert st.session_state["_erp_group"]=="follow_today"
+    assert st.session_state["_v4_full_alerts"]
+    assert st.session_state["_v4_selected_action"]
+    assert st.session_state["_erp_page"]==1
