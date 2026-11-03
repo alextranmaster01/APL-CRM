@@ -142,29 +142,26 @@ def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors
                 st.session_state["_erp_selected"] = key
                 st.rerun()
 
-        # One detail panel rather than eight tall cards. Keep one-shot cross-tab routing intact.
-        selected_key = st.session_state.get("_erp_selected")
-        selected = next((r for r in visible if identity(r) == selected_key), None)
-        if selected is not None:
-            parts = explain(selected)
-            key = identity(selected)
-            with st.container(border=True):
-                st.markdown(f"#### {parts['title']} · {parts['po']}")
-                st.caption(f"{parts['partner']} · {parts['due']} · Mức: {parts['priority']}")
-                st.write(f"**Cần làm:** {parts['next']}.")
-                st.caption(f"Nơi xử lý: {parts['owner']}. Thiếu bằng chứng không đồng nghĩa đã hoàn tất.")
-                c_action, c_hub, c_close = st.columns([1.8, 1.8, 0.7], gap="small")
-                if c_action.button(f"➡️ Xử lý tại {parts['owner']}",
-                                   key="erp_action_" + str(abs(hash(key))), type="primary", width="stretch"):
-                    _navigate(st, parts["owner"], selected)
-                if parts["po"] != "Chưa xác định số PO / mã kiện" and "Kho hàng" in pages:
-                    if c_hub.button("🔗 Xem hồ sơ PO liên quan",
-                                    key="erp_hub_" + str(abs(hash(key))), width="stretch"):
-                        st.session_state["_pending_hub_search_po"] = parts["po"]
-                        _navigate(st, "Kho hàng", selected)
-                if c_close.button("Thu gọn", key="erp_close_" + str(abs(hash(key)))):
-                    st.session_state.pop("_erp_selected", None)
-                    st.rerun()
+            # Expand a single detail panel directly beneath the selected row.
+            if st.session_state.get("_erp_selected") == key:
+                with st.container(border=True):
+                    st.markdown(f"#### {parts['title']} · {parts['po']}")
+                    st.caption(f"{parts['partner']} · {parts['due']} · Mức: {parts['priority']}")
+                    st.write(f"**Cần làm:** {parts['next']}.")
+                    st.caption(f"Nơi xử lý: {parts['owner']}. Thiếu bằng chứng không đồng nghĩa đã hoàn tất.")
+                    c_action, c_hub, c_close = st.columns([1.8, 1.8, 0.7], gap="small")
+                    if c_action.button(f"➡️ Xử lý tại {parts['owner']}",
+                                       key="erp_action_" + str(abs(hash(key))), type="primary", width="stretch"):
+                        _navigate(st, parts["owner"], r)
+                    if parts["po"] != "Chưa xác định số PO / mã kiện" and "Kho hàng" in pages:
+                        if c_hub.button("🔗 Xem hồ sơ PO liên quan",
+                                        key="erp_hub_" + str(abs(hash(key))), width="stretch"):
+                            st.session_state["_pending_hub_search_po"] = parts["po"]
+                            _navigate(st, "Kho hàng", r)
+                    if c_close.button("Thu gọn", key="erp_close_" + str(abs(hash(key)))):
+                        st.session_state.pop("_erp_selected", None)
+                        st.rerun()
+
         if total_pages > 1:
             c1, c2 = st.columns(2)
             if c1.button("← Trang trước", disabled=current_page <= 1, key="erp_prev", width="stretch"):
