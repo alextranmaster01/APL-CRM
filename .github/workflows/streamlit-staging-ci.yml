@@ -68,12 +68,18 @@ jobs:
               assert not at.exception, [str(x.message) for x in at.exception]
               return at
 
+          def state(at, key):
+              try:
+                  return at.session_state[key]
+              except KeyError:
+                  return None
+
           def click(at, key):
               at = at.button(key=key).click().run()
               assert not at.exception, [str(x.message) for x in at.exception]
-              assert not at.session_state.get("_v4_drill"), "Home opened inline source details"
-              assert not at.session_state.get("_v4_dossier"), "Home opened inline PO dossier"
-              assert not at.session_state.get("_v4_full_alerts"), "Home expanded old work center"
+              assert not state(at, "_v4_drill"), "Home opened inline source details"
+              assert not state(at, "_v4_dossier"), "Home opened inline PO dossier"
+              assert not state(at, "_v4_full_alerts"), "Home expanded old work center"
               return at
 
           at = start()
