@@ -43,5 +43,15 @@ jobs:
           errors = [str(x.message) for x in at.exception]
           if errors:
               raise RuntimeError("Streamlit startup exception: " + " | ".join(errors))
+          # Guard screenshot regression: a CSS-only visual layer must NOT appear as
+          # an st.markdown content block at the top of the application.
+          leaked = [
+              str(getattr(md, "value", ""))[:140]
+              for md in at.markdown
+              if "sti-ui-layout-20261103" in str(getattr(md, "value", ""))
+          ]
+          if leaked:
+              raise RuntimeError("Theme CSS rendered as Markdown instead of invisible style: " + repr(leaked))
+          print("STI_THEME_NO_VISIBLE_CSS_LEAK_PASSED")
           print("STREAMLIT_APPTEST_STARTUP_PASSED (secrets intentionally absent)")
           PY
