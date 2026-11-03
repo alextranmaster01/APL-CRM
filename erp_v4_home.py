@@ -513,6 +513,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
              "Theo bảng thanh toán · VND", "blue", "ar"),
             ("⬡", "Kế hoạch trả NCC", _fmt(ap) if can_pay_supplier and ap is not None else "🔒" if not can_pay_supplier else "—",
              "Dự tính chưa trả · VND", "purple", "ap"),
+            ("▣", "Tiền mặt", "—", "Chưa có số dư tiền được đối chiếu", "aqua", "gap"),
             ("⚠", "Cash Gap 30 ngày", "—", "Chưa đủ mô hình dòng tiền", "red", "gap"),
         ]
         with st.container(key="v4_kpi_row"):
@@ -594,10 +595,10 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 ]
                 active = [(label, page, kinds) for label,page,kinds in steps if page in pages]
                 if active:
-                    row = st.columns(3, gap="small")
+                    row = st.columns(len(active), gap="small")
                     for i, (label,page,kinds) in enumerate(active):
                         count = sum(len((alerts or {}).get(g, [])) for g in kinds) if kinds else None
-                        with row[i % 3]:
+                        with row[i]:
                             with st.container(key=f"v4_flow_step_{i}"):
                                 text = label + (f"\n{count} cảnh báo" if count is not None else "\nXem nghiệp vụ")
                                 if st.button(text+" ↗", key=f"v4_flow_go_{i}", width="stretch"):
@@ -612,6 +613,19 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 if valid_sales:
                     st.caption(f"PO có khách + mã PO trong nguồn bán: {unique_customer_pos(customer_orders)}. "
                                "Số cảnh báo không đồng nghĩa số PO hoàn thành.")
+                if tracking_rows is not None and "Tracking" in pages:
+                    from erp_v4_drilldown import tracking_groups
+                    _v4_flow_track = tracking_groups(tracking_rows, now)
+                    _all = sum(len(x) for x in _v4_flow_track.values())
+                    _delivered = len(_v4_flow_track["Đã giao"])
+                    if _all:
+                        _pct = 100 * _delivered / _all
+                        st.markdown(
+                            f'<div class="v4-workflow-progress" role="img" aria-label="Đã giao {_delivered} trên {_all} PO">'
+                            f'<span style="width:{_pct:.2f}%"></span></div>',
+                            unsafe_allow_html=True)
+                        st.caption(f"Đã giao theo Tracking: {_delivered}/{_all} PO ({_pct:.0f}%). "
+                                   "Không phải tỷ lệ hoàn thành toàn bộ quy trình.")
 
         # Inline selected alert carries source identity and owner action.
         picked = st.session_state.get("_v4_selected_action")
