@@ -20,6 +20,11 @@ def _fake_pandas_for_ui_only(monkeypatch):
                 self.columns = list(rows.keys()) if isinstance(rows, dict) else []
             def set_index(self, *args, **kwargs):
                 return self
+            def __setitem__(self, key, value):
+                if key not in self.columns:
+                    self.columns.append(key)
+            def __contains__(self, key):
+                return key in self.columns
         monkeypatch.setitem(sys.modules, "pandas", types.SimpleNamespace(DataFrame=DataFrame))
 
 
