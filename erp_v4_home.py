@@ -294,7 +294,7 @@ def _render_dossier(st, pages, fetch_related, see_cost=False, see_price=False):
 
 def _render_drilldown(st, pages, customer_orders, history, payments,
                       supplier_payments, tracking_rows, alerts, now, see_price,
-                      see_cost, can_pay_supplier):
+                      see_cost, can_pay_supplier, fetch_related=None):
     from erp_v4_drilldown import display_rows, tracking_groups
     request = st.session_state.get("_v4_drill")
     if not request:
@@ -305,6 +305,7 @@ def _render_drilldown(st, pages, customer_orders, history, payments,
     with st.container(key="v4_drilldown"):
         h, close = st.columns([5, 1], vertical_alignment="center")
         h.markdown("### 🔎 Phân tích chi tiết · " + {
+            "quotes": "Báo giá / các item / PO khách liên kết",
             "sales": "Doanh số / PO", "profit": "Lợi nhuận theo hồ sơ",
             "ar": "Phải thu", "ap": "Trả NCC", "gap": "Cash Gap",
             "tracking": "Tracking", "workflow": "Giai đoạn workflow",
@@ -313,7 +314,72 @@ def _render_drilldown(st, pages, customer_orders, history, payments,
         if close.button("✕ Đóng", key="v4_drill_close"):
             st.session_state.pop("_v4_drill", None)
             st.rerun()
-        if kind == "sales":
+        if kind == "quotes":
+            from erp_v4_drilldown import verified_quote_groups, sanitize_row, po_key
+            import pandas as pd
+            if "Báo giá" not in pages or fetch_related is None:
+                st.warning("Không có quyền xem báo giá hoặc nguồn lịch sử chưa sẵn sàng.")
+            else:
+                qlog = fetch_related("crm_quotations_log")
+                outcomes = fetch_related("crm_quote_outcomes")
+                if qlog is None or outcomes is None:
+                    st.warning("Chưa đọc đủ lịch sử và kết quả báo giá. Không tự coi là chưa có báo giá.")
+                else:
+                    quotes = verified_quote_groups(qlog, outcomes)
+                    if not quotes:
+                        st.info("Không có lịch sử báo giá có đủ mã khách hàng và số báo giá.")
+                    size = 12
+                    pages_count = max(1, (len(quotes)+size-1)//size)
+                    page = min(pages_count, max(1, int(st.session_state.get("_v4_row_page", 1))))
+                    st.caption(f"{len(quotes)} báo giá · Trang {page}/{pages_count}. Click để xem từng item.")
+                    for i, q in enumerate(quotes[(page-1)*size:page*size],
+                                          start=(page-1)*size):
+                        with st.container(key=f"v4_quote_{i}"):
+                            a, b = st.columns([4, 1], vertical_alignment="center")
+                            a.caption(f"**{q['quote_no']}** · {q['customer']} · "
+                                      f"{len(q['items'])} item · {len(q['linked_pos'])} PO khách có bằng chứng")
+                            if b.button("Chi tiết ↗", key=f"v4_quote_select_{i}"):
+                                st.session_state["_v4_quote_selected"] = (
+                                    q["customer"].casefold(), q["quote_no"].casefold())
+                                st.rerun()
+                        if st.session_state.get("_v4_quote_selected") == (
+                                q["customer"].casefold(), q["quote_no"].casefold()):
+                            st.markdown(f"**{q['customer']} · {q['quote_no']}**")
+                            safe = []
+                            for row in q["items"]:
+                                row = sanitize_row(row)
+                                if not see_price:
+                                    row = {k:v for k,v in row.items() if not any(
+                                        token in k.casefold() for token in
+                                        ("unit_price","total_price","selling_price","amount","revenue"))}
+                                if not see_cost:
+                                    row = {k:v for k,v in row.items() if not any(
+                                        token in k.casefold() for token in
+                                        ("buying","cost","supplier_price","price_rmb",
+                                         "commission","profit","config_data","ap_price"))}
+                                safe.append(row)
+                            st.dataframe(pd.DataFrame(safe), width="stretch", hide_index=True)
+                            if not q["linked_pos"]:
+                                st.caption("Báo giá chưa có PO khách được ghi nhận là trúng trong nguồn kết quả.")
+                            else:
+                                for j, po in enumerate(q["linked_pos"]):
+                                    verified = customer_orders is not None and any(
+                                        po_key(r.get("customer"),r.get("po_number")) ==
+                                        po_key(q["customer"],po) for r in customer_orders)
+                                    if st.button(f"🔗 PO khách {po} ↗",key=f"v4_quote_po_{i}_{j}",
+                                                 disabled=not verified or "Kho hàng" not in pages):
+                                        _dossier(st,q["customer"],po)
+                                    if not verified:
+                                        st.caption(f"PO {po} có trong kết quả báo giá nhưng chưa đối chiếu được PO khách đã lưu.")
+                    if pages_count > 1:
+                        prev, nxt = st.columns(2)
+                        if prev.button("← Trang trước",key="v4_quote_prev",disabled=page<=1):
+                            st.session_state["_v4_row_page"]=page-1;st.rerun()
+                        if nxt.button("Trang sau →",key="v4_quote_next",disabled=page>=pages_count):
+                            st.session_state["_v4_row_page"]=page+1;st.rerun()
+                    if st.button("Mở phân hệ Báo giá →", key="v4_quote_owner"):
+                        _go(st,"Báo giá",pages)
+        elif kind == "sales":
             if not see_price or customer_orders is None:
                 st.warning("Không có quyền hoặc nguồn dữ liệu doanh số chưa sẵn sàng.")
             else:
@@ -474,7 +540,8 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
         # rather than at the bottom of the dashboard where it can look like a dead click.
         if st.session_state.get("_v4_drill"):
             _render_drilldown(st,pages,customer_orders,history,payments,supplier_payments,
-                              tracking_rows,alerts,now,see_price,see_cost,can_pay_supplier)
+                              tracking_rows,alerts,now,see_price,see_cost,can_pay_supplier,
+                              fetch_related=fetch_related)
         if st.session_state.get("_v4_dossier"):
             _render_dossier(st,pages,fetch_related,see_cost=see_cost,see_price=see_price)
 
@@ -538,6 +605,8 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                         _drill(st,"workflow",groups=kinds,page=page)
                                     elif page == "Quản lý PO":
                                         _drill(st,"sales",month=month)
+                                    elif page == "Báo giá":
+                                        _drill(st,"quotes")
                                     else:
                                         _go(st,page,pages)
                 if valid_sales:
