@@ -8,6 +8,15 @@ from collections import defaultdict
 from datetime import datetime, date
 from html import escape
 from typing import Mapping, Iterable
+import re
+from streamlit_glass_theme import STAGING_GLASS_CSS
+
+def _approved_color(token):
+    """Resolve chart colors from the user's current ZIP theme, never from a V4 palette."""
+    match = re.search(r"--sti-" + re.escape(token) + r":(#[0-9A-Fa-f]{6})\s*;", STAGING_GLASS_CSS)
+    if match is None:
+        raise RuntimeError("Missing canonical theme color: " + token)
+    return match.group(1)
 
 from erp_workflow import action_queue
 from erp_alert_ui import identity, bucket_for
@@ -295,7 +304,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                 totals[who] += _num(r.get("total_price"))
                     top = sorted(totals.items(), key=lambda x: x[1], reverse=True)[:5]
                     if top:
-                        st.bar_chart(pd.DataFrame(top, columns=["Khách hàng", "VND"]).set_index("Khách hàng"), height=172)
+                        st.bar_chart(pd.DataFrame(top, columns=["Khách hàng", "VND"]).set_index("Khách hàng"), height=172, color=_approved_color("cyan"))
                     else:
                         st.caption("Chưa có dữ liệu doanh số khách hàng trong tháng.")
                 else:
@@ -311,7 +320,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                        "Actual": [actual[m] for m in months]}).set_index("Tháng")
                     if target:
                         df["Target"] = [target.get(m, float("nan")) for m in months]
-                    st.line_chart(df, height=172)
+                    st.line_chart(df, height=172, color=[_approved_color("electric"), _approved_color("gold")] if "Target" in df.columns else [_approved_color("electric")])
                     st.caption("PO đã lưu · VND. Forecast chưa có nguồn xác thực; Target không phải Forecast.")
                 else:
                     st.caption("Không có quyền xem hoặc nguồn doanh số chưa sẵn sàng.")
