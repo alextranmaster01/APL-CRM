@@ -7633,6 +7633,9 @@ def workflow_focus_selection(kind, options, widget_key, key_fn=lambda x: x):
     if matched is None:
         return False
     st.session_state[widget_key] = matched
+    if kind == "tracking":
+        # Preserve action guidance after choosing the PO; do not override later manual choices.
+        st.session_state["_tracking_focus_context"] = dict(focus)
     st.session_state.pop("_workflow_focus", None)
     return True
 
@@ -13955,78 +13958,6 @@ if t5:
 
     # ==========================================================================
     with t5_1:
-        # NHẬN HÀNG THEO SỐ PO NCC (user 26/10): gõ số in trên kiện -> ra PO khách, khách, NCC, dòng hàng -> 1 nút xác nhận hàng về
-        rcv = st.text_input("📦 Nhận hàng: gõ số PO NCC ghi trên kiện / packing list", key="rcv_pn", placeholder="VD: SKM482-K7M3X-1-3")
-        if safe_str(rcv) and shipment_order_managed(pn_parse(rcv) or sv_clean_po(rcv)):st.info("PO này đã được chia kiện. Cập nhật nhận từng item trong Theo dõi kiện vận chuyển phía trên để giữ đúng số lượng.")
-        if safe_str(rcv) and not shipment_order_managed(pn_parse(rcv) or sv_clean_po(rcv)):
-            pn = pn_parse(rcv) or sv_clean_po(rcv)
-            items = [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")).upper() == pn]
-            trk_r = next((r for r in df_track.to_dict("records") if sv_clean_po(r.get("po_no")) == pn), None) if not df_track.empty else None
-            if not items and not trk_r:
-                st.error("❌ Sai số PO (kiểm tra lại từng ký tự)." if not pn_parse(rcv) else f"❌ Không có PO NCC {pn} trong hệ thống.")
-            else:
-                i0 = items[0] if items else {}
-                st.success(f"PO NCC **{pn}** · NCC **{i0.get('supplier') or (trk_r or {}).get('partner')}** · PO khách **{i0.get('customer_po', '')}** · "
-                           f"Khách **{i0.get('customer', '')}** · Trạng thái **{(trk_r or {}).get('status', '')}**"
-                           + (f" · Bill **{(trk_r or {}).get('awb')}** ({(trk_r or {}).get('carrier', '')})" if safe_str((trk_r or {}).get("awb")) else ""))
-                _open = trk_r and safe_str(trk_r.get("status")) not in ("Arrived", "Delivered")
-                ed = None
-                if items:   # SL nhận từng dòng (nhận thiếu / nhiều đợt) -> bảng matching biết còn thiếu bao nhiêu
-                    _d = pd.DataFrame(items).reindex(columns=["id", "item_code", "item_name", "specs", "qty", "qty_received"])
-                    _d["qty_received"] = _d["qty_received"].apply(lambda v: to_float(v) if safe_str(v) else None)
-                    ed = st.data_editor(_d, hide_index=True, width="stretch", disabled=["id", "item_code", "item_name", "specs", "qty"], key=f"rcv_ed_{pn}",
-                                        column_config={"id": None, "qty": "SL đặt", "qty_received": st.column_config.NumberColumn("SL đã nhận (tổng)", min_value=0)},
-                                        height=min(400, 35 * (len(_d) + 1) + 3))
-                if items and st.button("💾 Lưu SL nhận (nhận thiếu / nhiều đợt)", key="btn_rcv_qty"):
-                    for r in ed.to_dict("records"):
-                        db_update("db_supplier_orders", {"qty_received": to_float(r.get("qty_received"))}, "id", r["id"])
-                    full = all(to_float(r.get("qty_received")) >= to_float(r.get("qty")) for r in ed.to_dict("records"))
-                    if trk_r:
-                        db_update("crm_tracking", {"status": "Arrived" if full else "Shipping", "bill_note": "" if full else "Nhận thiếu – chờ đợt sau",
-                                                   "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
-                    tg_event(f"rcv:{pn}:{int(time.time())}", f"📦 Nhận hàng PO NCC <b>{tg_esc(pn)}</b>: " + ("ĐỦ" if full else "<b>THIẾU</b> – chờ đợt sau"), "po")
-                    st.success("Đã lưu SL nhận." + ("" if full else " Còn thiếu → xem bảng Matching ở trang PO.")); time.sleep(0.3); st.rerun()
-                if _open and st.button("📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết)", key="btn_rcv_pn", type="primary"):
-                    for r in items: db_update("db_supplier_orders", {"qty_received": to_float(r.get("qty"))}, "id", r["id"])
-                    db_update("crm_tracking", {"status": "Arrived", "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
-                    tg_event(f"trk:{pn}", f"📦 Hàng về PO NCC <b>{tg_esc(pn)}</b> · {tg_esc(i0.get('supplier'))} → PO khách <b>{tg_esc(i0.get('customer_po'))}</b>", "po")
-                    st.success("Đã ghi hàng về kho. Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'."); time.sleep(0.3); st.rerun()
-
-        with st.expander("🚚 Bill / vận đơn NCC (AWB)", expanded=False):
-            _nb = bill_inbox_sync()
-            if _nb: st.success(f"📧 Tự gán {_nb} bill từ email DHL."); df_track = sv_fetch_data("crm_tracking")
-            _ncc = [r for r in (df_track.to_dict("records") if not df_track.empty else []) if safe_str(r.get("order_type")) == "NCC"]
-            _open = [safe_str(r["po_no"]) for r in _ncc if safe_str(r.get("status")) in BILL_OPEN]
-            up_bill = st.file_uploader("Chụp / tải bill hoặc invoice (ảnh, PDF) → tự đọc số PO + AWB", type=["pdf", "png", "jpg", "jpeg"], key="bill_up")
-            if up_bill is not None and st.session_state.get("_bill_f") != up_bill.name:
-                _t = file_text(up_bill.getvalue(), up_bill.name); st.session_state["_bill_f"] = up_bill.name
-                _p = bill_candidates(pn_find(_t), "", _ncc)
-                if _p: st.session_state["bill_po"] = _p[0]
-                if awb_find(_t): st.session_state["bill_awb"] = awb_find(_t)
-                if not _t: st.warning("Không đọc được chữ trong file – nhập tay bên dưới.")
-            b1, b2, b3 = st.columns([2, 2, 1])
-            b_po = b1.text_input("Số PO NCC", key="bill_po", placeholder="P26-K7M3X-Q")
-            b_awb = b2.text_input("Số bill / AWB", key="bill_awb")
-            b_car = b3.selectbox("Hãng", ["DHL", "FedEx", "UPS", "SF Express", "TNT", "Khác"], key="bill_car")
-            if st.button("💾 Gán bill vào PO NCC", key="btn_bill_save"):
-                _pn = pn_parse(b_po) or sv_clean_po(b_po)
-                if not safe_str(b_awb): st.error("Thiếu số bill / AWB.")
-                elif not bill_apply(_pn, b_awb, b_car, "Nhập tay"): st.error(f"❌ Không có PO NCC {_pn} trong Tracking.")
-                else: st.success(f"Đã gán bill {safe_str(b_awb).upper()} → {_pn} (Đang vận chuyển)."); time.sleep(0.3); st.rerun()
-            _pend = [r for r in bill_inbox_rows() if safe_str(r.get("status")) == "pending"]
-            if _pend:
-                st.markdown(f"**📧 Bill từ email chưa khớp PO: {len(_pend)}** – chọn PO NCC rồi bấm Gán")
-                for r in _pend:
-                    _c = [c for c in safe_str(r.get("note")).split(", ") if c]
-                    q1, q2 = st.columns([3, 2])
-                    q1.caption(f"AWB **{r.get('awb') or '?'}** · {safe_str(r.get('sender'))[:40]} · {safe_str(r.get('received_at'))[:16]}")
-                    with q2:
-                        _sel = po_pick_one("Tìm PO NCC của bill", _c + [p for p in _open if p not in _c],
-                            key=f"bill_pick_{r['id']}")
-                    if _sel and safe_str(r.get("awb")) and st.button("Gán", key=f"btn_bill_pick_{r['id']}"):
-                        bill_apply(_sel, r["awb"], safe_str(r.get("carrier")) or "DHL", "Email DHL: hàng đã về VN, chờ thông quan", "email")
-                        db_update(BILL_INBOX, {"status": "matched", "po_no": _sel, "files": ""}, "id", r["id"]); st.rerun()
-
         if not df_track_active.empty:
             _edit_tracking_open = st.session_state.get("_tracking_edit_open", True)
             if st.button(("▴ Ẩn CẬP NHẬT ĐƠN HÀNG" if _edit_tracking_open else "▾ Hiện CẬP NHẬT ĐƠN HÀNG"),
@@ -14041,7 +13972,19 @@ if t5:
                 with c1:
                     st.markdown('<span class="crm-eyebrow">CẬP NHẬT ĐƠN HÀNG</span>', unsafe_allow_html=True)
                     po_list = df_track_active['po_no'].unique()
+                    # Apply row-click selection before the selection input is instantiated.
+                    _grid_po = st.session_state.pop("_tracking_pending_grid_po", None)
+                    if _grid_po is not None and _grid_po in po_list:
+                        st.session_state["sel_po_act"] = _grid_po
+                        st.session_state["sel_po_act__query"] = ""
+                        st.session_state.pop("_tracking_focus_context", None)
                     workflow_focus_selection("tracking", po_list, "sel_po_act")
+                    _alert_ctx = st.session_state.get("_tracking_focus_context") or {}
+                    if _alert_ctx.get("po") and po_key(_alert_ctx["po"]) in [po_key(x) for x in po_list]:
+                        st.info("🎯 CẢNH BÁO: **" + safe_str(_alert_ctx.get("po")) +
+                                "** · " + safe_str(_alert_ctx.get("customer")) +
+                                ". **Cần làm:** " + safe_str(_alert_ctx.get("next")) +
+                                ". Kiểm tra Trạng thái, ETA và bằng chứng bên dưới; chỉ bấm **💾 LƯU TRẠNG THÁI** sau khi đã xác minh.")
                     tracking_search = {}
                     for _r in df_track_active.to_dict("records"):
                         tracking_search.setdefault(safe_str(_r.get("po_no")), []).append(po_row_text(_r))
@@ -14155,13 +14098,98 @@ if t5:
                 if "status" in show.columns:
                     _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
                     show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
-                # Keep the delivery and status grid extended down the workspace, with its own scroll.
-                _tracking_table_height = max(980, min(1400, 36 * (len(show) + 2)))
-                st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
+                st.caption("👆 Chạm một dòng PO để mở form cập nhật phía trên. Chọn dòng không tự ghi dữ liệu.")
+                _tracking_table_height = min(460, max(220, 35 * (len(show) + 1)))
+                _grid = st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
-                             width="stretch", hide_index=True, height=_tracking_table_height)
+                             width="stretch", hide_index=True, height=_tracking_table_height,
+                             on_select="rerun", selection_mode="single-row", key="tracking_active_select_grid")
+                _picked_rows = list(_grid.selection.rows)
+                if _picked_rows:
+                    _picked_idx = _picked_rows[0]
+                    if isinstance(_picked_idx, int) and 0 <= _picked_idx < len(show):
+                        _picked_po = safe_str(show.iloc[_picked_idx].get("po_no"))
+                        if _picked_po and _picked_po != safe_str(st.session_state.get("sel_po_act")):
+                            _matches = df_track_active[df_track_active["po_no"] == _picked_po]
+                            if len({safe_str(v).casefold() for v in _matches.get("partner", [])}) > 1:
+                                st.error("⛔ PO có nhiều đối tác, không tự chọn. Hãy đối chiếu khách hàng.")
+                            else:
+                                st.session_state["_tracking_pending_grid_po"] = _picked_po
+                                st.rerun()
         else:
             st.success("🎉 Tất cả đơn hàng đã hoàn tất (Đã qua Lịch Sử).")
+
+        # NHẬN HÀNG THEO SỐ PO NCC (user 26/10): gõ số in trên kiện -> ra PO khách, khách, NCC, dòng hàng -> 1 nút xác nhận hàng về
+        rcv = st.text_input("📦 Nhận hàng: gõ số PO NCC ghi trên kiện / packing list", key="rcv_pn", placeholder="VD: SKM482-K7M3X-1-3")
+        if safe_str(rcv) and shipment_order_managed(pn_parse(rcv) or sv_clean_po(rcv)):st.info("PO này đã được chia kiện. Cập nhật nhận từng item trong Theo dõi kiện vận chuyển phía trên để giữ đúng số lượng.")
+        if safe_str(rcv) and not shipment_order_managed(pn_parse(rcv) or sv_clean_po(rcv)):
+            pn = pn_parse(rcv) or sv_clean_po(rcv)
+            items = [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")).upper() == pn]
+            trk_r = next((r for r in df_track.to_dict("records") if sv_clean_po(r.get("po_no")) == pn), None) if not df_track.empty else None
+            if not items and not trk_r:
+                st.error("❌ Sai số PO (kiểm tra lại từng ký tự)." if not pn_parse(rcv) else f"❌ Không có PO NCC {pn} trong hệ thống.")
+            else:
+                i0 = items[0] if items else {}
+                st.success(f"PO NCC **{pn}** · NCC **{i0.get('supplier') or (trk_r or {}).get('partner')}** · PO khách **{i0.get('customer_po', '')}** · "
+                           f"Khách **{i0.get('customer', '')}** · Trạng thái **{(trk_r or {}).get('status', '')}**"
+                           + (f" · Bill **{(trk_r or {}).get('awb')}** ({(trk_r or {}).get('carrier', '')})" if safe_str((trk_r or {}).get("awb")) else ""))
+                _open = trk_r and safe_str(trk_r.get("status")) not in ("Arrived", "Delivered")
+                ed = None
+                if items:   # SL nhận từng dòng (nhận thiếu / nhiều đợt) -> bảng matching biết còn thiếu bao nhiêu
+                    _d = pd.DataFrame(items).reindex(columns=["id", "item_code", "item_name", "specs", "qty", "qty_received"])
+                    _d["qty_received"] = _d["qty_received"].apply(lambda v: to_float(v) if safe_str(v) else None)
+                    ed = st.data_editor(_d, hide_index=True, width="stretch", disabled=["id", "item_code", "item_name", "specs", "qty"], key=f"rcv_ed_{pn}",
+                                        column_config={"id": None, "qty": "SL đặt", "qty_received": st.column_config.NumberColumn("SL đã nhận (tổng)", min_value=0)},
+                                        height=min(400, 35 * (len(_d) + 1) + 3))
+                if items and st.button("💾 Lưu SL nhận (nhận thiếu / nhiều đợt)", key="btn_rcv_qty"):
+                    for r in ed.to_dict("records"):
+                        db_update("db_supplier_orders", {"qty_received": to_float(r.get("qty_received"))}, "id", r["id"])
+                    full = all(to_float(r.get("qty_received")) >= to_float(r.get("qty")) for r in ed.to_dict("records"))
+                    if trk_r:
+                        db_update("crm_tracking", {"status": "Arrived" if full else "Shipping", "bill_note": "" if full else "Nhận thiếu – chờ đợt sau",
+                                                   "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
+                    tg_event(f"rcv:{pn}:{int(time.time())}", f"📦 Nhận hàng PO NCC <b>{tg_esc(pn)}</b>: " + ("ĐỦ" if full else "<b>THIẾU</b> – chờ đợt sau"), "po")
+                    st.success("Đã lưu SL nhận." + ("" if full else " Còn thiếu → xem bảng Matching ở trang PO.")); time.sleep(0.3); st.rerun()
+                if _open and st.button("📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết)", key="btn_rcv_pn", type="primary"):
+                    for r in items: db_update("db_supplier_orders", {"qty_received": to_float(r.get("qty"))}, "id", r["id"])
+                    db_update("crm_tracking", {"status": "Arrived", "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
+                    tg_event(f"trk:{pn}", f"📦 Hàng về PO NCC <b>{tg_esc(pn)}</b> · {tg_esc(i0.get('supplier'))} → PO khách <b>{tg_esc(i0.get('customer_po'))}</b>", "po")
+                    st.success("Đã ghi hàng về kho. Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'."); time.sleep(0.3); st.rerun()
+
+        with st.expander("🚚 Bill / vận đơn NCC (AWB)", expanded=False):
+            _nb = bill_inbox_sync()
+            if _nb: st.success(f"📧 Tự gán {_nb} bill từ email DHL."); df_track = sv_fetch_data("crm_tracking")
+            _ncc = [r for r in (df_track.to_dict("records") if not df_track.empty else []) if safe_str(r.get("order_type")) == "NCC"]
+            _open = [safe_str(r["po_no"]) for r in _ncc if safe_str(r.get("status")) in BILL_OPEN]
+            up_bill = st.file_uploader("Chụp / tải bill hoặc invoice (ảnh, PDF) → tự đọc số PO + AWB", type=["pdf", "png", "jpg", "jpeg"], key="bill_up")
+            if up_bill is not None and st.session_state.get("_bill_f") != up_bill.name:
+                _t = file_text(up_bill.getvalue(), up_bill.name); st.session_state["_bill_f"] = up_bill.name
+                _p = bill_candidates(pn_find(_t), "", _ncc)
+                if _p: st.session_state["bill_po"] = _p[0]
+                if awb_find(_t): st.session_state["bill_awb"] = awb_find(_t)
+                if not _t: st.warning("Không đọc được chữ trong file – nhập tay bên dưới.")
+            b1, b2, b3 = st.columns([2, 2, 1])
+            b_po = b1.text_input("Số PO NCC", key="bill_po", placeholder="P26-K7M3X-Q")
+            b_awb = b2.text_input("Số bill / AWB", key="bill_awb")
+            b_car = b3.selectbox("Hãng", ["DHL", "FedEx", "UPS", "SF Express", "TNT", "Khác"], key="bill_car")
+            if st.button("💾 Gán bill vào PO NCC", key="btn_bill_save"):
+                _pn = pn_parse(b_po) or sv_clean_po(b_po)
+                if not safe_str(b_awb): st.error("Thiếu số bill / AWB.")
+                elif not bill_apply(_pn, b_awb, b_car, "Nhập tay"): st.error(f"❌ Không có PO NCC {_pn} trong Tracking.")
+                else: st.success(f"Đã gán bill {safe_str(b_awb).upper()} → {_pn} (Đang vận chuyển)."); time.sleep(0.3); st.rerun()
+            _pend = [r for r in bill_inbox_rows() if safe_str(r.get("status")) == "pending"]
+            if _pend:
+                st.markdown(f"**📧 Bill từ email chưa khớp PO: {len(_pend)}** – chọn PO NCC rồi bấm Gán")
+                for r in _pend:
+                    _c = [c for c in safe_str(r.get("note")).split(", ") if c]
+                    q1, q2 = st.columns([3, 2])
+                    q1.caption(f"AWB **{r.get('awb') or '?'}** · {safe_str(r.get('sender'))[:40]} · {safe_str(r.get('received_at'))[:16]}")
+                    with q2:
+                        _sel = po_pick_one("Tìm PO NCC của bill", _c + [p for p in _open if p not in _c],
+                            key=f"bill_pick_{r['id']}")
+                    if _sel and safe_str(r.get("awb")) and st.button("Gán", key=f"btn_bill_pick_{r['id']}"):
+                        bill_apply(_sel, r["awb"], safe_str(r.get("carrier")) or "DHL", "Email DHL: hàng đã về VN, chờ thông quan", "email")
+                        db_update(BILL_INBOX, {"status": "matched", "po_no": _sel, "files": ""}, "id", r["id"]); st.rerun()
 
     # ==========================================================================
 
