@@ -145,7 +145,7 @@ def action_queue(alerts: Mapping[str, Iterable[Mapping[str, Any]]], allowed_page
     actions = []
     unique = set()
     for group, (label, priority, route, instructions) in ALERT_TYPES.items():
-        if route not in pages or "Tracking" not in pages:
+        if route not in pages:
             continue
         for row in (alerts or {}).get(group, ()):
             po = str(row.get("PO") or "").strip()
