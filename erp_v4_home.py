@@ -491,14 +491,13 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
     for key in ("_v4_selected_action", "_v4_drill", "_v4_dossier"):
         st.session_state.pop(key, None)
     if incoming_alert:
-        selected = [a for a in actions if _str(a.get("_group")) == incoming_alert]
-        if len(selected) == 1:
-            _open_detail(st, selected[0], actions)
-        owners = {a.get("Trang xử lý") for a in selected if a.get("Trang xử lý") in pages}
-        if len(owners) == 1:
-            _go(st, next(iter(owners)), pages)
-        if "Việc hôm nay" in pages:
-            _go(st, "Việc hôm nay", pages)
+        # A bell alert is a GROUP, not an arbitrary first PO. Preserve the group
+        # and let the task center show its exact rows and next action.
+        st.session_state["_erp_alert_open_group"] = incoming_alert
+        if "Trung tâm công việc" in pages:
+            st.session_state["_pending_nav"] = "Trung tâm công việc"
+            st.rerun()
+        st.warning("Không có quyền mở Trung tâm công việc; không thể liên kết cảnh báo này.")
     sales_scope = {_str(x).casefold() for x in (my_customers or ())}
     my_actions = ([a for a in actions if _str(a.get("Đối tác")).casefold() in sales_scope]
                   if _str((user or {}).get("role")) == "Sales"
@@ -548,14 +547,16 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                         label = _str(n.get("text") if isinstance(n, dict) else n)
                         group = _str(n.get("_key") if isinstance(n, dict) else "")
                         if st.button(label[:100] + " ↗", key=f"v4_notice_{i}", width="stretch"):
-                            matching = [a for a in actions if group == "al:" + _str(a.get("_group"))]
-                            if len(matching) == 1:
-                                _open_detail(st, matching[0], actions)
-                            owners = {a.get("Trang xử lý") for a in matching if a.get("Trang xử lý") in pages}
-                            if len(owners) == 1:
-                                _go(st, next(iter(owners)), pages)
-                            if "Việc hôm nay" in pages:
-                                _go(st, "Việc hôm nay", pages)
+                            if group.startswith("al:"):
+                                st.session_state["_erp_alert_open_group"] = group.removeprefix("al:")
+                            elif group == "mine":
+                                st.session_state["_erp_alert_open_group"] = "mine"
+                            elif group == "drive":
+                                st.session_state["_erp_alert_open_group"] = "drive"
+                            if "Trung tâm công việc" in pages:
+                                _go(st, "Trung tâm công việc", pages)
+                            else:
+                                st.warning("Không có quyền vào Trung tâm công việc.")
                     if not notices:
                         st.caption("Chưa có thông báo phiên làm việc.")
             with task_col:
@@ -730,7 +731,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 h1, h2 = st.columns([4, 1], vertical_alignment="center")
                 h1.markdown(f"### 🚨 Công việc ưu tiên ({len(actions)})")
                 if h2.button("Tất cả →", key="v4_priority_all"):
-                    _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, actions[0], actions) if actions else None
+                    _go(st, "Trung tâm công việc", pages) if "Trung tâm công việc" in pages else _open_detail(st, actions[0], actions) if actions else None
                 labels = (("Quá hạn / khẩn","red"), ("Hôm nay","gold"), ("Sắp đến hạn","blue"))
                 columns = st.columns(3, gap="small")
                 for i, ((label, tone), c) in enumerate(zip(labels, columns)):
@@ -749,11 +750,11 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                 st.caption("Chưa có cảnh báo trong nhóm")
                             if len(groups[label]) > 2:
                                 if st.button(f"+{len(groups[label])-2} việc →", key=f"v4_kb_more_{i}"):
-                                    _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, groups[label][2], actions)
+                                    _go(st, "Trung tâm công việc", pages) if "Trung tâm công việc" in pages else _open_detail(st, groups[label][2], actions)
                 missing = len(groups["Cần hoàn thiện"])
                 if missing:
                     if st.button(f"📄 Cần hoàn thiện hồ sơ / thông tin · {missing} việc →", key="v4_missing_details"):
-                        _go(st, "Việc hôm nay", pages) if "Việc hôm nay" in pages else _open_detail(st, groups["Cần hoàn thiện"][0], actions)
+                        _go(st, "Trung tâm công việc", pages) if "Trung tâm công việc" in pages else _open_detail(st, groups["Cần hoàn thiện"][0], actions)
         with tracking_col:
             with st.container(key="v4_tracking"):
                 st.markdown("### 📦 Trạng thái đơn hàng")
