@@ -87,6 +87,8 @@ def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors
         # Notification bell sends the user here with the exact alert group preselected.
         notification_group = st.session_state.pop("_erp_alert_open_group", None)
         if notification_group:
+            # New bell navigation must not inherit a stale PO keyword / selection.
+            st.session_state.pop("erp_find_task", None)
             st.session_state["_erp_only_mine"] = (notification_group == "mine")
             st.session_state["_erp_group"] = notification_group if notification_group in ALERT_TYPES else ""
             st.session_state["_erp_bucket"] = bucket_for(notification_group) if notification_group in ALERT_TYPES else "Tất cả"
