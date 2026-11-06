@@ -6927,6 +6927,8 @@ def render_progress_update():
                    "Không sử dụng đường tắt bỏ qua QC, bằng chứng hoặc đối chiếu công nợ.")
         if st.button(f"➡️ Đi tới {_owner}", key=prefix+"_owner", type="primary"):
             st.session_state.pop("_progress_target", None)
+            # Mang theo PO để trang đích mở sẵn đúng PO (không rơi vào danh sách chung)
+            st.session_state["_workflow_focus"] = {"po": po, "customer": who, "kind": kind, "group": "", "next": ""}
             st.session_state["_pending_nav"] = _owner
             st.rerun()
         actions={"reschedule":"Hẹn lại / cập nhật hạn mới"}
@@ -8289,6 +8291,9 @@ def logout():
 
 def require_login():
     """Chặn mọi nội dung cho tới khi đăng nhập. Trả về user {username, full_name, role}."""
+    # Ô giữ chỗ CỐ ĐỊNH cho form đăng nhập, tạo ở MỌI lượt chạy: lượt chạy sau khi đăng nhập ghi ô rỗng
+    # vào đúng vị trí này -> form cũ biến mất ngay, không còn lớp mờ đè "Việc của tôi" trong lúc tải dữ liệu.
+    _login_box = st.empty()
     current = st.session_state.get("auth_user")
     if current:
         # Roles and account status are not permanent merely because Streamlit kept session_state.
@@ -8310,45 +8315,46 @@ def require_login():
     users = load_users()
     if _resume_session(users): return st.session_state["auth_user"]
     _boot.empty()
-    _l, mid, _r = st.columns([1, 1.15, 1])
-    with mid:
-        st.markdown(f'<div class="crm-brand" style="justify-content:center;height:auto;margin:6vh 0 4px;font-size:22px">APL CRM</div>'
-                    f'<div class="crm-sub" style="text-align:center;margin-bottom:14px">Đăng nhập để tiếp tục</div>', unsafe_allow_html=True)
-        if users is None:
-            st.error("Thiếu bảng crm_users hoặc không thể xác minh tài khoản. Khóa đăng nhập thay vì cấp quyền tạm. Kiểm tra SQL migration và kết nối Supabase.")
-            st.stop()
-        if not users:       # lần đầu: tạo tài khoản Giám đốc (cần secret bootstrap mạnh)
-            if len(ADMIN_PASS) < 12:
-                st.error("Chưa có tài khoản. Đặt admin_password ngẫu nhiên ít nhất 12 ký tự trong Streamlit Secrets trước khi khởi tạo.")
+    with _login_box.container():
+        _l, mid, _r = st.columns([1, 1.15, 1])
+        with mid:
+            st.markdown(f'<div class="crm-brand" style="justify-content:center;height:auto;margin:6vh 0 4px;font-size:22px">APL CRM</div>'
+                        f'<div class="crm-sub" style="text-align:center;margin-bottom:14px">Đăng nhập để tiếp tục</div>', unsafe_allow_html=True)
+            if users is None:
+                st.error("Thiếu bảng crm_users hoặc không thể xác minh tài khoản. Khóa đăng nhập thay vì cấp quyền tạm. Kiểm tra SQL migration và kết nối Supabase.")
                 st.stop()
-            st.info("Chưa có tài khoản nào. Tạo tài khoản **Giám đốc** đầu tiên (cần mật khẩu admin trong secrets.toml).")
-            with st.form("f_first_user"):
-                un = st.text_input("Tên đăng nhập").strip().lower(); fn = st.text_input("Họ tên")
-                p1 = st.text_input("Mật khẩu (≥ 8 ký tự)", type="password"); ap = st.text_input("Mật khẩu admin (secrets)", type="password")
-                if st.form_submit_button("Tạo tài khoản & đăng nhập", type="primary"):
-                    if ap.strip() != ADMIN_PASS.strip():
-                        st.error("Sai mật khẩu admin. Lấy giá trị dòng **admin_password** trong mục [google_oauth] của secrets.toml "
-                                 "(KHÔNG phải dòng project_admin_password).")
-                    elif not re.fullmatch(r"[a-z0-9._-]{3,30}", un): st.error("Tên đăng nhập 3–30 ký tự: chữ thường không dấu, số, . _ -")
-                    elif len(p1) < 8: st.error("Mật khẩu cần ít nhất 8 ký tự.")
+            if not users:       # lần đầu: tạo tài khoản Giám đốc (cần secret bootstrap mạnh)
+                if len(ADMIN_PASS) < 12:
+                    st.error("Chưa có tài khoản. Đặt admin_password ngẫu nhiên ít nhất 12 ký tự trong Streamlit Secrets trước khi khởi tạo.")
+                    st.stop()
+                st.info("Chưa có tài khoản nào. Tạo tài khoản **Giám đốc** đầu tiên (cần mật khẩu admin trong secrets.toml).")
+                with st.form("f_first_user"):
+                    un = st.text_input("Tên đăng nhập").strip().lower(); fn = st.text_input("Họ tên")
+                    p1 = st.text_input("Mật khẩu (≥ 8 ký tự)", type="password"); ap = st.text_input("Mật khẩu admin (secrets)", type="password")
+                    if st.form_submit_button("Tạo tài khoản & đăng nhập", type="primary"):
+                        if ap.strip() != ADMIN_PASS.strip():
+                            st.error("Sai mật khẩu admin. Lấy giá trị dòng **admin_password** trong mục [google_oauth] của secrets.toml "
+                                     "(KHÔNG phải dòng project_admin_password).")
+                        elif not re.fullmatch(r"[a-z0-9._-]{3,30}", un): st.error("Tên đăng nhập 3–30 ký tự: chữ thường không dấu, số, . _ -")
+                        elif len(p1) < 8: st.error("Mật khẩu cần ít nhất 8 ký tự.")
+                        else:
+                            u = {"username": un, "full_name": fn or un, "role": "Giám đốc", "pw_hash": hash_pw(p1), "active": "Y"}
+                            db_insert("crm_users", [u]); _start_session(u); audit("tạo tài khoản đầu tiên", "crm_users", un); _login_box.empty(); st.rerun()
+                st.stop()
+            fails = st.session_state.get("_login_fails", [])
+            fails = [t for t in fails if time.time() - t < 60]
+            with st.form("f_login"):
+                un = st.text_input("Tên đăng nhập", key="login_user").strip().lower()
+                pw = st.text_input("Mật khẩu", type="password", key="login_pw")
+                if st.form_submit_button("Đăng nhập", type="primary", width="stretch"):
+                    u = next((x for x in users if safe_str(x.get("username")).lower() == un), None)
+                    if len(fails) >= 5: st.error("Sai quá 5 lần – thử lại sau 1 phút.")
+                    elif u and safe_str(u.get("active")) != "N" and check_pw(pw, u.get("pw_hash")):
+                        st.session_state.pop("_login_fails", None); _start_session(u); audit("đăng nhập"); _login_box.empty(); st.rerun()
                     else:
-                        u = {"username": un, "full_name": fn or un, "role": "Giám đốc", "pw_hash": hash_pw(p1), "active": "Y"}
-                        db_insert("crm_users", [u]); _start_session(u); audit("tạo tài khoản đầu tiên", "crm_users", un); st.rerun()
-            st.stop()
-        fails = st.session_state.get("_login_fails", [])
-        fails = [t for t in fails if time.time() - t < 60]
-        with st.form("f_login"):
-            un = st.text_input("Tên đăng nhập", key="login_user").strip().lower()
-            pw = st.text_input("Mật khẩu", type="password", key="login_pw")
-            if st.form_submit_button("Đăng nhập", type="primary", width="stretch"):
-                u = next((x for x in users if safe_str(x.get("username")).lower() == un), None)
-                if len(fails) >= 5: st.error("Sai quá 5 lần – thử lại sau 1 phút.")
-                elif u and safe_str(u.get("active")) != "N" and check_pw(pw, u.get("pw_hash")):
-                    st.session_state.pop("_login_fails", None); _start_session(u); audit("đăng nhập"); st.rerun()
-                else:
-                    st.session_state["_login_fails"] = fails + [time.time()]
-                    st.error("Sai tên đăng nhập / mật khẩu, hoặc tài khoản đã bị khóa.")
-        st.caption("Quên mật khẩu: nhờ Giám đốc / Admin đặt lại ở trang Người dùng.")
+                        st.session_state["_login_fails"] = fails + [time.time()]
+                        st.error("Sai tên đăng nhập / mật khẩu, hoặc tài khoản đã bị khóa.")
+            st.caption("Quên mật khẩu: nhờ Giám đốc / Admin đặt lại ở trang Người dùng.")
     st.stop()
 
 def clean_po_items(df):
@@ -16405,8 +16411,13 @@ if t_docs:
         if not _po_chk: st.caption("Chưa có PO nào giao xong.")
         else:
             _only = st.toggle("Chỉ PO còn thiếu", value=bool(_n_miss), key="doc_po_miss")
-            _doc_focus = st.session_state.get("_workflow_focus") or {}
-            _focus_po = po_key(_doc_focus.get("po")) if _doc_focus.get("group") == "doc_review" else ""
+            # Giữ PO đang xử lý (render_payments đã pop _workflow_focus ở tab Thanh toán) cho tới khi bấm "Xem toàn bộ"
+            if _focus_fin.get("po") and (_focus_fin.get("group") == "doc_review" or _focus_fin.get("kind") == "payment"):
+                st.session_state["_doc_po_focus"] = dict(_focus_fin)
+            elif not st.session_state.get("_focus_bar"):      # đã đóng thanh việc / rời trang → bỏ lọc
+                st.session_state.pop("_doc_po_focus", None)
+            _doc_focus = st.session_state.get("_doc_po_focus") or {}
+            _focus_po = po_key(_doc_focus.get("po"))
             if _focus_po:
                 _focused_doc_rows = [r for r in _po_chk if po_key(r.get("PO")) == _focus_po]
                 if _focused_doc_rows:
@@ -16415,7 +16426,7 @@ if t_docs:
                 else:
                     st.warning("Chưa có phiếu thanh toán/biên bản giao liên kết để kiểm tra PO này; đừng đánh dấu đã đủ.")
                 if st.button("← Xem toàn bộ PO cần chứng từ", key="doc_focus_clear"):
-                    st.session_state.pop("_workflow_focus", None)
+                    st.session_state.pop("_workflow_focus", None); st.session_state.pop("_doc_po_focus", None)
                     st.rerun()
             _po_display = [r for r in _po_chk if (not _only or r["Còn thiếu"] != "✅ Đủ") and
                            (not _focus_po or po_key(r.get("PO")) == _focus_po)]

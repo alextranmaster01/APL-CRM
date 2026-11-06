@@ -53,6 +53,7 @@ DATA_CHANGES_20261106 = {
     "kho_overwrite_plan", "kho_overwrite_rows", "_missing_column",   # 06/11: nút Import & GHI ĐÈ kho ghi đè thật (test_d_integrity KO*)
     "is_auto_lost", "outcome_state", "outcome_label", "quote_result", "win_rate_table", "record_quote_wins", "quote_followups",   # 06/11 d50: không tự đánh trượt, chờ quá hạn = trượt (test_d_integrity QW004-006)
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
+    "require_login", "render_progress_update",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
