@@ -10,7 +10,7 @@ import subprocess
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKUP_SHA = "1f5c1f4dd5e3f22f9ab8c4eb7a40d8ba50068662"
+BACKUP_SHA = "e00e03be86b4136e93d85d7a5b03966b0566c748"  # 06/11: mốc mới = staging sau UX đợt A/B (anh Alex duyệt cách a)
 SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
 CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
 BASE = subprocess.check_output(

@@ -84,10 +84,9 @@ def test_approved_visual_uses_existing_business_actions():
 
 
 def test_approved_responsive_header_keeps_core_actions():
-    assert "APPROVED 10-COLUMN HEADER RESPONSIVE OVERRIDE" in STYLE
-    for css in ("nth-child(10)", "max-width:1190px","max-width:600px"):
-        assert css in STYLE
+    # 06/11 UX A: header 4 cột (logo · ô tìm thật · chuông · tài khoản); test cũ 10 cột + ô tìm giả đã mâu thuẫn với test_r1
+    assert "_h_brand, _h_search, _h_bell, _h_user = st.columns(" in APP
     assert "v4_menu_toggle" not in APP
-    assert "v4_top_po_search" in APP
+    assert 'key="gsearch"' in APP
     assert "notice_progress_" in APP
     assert "btn_logout" in APP
