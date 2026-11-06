@@ -9767,10 +9767,10 @@ if _nav == "Trung tâm công việc":
     )
     # Preserve the proven warning→row→owner flow, without making the home screen
     # another giant form. Never nest expanders (unsupported by Streamlit).
-    if st.session_state.get("_v4_full_alerts"):
+    if st.session_state.get("_v4_full_alerts") or st.session_state.get("_v4_open_all"):
         st.markdown("### Chi tiết công việc · mở đúng hồ sơ PO")
         if st.button("▴ Thu gọn danh sách chi tiết", key="v4_close_full_alerts"):
-            st.session_state["_v4_full_alerts"] = False
+            st.session_state["_v4_full_alerts"] = False; st.session_state.pop("_v4_open_all", None)
             st.rerun()
         render_control_center(
             st=st, user=CURRENT_USER, pages=NAV_PAGES, alerts=_erp_alerts,
