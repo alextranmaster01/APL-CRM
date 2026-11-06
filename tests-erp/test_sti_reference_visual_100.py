@@ -51,6 +51,7 @@ DATA_CHANGES_20261106 = {
     "render_report", "report_data", "save_declaration", "suggest_decl_links", "supplier_lines_ref", "supplier_pay_create",
     "supplier_pay_plan", "table_has_col", "with_line_keys",
     "kho_overwrite_plan", "kho_overwrite_rows", "_missing_column",   # 06/11: nút Import & GHI ĐÈ kho ghi đè thật (test_d_integrity KO*)
+    "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

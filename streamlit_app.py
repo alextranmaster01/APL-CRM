@@ -4620,6 +4620,50 @@ def kho_buy_vnd(r):
     rmb, rate = to_float(r.get("buying_price_rmb")), to_float(r.get("exchange_rate"))
     return rmb * rate if rmb > 0 and rate > 0 else to_float(r.get("buying_price_vnd"))
 
+def buy_option_cells(o, today):
+    """1 phương án giá mua (dòng kho hoặc dòng báo giá) -> các cột chung của khung xác nhận giá (Báo giá và Quản lý PO)."""
+    d = kho_row_date(o)
+    return {"Giá mua (RMB)": to_float(o.get("buying_price_rmb")), "Tỷ giá": to_float(o.get("exchange_rate")),
+            "Giá mua (VND)": "{:,.0f}".format(round(kho_buy_vnd(o))), "NCC": safe_str(o.get("supplier_name")),
+            "Ngày giá": d.strftime("%d/%m/%Y") if d else "", "Cách đây": f"{(today - d).days} ngày" if d else ""}
+
+def quote_buy_option(h, supplier=""):
+    """Giá mua đã lưu trong dòng lịch sử báo giá, cùng dạng dòng kho (để so / chọn với giá Kho)."""
+    return {"buying_price_rmb": to_float(h.get("buying_price_rmb")), "exchange_rate": to_float(h.get("exchange_rate")),
+            "buying_price_vnd": to_float(h.get("buying_price_vnd")), "supplier_name": safe_str(supplier),
+            "po_date": safe_str(h.get("date"))[:10] or safe_str(h.get("created_at"))[:10], "leadtime": safe_str(h.get("leadtime"))}
+
+def po_buy_needs_choice(quote_opt, kho_opt):
+    """Chuyển báo giá sang PO: giá Kho mới nhất khác giá mua trong báo giá (giá hoặc NCC) -> người dùng phải chọn (anh Alex 06/11: NCC tăng/giảm giá theo thời gian)."""
+    qv, kv = kho_buy_vnd(quote_opt or {}), kho_buy_vnd(kho_opt or {})
+    if qv <= 0 or kv <= 0: return False
+    qs, ks = norm_key(quote_opt.get("supplier_name")), norm_key(kho_opt.get("supplier_name"))
+    return abs(qv - kv) > 0.5 or bool(qs and ks and qs != ks)
+
+def po_apply_buy_choice(df, no, o, keep=False):
+    """Áp 1 giá mua đã chọn vào dòng PO số `no`. Giữ NGUYÊN giá bán và AP (chốt giá trị hiện tại) để 'Đối chiếu BG' vẫn khớp báo giá.
+    keep=True: chọn giá báo giá -> không đổi số nào, chỉ ghi nhận đã chọn."""
+    rows = df.index[df["No"].astype(str) == str(no)]
+    rmb, rate = to_float(o.get("buying_price_rmb")), to_float(o.get("exchange_rate"))
+    for i in rows:
+        d = kho_row_date(o)
+        ws = [w for w in safe_str(df.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚖️", "✔️ Chọn giá"))]
+        df.at[i, "Cảnh báo"] = " | ".join(ws + [f"✔️ Chọn giá {'báo giá' if keep else 'Kho'} {kho_buy_vnd(o):,.0f} – {safe_str(o.get('supplier_name')) or '?'}" + (f" {d:%d/%m/%Y}" if d else "")])
+        if keep: continue
+        f0 = df.at[i, "__formulas"] if "__formulas" in df.columns else ""
+        try: forms = dict(f0) if isinstance(f0, dict) else (json.loads(safe_str(f0) or "{}") or {})
+        except Exception: forms = {}
+        forms = {k: v for k, v in forms.items() if k not in ("Buying price(RMB)", "Buying price(VND)", "Exchange rate")}
+        for c in ("AP price(VND)", "Unit price(VND)"):
+            v = to_float(df.at[i, c])
+            if v > 0: forms[c] = f"={round(v, 2)!r}"
+        df.at[i, "__formulas"] = json.dumps(forms, ensure_ascii=False)
+        df.at[i, "Buying price(RMB)"] = rmb
+        df.at[i, "Exchange rate"] = rate if rmb > 0 and rate > 0 else 0.0
+        df.at[i, "Buying price(VND)"] = float(kho_buy_vnd(o))
+        if safe_str(o.get("supplier_name")): df.at[i, "Supplier"] = safe_str(o.get("supplier_name"))
+    return len(rows)
+
 def pick_latest_buy(cands):
     """Kho có nhiều giá mua cho cùng 1 hàng -> lấy giá MỚI NHẤT (user 24/10: vật tư tăng giá, NCC báo lại giá cao hơn -> giá cũ rẻ không còn đúng).
     Mới nhất = ngày PO / ngày mua, rồi ngày lưu, rồi dòng nhập sau. Dòng chưa có giá mua chỉ dùng khi không còn dòng nào có giá."""
@@ -12740,9 +12784,7 @@ if t3:
                         tag = " · ".join(t for t in ("🆕 mới nhất" if j == 0 else "", "💰 thấp nhất" if round(kho_buy_vnd(o)) == low else "") if t)
                         lines.append((i, lk, o, {"Chọn": j == 0,
                                                  "No": safe_str(r.get("No")), "Hàng": safe_str(r.get("Item code")) or safe_str(r.get("Item name")),
-                                                 "Giá mua (RMB)":to_float(o.get("buying_price_rmb")), "Tỷ giá":to_float(o.get("exchange_rate")),
-                                                 "Giá mua (VND)": local_fmt_vnd(kho_buy_vnd(o)), "NCC": safe_str(o.get("supplier_name")),
-                                                 "Ngày giá": d.strftime("%d/%m/%Y") if d else "", "Cách đây": f"{(today - d).days} ngày" if d else "",
+                                                 **buy_option_cells(o, today),
                                                  "Lịch sử khách hàng / PO":quote_sales_history_text(dict(r,SKU=r.get("SKU") or o.get("sku")),history_orders,history_aliases),
                                                  "Leadtime": safe_str(o.get("leadtime")), "Ghi chú": tag}))
                 df_opt = pd.DataFrame([x[3] for x in lines])
@@ -13577,7 +13619,7 @@ if t4:
                     alias_idx = build_alias_index()
                     has_price = lambda h: any(to_float(h.get(k)) > 0 for k in ("unit_price", "ap_price_vnd", "buying_price_vnd", "buying_price_rmb"))
 
-                    res_po = []
+                    res_po, buy_choices = [], []
                     for i, r in enumerate(df_po.to_dict('records')):
                         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
                         p_qty = r["qty"] or 1.0
@@ -13655,6 +13697,11 @@ if t4:
                                 if not supplier:
                                     supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
                                 leadtime = leadtime or safe_str(lb.get("leadtime"))
+                                q_opt = quote_buy_option(match_hist, supplier) if match_hist else None
+                                if q_opt and not (_fq or {}).get("saved_full") and po_buy_needs_choice(q_opt, lb):
+                                    # Giá Kho mới nhất khác giá mua lúc báo giá -> người dùng chọn giá (khung ⚖️ phía dưới), tạm giữ giá báo giá
+                                    buy_choices.append({"no": i + 1, "item": p_code or p_name, "quote": q_opt, "kho": dict(lb)})
+                                    warning = (warning + " | " if warning else "") + "⚖️ Giá Kho mới nhất khác báo giá – chọn giá mua"
                             elif not match_hist and match_status != "ambiguous": warning = "⚠️ Chưa có giá mua trong Kho"
                         if not supplier:
                             warning = (warning + " | " if warning else "") + "⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"
@@ -13734,6 +13781,7 @@ if t4:
                     st.session_state.pop("_po_edit_identity",None)
                     if _fq and _fq.get("po_no"): st.session_state["_po_edit_identity"]=(eff_cust,_fq["po_no"])
                     st.session_state.po_main_df = clean_po_items(pd.DataFrame((_fq or {}).get("saved_full") or res_po))
+                    st.session_state["_po_load_buy_choices"] = buy_choices
                     st.session_state["_po_load_msgs"] = msgs   # giữ thông báo (vd kết quả OCR) sau khi tải lại trang
                     file_po = next((p for p in df_po["po_no"] if p), "")
                     if file_po: st.session_state["_pending_po_no"] = file_po
@@ -13755,6 +13803,43 @@ if t4:
     # --- 4. HIỂN THỊ & EDIT ---
     if not st.session_state.po_main_df.empty:
         for m in st.session_state.get("_po_load_msgs", []): (st.info if m.startswith("🔎") else st.warning)(m)
+        # Từ Lịch sử báo giá: giá Kho mới nhất khác giá mua lúc báo giá -> CHỌN giá mua (cùng khung ⚖️ như ở Báo giá). Giá bán / AP giữ như báo giá.
+        _bc = st.session_state.get("_po_load_buy_choices") or []
+        if _bc:
+            _today = datetime.now().date()
+            with st.container(key="card_po_buyopt"):
+                st.markdown(f"⚖️ **Xác nhận giá mua cho {len(_bc)} mặt hàng**: giá Kho mới nhất khác giá mua trong báo giá "
+                            "(NCC có thể đã tăng/giảm giá). Tick 1 giá cho mỗi dòng rồi bấm Áp giá. Giá bán và AP giữ như báo giá.")
+                _lines = []
+                for c in _bc:
+                    for lab, o in (("Giá báo giá", c["quote"]), ("Kho mới nhất", c["kho"])):
+                        _lines.append((c, o, {"Chọn": lab == "Giá báo giá", "No": safe_str(c["no"]), "Hàng": safe_str(c["item"]),
+                                              "Nguồn giá": lab, **buy_option_cells(o, _today), "Leadtime": safe_str(o.get("leadtime"))}))
+                _df_bc = pd.DataFrame([x[2] for x in _lines])
+                _ed_bc = st.data_editor(_df_bc, hide_index=True, width="stretch", disabled=[c for c in _df_bc.columns if c != "Chọn"],
+                                        key=f"po_buyopt_ed_{st.session_state.get('po_editor_ver', 0)}")
+                _bo = st.container(horizontal=True, vertical_alignment="center", gap="small")
+                if _bo.button("✅ Áp giá đã chọn", key="btn_po_buyopt_yes", type="primary"):
+                    _picks = {}
+                    for (c, o, _), use in zip(_lines, _ed_bc["Chọn"].tolist()):
+                        if is_true(use): _picks.setdefault(safe_str(c["no"]), []).append(o)
+                    _miss = sorted({safe_str(c["no"]) for c in _bc} - set(_picks), key=lambda x: to_float(x))
+                    _multi = sorted((k for k, v in _picks.items() if len(v) > 1), key=lambda x: to_float(x))
+                    if _multi: st.error(f"Dòng {', '.join(_multi)}: chỉ tick 1 giá cho mỗi dòng.")
+                    elif _miss: st.error(f"Dòng {', '.join(_miss)}: chưa chọn giá.")
+                    else:
+                        _df = st.session_state.po_main_df
+                        _q = {safe_str(c["no"]): c["quote"] for c in _bc}
+                        for no, (o,) in _picks.items(): po_apply_buy_choice(_df, no, o, keep=o is _q.get(no))
+                        st.session_state.po_main_df = recalculate_po_logic_final(_df)
+                        st.session_state.pop("_po_load_buy_choices", None)
+                        bump_po_editor(); st.toast(f"Đã áp giá mua cho {len(_picks)} dòng", icon="⚖️"); st.rerun()
+                if _bo.button("Giữ giá báo giá cho tất cả", key="btn_po_buyopt_keep"):
+                    _df = st.session_state.po_main_df
+                    for c in _bc: po_apply_buy_choice(_df, c["no"], c["quote"], keep=True)
+                    st.session_state.po_main_df = recalculate_po_logic_final(_df)
+                    st.session_state.pop("_po_load_buy_choices", None)
+                    bump_po_editor(); st.rerun()
         cols_show = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", CAT_COL, LOGO_COL, DECL_COL,
                      "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)",
                      "Buying price(VND)", "Total buying price(VND)",
