@@ -52,10 +52,11 @@ def test_SP_supplier_pay_plan(A, cid, term, eta, exp):
     assert A.supplier_pay_plan(term, D0, eta) == exp
 
 
+@pytest.mark.xfail(strict=True, reason="CHỜ ANH ALEX QUYẾT: điều khoản tổng >100% nên xử lý thế nào (hiện tự đổi 100% trả ngay)")
 def test_SP09_over_100pct_must_not_silently_become_100_advance(A):
     """'30% cọc, 70% trước giao, 10% bảo hành' (=110%) -> app tự đổi thành 100% trả ngay, không cảnh báo. Ghi nhận rủi ro."""
     plan = A.supplier_pay_plan("30% cọc, 70% trước giao, 10% bảo hành", D0, "2026-11-20")
-    assert sum(p for _, p, _ in plan) == pytest.approx(100)
+    assert plan != [("Trả 100%", 100.0, D0)]
 
 
 def test_SP10_plan_percentages_always_sum_100(A):
@@ -150,3 +151,14 @@ def test_GR03_customer_paid_without_date():
 def test_GR04_waiting_supplier_without_plan():
     out = gr.supplier_payment_exceptions([], [{"po_number": "N9", "supplier": "S"}], [{"po_no": "N9", "order_type": "NCC", "status": "Ordered"}], TODAY)
     assert len(out["supplier_plan_review"]) == 1
+
+
+def test_AR13_no_due_not_counted_overdue(A):
+    rows = A.receivable_aging([{"partner": "A", "invoice_no": "H", "eta_payment": "", "amount": 9},
+                               {"partner": "A", "invoice_no": "H2", "eta_payment": "2026-10-01", "amount": 5}], TODAY)
+    assert rows[0]["Tổng nợ"] == 14 and rows[0]["Quá 31–60 ngày"] == 5
+    assert A.aging_digest(rows).count("5 (quá") == 1   # nhắc quá hạn chỉ 5, không cộng khoản chưa có hạn
+
+
+def test_AR14_no_due_only_not_in_overdue_digest(A):
+    assert A.aging_digest(A.receivable_aging([{"partner": "A", "invoice_no": "H", "eta_payment": "", "amount": 9}], TODAY)) == ""

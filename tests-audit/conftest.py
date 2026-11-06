@@ -19,16 +19,20 @@ class FakeTable:
     def delete(self): self.op = "delete"; return self
     def select(self, *a, **k): self.op = "select"; return self
     def eq(self, c, v): self.filters.append((c, v)); return self
+    def in_(self, c, vs): self.filters.append((c, ("__in__", tuple(str(x) for x in vs)))); return self
     def limit(self, n): return self
     def range(self, a, b): return self
     def execute(self):
         rows = self.db.tables.setdefault(self.name, [])
         hook = self.db.fail.get((self.name, self.op))
         if hook == "before": raise TimeoutError(f"giả lập lỗi {self.op} {self.name}")
-        match = lambda r: all(str(r.get(c)) == str(v) for c, v in self.filters)
+        match = lambda r: all((str(r.get(c)) in v[1]) if isinstance(v, tuple) else str(r.get(c)) == str(v) for c, v in self.filters)
         if self.op == "insert":
+            new = []
             for r in (self.payload if isinstance(self.payload, list) else [self.payload]):
-                self.db.seq += 1; rows.append({"id": self.db.seq, **r})
+                self.db.seq += 1; rows.append({"id": self.db.seq, **r}); new.append(dict(rows[-1]))
+            if hook == "after": raise ConnectionError(f"giả lập mất mạng SAU KHI insert {self.name} đã ghi")
+            return type("R", (), {"data": new})()
         elif self.op == "update":
             for r in rows:
                 if match(r): r.update(self.payload)

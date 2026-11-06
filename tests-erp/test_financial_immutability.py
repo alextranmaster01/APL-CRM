@@ -61,6 +61,13 @@ CURRENT_MAIN_20261102_SHA256 = {
     'receivable_aging': '9d3359e6c4941906c2979c13209c616be60f1f3ed73b80aea3b0a103a3648d00',
 }
 
+# Thay đổi CÓ CHỦ ĐÍCH trên staging (kiểm toán 06/11/2026, có test tái hiện trong tests-audit/). Mọi thay đổi khác vẫn bị chặn.
+APPROVED_STAGING_CHANGES = {
+    'eval_cell_formula': ('087d50d4d6d32864b7f0a790a0910e070a7c11534dc7aad73114fd4a85332089', 'AUD-P2-05: công thức lỗi/chia 0 trả None (báo lỗi) thay vì 0 âm thầm'),
+    'po_profit_actual': ('13dbc6d4799002d52d10c95006e7b662792fcf041fa5cd85ac204fe122a3d9d4', 'AUD-P1-01/02: không phân bổ trùng thuế/cước tờ khai nhiều PO; PO NCC dùng chung chia theo phần'),
+    'receivable_aging': ('566fb5ab810b6acb4dfa4c529ec7368e92ad0b424527ba864b5f57ad11a72377', 'AUD-P2-08: HĐ chưa có hạn TT vẫn tính vào tổng nợ (cột riêng)'),
+}
+
 class FinancialIntegrityTests(unittest.TestCase):
     def test_current_main_financial_functions_ast_unchanged(self):
         source = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf8")
@@ -80,7 +87,9 @@ class FinancialIntegrityTests(unittest.TestCase):
         for name in LEGACY_ZIP_20261101_SHA256:
             with self.subTest(name=name):
                 self.assertIn(name, baseline, f"Missing production financial function: {name}")
-                self.assertEqual(actual.get(name), baseline[name],
-                                 f"Staging changed production financial logic: {name}")
+                approved = APPROVED_STAGING_CHANGES.get(name, (None, ""))[0]
+                if actual.get(name) != approved:
+                    self.assertEqual(actual.get(name), baseline[name],
+                                     f"Staging changed production financial logic: {name}")
 
 if __name__ == "__main__": unittest.main()

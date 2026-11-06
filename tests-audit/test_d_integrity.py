@@ -130,8 +130,60 @@ def test_QW003_second_po_accumulates(A, fakedb):
 
 def test_QW004_missing_items_marked_lost_once(A, fakedb):
     import pandas as pd
-    fakedb.tables["crm_quotations_log"] = [log("BG-9", code="A1"), log("BG-9", code="B2")]
+    fakedb.tables["crm_quotations_log"] = [log("BG-9", code="A1"), dict(log("BG-9", code="B2"), item_name="Sensor")]
     df = pd.DataFrame([{"_quote_no": "BG-9", "Item code": "A1", "Item name": "Valve", "SPECS": "", "Q'ty": 1}])
     A.record_quote_wins("ACME", "PO-1", df); A.record_quote_wins("ACME", "PO-1", df)
     lost = [r for r in fakedb.tables["crm_quote_outcomes"] if r["status"] == "lost"]
     assert len(lost) == 1 and lost[0]["item_code"] == "B2"
+
+
+# ---------- DI: thay bộ dòng (PO khách / PO NCC / bảng chi phí) -----------------------------------
+def test_DI009_replace_rows_failure_keeps_old(A, fakedb):
+    fakedb.tables["db_customer_orders"] = [{"id": 1, "po_number": "P1", "item_code": "A"}]; fakedb.seq = 1
+    fakedb.fail[("db_customer_orders", "insert")] = "before"
+    with pytest.raises(Exception):
+        A.db_replace_rows("db_customer_orders", [1], [{"po_number": "P1", "item_code": "B"}])
+    assert [r["item_code"] for r in fakedb.tables["db_customer_orders"]] == ["A"]
+
+
+def test_DI010_replace_rows_success_replaces(A, fakedb):
+    fakedb.tables["db_customer_orders"] = [{"id": 1, "po_number": "P1", "item_code": "A"}]; fakedb.seq = 1
+    A.db_replace_rows("db_customer_orders", [1], [{"po_number": "P1", "item_code": "B"}, {"po_number": "P1", "item_code": "C"}])
+    assert sorted(r["item_code"] for r in fakedb.tables["db_customer_orders"]) == ["B", "C"]
+
+
+def test_DI011_replace_rows_resave_twice_no_duplicates(A, fakedb):
+    A.db_replace_rows("t", [], [{"k": 1}])
+    ids = [r["id"] for r in fakedb.tables["t"]]
+    A.db_replace_rows("t", ids, [{"k": 1}])
+    assert len(fakedb.tables["t"]) == 1
+
+
+def test_DI012_no_delete_before_insert_pattern_left():
+    """Quét mã nguồn: không còn chỗ xóa bộ dòng PO/tờ khai TRƯỚC khi ghi bản mới."""
+    import re, pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+    assert 'table("db_customer_orders").delete().in_("id", old_ids)' not in src
+    assert 'table(DECL_TABLE).delete().eq("decl_no", no)' not in src
+    assert 'if old_ids: supabase.table("crm_shared_history").delete()' not in src
+    i_del = src.index('if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids)')
+    i_ins = src.index('_inserted_ids(db_insert("db_supplier_orders", recs))')
+    assert i_ins < i_del
+
+
+def test_DI013_resave_declaration_updates_header(A, fakedb):
+    h, l = _decl()
+    A.save_declaration(h, l, [], 0)
+    h2 = dict(h, import_tax=99)
+    A.save_declaration(h2, l + [dict(l[0], line_no=2)], [], 0)
+    assert len(fakedb.tables[A.DECL_TABLE]) == 1 and fakedb.tables[A.DECL_TABLE][0]["import_tax"] == 99
+    assert sorted(r["line_no"] for r in fakedb.tables[A.DECL_LINE_TABLE]) == [1, 2]
+
+
+def test_DI014_header_failure_rolls_back_new_lines(A, fakedb):
+    h, l = _decl()
+    A.save_declaration(h, l, [], 0)
+    fakedb.fail[(A.DECL_TABLE, "update")] = "before"
+    with pytest.raises(Exception):
+        A.save_declaration(dict(h, import_tax=1), l + [dict(l[0], line_no=2)], [], 0)
+    assert [r["line_no"] for r in fakedb.tables[A.DECL_LINE_TABLE]] == [1] and fakedb.tables[A.DECL_TABLE][0]["import_tax"] == 10
