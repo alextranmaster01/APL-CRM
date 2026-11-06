@@ -8077,6 +8077,13 @@ FOCUS_STEPS = {
     "po_ncc": ("Quản lý PO › PO đã chọn sẵn", ["Bấm ✏️ Sửa PO khách", "Bấm 🏭 Đặt hàng NCC", "Kiểm tra rồi xác nhận"]),
     "doc_review": ("Hóa đơn & Chứng từ › 📋 Theo PO", ["Chọn loại còn thiếu", "Chọn file", "Bấm 💾 Lưu vào hồ sơ PO này"]),
 }
+# Cảnh báo cần THAO TÁC THẬT khác bước chung của trang (anh Alex 06/11: không chỉ bấm "đã làm")
+FOCUS_GROUP_STEPS = {
+    "not_ordered": ("Trang Tracking › khung PO NCC đang chọn", ["Mở file PO NCC (chưa có → bấm 🛒 Mở Đặt hàng NCC)", "Gửi NCC, chờ NCC xác nhận", "Tick xác nhận → ✅ Xác nhận đã đặt"]),
+    "order_soon": ("Trang Tracking › khung PO NCC đang chọn", ["Mở file PO NCC (chưa có → bấm 🛒 Mở Đặt hàng NCC)", "Gửi NCC, chờ NCC xác nhận", "Tick xác nhận → ✅ Xác nhận đã đặt"]),
+    "late_ncc": ("Trang Tracking › 📦 THEO DÕI", ["Liên hệ NCC lấy ngày giao mới", "Nhập ETA mới + đính kèm email/ảnh NCC", "Bấm 💾 LƯU TRẠNG THÁI"]),
+    "supplier_plan_review": ("Hóa đơn & Chứng từ › 🏦 Trả NCC", ["Bấm 🗓 Tạo lịch trả cho PO này", "Nhập VND thực trả + ngày (khi đã chuyển)", "Bấm Ghi nhận ĐÃ TRẢ"]),
+}
 def render_focus_bar():
     """Cuốn chiếu: 1 việc · 3 bước · tự nhận biết khi xong → mở luôn việc kế tiếp cùng loại (không quay lại danh sách)."""
     import html
@@ -8088,7 +8095,7 @@ def render_focus_bar():
     if f.get("page") and f["page"] != st.session_state.get("main_nav"):   # người dùng tự đi trang khác → ẩn thanh
         st.session_state.pop("_focus_bar", None); return
     f.setdefault("page", st.session_state.get("main_nav")); st.session_state["_focus_bar"] = f
-    where, steps = FOCUS_STEPS.get(f.get("kind"), ("", []))
+    where, steps = FOCUS_GROUP_STEPS.get(f.get("group")) or FOCUS_STEPS.get(f.get("kind"), ("", []))
     grp = f.get("group"); _al = cached_alerts() if "Tracking" in NAV_PAGES else {}
     queue = [a for a in action_queue(_al, NAV_PAGES) if a["_group"] == grp] if grp in _al else []
     done = bool(grp in _al and f.get("po") and not any(po_key(a["PO"]) == po_key(f["po"]) for a in queue))
@@ -8873,6 +8880,34 @@ def store_supplier_po_file(supplier_po, supplier, customer_po, customer, filenam
     supabase.table("crm_po_files").upsert(payload,on_conflict="supplier_po").execute()
     return payload["file_link"]
 
+def one_job():
+    """CHẾ ĐỘ 1 VIỆC (anh Alex 06/11): đang xử lý 1 cảnh báo của 1 PO → trang chỉ hiện đúng form việc đó.
+    Nguồn: st.session_state["_focus_bar"] (render_focus_bar giữ từ _workflow_focus). Thoát = nút ✖ / ✅ Xong trên thanh."""
+    f = st.session_state.get("_focus_bar") or {}
+    return f if f.get("po") and f.get("page") == st.session_state.get("main_nav") else {}
+
+def supplier_po_file(po_no):
+    """File PO NCC đã xuất (bằng chứng có đơn đặt hàng thật)."""
+    return next((r for r in fetch_all_rows("crm_po_files") if safe_str(r.get("supplier_po")) == safe_str(po_no)), None)
+
+def supplier_order_action(po_no, key):
+    """THAO TÁC THẬT đặt hàng NCC (anh Alex 06/11: không cho bấm 'đã đặt' khi chưa có đơn).
+    Có file PO NCC → mở file để gửi NCC → NCC xác nhận → mới cho xác nhận. Chưa có → mở màn Đặt hàng NCC đúng PO khách."""
+    f = supplier_po_file(po_no)
+    if f:
+        st.markdown(f"**① Mở file PO NCC {po_no} và gửi cho nhà cung cấp** → **② NCC xác nhận đơn** → **③ Bấm xác nhận**")
+        if safe_str(f.get("file_link")).startswith("http"): st.link_button("📂 Mở file PO NCC để gửi", f["file_link"])
+        ok = st.checkbox("NCC đã nhận PO và xác nhận đơn", key=key + "_chk")
+        if st.button("✅ Xác nhận đã đặt hàng với NCC", key=key, type="primary", disabled=not ok):
+            try: confirm_supplier_order(po_no); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
+            except Exception as e: st.error(f"Chưa xác nhận được: {e}")
+        return
+    src = next((r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == safe_str(po_no)), {})
+    cpo, cus = safe_str(src.get("customer_po")), safe_str(src.get("customer"))
+    st.warning(f"Chưa có file PO NCC **{po_no}** → chưa đặt hàng thật. Tạo PO NCC từ PO khách {cpo or '?'} rồi gửi NCC.")
+    if "Quản lý PO" in NAV_PAGES and cpo and cus and st.button(f"🛒 Mở Đặt hàng NCC cho PO khách {cpo}", key=key + "_open", type="primary"):
+        st.session_state["_pending_nav"] = "Quản lý PO"; po_open_saved(cus, cpo)
+
 def confirm_supplier_order(po_no):
     """Xác nhận đã đặt hàng NCC – dùng chung cho Quản lý PO và Tracking."""
     tracking = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po_no and r.get("order_type")=="NCC"),None)
@@ -8988,34 +9023,38 @@ def supplier_pay_status(sup_pos, pays):
     txt = f"Đã trả {paid}/{len(rs)} đợt" + (f" · 🔴 {len(late)} quá hạn" if late else "")
     return txt, "done" if paid == len(rs) else "doing" if paid else "todo"
 
-def render_supplier_payments():
-    """Trả NCC: chọn 1 đợt, nhập thẳng vào form. Chặn ghi nhầm / trộn PO."""
+def render_supplier_payments(one=False):
+    """Trả NCC: chọn 1 đợt, nhập thẳng vào form. Chặn ghi nhầm / trộn PO. one=True: chỉ form của PO đang xử lý."""
     rows = supplier_pay_rows()
     if rows is None:
         st.error(f"Thiếu bảng {SUP_PAY_TABLE} trên Supabase staging.")
         return
     today = vn_now().date()
+    if one and (one_job().get("group") != "supplier_paid_unverified"):
+        _fpo = po_key(one_job().get("po"))
+        rows = [r for r in rows if po_key(r.get("supplier_po")) == _fpo] or rows
     late, near = supplier_pay_due(rows, today)
     vnd = lambda rs: sum(to_float(r.get("amount_vnd_paid")) or to_float(r.get("amount_vnd_est")) for r in rs)
     paid = [r for r in rows if safe_str(r.get("status")) == SUP_PAY_DONE]
     month_paid = [r for r in paid if (d := parse_date(r.get("paid_date"))) and (d.year, d.month) == (today.year, today.month)]
-    st.markdown("""<style>
-    .st-key-suppay_compact_kpis [data-testid="stMetric"] {min-height:70px!important;padding:5px 9px!important;border-radius:10px!important}
-    .st-key-suppay_compact_kpis [data-testid="stMetricLabel"] {font-size:11px!important}
-    .st-key-suppay_compact_kpis [data-testid="stMetricValue"] {font-size:18px!important;line-height:1.2!important}
-    .st-key-suppay_compact_kpis [data-testid="stMetricDelta"] {font-size:10px!important}
-    </style>""", unsafe_allow_html=True)
-    with st.container(key="suppay_compact_kpis"):
-        a, b, c, _space = st.columns([1, 1, 1, 3], gap="small")
-        a.metric("🔴 Quá hạn", f"{len(late)} đợt", border=True)
-        b.metric("🟠 Sắp đến hạn", f"{len(near)} đợt", border=True, help=f"Trong {WARN_DAYS} ngày")
-        c.metric("✅ Đã trả tháng", f"{len(month_paid)} đợt", border=True)
-    st.caption(f"Quá hạn {vnd(late):,.0f} VND · Đến hạn {vnd(near):,.0f} VND · Đã trả tháng {vnd(month_paid):,.0f} VND")
+    if not one:   # chế độ 1 việc: bỏ số liệu tổng
+        st.markdown("""<style>
+        .st-key-suppay_compact_kpis [data-testid="stMetric"] {min-height:70px!important;padding:5px 9px!important;border-radius:10px!important}
+        .st-key-suppay_compact_kpis [data-testid="stMetricLabel"] {font-size:11px!important}
+        .st-key-suppay_compact_kpis [data-testid="stMetricValue"] {font-size:18px!important;line-height:1.2!important}
+        .st-key-suppay_compact_kpis [data-testid="stMetricDelta"] {font-size:10px!important}
+        </style>""", unsafe_allow_html=True)
+        with st.container(key="suppay_compact_kpis"):
+            a, b, c, _space = st.columns([1, 1, 1, 3], gap="small")
+            a.metric("🔴 Quá hạn", f"{len(late)} đợt", border=True)
+            b.metric("🟠 Sắp đến hạn", f"{len(near)} đợt", border=True, help=f"Trong {WARN_DAYS} ngày")
+            c.metric("✅ Đã trả tháng", f"{len(month_paid)} đợt", border=True)
+        st.caption(f"Quá hạn {vnd(late):,.0f} VND · Đến hạn {vnd(near):,.0f} VND · Đã trả tháng {vnd(month_paid):,.0f} VND")
     if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
     if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
 
     # Put paid history ABOVE the pending list; never require browser zoom.
-    with st.expander(f"📜 Đã trả ({len(paid)} đợt) · lịch sử / chỉnh sửa", expanded=False):
+    with (st.expander(f"📜 Đã trả ({len(paid)} đợt) · lịch sử / chỉnh sửa", expanded=False) if not one or one_job().get("group") == "supplier_paid_unverified" else st.container(height=1, border=False)):
         if not paid:
             st.caption("Chưa có đợt đã trả.")
         else:
@@ -9086,7 +9125,7 @@ def render_supplier_payments():
             st.rerun()
     st.caption("**① Nhấn dòng cần thanh toán** → **② Điền VND thực trả + ngày trả** ngay bên dưới → "
                "**③ Bấm Ghi nhận**. Không cần kéo bảng ngang tìm ô. Nếu chưa trả, chỉ đổi hạn.")
-    if st.button("🗓 Tạo lịch trả cho PO NCC chưa có lịch", key="suppay_gen",
+    if not one and st.button("🗓 Tạo lịch trả cho PO NCC chưa có lịch", key="suppay_gen",
                  help="Chỉ thêm lịch, không tự ghi nhận tiền."):
         n = supplier_pay_create()
         st.session_state["_msg_suppay"] = f"Đã tạo lịch cho {n} PO NCC." if n else "Không còn PO NCC thiếu lịch."
@@ -14569,9 +14608,11 @@ if t4:
                     st.toast("Đã lưu PO NCC lên Drive."); st.rerun()
                 except Exception as e: st.error(str(e))
             _tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==_o["po"] and r.get("order_type")=="NCC"),{})
-            if not _tr.get("ordered_at") and st.button("✅ Đã đặt hàng với NCC",key=f"confirm_ncc_out_{_o['po']}"):
-                try: confirm_supplier_order(_o["po"]); st.toast("Đã xác nhận đặt hàng."); st.rerun()
-                except Exception as e: st.error(str(e))
+            if not _tr.get("ordered_at"):
+                _ok_ncc = st.checkbox(f"Đã gửi file PO {_o['po']} cho NCC và NCC đã xác nhận đơn", key=f"confirm_ncc_out_{_o['po']}_chk")
+                if st.button("✅ Đã đặt hàng với NCC", key=f"confirm_ncc_out_{_o['po']}", disabled=not _ok_ncc):
+                    try: confirm_supplier_order(_o["po"]); st.toast("Đã xác nhận đặt hàng."); st.rerun()
+                    except Exception as e: st.error(str(e))
 
 # =============================================================================
 AGING_NO_DUE = "Chưa có hạn TT"
@@ -14634,8 +14675,8 @@ def render_urgent_wait():
                 if safe_str(p.get("po_no")) in rel: db_update("crm_payments", {"source": URGENT_DONE}, "id", p.get("id"))
             audit("mở xuất HĐ giao gấp", "crm_payments", ", ".join(rel)); st.rerun()
 
-def render_payments():
-    """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking)."""
+def render_payments(one=False):
+    """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking). one=True: chỉ form PO đang xử lý."""
     if (_n_rel := urgent_release()): st.toast(f"📦 Hàng NK đã về: {_n_rel} PO giao gấp đã mở xuất HĐ", icon="✅")
     df_pay = pd.DataFrame(fetch_all_rows("crm_payments"))
     for c in ["po_no", "partner", "payment_status", "payment_date", "invoice_no", "eta_payment"]:
@@ -14645,13 +14686,18 @@ def render_payments():
         df_pay_active = df_pay[~df_pay.apply(lambda r: is_paid_row(r.to_dict()), axis=1)].copy()
         df_pay_active.insert(0, "Hạn TT", df_pay_active["eta_payment"].apply(
             lambda e: deadline_badge(e) if safe_str(e) else "🧾 Chờ xuất hóa đơn"))
+    if one and not df_pay_active.empty:
+        _m = df_pay_active["po_no"].apply(po_key) == po_key(one_job().get("po"))
+        if _m.any(): df_pay_active = df_pay_active[_m]
     _docs_po = docs_by_po()
-    render_aging(df_pay.to_dict("records") if not df_pay.empty else [])
-    render_urgent_wait()
+    if not one:
+        render_aging(df_pay.to_dict("records") if not df_pay.empty else [])
+        render_urgent_wait()
     # --- XUẤT HOÁ ĐƠN CUỐI THÁNG: gom đơn đã giao chờ HĐ theo khách -> 1 số HĐ cho nhiều PO ---
-    _wait = invoice_waiting(fetch_all_rows("crm_payments"))
+    _wait = {} if one else invoice_waiting(fetch_all_rows("crm_payments"))
     # khung LUÔN hiện (ô nhập không tự biến mất khi hết đơn chờ – tránh mất trạng thái ô đang nhập)
-    with st.expander(f"🧾 Xuất hoá đơn cuối tháng – {sum(len(v) for v in _wait.values())} đơn đã giao chờ hoá đơn · {len(_wait)} khách",
+    if not one:
+      with st.expander(f"🧾 Xuất hoá đơn cuối tháng – {sum(len(v) for v in _wait.values())} đơn đã giao chờ hoá đơn · {len(_wait)} khách",
                      expanded=bool(_wait) and datetime.now().day >= INVOICE_REMIND_DAY):
         st.caption("Đơn giao xong (có bằng chứng) tự vào đây. Cuối tháng: chọn khách → tick các PO cùng 1 hoá đơn → nhập số + ngày HĐ → "
                    "hạn thanh toán tự tính theo điều khoản của khách.")
@@ -14751,7 +14797,7 @@ def render_payments():
 
                 st.caption("Cần hủy hoặc sửa công nợ? Liên hệ kế toán/quản trị; không xóa riêng dòng thanh toán khỏi PO.")
         with c2:
-            st.dataframe(df_pay_active.drop(columns=[c for c in ["id", "created_at"] if c in df_pay_active.columns]), width="stretch", hide_index=True)
+            if not one: st.dataframe(df_pay_active.drop(columns=[c for c in ["id", "created_at"] if c in df_pay_active.columns]), width="stretch", hide_index=True)
     else:
         st.success("👏 Tuyệt vời! Không còn đơn nào nợ tiền/chưa xử lý.")
 
@@ -15046,7 +15092,14 @@ if t5:
     _tk_default = (_tk_labels[0] if _focus.get("kind") == "follow" else
                    _tk_labels[2] if _focus.get("kind") in ("customs", "qc") else
                    _tk_labels[1] if _focus.get("kind") == "tracking" else None)
-    t5_0, t5_1, t5_ship, t5_3 = st.tabs(_tk_labels, default=_tk_default)
+    _oj_t = one_job() if one_job().get("kind") in ("tracking", "follow", "customs") else {}
+    if _oj_t:   # CHẾ ĐỘ 1 VIỆC: chỉ hiện đúng 1 khung xử lý, các tab khác ẩn hẳn
+        _want = {"follow": 0, "tracking": 1, "customs": 2}[_oj_t["kind"]]
+        st.markdown('<style>[class*="st-key-onejob_hide_"]{display:none!important}</style>', unsafe_allow_html=True)
+        _tk_boxes = [st.container(key=f"onejob_hide_{i}") if i != _want else st.container(border=True) for i in range(4)]
+        t5_0, t5_1, t5_ship, t5_3 = _tk_boxes
+    else:
+        t5_0, t5_1, t5_ship, t5_3 = st.tabs(_tk_labels, default=_tk_default)
     with t5_ship:   # Each operational section is independently collapsible; no nested expanders.
         _customs_focus = _focus.get("kind") == "customs"
         if _erp_section_fold("📦 Kiện hàng & nhận hàng", "tracking_shipments",
@@ -15181,10 +15234,8 @@ if t5:
                             _h = next((h for r_, h in order_pending([curr]) ), 0.0)
                             (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(
                                 f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ"
-                                + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + "). Đặt hàng xong bấm nút bên dưới.")
-                            if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
-                                try: confirm_supplier_order(sel_po); st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
-                                except Exception as e: st.error(str(e))
+                                + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + ").")
+                            supplier_order_action(sel_po, f"btn_ordered_{sel_po}")
                         new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
                                               format_func=lambda v, t=otype: track_status_vi(v, t) if t == "NCC" else ("Đã giao" if v == "Delivered" else f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"))
                         new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
@@ -15212,6 +15263,8 @@ if t5:
                                 load = {"status": new_st, "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": new_eta.strftime("%d/%m/%Y")}
                                 if otype=="NCC" and new_st=="Arrived":load["received_on"]=actual_day.isoformat()
                                 if otype=="KH" and new_st=="Delivered":load["delivered_on"]=actual_day.isoformat()
+                                if otype == "NCC" and st_now == ORDER_WAIT and new_st != ORDER_WAIT and not supplier_po_file(sel_po):
+                                    st.error("⛔ Chưa có file PO NCC → không thể chuyển sang đã đặt/đang về. Tạo & gửi PO NCC ở khung phía trên."); st.stop()
                                 if otype == "NCC" and st_now == ORDER_WAIT and new_st != ORDER_WAIT:   # đổi qua ô chọn cũng ghi ai đặt, lúc nào
                                     load.update(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"), ordered_by=CURRENT_USER["username"])
                                 folder_link = ""
@@ -16652,6 +16705,11 @@ if t_issue:
     # =============================================================================
     # TRANG HOÁ ĐƠN & CHỨNG TỪ: thêm (gắn PN / khách / PO) · tra cứu, sửa, tải về · 🗑 thùng rác · 📦 sao lưu ZIP
     # =============================================================================
+if t_docs and (_oj := one_job()) and _oj.get("kind") in ("supplier_payment", "payment") and _oj.get("group") != "doc_review" \
+        and (_oj["kind"] == "payment" or can("pay_supplier")):
+    # CHẾ ĐỘ 1 VIỆC: chỉ form của đúng PO đang xử lý, các phần khác ẩn (✖ trên thanh để xem toàn trang)
+    (render_supplier_payments if _oj["kind"] == "supplier_payment" else render_payments)(one=True)
+    st.stop()
 if t_docs:
     _focus_fin = st.session_state.get("_workflow_focus") or {}
     sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
