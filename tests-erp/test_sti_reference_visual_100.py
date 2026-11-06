@@ -53,7 +53,7 @@ DATA_CHANGES_20261106 = {
     "kho_overwrite_plan", "kho_overwrite_rows", "_missing_column",   # 06/11: nút Import & GHI ĐÈ kho ghi đè thật (test_d_integrity KO*)
     "is_auto_lost", "outcome_state", "outcome_label", "quote_result", "win_rate_table", "record_quote_wins", "quote_followups",   # 06/11 d50: không tự đánh trượt, chờ quá hạn = trượt (test_d_integrity QW004-006)
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
-    "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
+    "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
     # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
     "_app_memo", "_audit_worker", "_dash_kho_compute", "_dash_kho_snapshot", "_kho_cust_index", "_note_table", "_query_shared",
     "_read_table_parallel", "_read_table_shared", "_table_probe", "audit_flush", "bill_inbox_rows", "cached_query", "dash_kho_rows",

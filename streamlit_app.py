@@ -7022,6 +7022,12 @@ def render_progress_update():
         a,b=st.columns(2)
         if a.button("↻ Tải lại tiến độ",key=prefix+"_reload"):st.session_state.pop("_progress_base",None);st.rerun()
         if b.button("Đóng cập nhật",key=prefix+"_close"):st.session_state.pop("_progress_target",None);st.rerun()
+        if kind=="tracking" and safe_str(row.get("order_type"))=="NCC" and not safe_str(row.get("ordered_at")):
+            st.error(f"🛒 PO NCC **{_esc(po)}** · {_esc(who)} CHƯA ĐẶT HÀNG với NCC. Đặt hàng tại Quản lý PO › 🏭 PO NCC (kiểm item → gửi file PO cho NCC → xác nhận).")
+            if "Quản lý PO" in NAV_PAGES and st.button("➡️ Mở màn đặt hàng NCC của PO này",key=prefix+"_order",type="primary"):
+                st.session_state.pop("_progress_target",None); st.session_state.pop("_progress_base",None)
+                open_work_item({"PO": po, "Đối tác": who, "Việc": "Đặt hàng NCC", "Làm": "Đặt NCC", "_t": None}); st.rerun()
+            return
         # Chỉ được đổi hạn tại popup. Nhận hàng, giao hàng và thanh toán phải đi qua
         # màn hình chính có kiểm tra SL/QC/chứng từ & sinh chứng từ/công nợ liên động.
         _owner = "Hóa đơn & Chứng từ" if kind == "payment" else "Tracking"
@@ -8004,7 +8010,9 @@ FOCUS_STEPS = {
     "customs": ("Trang Tracking › tab 🚛 KIỆN HÀNG & HQ", ["Chọn tờ khai", "Gắn tờ khai với PO", "Bấm Lưu"]),
     "payment": ("Hóa đơn & Chứng từ › 💸 Thanh toán & xuất HĐ", ["Tick PO", "Nhập số HĐ / ngày thu", "Bấm nút xanh xác nhận"]),
     "supplier_payment": ("Hóa đơn & Chứng từ › 🏦 Trả NCC", ["Chọn đợt trả", "Nhập số tiền thực trả", "Bấm Lưu"]),
+    "quote_follow": ("Báo giá › Lịch sử (đã lọc số BG)", ["Gọi / email hỏi khách", "Có PO: Chuyển sang Quản lý PO", "Khách từ chối: ghi Trượt + lý do"]),
     "qc": ("Tracking › 🚛 Kiện hàng › 🧪 QC", ["Chọn Đạt / Lỗi từng dòng", "Nhập SL lỗi nếu có", "Bấm Lưu QC"]),
+    "ncc_order": ("Quản lý PO › 🏭 PO NCC (đã chọn sẵn)", ["Kiểm tra item, SL, giá PO NCC", "Mở / tải file PO NCC → gửi NCC", "NCC xác nhận → tick + bấm ✅ Xác nhận đã đặt"]),
     "po_ncc": ("Quản lý PO › PO đã chọn sẵn", ["Bấm ✏️ Sửa PO khách", "Bấm 🏭 Đặt hàng NCC", "Kiểm tra rồi xác nhận"]),
     "doc_review": ("Hóa đơn & Chứng từ › 📋 Theo PO", ["Chọn loại còn thiếu", "Chọn file", "Bấm 💾 Lưu vào hồ sơ PO này"]),
 }
@@ -8223,6 +8231,35 @@ def my_work_items(qk):
         seen.setdefault(k, r)
     return list(seen.values())
 
+# BẢNG GỐC "loại việc → 1 thao tác" (06/11): mọi dòng Việc của tôi tra bảng này theo LOẠI VIỆC, không theo bảng dữ liệu.
+# form = mở form tại chỗ của phiếu theo dõi (Đặt NCC: nút xác nhận đặt hàng; Giao/Thu: tiến độ + Đi tới trang chốt)
+# nav  = sang đúng trang + tab, chọn sẵn PO, thanh 🎯 các bước; dossier = hồ sơ PO (nút Tạo PO NCC đi tiếp)
+WORK_ACTIONS = {
+    "Đặt NCC": ("nav", "Quản lý PO", "ncc_order"), "Hỏi NCC": ("form", "", ""), "Giao hàng": ("form", "", ""), "Chuẩn bị giao": ("form", "", ""),
+    "Xuất HĐ": ("form", "", ""), "Thu tiền": ("form", "", ""), "Nhắc thu": ("form", "", ""),
+    "Trả NCC": ("nav", "Hóa đơn & Chứng từ", "supplier_payment"),
+    "Gọi hỏi lại": ("nav", "Báo giá", "quote_follow"),
+    "QC": ("nav", "Tracking", "qc"),
+    "Bổ sung": ("nav", "Hóa đơn & Chứng từ", "doc_review"),
+    "Tạo PO NCC": ("dossier", "", ""),
+}
+
+def open_work_item(r):
+    """Mở đúng 1 chỗ xử lý cho 1 việc. Loại việc lạ / thiếu quyền trang -> hồ sơ PO (không bao giờ dẫn sai nghiệp vụ)."""
+    mode, page, kind = WORK_ACTIONS.get(r["Làm"], ("dossier", "", ""))
+    t = r.get("_t")
+    if mode == "form" and t and t[1] is not None and t[0] in ("tracking", "payment", "follow"):
+        st.session_state["_progress_target"] = t; st.session_state.pop("_progress_base", None); return
+    if mode == "nav" and page in NAV_PAGES:
+        if kind == "quote_follow":
+            st.session_state.update(_panel_q="history", qh_qno=r["PO"]); st.session_state.pop("qh_sel", None)
+        if kind == "ncc_order":   # mở thẳng khung 🏭 PO NCC, chọn sẵn đúng PO NCC
+            st.session_state.update(po_register_mode="PO NCC", po_search_kw=r["PO"], _po_focus_select=r["PO"], _po_focus_panel="supplier")
+        st.session_state["_workflow_focus"] = {"po": r["PO"], "customer": r["Đối tác"], "kind": kind,
+                                               "group": "doc_review" if kind == "doc_review" else "", "next": r["Việc"]}
+        st.session_state["_pending_nav"] = page; return
+    po_open(r["PO"])
+
 def render_my_work():
     st.markdown(f"## Việc của tôi <span style='font-size:14px;opacity:.6'>· {vn_now():%d/%m}</span>", unsafe_allow_html=True)
     qn = st.radio("Hàng đợi", list(WORK_QUEUES), index=list(WORK_QUEUES).index(default_queue()), key="today_queue", horizontal=True, label_visibility="collapsed")
@@ -8237,15 +8274,7 @@ def render_my_work():
             sel = ev.selection.rows if ev else []
             if sel and st.session_state.get(f"_mw_{lv}_last") != sel[0]:
                 st.session_state[f"_mw_{lv}_last"] = sel[0]; r = rows[sel[0]]
-                if r["_t"] and r["_t"][1] is not None and r["_t"][0] in ("tracking", "payment", "follow"):   # việc có form tiến độ -> mở luôn form (cả Nhắc thu/Xuất HĐ/Chuẩn bị giao)
-                    st.session_state["_progress_target"] = r["_t"]; st.session_state.pop("_progress_base", None)
-                elif r["Làm"] == "QC" and "Tracking" in NAV_PAGES:      # QC -> mở thẳng mục QC đã lọc PO
-                    st.session_state["_workflow_focus"] = {"po": r["PO"], "customer": r["Đối tác"], "kind": "qc", "group": "", "next": r["Việc"]}
-                    st.session_state["_pending_nav"] = "Tracking"
-                elif r["Làm"] == "Bổ sung" and "Hóa đơn & Chứng từ" in NAV_PAGES:   # thiếu chứng từ -> mở thẳng tab Theo PO đã lọc PO + ô nộp file
-                    st.session_state["_workflow_focus"] = {"po": r["PO"], "customer": r["Đối tác"], "kind": "doc_review", "group": "doc_review", "next": r["Việc"]}
-                    st.session_state["_pending_nav"] = "Hóa đơn & Chứng từ"
-                else: po_open(r["PO"])
+                open_work_item(r)
                 st.rerun()
             elif not sel: st.session_state.pop(f"_mw_{lv}_last", None)
     st.caption("Bấm 1 dòng: việc giao / đặt NCC / thu tiền mở ngay form cập nhật; việc khác mở hồ sơ PO.")
@@ -9813,16 +9842,25 @@ def render_po_workflow_actions(context=None, supplier_po=""):
             index=lambda p:" ".join(supplier_search.get(p, [])))
         if po is None: return
         tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po and r.get("order_type")=="NCC"),{})
-        if tr.get("ordered_at"): st.success(f"Đã đặt hàng: {tr['ordered_at']} · {safe_str(tr.get('ordered_by'))}")
-        elif st.button("✅ Xác nhận đã đặt hàng với NCC",key="po_confirm_supplier",type="primary"):
-            try:
-                confirm_supplier_order(po); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
-            except Exception as e: st.error(f"Chưa xác nhận được: {e}")
+        _lines = [r for r in orders if safe_str(r.get("po_number"))==po]
+        st.markdown(f"**① Nội dung đặt hàng** · NCC **{_esc(safe_str(unique[po].get('supplier')))}** · PO khách {_esc(safe_str(unique[po].get('customer_po')))}")
+        st.dataframe(pd.DataFrame([{"Mã": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "SL": r.get("qty"),
+                                    "Đơn giá": r.get("unit_price") or r.get("buying_price_vnd") or r.get("buying_price_rmb"), "ETA": safe_str(r.get("eta"))} for r in _lines]),
+                     hide_index=True, width="stretch")
         stored = next((r for r in fetch_all_rows("crm_po_files") if r.get("supplier_po")==po),None)
-        if stored:
+        st.markdown("**② File PO NCC để gửi NCC**")
+        if stored and stored.get("file_link"):
             st.caption(stored.get("stored_path","")); st.link_button("📂 Mở file PO NCC",stored["file_link"])
             if stored.get("folder_link"): st.link_button("📁 Mở thư mục PO NCC",stored["folder_link"])
-        else: st.caption("PO cũ chưa có liên kết lưu bền vững. Tạo/xuất lại PO NCC để lưu file và đường dẫn.")
+        else: st.warning("PO NCC này chưa có file. Mở PO khách (✏️ Sửa PO khách) → 🏭 Đặt hàng NCC để xuất file rồi gửi NCC.")
+        st.markdown("**③ Xác nhận khi NCC đã nhận đơn**")
+        if tr.get("ordered_at"): st.success(f"Đã đặt hàng: {tr['ordered_at']} · {safe_str(tr.get('ordered_by'))}")
+        else:
+            _sent = st.checkbox("Tôi đã gửi PO này cho NCC và NCC đã xác nhận đơn", key=f"po_sent_{po}")
+            if st.button("✅ Xác nhận đã đặt hàng với NCC",key="po_confirm_supplier",type="primary",disabled=not _sent):
+                try:
+                    confirm_supplier_order(po); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
+                except Exception as e: st.error(f"Chưa xác nhận được: {e}")
     elif mode == "rename":
         pairs = sorted({(safe_str(r.get("customer")),safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders") if r.get("po_number")})
         if not pairs: st.info("Chưa có PO khách đã lưu."); return
@@ -10017,6 +10055,7 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
     customers = fetch_all_rows("crm_customers")
     groups = cached_po_groups()   # = po_register_groups(...) trên đúng các bảng này, cache theo phiên bản bảng (trước: tính lại ~1s mỗi lần bấm)
     st.markdown("**Tất cả PO**")
+    if st.session_state.get("_po_mode_next"): st.session_state["po_register_mode"] = st.session_state.pop("_po_mode_next")
     mode = st.radio("Danh sách PO", ["PO khách", "PO NCC", "Lưu trữ"], horizontal=True, key="po_register_mode", label_visibility="collapsed")
     if mode == "Lưu trữ":
         st.caption("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
@@ -10083,6 +10122,17 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
     if _fs and mode == "PO khách":
         _g = next((g for g in visible if po_key(g["number"]) == po_key(_fs)), None)
         if _g: st.session_state["_po_reg_selected"] = (_g["key"], "")
+    elif _fs and mode == "PO NCC":            # việc "Đặt NCC": chọn sẵn PO NCC + mở khung 🏭 kiểm item / file / xác nhận
+        _i = next((i for i in identities if po_key(i[1]) == po_key(_fs)), None)
+        if _i:
+            st.session_state["_po_reg_selected"] = _i; st.session_state["po_supplier_pick"] = _i[1]
+            st.session_state["_po_action_panel"] = st.session_state.pop("_po_focus_panel", "") or ""
+    _wf = st.session_state.get("_workflow_focus") or {}
+    if mode == "PO NCC" and _wf.get("kind") == "ncc_order" and not any(po_key(i[1]) == po_key(_wf.get("po")) for i in identities):
+        st.error(f"🛒 PO NCC **{_esc(_wf.get('po'))}** chưa có nội dung đặt hàng (chưa tạo từ PO khách nên chưa có item / file để gửi NCC). "
+                 "Cách đặt: chọn **PO khách** gốc → ✏️ Sửa PO khách → 🏭 **Đặt hàng NCC** (app tách item theo NCC, xuất file PO) → gửi NCC → quay lại đây xác nhận.")
+        if st.button("➡️ Chuyển sang danh sách PO khách để đặt NCC", key="po_ncc_goto_customer", type="primary"):
+            st.session_state.update(_po_mode_next="PO khách", _po_kw_next=""); st.rerun()
     if not table:
         st.info("Không có PO phù hợp bộ lọc.")
         render_po_workflow_actions(); return
@@ -13701,6 +13751,7 @@ if t4:
         # Số PO, khách, ngày, file PO, cấu hình phí, nút Tải: gom vào 1 menu ☰ xổ xuống (user 26/10, giống Dashboard)
         _lab = " · ".join(x for x in [safe_str(st.session_state.get("po_no_input_val")), safe_str(st.session_state.get("po_cust_sel"))] if x)
         po_menu = st.popover(f"☰ {_lab or 'Nhập PO mới'}", help="Số PO, khách hàng, ngày PO, file PO, cấu hình chi phí, Tải PO")
+        if "_po_kw_next" in st.session_state: st.session_state["po_search_kw"] = st.session_state.pop("_po_kw_next")
         kw = search_box("po_search_kw", "Tra cứu số PO, khách, NCC, mã hàng, specs, HEV code…", width=300)
         with st.popover("⏷ Lọc", help="Lọc kết quả tra cứu theo khách / năm / tháng"):
             _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
