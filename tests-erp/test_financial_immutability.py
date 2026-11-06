@@ -61,13 +61,14 @@ CURRENT_MAIN_20261102_SHA256 = {
     'receivable_aging': '9d3359e6c4941906c2979c13209c616be60f1f3ed73b80aea3b0a103a3648d00',
 }
 
+# Hash = sha256(ast.unparse(hàm)) – KHÔNG phụ thuộc phiên bản Python (ast.dump khác giữa Python 3.11 của CI và 3.13 máy dev).
 # Thay đổi CÓ CHỦ ĐÍCH trên staging (kiểm toán 06/11/2026, có test tái hiện trong tests-audit/). Mọi thay đổi khác vẫn bị chặn.
 APPROVED_STAGING_CHANGES = {
-    'report_data': ('90236dfc19984f7753d73931f0911368474afed297ac1e9be15bafb6d18f20f1', 'B3 06/11: truyền dòng tờ khai vào po_profit_actual'),
-    'eval_cell_formula': ('087d50d4d6d32864b7f0a790a0910e070a7c11534dc7aad73114fd4a85332089', 'AUD-P2-05: công thức lỗi/chia 0 trả None (báo lỗi) thay vì 0 âm thầm'),
-    'po_profit_actual': ('b3e99f97674e9488f2e78f1e57f03e622b9767cf0a1d1400eb544f6b6d20ea7b', 'AUD-P1-01/02 + B3/B4 06/11: số thực lấy từ item_landed_cost (thuế/cước theo dòng tờ khai khi đã nối; PO NCC chưa có lịch trả dùng giá trị PO NCC)'),
-    'receivable_aging': ('566fb5ab810b6acb4dfa4c529ec7368e92ad0b424527ba864b5f57ad11a72377', 'AUD-P2-08: HĐ chưa có hạn TT vẫn tính vào tổng nợ (cột riêng)'),
-    'supplier_pay_plan': ('e01d18d369aedd9e0ba2d838e56dfd45fbcf9270d80e75bc1a9f927a174100cb', 'AUD-P2 SP09 (anh Alex 06/11): điều khoản NCC >100% báo lỗi, không tự đổi thành trả 100% ngay'),
+    'report_data': ('108da751f4757cf1839d171ab890422348ea1160b46c81e8b2e7715d18b173bf', 'B3 06/11: truyền dòng tờ khai vào po_profit_actual'),
+    'eval_cell_formula': ('9a6e847afb17083e7956de9a9757192b664def683a9be152cc8efa492e3a7efd', 'AUD-P2-05: công thức lỗi/chia 0 trả None (báo lỗi) thay vì 0 âm thầm'),
+    'po_profit_actual': ('683cddae50b76e8fdb49c64877778ca1eff84e80c82508719bba0e80b4cd047a', 'AUD-P1-01/02 + B3/B4 06/11: số thực lấy từ item_landed_cost (thuế/cước theo dòng tờ khai khi đã nối; PO NCC chưa có lịch trả dùng giá trị PO NCC)'),
+    'receivable_aging': ('37918334ec6d78fc4dc1c8f8104271cbed6582a199118e744bb5fff79f191048', 'AUD-P2-08: HĐ chưa có hạn TT vẫn tính vào tổng nợ (cột riêng)'),
+    'supplier_pay_plan': ('92b75555669e24947ace85ba504108f45e9b7cd4fcf7c18b8529060a9aef8835', 'AUD-P2 SP09 (anh Alex 06/11): điều khoản NCC >100% báo lỗi, không tự đổi thành trả 100% ngay'),
 }
 
 class FinancialIntegrityTests(unittest.TestCase):
@@ -86,11 +87,13 @@ class FinancialIntegrityTests(unittest.TestCase):
             text=True, encoding="utf-8")
         baseline = {n.name: hashlib.sha256(ast.dump(n, include_attributes=False).encode()).hexdigest()
                     for n in ast.parse(baseline_source).body if isinstance(n, ast.FunctionDef)}
+        approved_src = {n.name: hashlib.sha256(ast.unparse(n).encode()).hexdigest()
+                        for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
         for name in LEGACY_ZIP_20261101_SHA256:
             with self.subTest(name=name):
                 self.assertIn(name, baseline, f"Missing production financial function: {name}")
                 approved = APPROVED_STAGING_CHANGES.get(name, (None, ""))[0]
-                if actual.get(name) != approved:
+                if approved_src.get(name) != approved:
                     self.assertEqual(actual.get(name), baseline[name],
                                      f"Staging changed production financial logic: {name}")
 
