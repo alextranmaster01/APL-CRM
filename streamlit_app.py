@@ -7562,7 +7562,15 @@ def render_shipments(customs=False):
         if _bill_id is not None and st.session_state.get(prefix+'_selected') != _bill_id:
             st.session_state[prefix+'_selected'] = _bill_id
         if _bill_id is None:
-            st.warning(f"Không tìm thấy mã kiện **{_bill_focus.get('po', '')}** trong danh sách. Kiểm tra tờ khai ECUS hoặc PO NCC liên kết.")
+            _fk = po_key(_bill_focus.get("po"))
+            _decl = next((d for d in fetch_all_rows("crm_customs_decl") if _fk and (po_key(d.get("decl_no")) == _fk or
+                          _fk in [po_key(x) for x in re.split(r"[;,]", safe_str(d.get("supplier_pos")))])), None)
+            if _decl:   # cảnh báo đến từ TỜ KHAI (không phải kiện): chỉ đúng chỗ sửa, không báo "không tìm thấy"
+                st.info(f"Cảnh báo thuộc **tờ khai {safe_str(_decl.get('decl_no'))}** (không phải kiện hàng). "
+                        "Sửa ngay ở mục **📑 Tờ khai hải quan (ECUS)** bên dưới (đã mở sẵn): ① chọn lại file ECUS của tờ khai này → "
+                        "② gắn đúng PO NCC → ③ bấm 💾 Lưu tờ khai.")
+            else:
+                st.warning(f"Không tìm thấy mã kiện **{_bill_focus.get('po', '')}** trong danh sách. Kiểm tra tờ khai ECUS hoặc PO NCC liên kết.")
     selected_id=po_pick_one('Tìm mã kiện / PO NCC / item',list(by_package),
         display=lambda sid:f"{by_package[sid]['bill_no']} · {by_package[sid]['carrier']}",
         index=lambda sid:" ".join([po_row_text(by_package[sid])] +
@@ -8774,10 +8782,12 @@ def render_supplier_payments():
             } for r in paid_sorted]), hide_index=True, width="stretch",
                 height=min(260, 38 + 35 * (len(paid_sorted) + 1)),
                 column_config={"VND thực trả": st.column_config.NumberColumn(format="localized")})
-            with st.expander("✏️ Sửa số tiền đã trả – yêu cầu mật khẩu", expanded=False):
+            with st.expander("✏️ Sửa số tiền đã trả – yêu cầu mật khẩu", expanded=(st.session_state.get("_workflow_focus") or {}).get("group") == "supplier_paid_unverified"):
                 st.caption("Chọn đúng đợt, đối chiếu UNC/sao kê; tất cả điều chỉnh ghi nhật ký.")
                 choices = {str(r["id"]): r for r in paid_sorted if r.get("id") is not None}
-                rid = st.selectbox("Đợt cần sửa", list(choices),
+                _fpo = (st.session_state.get("_workflow_focus") or {}).get("po") if (st.session_state.get("_workflow_focus") or {}).get("kind") == "supplier_payment" else ""
+                _fid = next((i for i, r in choices.items() if _fpo and po_key(r.get("supplier_po")) == po_key(_fpo)), None)
+                rid = st.selectbox("Đợt cần sửa", list(choices), index=list(choices).index(_fid) if _fid else 0,
                     format_func=lambda i: f"{safe_str(choices[i].get('supplier_po'))} · {safe_str(choices[i].get('stage'))} · {safe_str(choices[i].get('supplier'))}")
                 if rid:
                     original = choices[rid]
@@ -8814,8 +8824,17 @@ def render_supplier_payments():
             todo = linked
             if len(linked) == 1: focused_id = linked[0].get("id")
             st.info(f"Đang xử lý PO NCC **{focus['po']}**. Chọn dòng đợt tương ứng rồi nhập tiền ở form dưới.")
+        elif not any(po_key(r.get("supplier_po")) == po_key(focus["po"]) for r in rows):
+            # Cảnh báo "PO NCC chưa có lịch thanh toán": tạo lịch đúng PO này ngay tại đây, rồi nhập tiền luôn
+            st.warning(f"PO NCC **{focus['po']}** chưa có lịch trả. Bấm nút dưới để tạo lịch theo điều khoản NCC (Master data).")
+            if st.button(f"🗓 Tạo lịch trả cho {focus['po']}", key="suppay_gen_one", type="primary"):
+                n = supplier_pay_create([focus["po"]])
+                st.session_state["_msg_suppay"] = f"Đã tạo lịch trả cho {focus['po']}." if n else "Chưa tạo được lịch – kiểm tra điều khoản NCC ở Master data."
+                st.rerun()
+            return
         else:
-            st.warning("PO này không có đợt đang chờ trả; kiểm tra 'Đã trả' phía trên.")
+            st.warning(f"PO NCC **{focus['po']}** đã ghi trả nhưng thiếu ngày trả / số UNC: bổ sung ở **✏️ Sửa số tiền đã trả** phía trên (đã chọn sẵn).")
+            return
         if st.button("← Hiện toàn bộ lịch thanh toán NCC", key="suppay_focus_clear"):
             st.session_state.pop("_workflow_focus", None)
             st.rerun()
@@ -9509,6 +9528,7 @@ def render_unified_po_hub(stock_rows=None, default=None):
         if pending:
             key = (safe_str(pending[0]).upper(), safe_str(pending[1]).upper())
             if key in pairs: st.session_state["po_hub_pick"] = key
+            else: st.warning(f"PO **{safe_str(pending[1])}** · {safe_str(pending[0])} chưa có trong Kho/PO khách đã lưu – kiểm tra lại số PO hoặc khách.")
         search_index = [None]
         def _hub_match(pair):
             if search_index[0] is None:
@@ -13521,6 +13541,8 @@ if t4:
         kw = search_box("po_search_kw", "Tra cứu số PO, khách, NCC, mã hàng, specs, HEV code…", width=300)
         with st.popover("⏷ Lọc", help="Lọc kết quả tra cứu theo khách / năm / tháng"):
             _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
+            if st.session_state.get("po_f_cust", "Tất cả") not in ["Tất cả"] + _cl:   # khách từ nút khác không khớp danh sách → tìm theo chữ
+                st.session_state["po_search_kw"] = safe_str(st.session_state.pop("po_f_cust")); st.session_state["po_f_cust"] = "Tất cả"
             f_cust = st.selectbox("Khách hàng", ["Tất cả"] + _cl, key="po_f_cust")
             f_year = st.selectbox("Năm", ["Tất cả"] + [str(y) for y in range(datetime.now().year, 2019, -1)], key="po_f_year")
             f_mon = st.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
