@@ -10,7 +10,7 @@ import subprocess
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKUP_SHA = "e35128193db8bf36237be8dc218b6bedef197db3"  # 06/11: mốc mới = staging sau UX đợt A/B (anh Alex duyệt cách a)
+BACKUP_SHA = "76510b759f93017f879543bc98953f24e10bec99"  # 06/11: mốc mới = staging sau UX đợt A/B (anh Alex duyệt cách a); commit squash trên staging (#172), vì commit nhánh e351281 không nằm trong lịch sử staging
 SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
 CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
 BASE = subprocess.check_output(
@@ -51,6 +51,8 @@ DATA_CHANGES_20261106 = {
     "render_report", "report_data", "save_declaration", "suggest_decl_links", "supplier_lines_ref", "supplier_pay_create",
     "supplier_pay_plan", "table_has_col", "with_line_keys",
     "kho_overwrite_plan", "kho_overwrite_rows", "_missing_column",   # 06/11: nút Import & GHI ĐÈ kho ghi đè thật (test_d_integrity KO*)
+    "is_auto_lost", "outcome_state", "outcome_label", "quote_result", "win_rate_table", "record_quote_wins", "quote_followups",   # 06/11 d50: không tự đánh trượt, chờ quá hạn = trượt (test_d_integrity QW004-006)
+    "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

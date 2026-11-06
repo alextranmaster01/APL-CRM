@@ -128,13 +128,44 @@ def test_QW003_second_po_accumulates(A, fakedb):
     assert won["qty"] == 4 and won["po_no"] == "PO-1, PO-2"
 
 
-def test_QW004_missing_items_marked_lost_once(A, fakedb):
+def test_QW004_missing_items_stay_pending(A, fakedb):
+    """d50 (06/11): item khách chưa đặt KHÔNG tự đánh trượt; PO đợt sau có item đó -> TRÚNG."""
     import pandas as pd
     fakedb.tables["crm_quotations_log"] = [log("BG-9", code="A1"), dict(log("BG-9", code="B2"), item_name="Sensor")]
     df = pd.DataFrame([{"_quote_no": "BG-9", "Item code": "A1", "Item name": "Valve", "SPECS": "", "Q'ty": 1}])
-    A.record_quote_wins("ACME", "PO-1", df); A.record_quote_wins("ACME", "PO-1", df)
-    lost = [r for r in fakedb.tables["crm_quote_outcomes"] if r["status"] == "lost"]
-    assert len(lost) == 1 and lost[0]["item_code"] == "B2"
+    A.record_quote_wins("ACME", "PO-1", df)
+    assert not [r for r in fakedb.tables["crm_quote_outcomes"] if r["status"] == "lost"]
+    A.record_quote_wins("ACME", "PO-2", pd.DataFrame([{"_quote_no": "BG-9", "Item code": "B2", "Item name": "Sensor", "SPECS": "", "Q'ty": 1}]))
+    assert sorted(r["item_code"] for r in fakedb.tables["crm_quote_outcomes"] if r["status"] == "won") == ["A1", "B2"]
+
+
+def test_QW005_old_auto_lost_and_expiry(A):
+    import datetime as dt
+    today = dt.date(2026, 11, 6)
+    auto = {"status": "lost", "reason": "Khác", "note": "Không có trong PO PO-1 (tự động)"}
+    manual = {"status": "lost", "reason": "Giá cao", "note": ""}
+    assert A.outcome_state(auto, "2026-10-01", today) == "pending"          # dòng trượt tự động cũ = đang chờ
+    assert A.outcome_state(manual, "2026-10-01", today) == "lost"
+    assert A.outcome_state({"status": "won"}, "2020-01-01", today) == "won"
+    assert A.outcome_state(None, "2026-08-08", today) == "pending"           # 90 ngày: còn chờ
+    assert A.outcome_state(None, "2026-08-07", today) == "expired"           # 91 ngày: hết hạn -> tính trượt
+    assert A.outcome_state(auto, "2026-01-01", today) == "expired"
+    assert A.outcome_label(None, "2026-10-01", today, batch=True) == "⏳ Chờ đợt sau"
+    assert A.outcome_label(None, "2026-10-01", today) == "⏳ Chưa có PO"
+    assert A.outcome_label(None, "2026-01-01", today).startswith("⌛ Trượt (hết hạn")
+
+
+def test_QW006_winrate_counts_only_results(A):
+    import datetime as dt
+    today = dt.date(2026, 11, 6)
+    logs = [dict(log("BG-9", code=c), date=d, total_price_vnd=100) for c, d in (("A1", "2026-10-01"), ("B2", "2026-10-01"))] \
+        + [dict(log("BG-1", code="Z9"), date="2026-01-01", total_price_vnd=100)]
+    outs = [{"customer": "ACME", "quote_no": "BG-9", "item_key": A.quote_item_key("A1"), "status": "won"},
+            {"customer": "ACME", "quote_no": "BG-9", "item_key": A.quote_item_key("B2"), "status": "lost", "note": "Không có trong PO P (tự động)"}]
+    r = A.win_rate_table(logs, outs, today=today)[0]
+    assert (r["Trúng"], r["Trượt"], r["Chờ PO"], r["Trượt do hết hạn"], r["Tỷ lệ trúng"]) == (1, 1, 1, 1, 50.0)
+    idx = A.quote_outcomes_index(outs)
+    assert A.quote_result([A.quote_item_key("A1"), A.quote_item_key("B2")], idx, "ACME", "BG-9", "2026-10-01", today) == "🟡 Trúng 1/2"
 
 
 # ---------- DI: thay bộ dòng (PO khách / PO NCC / bảng chi phí) -----------------------------------
