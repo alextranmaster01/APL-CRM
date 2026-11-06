@@ -5384,8 +5384,28 @@ def plan_quote_save(quote_no, customer, new_recs, logs):
 def quote_outcomes_index(rows):
     return {(safe_str(r.get("customer")).lower(), quote_base(r.get("quote_no")), safe_str(r.get("item_key"))): r for r in rows}
 
-def outcome_label(o):
-    if not o: return "⏳ Chưa có PO"
+# anh Alex 06/11 (d50): item khách CHƯA đặt KHÔNG tự đánh trượt (đợt sau khách đặt tiếp vẫn tick được).
+# Item chưa có kết quả = chờ PO; quá QUOTE_PENDING_DAYS ngày kể từ ngày báo giá -> tính TRƯỢT (hết hạn) khi thống kê.
+# Chỉ tính lúc đọc, không ghi DB: PO về muộn vẫn tự thành TRÚNG. Dòng "trượt tự động" cũ (bản 01/11) cũng coi như đang chờ.
+QUOTE_PENDING_DAYS = 90
+
+def is_auto_lost(o):
+    n = safe_str((o or {}).get("note"))
+    return safe_str((o or {}).get("status")) == "lost" and n.startswith("Không có trong PO") and n.endswith("(tự động)")
+
+def outcome_state(o, quote_date=None, today=None):
+    """won | lost (người dùng đánh trượt) | expired (chờ quá hạn) | pending (chờ PO / chờ đợt sau)."""
+    s = safe_str((o or {}).get("status"))
+    if s == "won": return "won"
+    if s == "lost" and not is_auto_lost(o): return "lost"
+    d = parse_date(quote_date)
+    return "expired" if d and ((today or vn_now().date()) - d).days > QUOTE_PENDING_DAYS else "pending"
+
+def outcome_label(o, quote_date=None, today=None, batch=False):
+    """batch=True: báo giá đã có item trúng PO (khách đặt theo đợt) -> item còn lại hiện 'Chờ đợt sau'."""
+    stt = outcome_state(o, quote_date, today)
+    if stt == "expired": return f"⌛ Trượt (hết hạn {QUOTE_PENDING_DAYS} ngày)"
+    if stt == "pending": return "⏳ Chờ đợt sau" if batch or is_auto_lost(o) else "⏳ Chưa có PO"
     if safe_str(o.get("status")) == "won":
         return f"✅ Trúng · PO {safe_str(o.get('po_no'))}" + (f" (SL {to_float(o.get('qty')):g})" if to_float(o.get("qty")) else "")
     return "❌ Trượt" + (f" · {safe_str(o.get('reason'))}" if safe_str(o.get("reason")) else "") + (f" · {safe_str(o.get('note'))}" if safe_str(o.get("note")) else "")
@@ -5417,7 +5437,7 @@ def record_quote_wins(customer, po_no, df, user=""):
     if df is None or df.empty or "_quote_no" not in df.columns: return 0
     try: have = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
     except Exception: return 0
-    n, won, groups = 0, {}, {}
+    n, groups = 0, {}
     for r in df.to_dict("records"):   # 1 item báo giá xuất hiện nhiều dòng trong cùng PO -> 1 kết quả, cộng SL (trước: tạo 2 bản ghi trúng)
         qn = safe_str(r.get("_quote_no"))
         if not qn: continue
@@ -5438,26 +5458,14 @@ def record_quote_wins(customer, po_no, df, user=""):
             db_update("crm_quote_outcomes", rec, "id", old.get("id"))
         else:
             rec.update(po_no=po_no, qty=to_float(r.get("Q'ty"))); db_insert("crm_quote_outcomes", [rec])
-        n += 1; won.setdefault(qn, set()).update({key, norm_key(r.get("Item code")), norm_key(r.get("Item name"))} - {""})
-    # user 01/11: item của báo giá KHÔNG có trong PO -> TRƯỢT (tự động, ghi rõ PO). Chỉ item chưa có kết quả; PO đợt sau có item đó -> tự thành TRÚNG.
-    try:
-        logs = fetch_all_rows("crm_quotations_log"); now = vn_now().strftime("%Y-%m-%d %H:%M")
-        for qn, keys in won.items():
-            items = {quote_item_key(h.get("item_code"), h.get("item_name"), h.get("specs")): h for h in logs
-                     if safe_str(h.get("quote_no")) == qn and safe_str(h.get("customer")).lower() == safe_str(customer).lower()}
-            lost = [{"quote_no": quote_base(qn), "quote_rev": qn, "customer": customer, "item_key": k, "item_code": safe_str(h.get("item_code")),
-                     "item_name": safe_str(h.get("item_name")), "status": "lost", "reason": "Khác", "note": f"Không có trong PO {po_no} (tự động)",
-                     "po_no": "", "qty": 0, "updated_by": user, "updated_at": now}
-                    for k, h in items.items() if k not in keys and not ({norm_key(h.get("item_code")), norm_key(h.get("item_name"))} & keys) and (safe_str(customer).lower(), quote_base(qn), k) not in have]
-            if lost: db_insert("crm_quote_outcomes", lost)
-    except Exception: pass
+        n += 1
     return n
 
-def quote_result(keys, oc_idx, customer, quote_no):
-    """Kết quả cả báo giá (Lịch sử báo giá): ✅ Trúng (hết) / 🟡 Trúng a/b / ❌ Trượt / ⏳ Chờ phản hồi."""
+def quote_result(keys, oc_idx, customer, quote_no, quote_date=None, today=None):
+    """Kết quả cả báo giá (Lịch sử báo giá): ✅ Trúng (hết) / 🟡 Trúng a/b / ❌ Trượt / ⏳ Chờ phản hồi. Chờ quá hạn = trượt."""
     keys = list(dict.fromkeys(keys)); c, q = safe_str(customer).lower(), quote_base(quote_no)
-    st_ = [safe_str((oc_idx.get((c, q, k)) or {}).get("status")) for k in keys]
-    w, l = st_.count("won"), st_.count("lost")
+    st_ = [outcome_state(oc_idx.get((c, q, k)), quote_date, today) for k in keys]
+    w, l = st_.count("won"), st_.count("lost") + st_.count("expired")
     if not keys or (not w and not l): return "⏳ Chờ phản hồi"
     if w == len(keys): return "✅ Trúng"
     if w: return f"🟡 Trúng {w}/{len(keys)}"
@@ -5517,7 +5525,7 @@ def render_winrate_cleanup(logs, outcomes):
                 _bump("crm_quotations_log"); _RUN_CACHE.clear(); st.rerun()
             except Exception as error: st.error(f"Chưa khôi phục: {error}")
 
-def win_rate_table(logs, outcomes, by="customer"):
+def win_rate_table(logs, outcomes, by="customer", today=None):
     """Tỷ lệ trúng báo giá: mỗi item của bản MỚI NHẤT mỗi báo giá = 1 lượt. by = customer | category | created_by."""
     oi = quote_outcomes_index(outcomes)
     logs, _, _ = winrate_unique_logs(logs, outcomes)
@@ -5532,11 +5540,12 @@ def win_rate_table(logs, outcomes, by="customer"):
         if quote_rev_num(h.get("quote_no")) != latest[k]: continue
         o = oi.get(k + (quote_item_key(h.get("item_code"), h.get("item_name"), h.get("specs")),))
         g = safe_str(h.get(by)) or "(không rõ)"
-        a = agg.setdefault(g, {"Báo": 0, "Trúng": 0, "Trượt": 0, "Chờ PO": 0, "Giá trị trúng": 0.0})
+        a = agg.setdefault(g, {"Báo": 0, "Trúng": 0, "Trượt": 0, "Chờ PO": 0, "Giá trị trúng": 0.0, "Trượt do hết hạn": 0})
         a["Báo"] += 1
-        st_ = safe_str((o or {}).get("status"))
+        st_ = outcome_state(o, h.get("date"), today)
         if st_ == "won": a["Trúng"] += 1; a["Giá trị trúng"] += to_float(h.get("total_price_vnd"))
-        elif st_ == "lost": a["Trượt"] += 1
+        elif st_ in ("lost", "expired"):
+            a["Trượt"] += 1; a["Trượt do hết hạn"] += st_ == "expired"
         else: a["Chờ PO"] += 1
     out = []
     for g, a in agg.items():
@@ -7673,7 +7682,7 @@ QUOTE_FOLLOW_MAX_DAYS = 60
 
 def quote_followups(logs, outcomes, today, customers=None):
     """Báo giá (khách + số BG gốc) đã gửi ≥ QUOTE_FOLLOW_DAYS ngày, chưa ghi trúng/trượt cho item nào."""
-    done = {(safe_str(o.get("customer")).lower(), quote_base(o.get("quote_no"))) for o in outcomes}
+    done = {(safe_str(o.get("customer")).lower(), quote_base(o.get("quote_no"))) for o in outcomes if not is_auto_lost(o)}
     last = {}
     for h in logs:
         if safe_str(h.get("history_id")).startswith("IMP-"): continue
@@ -10775,7 +10784,8 @@ if t1:
             with st.container(key="card_winrate"):
                 sec("05 · TỶ LỆ TRÚNG BÁO GIÁ", "Báo giá → PO",
                     help="Mỗi item trong bản MỚI NHẤT của mỗi báo giá = 1 lượt. Trúng = item đã vào PO khách (lưu PO từ báo giá / khớp báo giá). "
-                         "Trượt = đánh dấu ở Báo giá › Lịch sử (kèm lý do). Tỷ lệ trúng = trúng / (trúng + trượt), chưa tính item đang chờ PO.")
+                         f"Trượt = đánh dấu ở Báo giá › Lịch sử (kèm lý do), hoặc chờ quá {QUOTE_PENDING_DAYS} ngày kể từ ngày báo giá mà khách chưa đặt. "
+                         "Tỷ lệ trúng = trúng / (trúng + trượt), chưa tính item đang chờ PO.")
                 try: _oc_all = fetch_all_rows("crm_quote_outcomes")
                 except Exception: _oc_all = []
                 _logs_all = fetch_all_rows("crm_quotations_log")
@@ -10794,7 +10804,8 @@ if t1:
                     _dfw["Giá trị trúng"] = _dfw["Giá trị trúng"].apply(local_fmt_vnd if "local_fmt_vnd" in globals() else fmt_num)
                     st.dataframe(_dfw, hide_index=True, width="stretch", height=min(420, 38 + 35 * (len(_dfw) + 1)),
                                  column_config={"Tỷ lệ trúng": st.column_config.ProgressColumn("Tỷ lệ trúng", min_value=0, max_value=100, format="%.1f%%")})
-                    _lost = collections.Counter(safe_str(o.get("reason")) or "(không ghi)" for o in _oc_all if safe_str(o.get("status")) == "lost")
+                    _lost = collections.Counter(safe_str(o.get("reason")) or "(không ghi)" for o in _oc_all if outcome_state(o) == "lost")
+                    if sum(r["Trượt do hết hạn"] for r in _wr): _lost[f"Hết hạn {QUOTE_PENDING_DAYS} ngày"] = sum(r["Trượt do hết hạn"] for r in _wr)
                     if _lost:
                         st.caption("Lý do trượt: " + " · ".join(f"{k} **{v}**" for k, v in _lost.most_common()))
         # --- DOANH SỐ THEO SALES (người phụ trách khách VÀO NGÀY PO) ---
@@ -11827,7 +11838,7 @@ if t3:
                       _keys = {}
                       for _h in _dfh.to_dict("records"):
                           _keys.setdefault((_h.get("date"), _h.get("customer"), _h.get("quote_no")), []).append(quote_item_key(_h.get("item_code"), _h.get("item_name"), _h.get("specs")))
-                      _sum["Kết quả"] = [quote_result(_keys.get((d, c, q), []), _oc_all, c, q) for d, c, q in zip(_sum["date"], _sum["customer"], _sum["quote_no"])]
+                      _sum["Kết quả"] = [quote_result(_keys.get((d, c, q), []), _oc_all, c, q, d) for d, c, q in zip(_sum["date"], _sum["customer"], _sum["quote_no"])]
                       _sum = _sum.reset_index(drop=True)
                       st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
                                  "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
@@ -11907,10 +11918,12 @@ if t3:
                       _qb, _qc = quote_base(hist_row["quote_no"]), safe_str(hist_row["customer"]).lower()
                       _ocs = [_oc_idx.get((_qc, _qb, quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs")))) for it in full_data]
                       _pick = df_full[show_cols].copy()
-                      _pick.insert(0, "Trạng thái", [outcome_label(o) for o in _ocs])
-                      # PO nhiều đợt: item đã TRÚNG / TRƯỢT không tick sẵn -> đợt sau chỉ chọn phần còn lại
-                      _pick.insert(0, "Chọn", [not o for o in _ocs])
-                      _nw, _nl = sum(1 for o in _ocs if o and safe_str(o.get("status")) == "won"), sum(1 for o in _ocs if o and safe_str(o.get("status")) == "lost")
+                      _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
+                      _nw = _sts.count("won")
+                      _pick.insert(0, "Trạng thái", [outcome_label(o, hist_row.get("date"), batch=_nw > 0) for o in _ocs])
+                      # PO nhiều đợt: chỉ tick sẵn item đang CHỜ (chưa trúng / chưa trượt) -> đợt sau chọn phần còn lại; item hết hạn vẫn tick tay được
+                      _pick.insert(0, "Chọn", [x == "pending" for x in _sts])
+                      _nl = _sts.count("lost") + _sts.count("expired")
                       st.caption(f"Báo giá {hist_row['quote_no']}: {len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
                       for _c in _pick.columns:
                           if _c != "Chọn": _pick[_c] = _pick[_c].apply(lambda v: (f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}")
