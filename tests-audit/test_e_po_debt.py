@@ -52,11 +52,32 @@ def test_SP_supplier_pay_plan(A, cid, term, eta, exp):
     assert A.supplier_pay_plan(term, D0, eta) == exp
 
 
-@pytest.mark.xfail(strict=True, reason="CHỜ ANH ALEX QUYẾT: điều khoản tổng >100% nên xử lý thế nào (hiện tự đổi 100% trả ngay)")
-def test_SP09_over_100pct_must_not_silently_become_100_advance(A):
-    """'30% cọc, 70% trước giao, 10% bảo hành' (=110%) -> app tự đổi thành 100% trả ngay, không cảnh báo. Ghi nhận rủi ro."""
-    plan = A.supplier_pay_plan("30% cọc, 70% trước giao, 10% bảo hành", D0, "2026-11-20")
-    assert plan != [("Trả 100%", 100.0, D0)]
+def test_SP09_over_100pct_blocked(A):
+    """Anh Alex 06/11: tổng >100% -> không tự lập lịch (không đổi thành trả 100% ngay), báo lỗi."""
+    with pytest.raises(ValueError, match="110"):
+        A.supplier_pay_plan("30% cọc, 70% trước giao, 10% bảo hành", D0, "2026-11-20")
+
+
+@pytest.mark.parametrize("term,bad", [("30% cọc, 70% trước giao, 10% bảo hành", True), ("50%,60%", True), ("100,6%", True),
+                                      ("30% cọc, 70% trước giao", False), ("NET 30", False), ("", False), ("100.4%", False), ("20%", False)])
+def test_SP09b_pay_term_error(A, term, bad):
+    assert bool(A.pay_term_error(term)) is bad
+
+
+def test_SP09c_create_skips_bad_term_and_notifies(A, monkeypatch):
+    rows = {"crm_supplier_payments": [], "crm_suppliers": [{"short_name": "S1", "payment_term": "30%, 80%"}, {"short_name": "S2", "payment_term": "30%, 70%"}],
+            "db_supplier_orders": [{"po_number": "N1", "supplier": "S1", "total_vnd": 100, "order_date": "2026-11-01"},
+                                   {"po_number": "N2", "supplier": "S2", "total_vnd": 100, "order_date": "2026-11-01"}]}
+    ins, notes = [], []
+    monkeypatch.setitem(A._ns, "supplier_pay_rows", lambda: [])
+    monkeypatch.setitem(A._ns, "CURRENT_USER", {"username": "t"})
+    monkeypatch.setitem(A._ns, "fetch_all_rows", lambda t, *a, **k: rows.get(t, []))
+    monkeypatch.setitem(A._ns, "db_insert", lambda t, r: ins.extend(r))
+    monkeypatch.setitem(A._ns, "_bump", lambda *a: None)
+    monkeypatch.setitem(A._ns, "audit", lambda *a, **k: None)
+    monkeypatch.setitem(A._ns, "notify", lambda text, level="warn", key=None: notes.append((text, level)))
+    assert A.supplier_pay_create(["N1", "N2"]) == 1
+    assert {r["supplier_po"] for r in ins} == {"N2"} and notes and "N1" in notes[0][0] and notes[0][1] == "bad"
 
 
 def test_SP10_plan_percentages_always_sum_100(A):

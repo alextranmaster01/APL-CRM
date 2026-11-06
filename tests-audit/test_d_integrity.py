@@ -187,3 +187,44 @@ def test_DI014_header_failure_rolls_back_new_lines(A, fakedb):
     with pytest.raises(Exception):
         A.save_declaration(dict(h, import_tax=1), l + [dict(l[0], line_no=2)], [], 0)
     assert [r["line_no"] for r in fakedb.tables[A.DECL_LINE_TABLE]] == [1] and fakedb.tables[A.DECL_TABLE][0]["import_tax"] == 10
+
+
+# ---- B1 (06/11): bảng đếm ngược giao hàng đồng bộ theo dòng PO khách (một dữ liệu gốc)
+import datetime as _dt
+import pandas as _pd
+
+
+def _po_df(*items):
+    return _pd.DataFrame([{"Item code": c, "Item name": c, "Q'ty": q, "Leadtime": "2WKS", "Unit price(VND)": 10, "Total price(VND)": 10 * q}
+                          for c, q in items])
+
+
+def test_FL001_removed_line_dropped_from_follow(A, fakedb):
+    A.follow_from_crm_po("P1", "ACME", _po_df(("A", 1), ("B", 2)), _dt.date(2026, 11, 1))
+    A.follow_from_crm_po("P1", "ACME", _po_df(("A", 1)), _dt.date(2026, 11, 1))
+    assert [r["item_code"] for r in fakedb.tables["crm_po_follow"]] == ["A"]
+
+
+def test_FL002_resave_other_day_no_duplicate_keeps_manual_deadline(A, fakedb):
+    A.follow_from_crm_po("P1", "ACME", _po_df(("A", 1)), _dt.date(2026, 11, 1))
+    fakedb.tables["crm_po_follow"][0].update(deadline="2026-12-31", deadline_manual="Y")
+    A.follow_from_crm_po("P1", "ACME", _po_df(("A", 3)), _dt.date(2026, 11, 6))
+    rows = fakedb.tables["crm_po_follow"]
+    assert len(rows) == 1 and rows[0]["qty"] == 3 and rows[0]["deadline"] == "2026-12-31" and rows[0]["po_date"] == "2026-11-01"
+
+
+def test_FL003_delivered_line_kept_and_warned(A, fakedb, monkeypatch):
+    notes = []
+    monkeypatch.setitem(A._ns, "notify", lambda t, *a, **k: notes.append(t))
+    A.follow_from_crm_po("P1", "ACME", _po_df(("A", 1), ("B", 1)), _dt.date(2026, 11, 1))
+    next(r for r in fakedb.tables["crm_po_follow"] if r["item_code"] == "B")["status"] = "delivered"
+    A.follow_from_crm_po("P1", "ACME", _po_df(("A", 1)), _dt.date(2026, 11, 1))
+    assert {r["item_code"] for r in fakedb.tables["crm_po_follow"]} == {"A", "B"} and notes and "ĐÃ GIAO" in notes[0]
+
+
+def test_FL004_other_po_and_sheet_rows_untouched(A, fakedb):
+    fakedb.tables["crm_po_follow"] = [{"id": 900, "source": "SHEET", "po_no": "P1", "customer": "ACME", "follow_key": "x", "status": "open"},
+                                     {"id": 901, "source": "CRM", "po_no": "P2", "customer": "ACME", "follow_key": "y", "status": "open"},
+                                     {"id": 902, "source": "CRM", "po_no": "P1", "customer": "BETA", "follow_key": "z", "status": "open"}]
+    A.follow_from_crm_po("P1", "ACME", _po_df(("A", 1)), _dt.date(2026, 11, 1))
+    assert {900, 901, 902} <= {r["id"] for r in fakedb.tables["crm_po_follow"]}

@@ -4209,7 +4209,10 @@ def follow_save_lines(lines, rows=None):
 def follow_from_crm_po(po_no, customer, df, po_date=None):
     """Chế độ 1 (theo quy trình): XÁC NHẬN PO trong app -> các dòng PO vào bảng đếm ngược (hạn = leadtime, không có thì +30 ngày)."""
     import datetime as _dt, collections
-    d0 = po_date or vn_now().date()
+    rows = po_follow_rows()[0]
+    old_d = sorted(d for d in (parse_date(r.get("po_date")) for r in rows if safe_str(r.get("source")) == "CRM"
+                   and norm_key(r.get("po_no")) == norm_key(po_no) and norm_key(r.get("customer")) == norm_key(customer)) if d)
+    d0 = old_d[0] if old_d else (po_date or vn_now().date())   # lưu lại PO ngày khác: giữ ngày PO gốc -> khóa dòng không đổi, giữ hạn sửa tay
     lines, seen = [], collections.Counter()
     for r in df.to_dict("records"):
         lt = leadtime_days(r.get("Leadtime"))
@@ -4219,7 +4222,26 @@ def follow_from_crm_po(po_no, customer, df, po_date=None):
                "amount": to_float(r.get("Total price(VND)")), "note": ""}
         k0 = follow_key(rec); rec["follow_key"] = follow_key(rec, seen[k0]); seen[k0] += 1
         lines.append(rec)
-    return follow_save_lines(lines)
+    result = follow_save_lines(lines, rows)
+    follow_drop_removed(po_no, customer, {l["follow_key"] for l in lines}, rows)
+    return result
+
+def follow_stale_rows(po_no, customer, keep_keys, rows):
+    """Dòng đếm ngược giao (nguồn CRM) của PO khách KHÔNG còn trong PO vừa lưu (bỏ dòng / đổi ngày PO).
+    -> (xóa được: chưa giao, chưa giao 1 phần; phải xem tay: đã giao). Một dữ liệu gốc = dòng PO khách (06/11)."""
+    same = [r for r in rows if safe_str(r.get("source")) == "CRM" and norm_key(r.get("po_no")) == norm_key(po_no)
+            and norm_key(r.get("customer")) == norm_key(customer) and safe_str(r.get("follow_key")) not in keep_keys]
+    done = [r for r in same if safe_str(r.get("status")) == "delivered" or to_float(r.get("delivered_qty")) > 0]
+    return [r for r in same if r not in done], done
+
+def follow_drop_removed(po_no, customer, keep_keys, rows):
+    drop, done = follow_stale_rows(po_no, customer, keep_keys, rows)
+    ids = [r.get("id") for r in drop if r.get("id") is not None]
+    if ids: supabase.table("crm_po_follow").delete().in_("id", ids).execute()
+    if done:
+        notify(f"PO {safe_str(po_no)} ({safe_str(customer)}): {len(done)} dòng ĐÃ GIAO không còn trong PO vừa lưu – kiểm tra lại giao hàng/hóa đơn.",
+               "warn", key=f"follow_removed:{po_no}")
+    return len(ids), len(done)
 
 # ============================== KHO HÀNG: FORM MỚI (23/10) ==============================
 # No. | PO date | Customer | PO No | Supplier | P/N | Specs | HEV CODE | Q'ty | IMV CODE | PO Unit Price (VND) | PO Total Price (VND) |
@@ -8396,14 +8418,24 @@ def supplier_pay_rows():
         except Exception: return None
     return fetch_all_rows(SUP_PAY_TABLE)
 
+def pay_term_pcts(term):
+    return [float(x.replace(",", ".")) for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", safe_str(term).lower())]
+
+def pay_term_error(term):
+    """'' nếu điều khoản hợp lệ; câu báo lỗi nếu các mức % cộng lại > 100% (vd '30% cọc, 70% trước giao, 10% bảo hành')."""
+    tot = sum(pay_term_pcts(term))
+    return f"điều khoản thanh toán cộng lại {tot:g}% (> 100%) – sửa lại cho đủ 100%" if tot > 100.5 else ""
+
 def supplier_pay_plan(term, order_date, eta=None):
     """Điều khoản NCC -> [(đợt, %, hạn)]. '30% cọc, 70% trước giao' -> cọc lúc đặt + còn lại tới ETA;
-    'NET 30' / '30 days' -> 100% ETA + 30 ngày; trống / '100% in advance' -> 100% lúc đặt."""
+    'NET 30' / '30 days' -> 100% ETA + 30 ngày; trống / '100% in advance' -> 100% lúc đặt.
+    Tổng % > 100 -> ValueError (không tự đổi thành trả 100% ngay)."""
     t = safe_str(term).lower()
-    pcts = [float(x.replace(",", ".")) for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", t)]
+    pcts = pay_term_pcts(t)
     days = [int(x) for x in re.findall(r"(\d+)\s*(?:days?|ngày|ngay)", t) + re.findall(r"net\s*(\d+)", t)]
     arrive = parse_date(eta) or order_date
-    if not pcts or sum(pcts) > 100.5: pcts = [100.0]
+    if pay_term_error(t): raise ValueError(pay_term_error(t))
+    if not pcts: pcts = [100.0]
     elif sum(pcts) < 99.5: pcts.append(round(100 - sum(pcts), 2))
     late = arrive + timedelta(days=days[0]) if days else arrive
     if len(pcts) == 1: return [("Trả 100%", 100.0, late if days else order_date)]
@@ -8441,11 +8473,13 @@ def supplier_pay_create(po_list=None):
         po_list = [safe_str(r.get("po_no")) for r in fetch_all_rows("crm_tracking")
                    if r.get("order_type") == "NCC" and safe_str(r.get("status")) in open_st]
     terms = {norm_key(r.get("short_name")): safe_str(r.get("payment_term")) for r in fetch_all_rows("crm_suppliers")}
-    rows, done = [], 0
+    rows, done, bad = [], 0, []
     for po in {safe_str(p).strip() for p in po_list} - {""}:
         tot = tots.get(po)
         if po.upper() in have or not tot or (tot["rmb"] <= 0 and tot["vnd"] <= 0): continue
-        rows += supplier_pay_rows_for(po, tot, terms.get(norm_key(tot["supplier"]), "")); done += 1
+        try: rows += supplier_pay_rows_for(po, tot, terms.get(norm_key(tot["supplier"]), "")); done += 1
+        except ValueError as e: bad.append(f"{po} ({tot['supplier']}): {e}")
+    if bad: notify("Chưa tạo lịch trả NCC – sửa điều khoản ở Master data › Nhà cung cấp: " + "; ".join(bad)[:400], level="bad", key="suppay_bad_term")
     if rows: db_insert(SUP_PAY_TABLE, rows); _bump(SUP_PAY_TABLE); audit("tạo lịch trả NCC", SUP_PAY_TABLE, f"{done} PO")
     return done
 
@@ -11585,6 +11619,7 @@ if t3:
             short = nk_short.strip()
             if not short: st.error("Nhập tên viết tắt!")
             elif short.upper() in [c.strip().upper() for c in cust_opts if c]: st.error(f"Khách '{short}' đã có!")
+            elif pay_term_error(nk_term): st.error(f"Chưa lưu: {pay_term_error(nk_term)}")
             else:
                 db_insert("crm_customers", [{"short_name": short, "eng_name": nk_name.strip(), "vn_name": nk_name.strip(), "payment_term": nk_term.strip()}])
                 st.session_state["_pending_q_cust"] = short
@@ -14754,6 +14789,9 @@ if t6:
         selection_bar(len(sel), f"sel_{key}", on_delete=_delete if can("danger") or CURRENT_USER["role"] in ("Sales", "Kế toán") else None,
                       on_copy=_copy, what=who, slot=_slot_m,
                       total=len(df_edit), on_clear=set_ticks(f"ver_{key}", f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", "Chọn"))
+        _bad_t = [f"{safe_str(r.get('short_name'))}: {pay_term_error(r.get('payment_term'))}" for r in ed.to_dict("records")
+                  if "payment_term" in ed.columns and pay_term_error(r.get("payment_term"))]
+        if _bad_t: st.error("⛔ Điều khoản thanh toán quá 100% – sửa trước khi lưu (app không lập lịch trả cho các dòng này):\n\n" + "\n".join(f"- {x}" for x in _bad_t[:20]))
         _ok_m = del_ok(f"m_{key}", cleared(f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", df_edit), "ô đang có dữ liệu (xoá trắng)")
         if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary") and del_pass(_ok_m):
             before = {r["id"]: r for r in df_edit.drop(columns=["Chọn"]).to_dict("records") if pd.notna(r.get("id"))}
@@ -14777,9 +14815,12 @@ if t6:
                     elif code: taken.add(code); new_codes.append((code, rec["short_name"]))
                     rec[code_col] = code
                 else: rec[code_col] = old_code
+                if "payment_term" in rec and rec["payment_term"] != safe_str(before.get(r.get("id"), {}).get("payment_term")) \
+                        and pay_term_error(rec["payment_term"]):
+                    errors.append(f"{rec['short_name']}: {pay_term_error(rec['payment_term'])}")
                 recs_all.append((r, rec))
             if errors:
-                st.error("❌ Chưa lưu – sửa các mã sau:\n\n" + "\n".join(f"- {e}" for e in errors))
+                st.error("❌ Chưa lưu – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errors))
                 st.stop()
             try:
                 if new_codes: db_insert("crm_code_registry", [{"code": cd, "kind": kind, "owner": w} for cd, w in new_codes])
@@ -14832,8 +14873,12 @@ if t6:
                     else:
                         in_file[c] = me
                         if c not in reg: new_codes.append((c, r["short_name"]))
+                for r in recs:
+                    old_t = safe_str(existing.get(r["short_name"].upper(), {}).get("payment_term"))
+                    if "payment_term" in r and r["payment_term"] != old_t and pay_term_error(r["payment_term"]):
+                        errs.append(f"{r['short_name']}: {pay_term_error(r['payment_term'])}")
                 if errs:
-                    st.error("❌ Chưa import – sửa các mã kín sau:\n\n" + "\n".join(f"- {e}" for e in errs[:30])); return
+                    st.error("❌ Chưa import – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errs[:30])); return
                 if replace_all: supabase.table(table).delete().neq("id", 0).execute()
                 n_up, new_recs = 0, []
                 for rec in recs:
