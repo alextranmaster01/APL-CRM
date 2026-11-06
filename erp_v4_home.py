@@ -123,6 +123,7 @@ def _fmt(v):
 
 def _go(st, page, pages, action=None):
     if page not in pages:
+        st.toast(f"Vai trò của bạn không mở được trang {page}.", icon="🔒")
         return
     if action is not None:
         st.session_state["_workflow_focus"] = {
@@ -171,11 +172,13 @@ def _open_all(st):
     st.rerun()
 
 
-def _dossier(st, customer, po):
+def _dossier(st, customer, po, pages=None):
     """Navigate by the verified pair (customer, PO), never by PO alone."""
     if not customer or not po:
         st.warning("Thiếu khách hàng hoặc mã PO; không được mở sai hồ sơ.")
         return
+    if pages is not None and "Kho hàng" not in pages:   # vai trò không có Kho hàng → mở hồ sơ PO dạng hộp thoại tại chỗ
+        st.session_state["_po_open"] = po; st.rerun()
     st.session_state["_pending_unified_po"] = (customer, po)
     st.session_state.pop("_v4_dossier", None)
     st.session_state.pop("_v4_drill", None)
@@ -204,7 +207,7 @@ def _render_record_list(st, *, title, records, table, pages, year=None, month=No
             with c2:
                 if st.button("Chi tiết ↗", key=f"v4_drill_open_{i}", width="stretch"):
                     if who and po and "Kho hàng" in pages:
-                        _dossier(st, who, po)
+                        _dossier(st, who, po, pages)
                     else:
                         st.session_state["_v4_source_row"] = detail
                         st.session_state["_v4_source_table"] = table
@@ -544,7 +547,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                             for i, (who, po) in enumerate(found):
                                 if st.button(f"📂 {po} · {who} ↗", key=f"v4_search_po_{i}",
                                              width="stretch"):
-                                    _dossier(st, who, po)
+                                    _dossier(st, who, po, pages)
                             if not found:
                                 st.info("Không tìm thấy PO hợp lệ trong nguồn đã được cấp quyền.")
                     else:
@@ -667,7 +670,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                         info.markdown(f"**{escape(po)}** · {escape(who)}")
                                         if open_col.button("Hồ sơ ↗", key=f"v4_recent_po_open_{index}",
                                                            width="stretch"):
-                                            _dossier(st, who, po)
+                                            _dossier(st, who, po, pages)
                             else:
                                 st.caption("Chưa có PO với đủ mã khách hàng và mã PO để liên kết an toàn.")
                         else:
