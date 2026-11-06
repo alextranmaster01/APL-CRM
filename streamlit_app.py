@@ -7580,6 +7580,8 @@ def po_dossier(g, key="dz"):
     if nx and nx[1] in NAV_PAGES and b.button(f"➡️ {nx[0]}", key=f"{key}_go", type="primary", width="stretch", help=f"Mở {nx[1]}"):
         st.session_state["_pending_nav"] = nx[1]; st.rerun()
     st.markdown(stage_bar_html(i) + flags_html(fl), unsafe_allow_html=True)
+    if "Kho hàng" in NAV_PAGES and st.button("🔗 Mở Hồ sơ PO thống nhất (xem/sửa đủ dữ liệu)", key=f"{key}_hub"):   # nối hub V4 (khách + PO)
+        st.session_state["_pending_unified_po"] = (g["customer"], g["number"]); st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
     rows = g.get("rows") or g.get("suppliers") or []
     if rows:
         it = pd.DataFrame([{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Specs": safe_str(r.get("specs")), "SL": to_float(r.get("qty")),

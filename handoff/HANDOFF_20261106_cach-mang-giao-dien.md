@@ -29,3 +29,9 @@
 ## Còn dở
 - Đợt 3: SQL view `v_po_status` (trạng thái tổng ở DB) để báo cáo/ứng dụng khác dùng chung; cache theo entity.
 - Hướng kiến trúc (khuyến nghị): tách dần các hàm thuần (po_master, cust_po_state, công thức giá) sang module `core/*.py` không phụ thuộc st → test nhanh, dùng lại cho API sau.
+
+## KẾT QUẢ 06/11 (sau lệnh "làm tiếp")
+- Anh Alex: không động main, làm trên **staging**. Đã chuyển commit sang nền staging (branch `claude/cach-mang-giao-dien-staging`), giữ nguyên header/“Trung tâm công việc” V4; bỏ ô tìm trong header (V4 cố ý không có) → ô tìm đặt ngay dưới header (key `gsearch`). Hồ sơ PO có nút 🔗 mở "Hồ sơ PO thống nhất" (hub V4 ở Kho hàng, `_pending_unified_po`).
+- CI staging chạy local: py_compile OK; 2 bước AppTest (startup, THEME-R1) OK; `pytest tests-erp`: 101 lỗi GIỐNG HỆT staging gốc (test_sti_reference_visual_100 khoá AST hàm so SHA cũ + test_v4_concept_fidelity CSS header) – lỗi có sẵn, đã báo coordinator.
+- Smoke đăng nhập Giám đốc (fake backend): 5 hàng đợi, tìm, hồ sơ, Dashboard 5 thẻ, Giao nhanh → form tiến độ: 0 exception.
+- Bộ tests-shared cũ (auto login) không chạy được trên staging (staging bỏ insecure_auto_login_role) – cần cập nhật harness: seed crm_users + set session auth_user.
