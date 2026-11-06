@@ -1,0 +1,56 @@
+[
+ {
+  "id": "DBW-001",
+  "goal": "Lưu tờ khai mới (thật)",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "DBW-002",
+  "goal": "Lưu lại tờ khai: 1 header cập nhật, dòng thay đúng, không trùng",
+  "status": "PASS",
+  "detail": "(1, [1, 2])"
+ },
+ {
+  "id": "DBW-003",
+  "goal": "DB có ràng buộc UNIQUE số tờ khai (chặn trùng ở tầng DB)",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "DBW-004",
+  "goal": "Bấm lưu 2 lần cùng nội dung: không nhân đôi",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "DBW-005",
+  "goal": "Sửa PO khách: ghi mới rồi xóa cũ, kết quả đúng 2 dòng mới",
+  "status": "PASS",
+  "detail": "['AUDIT-B', 'AUDIT-C']"
+ },
+ {
+  "id": "DBW-006",
+  "goal": "Lưu PO lỗi (cột sai) -> bản cũ còn nguyên, không mất dòng",
+  "status": "PASS",
+  "detail": "['AUDIT-B', 'AUDIT-C']"
+ },
+ {
+  "id": "DBW-007",
+  "goal": "2 người lưu cùng PO cùng lúc -> chỉ còn 1 bộ dòng (không có khóa/transaction thì FAIL = rủi ro còn lại)",
+  "status": "FAIL",
+  "detail": "['AUDIT-U1', 'AUDIT-U2']"
+ },
+ {
+  "id": "DBW-009",
+  "goal": "2 người lưu cùng PO cùng lúc QUA KHÓA LƯU PO (sau sửa) -> đúng 1 bộ dòng",
+  "status": "PASS",
+  "detail": "['AUDIT-L1']"
+ },
+ {
+  "id": "DBW-008",
+  "goal": "Dọn sạch dữ liệu AUDIT trên staging",
+  "status": "PASS",
+  "detail": "0"
+ }
+]
