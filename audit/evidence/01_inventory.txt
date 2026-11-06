@@ -1,0 +1,15 @@
+## erp_alert_ui.py: 64 dòng, 6 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_control_center.py: 197 dòng, 2 hàm, 0 class; import nội bộ=['erp_alert_ui', 'erp_workflow']; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_customs_valuation.py: 389 dòng, 9 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_guardrails.py: 182 dòng, 10 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_po_hub.py: 152 dòng, 8 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_v4_drilldown.py: 200 dòng, 11 hàm, 0 class; import nội bộ=['erp_po_hub']; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_v4_home.py: 817 dòng, 19 hàm, 0 class; import nội bộ=['erp_alert_ui', 'erp_v4_drilldown', 'erp_workflow', 'streamlit_glass_theme']; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_v4_style.py: 1691 dòng, 0 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_workflow.py: 175 dòng, 6 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## erp_workspace_taskbar.py: 80 dòng, 5 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## po_quote_identity.py: 110 dòng, 8 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## po_search_ui.py: 166 dòng, 11 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
+## streamlit_app.py: 15994 dòng, 665 hàm, 4 class; import nội bộ=['erp_control_center', 'erp_customs_valuation', 'erp_guardrails', 'erp_v4_home', 'erp_v4_style', 'erp_workflow', 'erp_workspace_taskbar', 'po_quote_identity', 'streamlit_glass_theme']; ghi DB={'insert': 21, 'upsert': 2, 'update': 19, 'delete': 37, 'rpc': 12}; bảng=28
+   bảng: crm_audit, crm_import_data, crm_issues, crm_item_aliases, crm_misa_stock, crm_notify_log, crm_notify_recipients, crm_payments, crm_po_archive, crm_po_files, crm_po_follow, crm_progress_events, crm_project_costs, crm_project_items, crm_project_tasks, crm_purchases, crm_quotations_log, crm_quote_drafts, crm_quote_outcomes, crm_repair_jobs, crm_sales_targets, crm_sessions, crm_shared_history, crm_templates, crm_tracking, crm_users, db_customer_orders, db_supplier_orders
+## streamlit_glass_theme.py: 224 dòng, 0 hàm, 0 class; import nội bộ=[]; ghi DB={'insert': 0, 'upsert': 0, 'update': 0, 'delete': 0, 'rpc': 0}; bảng=0
