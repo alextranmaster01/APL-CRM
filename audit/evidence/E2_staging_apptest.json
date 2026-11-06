@@ -4,7 +4,7 @@
   "role": "Giám đốc",
   "page": "(đăng nhập)",
   "status": "PASS",
-  "sec": 10.6,
+  "sec": 17.0,
   "exception": [],
   "error_boxes": []
  },
@@ -13,7 +13,7 @@
   "role": "Giám đốc",
   "page": "Trung tâm công việc",
   "status": "PASS",
-  "sec": 3.2,
+  "sec": 3.9,
   "exception": [],
   "error_boxes": []
  },
@@ -22,7 +22,7 @@
   "role": "Giám đốc",
   "page": "Việc hôm nay",
   "status": "PASS",
-  "sec": 8.2,
+  "sec": 2.6,
   "exception": [],
   "error_boxes": []
  },
@@ -31,7 +31,7 @@
   "role": "Giám đốc",
   "page": "Dashboard",
   "status": "PASS",
-  "sec": 4.2,
+  "sec": 5.9,
   "exception": [],
   "error_boxes": []
  },
@@ -40,7 +40,7 @@
   "role": "Giám đốc",
   "page": "Báo giá",
   "status": "PASS",
-  "sec": 2.4,
+  "sec": 4.0,
   "exception": [],
   "error_boxes": []
  },
@@ -49,7 +49,7 @@
   "role": "Giám đốc",
   "page": "Quản lý PO",
   "status": "PASS",
-  "sec": 3.4,
+  "sec": 11.2,
   "exception": [],
   "error_boxes": []
  },
@@ -58,7 +58,7 @@
   "role": "Giám đốc",
   "page": "Dự án",
   "status": "PASS",
-  "sec": 2.5,
+  "sec": 3.0,
   "exception": [],
   "error_boxes": []
  },
@@ -67,7 +67,7 @@
   "role": "Giám đốc",
   "page": "Tracking",
   "status": "PASS",
-  "sec": 3.1,
+  "sec": 3.0,
   "exception": [],
   "error_boxes": []
  },
@@ -76,7 +76,7 @@
   "role": "Giám đốc",
   "page": "Giao nhận & sửa chữa",
   "status": "PASS",
-  "sec": 2.6,
+  "sec": 3.1,
   "exception": [],
   "error_boxes": []
  },
@@ -85,7 +85,7 @@
   "role": "Giám đốc",
   "page": "Hóa đơn & Chứng từ",
   "status": "PASS",
-  "sec": 3.3,
+  "sec": 3.4,
   "exception": [],
   "error_boxes": [
    "Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn."
@@ -96,7 +96,7 @@
   "role": "Giám đốc",
   "page": "Kho hàng",
   "status": "PASS",
-  "sec": 2.6,
+  "sec": 3.0,
   "exception": [],
   "error_boxes": []
  },
@@ -105,7 +105,7 @@
   "role": "Giám đốc",
   "page": "Master data",
   "status": "PASS",
-  "sec": 4.5,
+  "sec": 5.2,
   "exception": [],
   "error_boxes": []
  },
@@ -114,7 +114,7 @@
   "role": "Giám đốc",
   "page": "Người dùng",
   "status": "PASS",
-  "sec": 2.7,
+  "sec": 2.9,
   "exception": [],
   "error_boxes": []
  },
@@ -123,7 +123,7 @@
   "role": "Giám đốc",
   "page": "CHẶN: Issue",
   "status": "PASS",
-  "sec": 3.8,
+  "sec": 4.7,
   "exception": [],
   "error_boxes": []
  },
@@ -132,7 +132,7 @@
   "role": "Sales",
   "page": "(đăng nhập)",
   "status": "PASS",
-  "sec": 5.3,
+  "sec": 4.6,
   "exception": [],
   "error_boxes": []
  },
@@ -141,7 +141,7 @@
   "role": "Sales",
   "page": "Trung tâm công việc",
   "status": "PASS",
-  "sec": 2.9,
+  "sec": 3.2,
   "exception": [],
   "error_boxes": []
  },
@@ -159,7 +159,7 @@
   "role": "Sales",
   "page": "Dashboard",
   "status": "PASS",
-  "sec": 3.9,
+  "sec": 5.7,
   "exception": [],
   "error_boxes": []
  },
@@ -168,7 +168,7 @@
   "role": "Sales",
   "page": "Báo giá",
   "status": "PASS",
-  "sec": 2.8,
+  "sec": 2.5,
   "exception": [],
   "error_boxes": []
  },
@@ -177,7 +177,7 @@
   "role": "Sales",
   "page": "Quản lý PO",
   "status": "PASS",
-  "sec": 3.6,
+  "sec": 4.0,
   "exception": [],
   "error_boxes": []
  },
@@ -186,7 +186,7 @@
   "role": "Sales",
   "page": "Dự án",
   "status": "PASS",
-  "sec": 2.7,
+  "sec": 2.5,
   "exception": [],
   "error_boxes": []
  },
@@ -195,7 +195,7 @@
   "role": "Sales",
   "page": "Tracking",
   "status": "PASS",
-  "sec": 5.4,
+  "sec": 3.3,
   "exception": [],
   "error_boxes": []
  },
@@ -204,7 +204,7 @@
   "role": "Sales",
   "page": "Giao nhận & sửa chữa",
   "status": "PASS",
-  "sec": 3.0,
+  "sec": 2.4,
   "exception": [],
   "error_boxes": []
  },
@@ -213,7 +213,7 @@
   "role": "Sales",
   "page": "Hóa đơn & Chứng từ",
   "status": "PASS",
-  "sec": 3.6,
+  "sec": 3.0,
   "exception": [],
   "error_boxes": [
    "Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn."
@@ -224,7 +224,7 @@
   "role": "Sales",
   "page": "Kho hàng",
   "status": "PASS",
-  "sec": 3.3,
+  "sec": 3.1,
   "exception": [],
   "error_boxes": []
  },
@@ -233,7 +233,7 @@
   "role": "Sales",
   "page": "Master data",
   "status": "PASS",
-  "sec": 5.8,
+  "sec": 2.9,
   "exception": [],
   "error_boxes": []
  },
@@ -242,7 +242,7 @@
   "role": "Sales",
   "page": "CHẶN: Issue",
   "status": "PASS",
-  "sec": 4.8,
+  "sec": 2.9,
   "exception": [],
   "error_boxes": []
  },
@@ -251,7 +251,7 @@
   "role": "Sales",
   "page": "CHẶN: Người dùng",
   "status": "PASS",
-  "sec": 3.8,
+  "sec": 2.6,
   "exception": [],
   "error_boxes": []
  },
@@ -260,7 +260,7 @@
   "role": "Kế toán",
   "page": "(đăng nhập)",
   "status": "PASS",
-  "sec": 6.1,
+  "sec": 10.4,
   "exception": [],
   "error_boxes": []
  },
@@ -269,7 +269,7 @@
   "role": "Kế toán",
   "page": "Trung tâm công việc",
   "status": "PASS",
-  "sec": 3.4,
+  "sec": 3.8,
   "exception": [],
   "error_boxes": []
  },
@@ -278,7 +278,7 @@
   "role": "Kế toán",
   "page": "Việc hôm nay",
   "status": "PASS",
-  "sec": 2.8,
+  "sec": 2.7,
   "exception": [],
   "error_boxes": []
  },
@@ -287,7 +287,7 @@
   "role": "Kế toán",
   "page": "Dashboard",
   "status": "PASS",
-  "sec": 4.1,
+  "sec": 5.4,
   "exception": [],
   "error_boxes": []
  },
@@ -296,7 +296,7 @@
   "role": "Kế toán",
   "page": "Tracking",
   "status": "PASS",
-  "sec": 3.4,
+  "sec": 3.0,
   "exception": [],
   "error_boxes": []
  },
@@ -305,7 +305,7 @@
   "role": "Kế toán",
   "page": "Giao nhận & sửa chữa",
   "status": "PASS",
-  "sec": 2.6,
+  "sec": 3.2,
   "exception": [],
   "error_boxes": []
  },
@@ -314,7 +314,7 @@
   "role": "Kế toán",
   "page": "Hóa đơn & Chứng từ",
   "status": "PASS",
-  "sec": 3.2,
+  "sec": 3.6,
   "exception": [],
   "error_boxes": [
    "Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn."
@@ -325,7 +325,7 @@
   "role": "Kế toán",
   "page": "Master data",
   "status": "PASS",
-  "sec": 2.8,
+  "sec": 4.6,
   "exception": [],
   "error_boxes": []
  },
@@ -334,7 +334,7 @@
   "role": "Kế toán",
   "page": "CHẶN: Báo giá",
   "status": "PASS",
-  "sec": 3.6,
+  "sec": 2.7,
   "exception": [],
   "error_boxes": []
  },
@@ -343,7 +343,7 @@
   "role": "Kế toán",
   "page": "CHẶN: Dự án",
   "status": "PASS",
-  "sec": 3.6,
+  "sec": 2.9,
   "exception": [],
   "error_boxes": []
  },
@@ -352,7 +352,7 @@
   "role": "Kế toán",
   "page": "CHẶN: Issue",
   "status": "PASS",
-  "sec": 4.2,
+  "sec": 3.2,
   "exception": [],
   "error_boxes": []
  },
@@ -361,7 +361,7 @@
   "role": "Kế toán",
   "page": "CHẶN: Kho hàng",
   "status": "PASS",
-  "sec": 3.8,
+  "sec": 3.1,
   "exception": [],
   "error_boxes": []
  },
@@ -370,7 +370,7 @@
   "role": "Kế toán",
   "page": "CHẶN: Người dùng",
   "status": "PASS",
-  "sec": 3.8,
+  "sec": 3.0,
   "exception": [],
   "error_boxes": []
  },
@@ -379,7 +379,7 @@
   "role": "Kế toán",
   "page": "CHẶN: Quản lý PO",
   "status": "PASS",
-  "sec": 4.0,
+  "sec": 3.2,
   "exception": [],
   "error_boxes": []
  },
@@ -388,7 +388,7 @@
   "role": "Admin",
   "page": "(đăng nhập)",
   "status": "PASS",
-  "sec": 4.9,
+  "sec": 5.9,
   "exception": [],
   "error_boxes": []
  },
@@ -397,7 +397,7 @@
   "role": "Admin",
   "page": "Trung tâm công việc",
   "status": "PASS",
-  "sec": 2.7,
+  "sec": 2.5,
   "exception": [],
   "error_boxes": []
  },
@@ -415,7 +415,7 @@
   "role": "Admin",
   "page": "Kho hàng",
   "status": "PASS",
-  "sec": 5.7,
+  "sec": 3.0,
   "exception": [],
   "error_boxes": []
  },
@@ -424,7 +424,7 @@
   "role": "Admin",
   "page": "Master data",
   "status": "PASS",
-  "sec": 5.3,
+  "sec": 3.7,
   "exception": [],
   "error_boxes": []
  },
@@ -433,7 +433,7 @@
   "role": "Admin",
   "page": "Issue",
   "status": "PASS",
-  "sec": 2.9,
+  "sec": 2.6,
   "exception": [],
   "error_boxes": []
  },
@@ -442,7 +442,7 @@
   "role": "Admin",
   "page": "Người dùng",
   "status": "PASS",
-  "sec": 3.3,
+  "sec": 2.9,
   "exception": [],
   "error_boxes": []
  },
@@ -451,7 +451,7 @@
   "role": "Admin",
   "page": "CHẶN: Báo giá",
   "status": "PASS",
-  "sec": 3.1,
+  "sec": 2.5,
   "exception": [],
   "error_boxes": []
  },
@@ -460,7 +460,7 @@
   "role": "Admin",
   "page": "CHẶN: Dashboard",
   "status": "PASS",
-  "sec": 3.0,
+  "sec": 2.5,
   "exception": [],
   "error_boxes": []
  },
@@ -469,7 +469,7 @@
   "role": "Admin",
   "page": "CHẶN: Dự án",
   "status": "PASS",
-  "sec": 2.5,
+  "sec": 3.1,
   "exception": [],
   "error_boxes": []
  },
@@ -478,7 +478,7 @@
   "role": "Admin",
   "page": "CHẶN: Hóa đơn & Chứng từ",
   "status": "PASS",
-  "sec": 2.3,
+  "sec": 2.5,
   "exception": [],
   "error_boxes": []
  },
@@ -496,7 +496,7 @@
   "role": "Admin",
   "page": "CHẶN: Tracking",
   "status": "PASS",
-  "sec": 2.6,
+  "sec": 2.8,
   "exception": [],
   "error_boxes": []
  },
@@ -505,7 +505,7 @@
   "role": "Admin",
   "page": "CHẶN: Việc hôm nay",
   "status": "PASS",
-  "sec": 2.4,
+  "sec": 2.6,
   "exception": [],
   "error_boxes": []
  }
