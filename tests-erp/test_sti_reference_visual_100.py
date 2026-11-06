@@ -59,6 +59,8 @@ DATA_CHANGES_20261106 = {
     "_read_table_parallel", "_read_table_shared", "_table_probe", "audit_flush", "bill_inbox_rows", "cached_query", "dash_kho_rows",
     "docs_by_po", "fetch_all_rows", "kho_sales_customers", "kho_sales_orders", "link_cust_info", "load_users", "load_users_cached",
     "norm_key", "parse_po_date", "parse_po_date_raw", "prefetch_tables", "read_table_cached", "render_po_register", "sales_user_names",
+    # 06/11 tăng tốc đợt 2 (bấm Job): bảng dùng chung trả bản đang có + đọc lại nền khi hết hạn; nút Làm mới xoá cả bản này
+    "_data_epoch", "_refresh_bg", "_store_put", "clear_data_cache", "clear_deleted_quote_cache", "render_progress_update", "table_versions_raw",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

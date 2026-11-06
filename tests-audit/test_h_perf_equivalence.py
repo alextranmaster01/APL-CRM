@@ -73,3 +73,30 @@ def test_PF06_read_table_parallel_same_rows_in_order(A, monkeypatch, n):
     monkeypatch.setitem(A._ns, "supabase", type("C", (), {"table": lambda self, t: _Q(db, log)})())
     assert A._read_table_parallel("x") == db
     assert A._read_table("x") == db
+
+
+def test_PF07_shared_table_stale_while_revalidate(A, monkeypatch):
+    """Hết CACHE_TTL: trả bản đang có NGAY + đọc lại nền; có người ghi (phiên bản đổi) hoặc ↻ Làm mới: đọc lại ngay."""
+    import time as _t
+    ns, reads, db = A._ns, [], {"x": [{"id": 1}]}
+    def fake_read(table):
+        reads.append(table); return [dict(r) for r in db["x"]]
+    monkeypatch.setitem(ns, "_read_table_parallel", fake_read)
+    monkeypatch.setitem(ns, "CACHE_TTL", 90)
+    started = []
+    monkeypatch.setitem(ns, "_refresh_bg", lambda t, v: started.append((t, v)))
+    ns["_TABLE_STORE"].pop("pf07", None)
+    ver = ns["_shared"]()["ver"]["pf07"]
+    assert A._read_table_shared("pf07", ver) == [{"id": 1}] and len(reads) == 1          # lần đầu: đọc
+    db["x"] = [{"id": 2}]
+    assert A._read_table_shared("pf07", ver) == [{"id": 1}] and len(reads) == 1          # còn hạn: không đọc
+    e = ns["_TABLE_STORE"]["pf07"]; ns["_TABLE_STORE"]["pf07"] = (e[0], e[1] - 100) + tuple(e[2:])
+    assert A._read_table_shared("pf07", ver) == [{"id": 1}] and started == [("pf07", ver)] and len(reads) == 1   # hết hạn: trả ngay, đọc nền
+    rows = A._read_table_shared("pf07", ver + 1)                                          # có người ghi: đọc lại ngay
+    assert rows == [{"id": 2}] and len(reads) == 2
+    rows[0]["id"] = 99
+    assert A._read_table_shared("pf07", ver + 1) == [{"id": 2}]                           # bản sao riêng, sửa không lan
+    e = ns["_TABLE_STORE"]["pf07"]; ns["_TABLE_STORE"]["pf07"] = (e[0], e[1] - 1000) + tuple(e[2:])
+    assert A._read_table_shared("pf07", ver + 1) == [{"id": 2}] and len(reads) == 3      # quá 10 phút: đọc lại ngay
+    ns["_TABLE_STORE"]["pf07"] = ns["_TABLE_STORE"]["pf07"][:3] + ("epoch-cu",)
+    A._read_table_shared("pf07", ver + 1); assert len(reads) == 4                         # ↻ Làm mới (đổi epoch): đọc lại ngay

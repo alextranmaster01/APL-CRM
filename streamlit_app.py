@@ -3538,8 +3538,7 @@ def clear_deleted_quote_cache(customer=None, quote_no=None):
     state = st.session_state
     def same(cust, number):
         return customer is None or (norm_key(cust) == norm_key(customer) and safe_str(number) == safe_str(quote_no))
-    _RUN_CACHE.clear()
-    st.cache_data.clear()
+    clear_data_cache()
     # The history table selection belongs to the snapshot that was just invalidated.
     for key in ("qh_sel", "_qh_sel_seen", "_qh_autoload", "qh_sum", "loaded_quote_id"):
         state.pop(key, None)
@@ -4093,11 +4092,51 @@ def _read_table_parallel(table, page_size=1000):
         if len(batch) < page_size: return rows
         start += page_size
 
-@st.cache_data(ttl=90, show_spinner=False, max_entries=300)
-def _read_table_shared(table, ver, bucket):
-    """Bản đọc DÙNG CHUNG mọi người dùng, khóa theo phiên bản bảng (tăng mỗi khi có người ghi) + mốc thời gian (làm mới sau CACHE_TTL giây).
-    (Không đặt tên tham số bắt đầu bằng _ : st.cache_data bỏ qua tham số đó khi tạo khóa.)"""
-    return _read_table_parallel(table)
+_TABLE_STORE = _app_memo("table_store")   # bảng -> (phiên bản, lúc đọc, dữ liệu pickle) – dùng chung mọi người dùng
+_TABLE_BUSY = _app_memo("table_busy")     # bảng đang được làm mới nền
+STALE_MAX = 600                            # quá 10 phút không ai dùng -> đọc lại ngay (không dùng bản cũ)
+
+@st.cache_data(show_spinner=False)
+def _data_epoch():
+    """Mã ngẫu nhiên đổi mỗi khi st.cache_data.clear() (nút ↻ Làm mới, test...) -> bản bảng dùng chung cũ tự bỏ."""
+    import uuid
+    return uuid.uuid4().hex
+
+def _store_put(table, ver, rows, epoch=None):
+    import pickle
+    _TABLE_STORE[table] = (ver, time.time(), pickle.dumps(rows, protocol=pickle.HIGHEST_PROTOCOL), epoch or _data_epoch())
+
+def _refresh_bg(table, ver):
+    """Đọc lại bảng ở luồng nền; chỉ thay bản lưu nếu trong lúc đọc không ai ghi bảng (phiên bản không đổi)."""
+    if table in _TABLE_BUSY: return
+    import threading
+    _TABLE_BUSY[table] = time.time(); sh, ep = _shared(), _data_epoch()
+    def job():
+        try:
+            rows = _read_table_parallel(table)
+            if sh["ver"][table] == ver: _store_put(table, ver, rows, ep)
+        except Exception: pass          # lỗi mạng: giữ bản cũ, lần sau thử lại
+        finally: _TABLE_BUSY.pop(table, None)
+    threading.Thread(target=job, daemon=True).start()
+
+def _read_table_shared(table, ver):
+    """Bản đọc DÙNG CHUNG mọi người dùng theo phiên bản bảng (tăng ngay khi có người ghi qua app -> đọc lại ngay, luôn đúng).
+    Hết CACHE_TTL giây mà không ai ghi: trả bản đang có NGAY và đọc lại ở nền (stale-while-revalidate) -> người bấm không phải chờ
+    đọc lại 10-20 bảng mỗi 90 giây. Thay đổi NGOÀI app hiện ở lần bấm kế tiếp sau khi nền đọc xong (như trước: ≤ CACHE_TTL + 1 lần bấm).
+    Bản quá STALE_MAX giây (lâu không ai dùng) thì đọc lại ngay như cũ. Mỗi lần trả là bản sao mới (pickle) – sửa dòng không ảnh hưởng người khác."""
+    import pickle
+    e = _TABLE_STORE.get(table)
+    if e and e[0] == ver and e[3] == _data_epoch():
+        age = time.time() - e[1]
+        if age < CACHE_TTL: return pickle.loads(e[2])
+        if age < STALE_MAX: _refresh_bg(table, ver); return pickle.loads(e[2])
+    rows = _read_table_parallel(table)
+    _store_put(table, ver, rows)
+    return rows
+
+def clear_data_cache():
+    """↻ Làm mới / sau xoá hàng loạt: xoá cache Streamlit + bản bảng dùng chung."""
+    st.cache_data.clear(); _TABLE_STORE.clear(); _RUN_CACHE.clear()
 
 _PAGE_TABLES = _app_memo("page_tables")   # {(vai trò, trang): các bảng trang đó đã đọc} – để lần sau tải trước song song
 _PF_KEY = None
@@ -4111,12 +4150,14 @@ def prefetch_tables(key):
     global _PF_KEY
     _PF_KEY = key
     if CACHE_TTL <= 0: return
-    todo = sorted(t for t in _PAGE_TABLES.get(key, ()) if t not in _RUN_CACHE)
+    _v, _ep = _shared()["ver"], _data_epoch()
+    todo = sorted(t for t in _PAGE_TABLES.get(key, ()) if t not in _RUN_CACHE and not (
+        t in _TABLE_STORE and _TABLE_STORE[t][0] == _v[t] and _TABLE_STORE[t][3] == _ep and time.time() - _TABLE_STORE[t][1] < STALE_MAX))
     if len(todo) < 2: return
     from concurrent.futures import ThreadPoolExecutor
-    ver, b = dict(_shared()["ver"]), int(time.time() // CACHE_TTL)
+    ver = dict(_shared()["ver"])
     def one(t):
-        try: return t, _read_table_shared(t, ver.get(t, 0), b)
+        try: return t, _read_table_shared(t, ver.get(t, 0))
         except Exception: return t, None
     with ThreadPoolExecutor(max_workers=min(8, len(todo))) as ex:
         for t, rows in ex.map(one, todo):
@@ -4129,7 +4170,7 @@ def fetch_all_rows(table, page_size=1000):
     _note_table(table)
     try:
         if CACHE_TTL > 0:
-            rows = _read_table_shared(table, _shared()["ver"][table], int(time.time() // CACHE_TTL))
+            rows = _read_table_shared(table, _shared()["ver"][table])
         else: rows = _read_table(table, page_size)
     except Exception as e:
         # Không im lặng trả bảng rỗng: người dùng sẽ tưởng mất dữ liệu rồi import lại -> trùng dữ liệu
@@ -4143,22 +4184,42 @@ def fetch_all_rows(table, page_size=1000):
 def table_versions(tables):
     return tuple((t, _shared()["ver"][t]) for t in tables)
 
+_SHARED_VER = _shared()["ver"]
+def table_versions_raw(tables):
+    """Như table_versions nhưng dùng được trong luồng nền (không gọi API Streamlit)."""
+    return tuple((t, _SHARED_VER[t]) for t in tables)
+
 def read_table_cached(table):
     """Như _read_table (LỖI -> raise, không hiện thông báo) nhưng dùng chung cache của fetch_all_rows (khóa theo phiên bản bảng + CACHE_TTL)."""
     if table not in _RUN_CACHE:
         _note_table(table)
-        _RUN_CACHE[table] = _read_table_shared(table, _shared()["ver"][table], int(time.time() // CACHE_TTL)) if CACHE_TTL > 0 else _read_table(table)
+        _RUN_CACHE[table] = _read_table_shared(table, _shared()["ver"][table]) if CACHE_TTL > 0 else _read_table(table)
     return [dict(r) for r in _RUN_CACHE[table]]
 
-@st.cache_data(ttl=90, show_spinner=False, max_entries=200)
-def _query_shared(key, versions, bucket, _fn):
-    return _fn()
+_QUERY_STORE = _app_memo("query_store")   # key -> (phiên bản các bảng, lúc đọc, kết quả pickle, epoch)
 
 def cached_query(key, tables, fn):
-    """Kết quả 1 truy vấn nhỏ (fn) dùng chung, tự làm mới khi 1 trong các bảng `tables` bị ghi qua app hoặc sau CACHE_TTL giây.
-    Lỗi KHÔNG được cache (raise như gọi thẳng). key phải duy nhất cho mỗi truy vấn."""
+    """Kết quả 1 truy vấn nhỏ (fn) dùng chung, đọc lại ngay khi 1 trong các bảng `tables` bị ghi qua app; quá CACHE_TTL giây thì
+    trả bản đang có và đọc lại ở nền (như _read_table_shared). Lỗi KHÔNG được cache (raise như gọi thẳng). key phải duy nhất."""
     if CACHE_TTL <= 0: return fn()
-    return _query_shared(key, table_versions(tables), int(time.time() // CACHE_TTL), fn)
+    import pickle, threading
+    vers, ep = table_versions(tables), _data_epoch()
+    e = _QUERY_STORE.get(key)
+    if e and e[0] == vers and e[3] == ep:
+        age = time.time() - e[1]
+        if age >= CACHE_TTL and age < STALE_MAX and ("q:" + key) not in _TABLE_BUSY:
+            _TABLE_BUSY["q:" + key] = time.time()
+            def job():
+                try:
+                    res = fn()
+                    if table_versions_raw(tables) == vers: _QUERY_STORE[key] = (vers, time.time(), pickle.dumps(res), ep)
+                except Exception: pass
+                finally: _TABLE_BUSY.pop("q:" + key, None)
+            threading.Thread(target=job, daemon=True).start()
+        if age < STALE_MAX: return pickle.loads(e[2])
+    res = fn()
+    _QUERY_STORE[key] = (vers, time.time(), pickle.dumps(res), ep)
+    return res
 
 @st.cache_resource(show_spinner=False, ttl=600)
 def _table_probe(table):
@@ -7054,7 +7115,7 @@ def render_progress_update():
                 st.toast("Đã ghi tiến độ và ngày thực tế; cảnh báo đã cập nhật.");st.rerun()
             except Exception as e:st.error(f"Chưa lưu tiến độ: {e}")
         try:
-            events=_raw_supabase.table("crm_progress_events").select("action,effective_date,new_status,note,actor,created_at").eq("target_kind",kind).eq("target_id",rid).order("created_at",desc=True).limit(20).execute().data
+            events=cached_query(f"progress_events:{kind}:{rid}",("crm_progress_events",),lambda:_raw_supabase.table("crm_progress_events").select("action,effective_date,new_status,note,actor,created_at").eq("target_kind",kind).eq("target_id",rid).order("created_at",desc=True).limit(20).execute().data)
             if events:st.dataframe(pd.DataFrame(events),hide_index=True,width="stretch")
         except Exception:st.caption("Chưa đọc được lịch sử tiến độ.")
 
@@ -10447,7 +10508,7 @@ if t1:
                   unsafe_allow_html=True)
     c_h2.markdown(f'<div class="sti-date-pill">📅 <b>{vn_now():%d/%m/%Y}</b> · {vn_now():%H:%M}</div>', unsafe_allow_html=True)
     with c_h2.container(horizontal=True, horizontal_alignment="right", gap="small"):
-        if st.button("↻ Làm mới dữ liệu", help="Đọc lại dữ liệu mới nhất từ Supabase"): st.cache_data.clear(); _RUN_CACHE.clear(); st.rerun()
+        if st.button("↻ Làm mới dữ liệu", help="Đọc lại dữ liệu mới nhất từ Supabase"): clear_data_cache(); st.rerun()
         with st.popover("⋯ Quản trị", help="Quản trị và sao lưu an toàn"):
             st.info("Đã vô hiệu hóa chức năng xóa sạch lịch sử giao dịch. Xóa PO phải đi qua lưu trữ/khôi phục riêng ở Quản lý PO.")
             if "Người dùng" in NAV_PAGES and st.button("📦 Đến sao lưu / nhật ký", key="dash_manage_backup"):
@@ -11094,7 +11155,7 @@ if t2:
                         for rid, c in plan.items(): by_code.setdefault(c, []).append(rid)
                         for c, ids in by_code.items():
                             for a in range(0, len(ids), 200): supabase.table("crm_purchases").update({"item_code": c}).in_("id", ids[a:a + 200]).execute()
-                        st.cache_data.clear()
+                        clear_data_cache()
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                         st.session_state["_inv_msg"] = f"Đã gán mã nội bộ cho {len(plan):,} dòng ({len(by_code):,} sản phẩm)."; st.rerun()
             if _inv_panel == "dedup":
@@ -11113,7 +11174,7 @@ if t2:
                             with st.spinner("Đang dọn…"):
                                 for rid, pay in _upd.items(): db_update("crm_purchases", pay, "id", rid)
                                 for a in range(0, len(_drop), 200): supabase.table("crm_purchases").delete().in_("id", _drop[a:a + 200]).execute()
-                            st.cache_data.clear()
+                            clear_data_cache()
                             st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                             st.session_state["_inv_msg"] = f"Đã dọn {len(_drop):,} dòng trùng · cập nhật {len(_upd):,} dòng giữ lại."; st.rerun()
             if _inv_panel == "codereset":
@@ -11130,7 +11191,7 @@ if t2:
                         ids = [r.get("id") for r in _has]
                         with st.spinner(f"Đang xoá mã ở {len(ids):,} dòng…"):     # 1 lệnh cho cả bảng (trước: 200 dòng / lệnh -> chậm)
                             supabase.table("crm_purchases").update({"item_code": ""}).neq("item_code", "").execute()
-                        st.cache_data.clear()
+                        clear_data_cache()
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                         st.session_state["_inv_msg"] = f"Đã xoá mã nội bộ ở {len(ids):,} dòng."; st.rerun()
             if _inv_panel == "reset":
@@ -11328,7 +11389,7 @@ if t2:
                         except Exception as exc:
                             msg += f" · ⚠️ Lịch sử giá chưa đồng bộ: {exc}"
                     st.session_state["_inv_msg"] = msg
-                    st.cache_data.clear()
+                    clear_data_cache()
                     st.rerun()
                 except Exception as e:
                     st.error(f"Import an toàn thất bại (không tự retry): {e}")
@@ -13291,7 +13352,7 @@ if t3:
                                        "Buying price(VND)":record["buying_price_vnd"],"Supplier":s}
                                 if not quote_buy_comparison(probe,fresh_purchases)[2]:payloads[kho_sig(record)]=record
                             if payloads:db_insert("crm_purchases",list(payloads.values()))
-                            st.session_state["_q_newbuy_open"] = False; st.cache_data.clear()
+                            st.session_state["_q_newbuy_open"] = False; clear_data_cache()
                             st.toast(f"Đã thêm {len(payloads)} giá mua mới vào kho", icon="💲"); st.rerun()
 
         # Nhiều người dùng: số BG đã dùng cho KHÁCH KHÁC -> chặn; số BG do NGƯỜI KHÁC lưu -> phải xác nhận ghi đè
@@ -14889,7 +14950,7 @@ if t5:
             help="Đang theo dõi: cập nhật trạng thái giao, ETA, ảnh bằng chứng (bắt buộc khi Delivered). Thanh toán & xuất HĐ: trang Hóa đơn & Chứng từ "
                  "(hạn TT tự tính theo payment term). Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự chuyển sang Lịch sử.")
     with tk_r, toolbar():
-        if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): _RUN_CACHE.clear(); st.cache_data.clear(); st.rerun()
+        if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): clear_data_cache(); st.rerun()
     _focus = st.session_state.get("_workflow_focus") or {}
     # UX B (06/11): bỏ khối cảnh báo lặp ở đầu Tracking – mọi cảnh báo nằm ở "Việc của tôi" (1 nơi duy nhất)
     _tk_labels = ["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"]
