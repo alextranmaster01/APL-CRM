@@ -54,6 +54,11 @@ DATA_CHANGES_20261106 = {
     "is_auto_lost", "outcome_state", "outcome_label", "quote_result", "win_rate_table", "record_quote_wins", "quote_followups",   # 06/11 d50: không tự đánh trượt, chờ quá hạn = trượt (test_d_integrity QW004-006)
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
     "require_login", "render_progress_update",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
+    # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
+    "_app_memo", "_audit_worker", "_dash_kho_compute", "_dash_kho_snapshot", "_kho_cust_index", "_note_table", "_query_shared",
+    "_read_table_parallel", "_read_table_shared", "_table_probe", "audit_flush", "bill_inbox_rows", "cached_query", "dash_kho_rows",
+    "docs_by_po", "fetch_all_rows", "kho_sales_customers", "kho_sales_orders", "link_cust_info", "load_users", "load_users_cached",
+    "norm_key", "parse_po_date", "parse_po_date_raw", "prefetch_tables", "read_table_cached", "render_po_register", "sales_user_names",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
