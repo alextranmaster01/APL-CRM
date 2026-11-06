@@ -123,8 +123,11 @@ def _fmt(v):
 
 def _po_filter(st, customer="Tất cả", year=None, month=None):
     """Nút mở Quản lý PO phải mang theo khách/tháng đang bấm, không mở danh sách chung."""
-    st.session_state.update(po_search_kw="", po_f_cust=customer or "Tất cả",
-                            po_f_year=str(year) if year else "Tất cả", po_f_mon=f"{int(month):02d}" if month else "Tất cả")
+    ss = st.session_state
+    ss["po_search_kw"] = ""
+    ss["po_f_cust"] = customer or "Tất cả"
+    ss["po_f_year"] = str(year) if year else "Tất cả"
+    ss["po_f_mon"] = f"{int(month):02d}" if month else "Tất cả"
 
 
 def _go(st, page, pages, action=None):
