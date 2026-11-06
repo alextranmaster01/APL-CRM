@@ -42,7 +42,17 @@ ROLES = {
     for k, v in zip(_role_ast.keys, _role_ast.values)
 }
 MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
-ORIGINAL_DEFS, CURRENT_DEFS = defs(BEFORE), defs(TREE)
+# Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
+# test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
+DATA_CHANGES_20261106 = {
+    "_audit_has_diff_cols", "_compact", "_money_before", "_ref_norm", "audit", "data_orphans", "decl_costs", "decl_line_rows",
+    "follow_drop_removed", "follow_from_crm_po", "follow_stale_rows", "item_landed_cost", "line_keys_of", "order_line_key",
+    "pay_term_error", "pay_term_pcts", "po_profit_actual", "po_reconcile", "rename_supplier_po", "render_customs_decl",
+    "render_report", "report_data", "save_declaration", "suggest_decl_links", "supplier_lines_ref", "supplier_pay_create",
+    "supplier_pay_plan", "table_has_col", "with_line_keys",
+}
+ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
+CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
 
 @pytest.mark.parametrize("case", range(100))
 def test_100_role_safe_reference_ui_regressions(case):

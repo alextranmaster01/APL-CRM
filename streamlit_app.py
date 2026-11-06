@@ -1280,13 +1280,33 @@ def _audit_worker(client, q):
         try: client.table("crm_audit").insert(batch).execute()
         except Exception: pass          # chưa chạy SQL / mất mạng: bỏ qua, không ảnh hưởng nghiệp vụ
 
-def audit(action, table="", detail=""):
-    """Ghi 1 dòng nhật ký: ai (đang đăng nhập), lúc nào, làm gì."""
+# Bảng TIỀN: sửa / xóa ghi kèm giá trị TRƯỚC và SAU (truy vết ai đổi số nào, từ bao nhiêu thành bao nhiêu) – anh Alex 06/11
+MONEY_TABLES = {"crm_payments", "crm_supplier_payments", "db_customer_orders", "db_supplier_orders", "crm_customs_decl", "crm_customs_lines"}
+
+@st.cache_resource(show_spinner=False, ttl=600)
+def _audit_has_diff_cols():
+    """crm_audit đã có cột before_data/after_data (sql/20261106_mot_du_lieu_goc.sql) chưa."""
+    try: _raw_supabase.table("crm_audit").select("before_data,after_data").limit(1).execute(); return True
+    except Exception: return False
+
+def _compact(v):
+    if isinstance(v, list): return [_compact(x) for x in v[:20]]
+    if isinstance(v, dict): return {k: _compact(x) for k, x in v.items() if k not in ("config_data", "created_at")}
+    return v[:200] if isinstance(v, str) else v
+
+def audit(action, table="", detail="", before=None, after=None):
+    """Ghi 1 dòng nhật ký: ai (đang đăng nhập), lúc nào, làm gì (+ trước/sau với bảng tiền)."""
     import threading
     u = st.session_state.get("auth_user") or {}
     sh = _shared()
-    sh["audit_q"].put({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "username": u.get("username", "?"), "role": u.get("role", ""),
-                       "action": action, "tbl": table, "detail": safe_str(detail)[:500]})
+    rec = {"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "username": u.get("username", "?"), "role": u.get("role", ""),
+           "action": action, "tbl": table, "detail": safe_str(detail)[:500]}
+    if before is not None or after is not None:
+        b, a = _compact(before), _compact(after)
+        if _audit_has_diff_cols(): rec.update(before_data=b, after_data=a)
+        else: rec["detail"] = (safe_str(detail) + " | trước: " + json.dumps(b, ensure_ascii=False, default=str) +
+                               " | sau: " + json.dumps(a, ensure_ascii=False, default=str))[:500]
+    sh["audit_q"].put(rec)
     with sh["lock"]:
         if sh["audit_thread"] is None or not sh["audit_thread"].is_alive():
             sh["audit_thread"] = threading.Thread(target=_audit_worker, args=(_raw_supabase, sh["audit_q"]), daemon=True)
@@ -1312,25 +1332,44 @@ def _describe(op, a, filters):
         return f"sửa {', '.join(cols)}" + (f" | {'; '.join(filters)}" if filters else "")
     return "; ".join(filters)
 
+def _money_before(table, op, args, raw):
+    """Dòng bị sửa / xóa ở bảng tiền, đọc TRƯỚC khi ghi (sửa: chỉ các cột bị đổi). Lỗi đọc -> None (không chặn thao tác)."""
+    if table not in MONEY_TABLES or op not in ("update", "delete") or not raw: return None
+    try:
+        q = _raw_supabase.table(table).select("*")
+        for c, f, v in raw: q = getattr(q, f)(c, v)
+        rows = q.limit(50).execute().data or []
+        if op == "update" and args and isinstance(args[0], dict):
+            rows = [{"id": r.get("id"), **{c: r.get(c) for c in args[0]}} for r in rows]
+        return rows
+    except Exception: return None
+
 class _QueryProxy:
-    def __init__(self, inner, is_write=False, table="", op="", desc_args=(), filters=None):
+    def __init__(self, inner, is_write=False, table="", op="", desc_args=(), filters=None, raw=None):
         self._inner, self._is_write, self._table, self._op = inner, is_write, table, op
-        self._args, self._filters = desc_args, filters if filters is not None else []
+        self._args, self._filters, self._raw = desc_args, filters if filters is not None else [], raw if raw is not None else []
     def __getattr__(self, name):
         attr = getattr(self._inner, name)
         if not callable(attr): return attr
         def _call(*a, **k):
             if name == "execute":
+                before = _money_before(self._table, self._op, self._args, self._raw) if self._is_write else None
                 res = _execute_with_retry(attr, self._is_write, a, k)
                 if self._is_write:
                     _RUN_CACHE.clear(); _bump(self._table)
-                    if self._table not in AUDIT_SKIP: audit(self._op, self._table, _describe(self._op, self._args, self._filters))
+                    if self._table not in AUDIT_SKIP:
+                        if before is not None:
+                            audit(self._op, self._table, _describe(self._op, self._args, self._filters), before=before,
+                                  after=self._args[0] if self._op == "update" and self._args else [])
+                        else: audit(self._op, self._table, _describe(self._op, self._args, self._filters))
                 return res
             res = attr(*a, **k)
-            op, args, filters = self._op, self._args, list(self._filters)
+            op, args, filters, raw = self._op, self._args, list(self._filters), list(self._raw)
             if name in ("insert", "update", "delete", "upsert"): op, args = name, a
-            if name in ("eq", "neq", "in_") and a: filters.append(f"{a[0]} {name} {safe_str(a[1])[:60] if len(a) > 1 else ''}")
-            return _QueryProxy(res, self._is_write or name in ("insert", "update", "delete", "upsert"), self._table, op, args, filters)
+            if name in ("eq", "neq", "in_") and a:
+                filters.append(f"{a[0]} {name} {safe_str(a[1])[:60] if len(a) > 1 else ''}")
+                if len(a) > 1: raw.append((a[0], name, a[1]))
+            return _QueryProxy(res, self._is_write or name in ("insert", "update", "delete", "upsert"), self._table, op, args, filters, raw)
         return _call
 
 class _ClientProxy:
@@ -1394,6 +1433,58 @@ def db_replace_rows(table, old_ids, new_rows):
     res = db_insert(table, new_rows) if new_rows else None
     if old_ids: supabase.table(table).delete().in_("id", old_ids).execute()
     return res
+
+
+@st.cache_resource(show_spinner=False, ttl=600)
+def table_has_col(table, col):
+    """Cột đã có trên DB chưa (migration sql/20261106_mot_du_lieu_goc.sql). Chưa có -> app chạy như cũ, không ghi cột đó."""
+    try: _raw_supabase.table(table).select(col).limit(1).execute(); return True
+    except Exception: return False
+
+
+def order_line_key(code, name="", specs="", n=0):
+    """Khóa CỐ ĐỊNH của 1 dòng hàng TRONG 1 PO (khách / NCC): mã + tên + specs (+ thứ tự n khi trùng). Không gồm số PO, SL, giá
+    -> lưu lại / đổi số PO / sửa SL vẫn giữ khóa; dòng tờ khai, giá vốn item trỏ vào khóa này (một dữ liệu gốc, 06/11)."""
+    import hashlib
+    return hashlib.sha1("|".join([norm_key(code), norm_key(name), norm_key(specs), str(n)]).encode("utf-8")).hexdigest()[:16]
+
+
+def with_line_keys(recs, table=None):
+    """Gắn line_key cho các dòng của 1 PO (dòng trùng hệt nhau -> n = 0, 1…). table: chỉ ghi khi DB đã có cột."""
+    import collections
+    seen = collections.Counter()
+    for r in recs:
+        k0 = order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"))
+        k = order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"), seen[k0]); seen[k0] += 1
+        if table is None or table_has_col(table, "line_key"): r["line_key"] = k
+        else: r.pop("line_key", None)
+    return recs
+
+
+def line_keys_of(rows):
+    """Khóa dòng của các dòng đã lưu (dùng cột line_key nếu có, chưa có thì tính lại theo thứ tự dòng trong PO)."""
+    import collections
+    out, seen = [], collections.Counter()
+    for r in rows:
+        k0 = order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"))
+        out.append(safe_str(r.get("line_key")) or order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"), seen[k0])); seen[k0] += 1
+    return out
+
+
+def rename_supplier_po(old, new):
+    """Đổi số PO NCC ở MỌI bảng trỏ vào nó (trước 06/11 chỉ đổi tracking -> sổ trả NCC, tờ khai thành mồ côi)."""
+    if not old or not new or old == new: return
+    db_update("crm_tracking", {"po_no": new}, "po_no", old)
+    for t, c in (("crm_supplier_payments", "supplier_po"), ("crm_customs_lines", "supplier_po")):
+        try:
+            if table_has_col(t, c): db_update(t, {c: new}, c, old)
+        except Exception as e: notify(f"Chưa đổi số PO NCC {old} -> {new} ở {t}: {str(e)[:120]}", "bad", key=f"ren:{t}:{old}")
+    try:
+        for d in fetch_all_rows("crm_customs_decl"):
+            pos = [x.strip() for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()]
+            if any(x.upper() == old.upper() for x in pos):
+                db_update("crm_customs_decl", {"supplier_pos": ", ".join(new if x.upper() == old.upper() else x for x in pos)}, "id", d.get("id"))
+    except Exception as e: notify(f"Chưa đổi số PO NCC {old} -> {new} ở tờ khai: {str(e)[:120]}", "bad", key=f"ren:decl:{old}")
 
 # =============================================================================
 # 2. HÀM HỖ TRỢ (UTILS)
@@ -4209,7 +4300,10 @@ def follow_save_lines(lines, rows=None):
 def follow_from_crm_po(po_no, customer, df, po_date=None):
     """Chế độ 1 (theo quy trình): XÁC NHẬN PO trong app -> các dòng PO vào bảng đếm ngược (hạn = leadtime, không có thì +30 ngày)."""
     import datetime as _dt, collections
-    d0 = po_date or vn_now().date()
+    rows = po_follow_rows()[0]
+    old_d = sorted(d for d in (parse_date(r.get("po_date")) for r in rows if safe_str(r.get("source")) == "CRM"
+                   and norm_key(r.get("po_no")) == norm_key(po_no) and norm_key(r.get("customer")) == norm_key(customer)) if d)
+    d0 = old_d[0] if old_d else (po_date or vn_now().date())   # lưu lại PO ngày khác: giữ ngày PO gốc -> khóa dòng không đổi, giữ hạn sửa tay
     lines, seen = [], collections.Counter()
     for r in df.to_dict("records"):
         lt = leadtime_days(r.get("Leadtime"))
@@ -4219,7 +4313,26 @@ def follow_from_crm_po(po_no, customer, df, po_date=None):
                "amount": to_float(r.get("Total price(VND)")), "note": ""}
         k0 = follow_key(rec); rec["follow_key"] = follow_key(rec, seen[k0]); seen[k0] += 1
         lines.append(rec)
-    return follow_save_lines(lines)
+    result = follow_save_lines(lines, rows)
+    follow_drop_removed(po_no, customer, {l["follow_key"] for l in lines}, rows)
+    return result
+
+def follow_stale_rows(po_no, customer, keep_keys, rows):
+    """Dòng đếm ngược giao (nguồn CRM) của PO khách KHÔNG còn trong PO vừa lưu (bỏ dòng / đổi ngày PO).
+    -> (xóa được: chưa giao, chưa giao 1 phần; phải xem tay: đã giao). Một dữ liệu gốc = dòng PO khách (06/11)."""
+    same = [r for r in rows if safe_str(r.get("source")) == "CRM" and norm_key(r.get("po_no")) == norm_key(po_no)
+            and norm_key(r.get("customer")) == norm_key(customer) and safe_str(r.get("follow_key")) not in keep_keys]
+    done = [r for r in same if safe_str(r.get("status")) == "delivered" or to_float(r.get("delivered_qty")) > 0]
+    return [r for r in same if r not in done], done
+
+def follow_drop_removed(po_no, customer, keep_keys, rows):
+    drop, done = follow_stale_rows(po_no, customer, keep_keys, rows)
+    ids = [r.get("id") for r in drop if r.get("id") is not None]
+    if ids: supabase.table("crm_po_follow").delete().in_("id", ids).execute()
+    if done:
+        notify(f"PO {safe_str(po_no)} ({safe_str(customer)}): {len(done)} dòng ĐÃ GIAO không còn trong PO vừa lưu – kiểm tra lại giao hàng/hóa đơn.",
+               "warn", key=f"follow_removed:{po_no}")
+    return len(ids), len(done)
 
 # ============================== KHO HÀNG: FORM MỚI (23/10) ==============================
 # No. | PO date | Customer | PO No | Supplier | P/N | Specs | HEV CODE | Q'ty | IMV CODE | PO Unit Price (VND) | PO Total Price (VND) |
@@ -8396,14 +8509,24 @@ def supplier_pay_rows():
         except Exception: return None
     return fetch_all_rows(SUP_PAY_TABLE)
 
+def pay_term_pcts(term):
+    return [float(x.replace(",", ".")) for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", safe_str(term).lower())]
+
+def pay_term_error(term):
+    """'' nếu điều khoản hợp lệ; câu báo lỗi nếu các mức % cộng lại > 100% (vd '30% cọc, 70% trước giao, 10% bảo hành')."""
+    tot = sum(pay_term_pcts(term))
+    return f"điều khoản thanh toán cộng lại {tot:g}% (> 100%) – sửa lại cho đủ 100%" if tot > 100.5 else ""
+
 def supplier_pay_plan(term, order_date, eta=None):
     """Điều khoản NCC -> [(đợt, %, hạn)]. '30% cọc, 70% trước giao' -> cọc lúc đặt + còn lại tới ETA;
-    'NET 30' / '30 days' -> 100% ETA + 30 ngày; trống / '100% in advance' -> 100% lúc đặt."""
+    'NET 30' / '30 days' -> 100% ETA + 30 ngày; trống / '100% in advance' -> 100% lúc đặt.
+    Tổng % > 100 -> ValueError (không tự đổi thành trả 100% ngay)."""
     t = safe_str(term).lower()
-    pcts = [float(x.replace(",", ".")) for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", t)]
+    pcts = pay_term_pcts(t)
     days = [int(x) for x in re.findall(r"(\d+)\s*(?:days?|ngày|ngay)", t) + re.findall(r"net\s*(\d+)", t)]
     arrive = parse_date(eta) or order_date
-    if not pcts or sum(pcts) > 100.5: pcts = [100.0]
+    if pay_term_error(t): raise ValueError(pay_term_error(t))
+    if not pcts: pcts = [100.0]
     elif sum(pcts) < 99.5: pcts.append(round(100 - sum(pcts), 2))
     late = arrive + timedelta(days=days[0]) if days else arrive
     if len(pcts) == 1: return [("Trả 100%", 100.0, late if days else order_date)]
@@ -8441,11 +8564,13 @@ def supplier_pay_create(po_list=None):
         po_list = [safe_str(r.get("po_no")) for r in fetch_all_rows("crm_tracking")
                    if r.get("order_type") == "NCC" and safe_str(r.get("status")) in open_st]
     terms = {norm_key(r.get("short_name")): safe_str(r.get("payment_term")) for r in fetch_all_rows("crm_suppliers")}
-    rows, done = [], 0
+    rows, done, bad = [], 0, []
     for po in {safe_str(p).strip() for p in po_list} - {""}:
         tot = tots.get(po)
         if po.upper() in have or not tot or (tot["rmb"] <= 0 and tot["vnd"] <= 0): continue
-        rows += supplier_pay_rows_for(po, tot, terms.get(norm_key(tot["supplier"]), "")); done += 1
+        try: rows += supplier_pay_rows_for(po, tot, terms.get(norm_key(tot["supplier"]), "")); done += 1
+        except ValueError as e: bad.append(f"{po} ({tot['supplier']}): {e}")
+    if bad: notify("Chưa tạo lịch trả NCC – sửa điều khoản ở Master data › Nhà cung cấp: " + "; ".join(bad)[:400], level="bad", key="suppay_bad_term")
     if rows: db_insert(SUP_PAY_TABLE, rows); _bump(SUP_PAY_TABLE); audit("tạo lịch trả NCC", SUP_PAY_TABLE, f"{done} PO")
     return done
 
@@ -8741,6 +8866,37 @@ def allocate_freight(lines, total_cost, gross_kg=0.0):
     for l, v in zip(lines, base): l["freight_vnd"] = v
     return lines
 
+def supplier_lines_ref(sup_orders, pos=None):
+    """Dòng PO NCC -> {'PO|khóa dòng': dòng}. Khóa = order_line_key (giữ nguyên khi lưu lại PO). pos=None: mọi PO."""
+    want = None if pos is None else {safe_str(p).strip().upper() for p in pos}
+    by_po = {}
+    for o in sup_orders:
+        po = safe_str(o.get("po_number")).strip()
+        if po and (want is None or po.upper() in want): by_po.setdefault(po, []).append(o)
+    return {f"{po}|{k}": r for po, rs in by_po.items() for r, k in zip(rs, line_keys_of(rs))}
+
+def suggest_decl_links(lines, sup_orders, pos):
+    """Gợi ý dòng PO NCC cho từng dòng tờ khai: mã hàng NCC nằm trong mô tả HQ (nhiều dòng trùng -> lấy dòng cùng SL);
+    không chắc -> để trống cho người chọn. 1 dòng PO NCC không gán cho 2 dòng tờ khai. Trả {ref: nhãn} cho ô chọn."""
+    refs = supplier_lines_ref(sup_orders, pos)
+    used = {l.get("supplier_ref") for l in lines if l.get("supplier_ref") in refs}
+    for l in lines:
+        if l.get("supplier_ref") in refs: continue
+        desc = norm_key(l.get("description"))
+        hit = [ref for ref, o in refs.items() if ref not in used and len(norm_key(o.get("item_code"))) >= 4 and norm_key(o.get("item_code")) in desc]
+        if len(hit) > 1: hit = [ref for ref in hit if abs(to_float(refs[ref].get("qty")) - to_float(l.get("qty"))) < 1e-6]
+        if len(hit) == 1: l["supplier_ref"] = hit[0]; used.add(hit[0])
+        else: l["supplier_ref"] = ""
+    labels, seen = {}, collections.Counter()
+    for ref, o in refs.items():
+        lb = f"{ref.split('|')[0]} · {safe_str(o.get('item_code')) or safe_str(o.get('item_name'))[:30]} · SL {to_float(o.get('qty')):g}"
+        seen[lb] += 1; labels[ref] = lb if seen[lb] == 1 else f"{lb} ({seen[lb]})"
+    return labels
+
+def decl_line_rows():
+    """Dòng tờ khai đã lưu ([] khi chưa có bảng)."""
+    return fetch_all_rows(DECL_LINE_TABLE) if decl_rows() is not None else []
+
 def decl_rows():
     """Tờ khai đã lưu; None khi chưa có bảng (chưa chạy sql/CUSTOMS_DECL.sql)."""
     if not st.session_state.get("_decl_ok"):
@@ -8760,8 +8916,16 @@ def save_declaration(h, lines, pos, freight, file=None):
     # Ghi lại tờ khai KHÔNG mất bản cũ khi lỗi: ghi dòng mới -> cập nhật/ghi header -> xong mới xóa dòng cũ (trước: xóa hết rồi ghi).
     old_line_ids = [r.get("id") for r in supabase.table(DECL_LINE_TABLE).select("id").eq("decl_no", no).execute().data or []]
     has_head = bool(supabase.table(DECL_TABLE).select("id").eq("decl_no", no).execute().data)
-    new_ids = _inserted_ids(db_insert(DECL_LINE_TABLE, [{"decl_no": no, **{k: l.get(k) for k in ("line_no", "hs_code", "description", "qty", "uom", "invoice_value", "unit_price",
-                                "customs_value_vnd", "import_tax_rate", "import_tax", "vat_rate", "vat", "est_kg", "freight_vnd")}} for l in lines]))
+    link = imp and table_has_col(DECL_LINE_TABLE, "supplier_line_key")
+    recs = []
+    for l in lines:
+        r = {"decl_no": no, **{k: l.get(k) for k in ("line_no", "hs_code", "description", "qty", "uom", "invoice_value", "unit_price",
+                                                     "customs_value_vnd", "import_tax_rate", "import_tax", "vat_rate", "vat", "est_kg", "freight_vnd")}}
+        if link:   # dòng tờ khai ↔ dòng PO NCC (thuế / cước của dòng này tính đúng vào item đó)
+            ref = safe_str(l.get("supplier_ref"))
+            r["supplier_po"], r["supplier_line_key"] = (ref.split("|", 1) if "|" in ref else ("", ""))
+        recs.append(r)
+    new_ids = _inserted_ids(db_insert(DECL_LINE_TABLE, recs))
     try:
         if has_head: db_update(DECL_TABLE, head, "decl_no", no)
         else: db_insert(DECL_TABLE, [head])
@@ -8827,13 +8991,28 @@ def render_customs_decl():
         st.caption("Thuế và cước thực chỉ phân bổ cho các PO đã chọn; kiểm tra lại trước khi lưu.")
         freight = st.number_input("Tổng cước + phí lô hàng (VND): cước quốc tế, phí khai HQ, nội địa…", min_value=0.0, step=100000.0, key="decl_freight")
         allocate_freight(lines, freight, h["gross_kg"])
+        link_ok = imp and table_has_col(DECL_LINE_TABLE, "supplier_line_key")
+        labels = suggest_decl_links(lines, src, pos) if link_ok and pos else {}
+        if imp and pos and not link_ok:
+            st.caption("ℹ️ Chưa nối được từng dòng tờ khai với dòng PO NCC: cần chạy sql/20261106_mot_du_lieu_goc.sql trên Supabase.")
         df = pd.DataFrame([{"#": l["line_no"], "Mã HS": l.get("hs_code", ""), "Mô tả": safe_str(l.get("description"))[:60], "SL": l.get("qty"), "ĐVT": l.get("uom"),
                             "Trị giá tính thuế": l.get("customs_value_vnd", 0.0), "NK %": l["import_tax_rate"], "Thuế NK": l["import_tax"],
-                            "VAT %": l["vat_rate"], "VAT": l["vat"], "Kg ước tính": l["est_kg"], "Cước phân bổ": l["freight_vnd"]} for l in lines])
-        ed = st.data_editor(df, hide_index=True, width="stretch", key=f"decl_ed_{safe_str(h.get('decl_no'))}",
-                            disabled=[c for c in df.columns if c != "Kg ước tính"],
-                            column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Trị giá tính thuế", "Thuế NK", "VAT", "Cước phân bổ")})
-        for l, e in zip(lines, ed.to_dict("records")): l["est_kg"] = to_float(e.get("Kg ước tính"))
+                            "VAT %": l["vat_rate"], "VAT": l["vat"], "Kg ước tính": l["est_kg"], "Cước phân bổ": l["freight_vnd"],
+                            **({"Dòng PO NCC": labels.get(l.get("supplier_ref"), "")} if labels else {})} for l in lines])
+        _cfg = {c: st.column_config.NumberColumn(format="localized") for c in ("Trị giá tính thuế", "Thuế NK", "VAT", "Cước phân bổ")}
+        if labels: _cfg["Dòng PO NCC"] = st.column_config.SelectboxColumn("Dòng PO NCC", options=[""] + list(labels.values()), width="large",
+                                                                          help="Dòng hàng PO NCC tương ứng: thuế NK, VAT, cước của dòng này tính vào giá vốn item đó")
+        ed = st.data_editor(df, hide_index=True, width="stretch", key=f"decl_ed_{safe_str(h.get('decl_no'))}_{'-'.join(pos)}",
+                            disabled=[c for c in df.columns if c not in ("Kg ước tính", "Dòng PO NCC")], column_config=_cfg)
+        _ref_of = {v: k for k, v in labels.items()}
+        for l, e in zip(lines, ed.to_dict("records")):
+            l["est_kg"] = to_float(e.get("Kg ước tính"))
+            if labels: l["supplier_ref"] = _ref_of.get(safe_str(e.get("Dòng PO NCC")), "")
+        if labels:
+            _dup = [v for v in set(l["supplier_ref"] for l in lines if l.get("supplier_ref")) if sum(l.get("supplier_ref") == v for l in lines) > 1]
+            _miss = sum(not l.get("supplier_ref") for l in lines)
+            if _dup: st.warning(f"{len(_dup)} dòng PO NCC được chọn cho nhiều dòng tờ khai – kiểm tra lại (có thể đúng nếu 1 item tách 2 dòng HQ).")
+            if _miss: st.caption(f"{_miss}/{len(lines)} dòng tờ khai chưa nối dòng PO NCC → phần thuế/cước của các dòng này chia theo trị giá PO.")
         allocate_freight(lines, freight, h["gross_kg"])
         st.caption("Sửa **Kg ước tính** từng dòng nếu cần – cước chia theo kg (dòng nặng chịu cước nhiều). Bỏ trống = ước theo trị giá.")
         if st.button("💾 Lưu tờ khai", key="decl_save", type="primary", disabled=not h.get("decl_no")):
@@ -8865,9 +9044,67 @@ def period_range(kind, ref):
     b = (a.replace(year=a.year + 1, month=1) if m1 > 12 else a.replace(month=m1)) - timedelta(days=1)
     return a, b
 
-def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False):
+def _ref_norm(po, key):
+    return f"{safe_str(po).strip().upper()}|{safe_str(key)}"
+
+def decl_costs(decls, decl_lines=()):
+    """Thuế NK / cước / VAT của tờ khai NHẬP: phần đã nối dòng PO NCC -> theo dòng ({ref: [thuế, cước, VAT]});
+    phần còn lại (dòng chưa nối, hoặc tờ khai chưa có dòng nối) -> [(PO NCC gắn tờ khai, thuế, cước, VAT)] để chia theo trị giá."""
+    by_decl = {}
+    for l in decl_lines or []: by_decl.setdefault(safe_str(l.get("decl_no")), []).append(l)
+    by_ref, rest = {}, []
+    for d in decls:
+        if d.get("kind") != "IMP": continue
+        linked = list(dict.fromkeys(x.strip().upper() for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()))
+        t, f, v = to_float(d.get("import_tax")), to_float(d.get("freight_vnd")), to_float(d.get("vat"))
+        for l in by_decl.get(safe_str(d.get("decl_no")), []):
+            if not (safe_str(l.get("supplier_po")) and safe_str(l.get("supplier_line_key"))): continue
+            c = by_ref.setdefault(_ref_norm(l.get("supplier_po"), l.get("supplier_line_key")), [0.0, 0.0, 0.0])
+            lt, lf, lv = to_float(l.get("import_tax")), to_float(l.get("freight_vnd")), to_float(l.get("vat"))
+            c[0] += lt; c[1] += lf; c[2] += lv; t -= lt; f -= lf; v -= lv
+        if linked: rest.append((linked, t, f, v))
+    return by_ref, rest
+
+def item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines=(), epe=False):
+    """GIÁ VỐN THỰC TẾ từng item của 1 PO khách, tính thẳng từ dữ liệu gốc (không lưu bản sao):
+    giá mua = sổ trả NCC (đã trả: VND thực; chưa trả: dự kiến) chia theo trị giá dòng trong PO NCC, PO NCC chưa có lịch trả -> trị giá dòng PO NCC;
+    thuế NK / cước / VAT = dòng tờ khai nối với dòng này + phần chưa nối của tờ khai chia theo trị giá; VAT nhập chỉ cộng cho DN chế xuất."""
+    key = safe_str(po).strip().upper()
+    refs = supplier_lines_ref(sup_orders)
+    sup_all, n_all = {}, {}
+    for ref, o in refs.items():
+        k = ref.split("|")[0].upper(); sup_all[k] = sup_all.get(k, 0.0) + to_float(o.get("total_vnd")); n_all[k] = n_all.get(k, 0) + 1
+    w = lambda k, o: (to_float(o.get("total_vnd")) / sup_all[k]) if sup_all.get(k) else 1.0 / n_all[k]
+    paid = {}
+    for p in sup_pays:
+        k = safe_str(p.get("supplier_po")).strip().upper()
+        done = safe_str(p.get("status")) == SUP_PAY_DONE
+        a = paid.setdefault(k, [0.0, True]); a[0] += to_float(p.get("amount_vnd_paid")) if done else to_float(p.get("amount_vnd_est")); a[1] &= done
+    by_ref, rest = decl_costs(decls, decl_lines)
+    out = []
+    for ref, o in refs.items():
+        if safe_str(o.get("customer_po")).strip().upper() != key or (customer and not customer_match(customer, o.get("customer"))): continue
+        k = ref.split("|")[0].upper()
+        buy = paid[k][0] * w(k, o) if k in paid else to_float(o.get("total_vnd"))
+        t, f, v = by_ref.get(_ref_norm(*ref.split("|")), [0.0, 0.0, 0.0])
+        from_lines = _ref_norm(*ref.split("|")) in by_ref; has_decl = from_lines
+        for linked, rt, rf, rv in rest:
+            if k not in linked: continue
+            has_decl = True
+            base = sum(sup_all.get(x, 0.0) for x in linked)
+            sh = to_float(o.get("total_vnd")) / base if base else w(k, o) / len(linked)
+            t += rt * sh; f += rf * sh; v += rv * sh
+        qty = to_float(o.get("qty"))
+        landed = buy + t + f + (v if epe else 0.0)
+        out.append({"PO NCC": ref.split("|")[0], "Mã hàng": safe_str(o.get("item_code")), "Tên hàng": safe_str(o.get("item_name")), "SL": qty,
+                    "Giá mua": buy, "Thuế NK": t, "Cước": f, "VAT nhập": v, "Giá vốn": landed, "Giá vốn / 1": landed / qty if qty else 0.0,
+                    "_ref": ref, "_paid": k in paid, "_paid_all": paid.get(k, [0, False])[1], "_decl": has_decl, "_by_line": from_lines})
+    return out
+
+def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False, decl_lines=()):
     """Lãi 1 PO khách: dự kiến (bảng chi phí PO) và THỰC = dự kiến + (dự kiến − thực) của giá mua, thuế NK, cước, VAT (chỉ DN chế xuất).
-    Thực chỉ thay khi đã có dữ liệu: giá mua = sổ trả NCC (đợt đã trả lấy VND thực, đợt chưa trả lấy dự kiến), thuế/cước/VAT = tờ khai gắn PO NCC."""
+    Số thực lấy từ item_landed_cost (một nguồn: giá vốn từng item = tổng lãi PO). Chỉ thay khi đã có dữ liệu: giá mua khi có sổ trả NCC,
+    thuế/cước/VAT khi có tờ khai gắn PO NCC (theo dòng nếu đã nối dòng, còn lại chia theo trị giá)."""
     key = safe_str(po).strip().upper()
     hrows = [h for h in hist if safe_str(h.get("quote_no")).strip().upper() == key and customer_match(customer, h.get("customer"))]
     exp = sum(to_float(h.get("profit_vnd")) for h in hrows)
@@ -8877,34 +9114,17 @@ def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False)
         except Exception: pass
     est = {k: sum(to_float(r.get(c)) for r in full) for k, c in (("buy", "Total buying price(VND)"), ("tax", "Import tax(%)"),
                                                                 ("ship", "Transportation"), ("vat", "VAT"))}
-    # sups = phần của PO khách này trong từng PO NCC; sup_all = tổng cả PO NCC (1 PO NCC có thể phục vụ nhiều PO khách)
-    sups, sup_all = {}, {}
-    for o in sup_orders:
-        k = safe_str(o.get("po_number")).strip().upper()
-        if not k: continue
-        sup_all[k] = sup_all.get(k, 0.0) + to_float(o.get("total_vnd"))
-        if safe_str(o.get("customer_po")).strip().upper() == key: sups[k] = sups.get(k, 0.0) + to_float(o.get("total_vnd"))
-    mine_share = lambda k: (sups[k] / sup_all[k]) if sup_all.get(k) else 1.0
+    items = item_landed_cost(po, "", sup_orders, sup_pays, decls, decl_lines, epe)
     act, src = dict(est), []
-    pays = [p for p in sup_pays if safe_str(p.get("supplier_po")).strip().upper() in sups]
-    if pays:
-        act["buy"] = sum((to_float(p.get("amount_vnd_paid")) if safe_str(p.get("status")) == SUP_PAY_DONE else to_float(p.get("amount_vnd_est")))
-                         * mine_share(safe_str(p.get("supplier_po")).strip().upper()) for p in pays)
-        src.append("trả NCC" + ("" if all(safe_str(p.get("status")) == SUP_PAY_DONE for p in pays) else " (1 phần)"))
-    tot_tax = tot_ship = tot_vat = 0.0; hit = False
-    for d in decls:
-        if d.get("kind") != "IMP": continue
-        linked = [x.strip().upper() for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()]
-        mine = [x for x in linked if x in sups]
-        if not mine: continue
-        # Chia theo trị giá TOÀN BỘ các PO NCC gắn tờ khai (kể cả PO của khách khác) -> không tính 1 khoản thuế/cước 2 lần
-        base = sum(sup_all.get(x, 0.0) for x in dict.fromkeys(linked))
-        share = sum(sups[x] for x in dict.fromkeys(mine)) / base if base else (len(set(mine)) / len(set(linked)))
-        tot_tax += to_float(d.get("import_tax")) * share; tot_ship += to_float(d.get("freight_vnd")) * share; tot_vat += to_float(d.get("vat")) * share; hit = True
-    if hit:
-        act.update(tax=tot_tax, ship=tot_ship, vat=tot_vat if epe else est["vat"]); src.append("tờ khai")
+    if any(i["_paid"] for i in items):
+        act["buy"] = sum(i["Giá mua"] for i in items)
+        src.append("trả NCC" + ("" if all(i["_paid_all"] for i in items) else " (1 phần)"))
+    if any(i["_decl"] for i in items):
+        act.update(tax=sum(i["Thuế NK"] for i in items), ship=sum(i["Cước"] for i in items),
+                   vat=sum(i["VAT nhập"] for i in items) if epe else est["vat"])
+        src.append("tờ khai" + (" theo dòng" if any(i["_by_line"] for i in items) else ""))
     real = exp + sum(est[k] - act[k] for k in est)
-    return {"exp": exp, "real": real, "src": ", ".join(src) or "chưa có dữ liệu thực", "has_cost": bool(full)}
+    return {"exp": exp, "real": real, "src": ", ".join(src) or "chưa có dữ liệu thực", "has_cost": bool(full), "items": items}
 
 def report_data(a, b, today=None):
     """Số liệu quản trị trong [a, b]: báo giá, PO, tiền ra NCC, thuế, tiền vào, sắp thu, lãi."""
@@ -8914,7 +9134,7 @@ def report_data(a, b, today=None):
     orders = [o for o in fetch_all_rows("db_customer_orders") if inr(o.get("order_date"))]
     pos = {}
     for o in orders: pos.setdefault((safe_str(o.get("customer")), safe_str(o.get("po_number"))), []).append(o)
-    sp = supplier_pay_rows() or []; dc = decl_rows() or []
+    sp = supplier_pay_rows() or []; dc = decl_rows() or []; dl = decl_line_rows() if dc else []
     paid_sup = [p for p in sp if safe_str(p.get("status")) == SUP_PAY_DONE and inr(p.get("paid_date"))]
     imp = [d for d in dc if d.get("kind") == "IMP" and inr(d.get("reg_date"))]
     pays = fetch_all_rows("crm_payments")
@@ -8923,7 +9143,7 @@ def report_data(a, b, today=None):
     hist, sups = fetch_all_rows("crm_shared_history"), fetch_all_rows("db_supplier_orders")
     prof = []
     for (cus, po), rs in sorted(pos.items(), key=lambda x: x[0][1]):
-        p = po_profit_actual(po, cus, hist, sups, sp, dc, is_epe_customer(cus))
+        p = po_profit_actual(po, cus, hist, sups, sp, dc, is_epe_customer(cus), dl)
         prof.append({"PO": po, "Khách": cus, "Doanh số": sum(to_float(r.get("total_price")) for r in rs),
                      "Lãi dự kiến": p["exp"], "Lãi thực": p["real"], "Chênh": p["real"] - p["exp"], "Nguồn số thực": p["src"]})
     return {"n_quote": len({safe_str(q.get("quote_no")) for q in ql} - {""}), "n_quote_cust": len({norm_key(q.get("customer")) for q in ql} - {""}),
@@ -8948,6 +9168,89 @@ def cash_weeks(cash_in, cash_out, today, n=8):
         out.append({"Tuần": f"{a:%d/%m}–{b:%d/%m}", "Tiền vào (dự kiến)": vi, "Tiền ra NCC": vo, "Ròng": vi - vo})
     return out
 
+def po_reconcile(cust_orders, payments, sup_orders, sup_pays, tol=1000.0):
+    """ĐỐI SOÁT CÔNG NỢ theo từng PO khách, tính thẳng từ bảng gốc: giá trị PO / đã giao / đã xuất HĐ / đã thu
+    và phía NCC: giá trị PO NCC / lịch trả / đã trả (PO NCC dùng chung nhiều PO khách -> chia theo phần). Kèm cờ lệch."""
+    out = {}
+    for o in cust_orders:
+        k = (po_key(o.get("po_number")), norm_key(o.get("customer")))
+        if not k[0]: continue
+        g = out.setdefault(k, {"PO": safe_str(o.get("po_number")).strip(), "Khách": safe_str(o.get("customer")), "Giá trị PO": 0.0, "Đã giao": 0.0,
+                               "Đã xuất HĐ": 0.0, "Đã thu": 0.0, "PO NCC": 0.0, "Lịch trả NCC": 0.0, "Đã trả NCC": 0.0, "_paid_no_inv": 0, "_no_plan": []})
+        g["Giá trị PO"] += to_float(o.get("total_price"))
+    by_po = {}
+    for (po, c), v in out.items(): by_po.setdefault(po, []).append((c, v))
+    for p in payments:
+        g = next((v for c, v in by_po.get(po_key(p.get("po_no")), []) if customer_match(c, p.get("partner"))), None)
+        if g is None: continue
+        amt = to_float(p.get("amount")); g["Đã giao"] += amt
+        if safe_str(p.get("invoice_no")): g["Đã xuất HĐ"] += amt
+        if is_paid_row(p):
+            g["Đã thu"] += amt
+            if not safe_str(p.get("invoice_no")): g["_paid_no_inv"] += 1
+    sup_all, mine = {}, {}
+    for o in sup_orders:
+        sp = po_key(o.get("po_number"))
+        if not sp: continue
+        v = to_float(o.get("total_vnd")); sup_all[sp] = sup_all.get(sp, 0.0) + v
+        k = (po_key(o.get("customer_po")), norm_key(o.get("customer")))
+        if k in out: out[k]["PO NCC"] += v; mine.setdefault(k, {}).setdefault(sp, 0.0); mine[k][sp] += v
+    plan, paid = {}, {}
+    for p in sup_pays:
+        sp = po_key(p.get("supplier_po"))
+        plan[sp] = plan.get(sp, 0.0) + to_float(p.get("amount_vnd_est"))
+        if safe_str(p.get("status")) == SUP_PAY_DONE: paid[sp] = paid.get(sp, 0.0) + to_float(p.get("amount_vnd_paid"))
+    for k, sps in mine.items():
+        g = out[k]
+        for sp, v in sps.items():
+            sh = v / sup_all[sp] if sup_all.get(sp) else 1.0
+            g["Lịch trả NCC"] += plan.get(sp, 0.0) * sh; g["Đã trả NCC"] += paid.get(sp, 0.0) * sh
+            if sp not in plan and v > 0: g["_no_plan"].append(sp)
+    rows = []
+    for g in out.values():
+        f = []
+        if g["Đã giao"] > g["Giá trị PO"] + tol: f.append("giao/HĐ vượt giá trị PO")
+        if g["Đã thu"] > g["Đã xuất HĐ"] + tol: f.append(f"thu tiền chưa có số HĐ ({g['_paid_no_inv']} phiếu)")
+        if g["Lịch trả NCC"] and abs(g["Lịch trả NCC"] - g["PO NCC"]) > max(tol, 0.01 * g["PO NCC"]): f.append("lịch trả NCC ≠ giá trị PO NCC (PO NCC sửa sau khi lập lịch?)")
+        if g["Đã trả NCC"] > g["PO NCC"] * 1.02 + tol: f.append("trả NCC vượt giá trị PO NCC")
+        if g["_no_plan"]: f.append("PO NCC chưa có lịch trả: " + ", ".join(g["_no_plan"][:3]))
+        r = {k: v for k, v in g.items() if not k.startswith("_")}
+        r.update({"Còn phải thu": g["Đã xuất HĐ"] - g["Đã thu"], "Chưa xuất HĐ": g["Đã giao"] - g["Đã xuất HĐ"], "Còn phải trả NCC": g["Lịch trả NCC"] - g["Đã trả NCC"],
+                  "Cảnh báo": "; ".join(f)})
+        rows.append(r)
+    return sorted(rows, key=lambda r: (not r["Cảnh báo"], r["PO"]))
+
+def data_orphans(cust_orders, sup_orders, sup_pays, payments, decls, decl_lines, follow, tracking):
+    """KIỂM TRA LIÊN KẾT: dòng trỏ tới PO / dòng PO không còn tồn tại (mồ côi) -> số liệu giá vốn / công nợ bị thiếu. Chỉ đọc, không sửa."""
+    cpo = {(po_key(o.get("po_number")), norm_key(o.get("customer"))) for o in cust_orders}
+    cpo_n = {p for p, _ in cpo}
+    spo = {po_key(o.get("po_number")) for o in sup_orders} - {""}
+    refs = {r.upper() for r in supplier_lines_ref(sup_orders)}
+    out = []
+    add = lambda kind, table, key, note: out.append({"Loại": kind, "Bảng": table, "Khóa": key, "Chi tiết": note})
+    for o in sup_orders:
+        if safe_str(o.get("customer_po")) and (po_key(o.get("customer_po")), norm_key(o.get("customer"))) not in cpo:
+            add("PO NCC không có PO khách", "db_supplier_orders", safe_str(o.get("po_number")), f"PO khách {safe_str(o.get('customer_po'))} · {safe_str(o.get('customer'))}")
+    for p in sup_pays:
+        if po_key(p.get("supplier_po")) not in spo: add("Lịch trả NCC mồ côi", "crm_supplier_payments", safe_str(p.get("supplier_po")), safe_str(p.get("stage")))
+    for p in payments:
+        if safe_str(p.get("po_no")) and po_key(p.get("po_no")) not in cpo_n:
+            add("Công nợ khách không có PO", "crm_payments", safe_str(p.get("po_no")), safe_str(p.get("partner")))
+    for d in decls:
+        if d.get("kind") != "IMP": continue
+        for x in safe_str(d.get("supplier_pos")).split(","):
+            if x.strip() and po_key(x) not in spo: add("Tờ khai gắn PO NCC không tồn tại", "crm_customs_decl", safe_str(d.get("decl_no")), x.strip())
+    for l in decl_lines:
+        if safe_str(l.get("supplier_line_key")) and _ref_norm(l.get("supplier_po"), l.get("supplier_line_key")).upper() not in refs:
+            add("Dòng tờ khai trỏ dòng PO NCC đã bị xóa/sửa", "crm_customs_lines", f"{safe_str(l.get('decl_no'))} #{safe_str(l.get('line_no'))}", safe_str(l.get("supplier_po")))
+    for f in follow:
+        if safe_str(f.get("source")) == "CRM" and (po_key(f.get("po_no")), norm_key(f.get("customer"))) not in cpo:
+            add("Đếm ngược giao hàng không có PO", "crm_po_follow", safe_str(f.get("po_no")), safe_str(f.get("item_code")))
+    for t in tracking:
+        if t.get("order_type") == "NCC" and po_key(t.get("po_no")) not in spo:
+            add("Tracking NCC không có PO NCC", "crm_tracking", safe_str(t.get("po_no")), safe_str(t.get("partner")))
+    return out
+
 def render_report():
     with page_head("TỔNG QUAN · BÁO CÁO QUẢN TRỊ", "Báo cáo quản trị", help="Tuần / tháng / quý / năm: báo giá, PO, trả NCC, thuế, thu tiền, lãi dự kiến và lãi thực tế."):
         kind = st.radio("Kỳ", REPORT_PERIODS, index=1, horizontal=True, key="rep_kind", label_visibility="collapsed")
@@ -8968,7 +9271,7 @@ def render_report():
     x1, x2 = st.columns(2)
     x1.metric("🔴 Khách nợ quá hạn", m(d["overdue"]), "đến hôm nay", delta_color="off", border=True)
     x2.metric("🟠 Sắp thu ≤ 30 ngày", m(d["due_30"]), "theo hạn trên hóa đơn", delta_color="off", border=True)
-    t1, t2 = st.tabs(["📊 Lãi theo PO", "💸 Dòng tiền 8 tuần"])
+    t1, t2, t3, t4, t5 = st.tabs(["📊 Lãi theo PO", "💸 Dòng tiền 8 tuần", "🧾 Đối soát công nợ PO", "🔩 Giá vốn từng item", "🔗 Kiểm tra liên kết"])
     with t1:
         if d["profit_rows"]:
             st.dataframe(pd.DataFrame(d["profit_rows"]), hide_index=True, width="stretch",
@@ -8980,6 +9283,39 @@ def render_report():
         cw = pd.DataFrame(cash_weeks(d["cash_in"], d["cash_out"], today))
         st.dataframe(cw, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in cw.columns if c != "Tuần"})
         st.caption("Tiền vào = hóa đơn chưa thu theo hạn thanh toán (quá hạn dồn vào tuần này). Tiền ra = đợt trả NCC chưa trả theo hạn.")
+    num = lambda df: {c: st.column_config.NumberColumn(format="localized") for c in df.columns if df[c].dtype.kind in "fi"}
+    with t3:
+        pos_in = {(po_key(r["PO"]), norm_key(r["Khách"])) for r in d["profit_rows"]}
+        rec = [r for r in po_reconcile(fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_payments"), fetch_all_rows("db_supplier_orders"),
+                                       supplier_pay_rows() or []) if (po_key(r["PO"]), norm_key(r["Khách"])) in pos_in]
+        if rec:
+            df = pd.DataFrame(rec); bad = int((df["Cảnh báo"] != "").sum())
+            (st.warning if bad else st.success)(f"{bad} / {len(df)} PO có điểm lệch cần kiểm tra." if bad else "Không có PO lệch trong kỳ.")
+            st.dataframe(df, hide_index=True, width="stretch", column_config=num(df))
+            st.caption("Tính thẳng từ PO khách, Công nợ (giao / HĐ / thu), PO NCC và Sổ trả NCC – không nhập lại số. PO NCC dùng chung nhiều PO khách chia theo trị giá.")
+        else: st.info("Không có PO khách trong kỳ.")
+    with t4:
+        opts = [f"{r['PO']} · {r['Khách']}" for r in d["profit_rows"]]
+        pick = st.selectbox("PO khách", opts, key="rep_item_po") if opts else None
+        if pick:
+            r = d["profit_rows"][opts.index(pick)]
+            items = item_landed_cost(r["PO"], r["Khách"], fetch_all_rows("db_supplier_orders"), supplier_pay_rows() or [], decl_rows() or [],
+                                     decl_line_rows(), is_epe_customer(r["Khách"]))
+            if items:
+                df = pd.DataFrame([{k: v for k, v in i.items() if not k.startswith("_")} | {"Nguồn thuế/cước": "theo dòng tờ khai" if i["_by_line"]
+                                    else ("chia theo trị giá" if i["_decl"] else "chưa có tờ khai"), "Nguồn giá mua": ("đã trả NCC" if i["_paid_all"] else "sổ trả NCC (1 phần)")
+                                    if i["_paid"] else "giá PO NCC"} for i in items])
+                st.dataframe(df, hide_index=True, width="stretch", column_config=num(df))
+                st.caption("Giá vốn = giá mua + thuế NK + cước (+ VAT nhập nếu khách DN chế xuất). Nối dòng tờ khai ↔ dòng PO NCC ở Invoice(HQ) › Tờ khai để thuế/cước vào đúng item.")
+            else: st.info("PO này chưa có PO NCC.")
+    with t5:
+        orph = data_orphans(fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders"), supplier_pay_rows() or [], fetch_all_rows("crm_payments"),
+                            decl_rows() or [], decl_line_rows(), po_follow_rows()[0], fetch_all_rows("crm_tracking"))
+        if orph:
+            df = pd.DataFrame(orph); st.warning(f"{len(df)} dòng dữ liệu trỏ tới PO / dòng PO không còn tồn tại – số liệu giá vốn, công nợ liên quan có thể thiếu.")
+            st.dataframe(df.groupby("Loại").size().reset_index(name="Số dòng"), hide_index=True)
+            st.dataframe(df, hide_index=True, width="stretch")
+        else: st.success("Không có dữ liệu mồ côi giữa PO khách, PO NCC, sổ trả NCC, công nợ, tờ khai, đếm ngược giao hàng, tracking.")
 
 def rename_customer_po(customer, old, new):
     customer, old, new = (safe_str(v).strip() for v in (customer,old,new))
@@ -11585,6 +11921,7 @@ if t3:
             short = nk_short.strip()
             if not short: st.error("Nhập tên viết tắt!")
             elif short.upper() in [c.strip().upper() for c in cust_opts if c]: st.error(f"Khách '{short}' đã có!")
+            elif pay_term_error(nk_term): st.error(f"Chưa lưu: {pay_term_error(nk_term)}")
             else:
                 db_insert("crm_customers", [{"short_name": short, "eng_name": nk_name.strip(), "vn_name": nk_name.strip(), "payment_term": nk_term.strip()}])
                 st.session_state["_pending_q_cust"] = short
@@ -13520,7 +13857,7 @@ if t4:
                                 "category": safe_str(r.get(CAT_COL)), "created_by": CURRENT_USER["username"],
                                 "quote_ref": safe_str(r.get("_quote_no")), "sales_owner": _owner,
                                 "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))})
-            db_replace_rows("db_customer_orders", old_ids, db_recs)   # ghi mới xong mới xóa bản cũ (không mất PO khi lỗi)
+            db_replace_rows("db_customer_orders", old_ids, with_line_keys(db_recs, "db_customer_orders"))   # ghi mới xong mới xóa bản cũ (không mất PO khi lỗi)
             if db_recs:   # Telegram: KHÔNG ghi giá trị tiền (nhóm có thể có người không được xem giá bán)
                 _etas = sorted(d for d in (parse_date(x["eta"]) for x in db_recs) if d)
                 tg_event(f"po:{cust_name}:{curr_po}", f"{'✏️ Sửa' if old_ids else '🆕 PO mới'} <b>{tg_esc(curr_po)}</b> · {tg_esc(cust_name)} · "
@@ -13585,7 +13922,7 @@ if t4:
                     else:
                         ncc_po = pn_seq(code, core, idx, n_sup)
                         if old and old.upper() != ncc_po:                                     # đổi i/n -> đổi luôn số trên tracking (giữ trạng thái)
-                            db_update("crm_tracking", {"po_no": ncc_po}, "po_no", old); renamed.append((ncc_po, old)); st.session_state["_ncc_renum"] = True
+                            rename_supplier_po(old, ncc_po); renamed.append((ncc_po, old)); st.session_state["_ncc_renum"] = True
                     taken.add(ncc_po)
                     recs = [{"po_number": ncc_po, "customer_po": curr_po, "customer": cust_name, "supplier": supp_name, "order_date": today_s,
                              "item_code": r.get("Item code", ""), "item_name": r.get("Item name", ""), "specs": r.get("SPECS", ""),
@@ -13594,7 +13931,7 @@ if t4:
                              "buying_price_vnd": to_float(r.get("Buying price(VND)")), "total_vnd": to_float(r.get("Total buying price(VND)")),
                              "leadtime": safe_str(r.get("Leadtime")), "eta": calc_eta(now, r.get("Leadtime", 0)),
                              "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))} for r in group.to_dict('records')]
-                    new_ids += _inserted_ids(db_insert("db_supplier_orders", recs))
+                    new_ids += _inserted_ids(db_insert("db_supplier_orders", with_line_keys(recs, "db_supplier_orders")))
                     rmb = group["Buying price(RMB)"].apply(to_float).sum() > 0
                     data = None
                     if tmpl:
@@ -13627,7 +13964,7 @@ if t4:
                     outs.append({"supplier": supp_name, "po": ncc_po, "fname": fname, "data": data, "link": link,"text":text,"folder":txt_folder,"customer_po":curr_po,"customer":cust_name})
             except Exception:   # lỗi giữa chừng: gỡ dòng PO NCC mới + trả số tracking cũ -> bản cũ còn nguyên
                 if new_ids: supabase.table("db_supplier_orders").delete().in_("id", new_ids).execute()
-                for _new, _old in reversed(renamed): db_update("crm_tracking", {"po_no": _old}, "po_no", _new)
+                for _new, _old in reversed(renamed): rename_supplier_po(_new, _old)
                 raise
             if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
             st.session_state["_ncc_out"] = outs          # link Drive + nút tải file cho từng NCC (hiện dưới các nút Lưu)
@@ -14754,6 +15091,9 @@ if t6:
         selection_bar(len(sel), f"sel_{key}", on_delete=_delete if can("danger") or CURRENT_USER["role"] in ("Sales", "Kế toán") else None,
                       on_copy=_copy, what=who, slot=_slot_m,
                       total=len(df_edit), on_clear=set_ticks(f"ver_{key}", f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", "Chọn"))
+        _bad_t = [f"{safe_str(r.get('short_name'))}: {pay_term_error(r.get('payment_term'))}" for r in ed.to_dict("records")
+                  if "payment_term" in ed.columns and pay_term_error(r.get("payment_term"))]
+        if _bad_t: st.error("⛔ Điều khoản thanh toán quá 100% – sửa trước khi lưu (app không lập lịch trả cho các dòng này):\n\n" + "\n".join(f"- {x}" for x in _bad_t[:20]))
         _ok_m = del_ok(f"m_{key}", cleared(f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", df_edit), "ô đang có dữ liệu (xoá trắng)")
         if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary") and del_pass(_ok_m):
             before = {r["id"]: r for r in df_edit.drop(columns=["Chọn"]).to_dict("records") if pd.notna(r.get("id"))}
@@ -14777,9 +15117,12 @@ if t6:
                     elif code: taken.add(code); new_codes.append((code, rec["short_name"]))
                     rec[code_col] = code
                 else: rec[code_col] = old_code
+                if "payment_term" in rec and rec["payment_term"] != safe_str(before.get(r.get("id"), {}).get("payment_term")) \
+                        and pay_term_error(rec["payment_term"]):
+                    errors.append(f"{rec['short_name']}: {pay_term_error(rec['payment_term'])}")
                 recs_all.append((r, rec))
             if errors:
-                st.error("❌ Chưa lưu – sửa các mã sau:\n\n" + "\n".join(f"- {e}" for e in errors))
+                st.error("❌ Chưa lưu – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errors))
                 st.stop()
             try:
                 if new_codes: db_insert("crm_code_registry", [{"code": cd, "kind": kind, "owner": w} for cd, w in new_codes])
@@ -14832,8 +15175,12 @@ if t6:
                     else:
                         in_file[c] = me
                         if c not in reg: new_codes.append((c, r["short_name"]))
+                for r in recs:
+                    old_t = safe_str(existing.get(r["short_name"].upper(), {}).get("payment_term"))
+                    if "payment_term" in r and r["payment_term"] != old_t and pay_term_error(r["payment_term"]):
+                        errs.append(f"{r['short_name']}: {pay_term_error(r['payment_term'])}")
                 if errs:
-                    st.error("❌ Chưa import – sửa các mã kín sau:\n\n" + "\n".join(f"- {e}" for e in errs[:30])); return
+                    st.error("❌ Chưa import – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errs[:30])); return
                 if replace_all: supabase.table(table).delete().neq("id", 0).execute()
                 n_up, new_recs = 0, []
                 for rec in recs:
