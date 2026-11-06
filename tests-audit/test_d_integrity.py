@@ -167,7 +167,7 @@ def test_DI012_no_delete_before_insert_pattern_left():
     assert 'table(DECL_TABLE).delete().eq("decl_no", no)' not in src
     assert 'if old_ids: supabase.table("crm_shared_history").delete()' not in src
     i_del = src.index('if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids)')
-    i_ins = src.index('_inserted_ids(db_insert("db_supplier_orders", recs))')
+    i_ins = src.index('_inserted_ids(db_insert("db_supplier_orders", with_line_keys(recs, "db_supplier_orders")))')
     assert i_ins < i_del
 
 

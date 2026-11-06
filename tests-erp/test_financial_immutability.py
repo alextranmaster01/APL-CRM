@@ -63,8 +63,9 @@ CURRENT_MAIN_20261102_SHA256 = {
 
 # Thay đổi CÓ CHỦ ĐÍCH trên staging (kiểm toán 06/11/2026, có test tái hiện trong tests-audit/). Mọi thay đổi khác vẫn bị chặn.
 APPROVED_STAGING_CHANGES = {
+    'report_data': ('90236dfc19984f7753d73931f0911368474afed297ac1e9be15bafb6d18f20f1', 'B3 06/11: truyền dòng tờ khai vào po_profit_actual'),
     'eval_cell_formula': ('087d50d4d6d32864b7f0a790a0910e070a7c11534dc7aad73114fd4a85332089', 'AUD-P2-05: công thức lỗi/chia 0 trả None (báo lỗi) thay vì 0 âm thầm'),
-    'po_profit_actual': ('13dbc6d4799002d52d10c95006e7b662792fcf041fa5cd85ac204fe122a3d9d4', 'AUD-P1-01/02: không phân bổ trùng thuế/cước tờ khai nhiều PO; PO NCC dùng chung chia theo phần'),
+    'po_profit_actual': ('b3e99f97674e9488f2e78f1e57f03e622b9767cf0a1d1400eb544f6b6d20ea7b', 'AUD-P1-01/02 + B3/B4 06/11: số thực lấy từ item_landed_cost (thuế/cước theo dòng tờ khai khi đã nối; PO NCC chưa có lịch trả dùng giá trị PO NCC)'),
     'receivable_aging': ('566fb5ab810b6acb4dfa4c529ec7368e92ad0b424527ba864b5f57ad11a72377', 'AUD-P2-08: HĐ chưa có hạn TT vẫn tính vào tổng nợ (cột riêng)'),
     'supplier_pay_plan': ('e01d18d369aedd9e0ba2d838e56dfd45fbcf9270d80e75bc1a9f927a174100cb', 'AUD-P2 SP09 (anh Alex 06/11): điều khoản NCC >100% báo lỗi, không tự đổi thành trả 100% ngay'),
 }
