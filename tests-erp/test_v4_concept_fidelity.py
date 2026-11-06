@@ -41,12 +41,10 @@ def test_r2_home_puts_critical_work_above_analytics_and_hides_secondary_navigati
 
 def test_approved_navigation_is_permission_gated_and_sidebar_visible():
     assert 'initial_sidebar_state="expanded"' in APP
-    assert 'v4_nav_home' in APP
-    for word in ('"🛒 Sales"','"▤ Finance"','"🚚 Ops"','"▥ Báo cáo"','"⚙ Hệ thống"'):
-        assert word in APP
-    assert '_permitted = [p for p in _group_pages if p in NAV_PAGES]' in APP
+    # UX A 06/11: menu trang CHỈ ở thanh bên (bỏ 5 popover header trùng lặp), vẫn theo quyền NAV_PAGES
     assert 'with st.sidebar:' in APP
-    assert 'with st.container(key="v4_sidebar_status"):' in APP
+    assert 'for _p in NAV_PAGES:' in APP and 'on_click=_go_page, args=(_p,)' in APP
+    assert '_top_groups' not in APP
 
 
 @pytest.mark.parametrize("position,tone",[
