@@ -9584,11 +9584,12 @@ with st.sidebar:
     # Reference navigation: real, role-authorized tabs only; same callbacks.
     _sb_group = None
     for _p in NAV_PAGES:
+        if _p == "Trung tâm công việc" and "Việc hôm nay" in NAV_PAGES and _nav != _p: continue   # UX B: trùng "Việc của tôi"; chuông/cảnh báo vẫn mở được trang này
         _sb_group_next = NAV_GROUPS.get(_p, "Khác")
         if _sb_group != _sb_group_next:
             _sb_group = _sb_group_next
             st.markdown(f'<div class="crm-sbgrp">{_esc(_sb_group)}</div>', unsafe_allow_html=True)
-        st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}",
+        st.button("Việc của tôi" if _p == "Việc hôm nay" else _p, key=f"sb_nav_{ALL_PAGES.index(_p)}",
                   type="primary" if _p == _nav else "secondary",
                   width="stretch", on_click=_go_page, args=(_p,))
 # Staging-only taskbar: render after navigation and before page content.
@@ -14140,7 +14141,7 @@ if t5:
                 "⏱️ ĐẾM NGƯỢC GIAO HÀNG" if _focus["kind"] == "follow" else "🚛 KIỆN HÀNG & HQ")
         st.info(f"Đang xử lý **{_focus['po']}** · {_focus.get('customer', '')}. Mở tab **{_tab}** bên dưới. "
                 f"{_focus.get('next', '')}")
-    render_alerts(cached_alerts(), "trk")
+    # UX B (06/11): bỏ khối cảnh báo lặp ở đầu Tracking – mọi cảnh báo nằm ở "Việc của tôi" (1 nơi duy nhất)
     _tk_labels = ["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"]
     _tk_default = (_tk_labels[0] if _focus.get("kind") == "follow" else
                    _tk_labels[2] if _focus.get("kind") == "customs" else
