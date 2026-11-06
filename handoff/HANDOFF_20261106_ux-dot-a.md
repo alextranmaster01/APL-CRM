@@ -8,3 +8,9 @@
 - Hồ sơ PO: chi tiết chia 3 tab Item / Các bước / Lịch sử.
 **Kiểm chéo liên động:** quyền ROLE_PAGES/NAV_ORDER không đổi; `_pending_nav`, `_pending_unified_po`, `_progress_target` giữ nguyên luồng; Trung tâm công việc V4 vẫn vào được từ menu; module erp_workspace_taskbar không còn gọi (file giữ). Tests-erp: 2 test chụp thiết kế cũ (header popover, cấm ô tìm) cập nhật theo bố cục mới; còn 101 lỗi giống staging gốc. CI AppTest 2 bước OK. Smoke 4 vai trò + 9 trang 0 exception.
 **Còn dở (đợt B/C):** Đơn hàng gộp Tracking/HQ/Giao thành bộ lọc; Tài chính 3 tab; Báo giá danh sách + nút ＋; chụp màn hình thật để PDCA.
+
+## Đợt B (cùng ngày, PR sau #164)
+- Tracking: bỏ khối cảnh báo lặp đầu trang (`render_alerts(..., "trk")`) – cảnh báo chỉ còn ở Việc của tôi. Tab Tracking giữ nguyên.
+- Thanh bên: "Việc hôm nay" hiển thị là "Việc của tôi"; ẩn "Trung tâm công việc" khỏi menu khi vai trò có Việc của tôi (chuông/cảnh báo vẫn chuyển tới trang này qua `_pending_nav`, Admin vẫn thấy).
+- Kiểm chéo: không test/luồng nào dùng key `trk_*` của khối cảnh báo; quyền, NAV_ORDER không đổi. tests-erp 101 lỗi có sẵn; CI AppTest OK; smoke 4 vai trò 9 trang OK.
+- Quyết định PDCA: KHÔNG gộp hẳn Tracking/HQ/Giao vào Quản lý PO lúc này – rủi ro vỡ luồng alert→Tracking của V4 cao, lợi ích nhỏ khi màn đầu đã là hàng đợi + hồ sơ PO. Để anh dùng thử rồi quyết.
