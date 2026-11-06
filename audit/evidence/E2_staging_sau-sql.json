@@ -1,0 +1,512 @@
+[
+ {
+  "id": "E2-001",
+  "role": "Giám đốc",
+  "page": "(đăng nhập)",
+  "status": "PASS",
+  "sec": 15.8,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-002",
+  "role": "Giám đốc",
+  "page": "Trung tâm công việc",
+  "status": "PASS",
+  "sec": 4.2,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-003",
+  "role": "Giám đốc",
+  "page": "Việc hôm nay",
+  "status": "PASS",
+  "sec": 2.8,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-004",
+  "role": "Giám đốc",
+  "page": "Dashboard",
+  "status": "PASS",
+  "sec": 5.5,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-005",
+  "role": "Giám đốc",
+  "page": "Báo giá",
+  "status": "PASS",
+  "sec": 2.6,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-006",
+  "role": "Giám đốc",
+  "page": "Quản lý PO",
+  "status": "PASS",
+  "sec": 3.7,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-007",
+  "role": "Giám đốc",
+  "page": "Dự án",
+  "status": "PASS",
+  "sec": 2.9,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-008",
+  "role": "Giám đốc",
+  "page": "Tracking",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-009",
+  "role": "Giám đốc",
+  "page": "Giao nhận & sửa chữa",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-010",
+  "role": "Giám đốc",
+  "page": "Hóa đơn & Chứng từ",
+  "status": "PASS",
+  "sec": 3.2,
+  "exception": [],
+  "error_boxes": [
+   "Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn."
+  ]
+ },
+ {
+  "id": "E2-011",
+  "role": "Giám đốc",
+  "page": "Kho hàng",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-012",
+  "role": "Giám đốc",
+  "page": "Master data",
+  "status": "PASS",
+  "sec": 4.1,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-013",
+  "role": "Giám đốc",
+  "page": "Người dùng",
+  "status": "PASS",
+  "sec": 3.1,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-014",
+  "role": "Giám đốc",
+  "page": "CHẶN: Issue",
+  "status": "PASS",
+  "sec": 4.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-015",
+  "role": "Sales",
+  "page": "(đăng nhập)",
+  "status": "PASS",
+  "sec": 4.9,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-016",
+  "role": "Sales",
+  "page": "Trung tâm công việc",
+  "status": "PASS",
+  "sec": 3.8,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-017",
+  "role": "Sales",
+  "page": "Việc hôm nay",
+  "status": "PASS",
+  "sec": 2.7,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-018",
+  "role": "Sales",
+  "page": "Dashboard",
+  "status": "PASS",
+  "sec": 6.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-019",
+  "role": "Sales",
+  "page": "Báo giá",
+  "status": "PASS",
+  "sec": 2.6,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-020",
+  "role": "Sales",
+  "page": "Quản lý PO",
+  "status": "PASS",
+  "sec": 3.8,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-021",
+  "role": "Sales",
+  "page": "Dự án",
+  "status": "PASS",
+  "sec": 2.3,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-022",
+  "role": "Sales",
+  "page": "Tracking",
+  "status": "PASS",
+  "sec": 5.6,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-023",
+  "role": "Sales",
+  "page": "Giao nhận & sửa chữa",
+  "status": "PASS",
+  "sec": 3.2,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-024",
+  "role": "Sales",
+  "page": "Hóa đơn & Chứng từ",
+  "status": "PASS",
+  "sec": 3.5,
+  "exception": [],
+  "error_boxes": [
+   "Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn."
+  ]
+ },
+ {
+  "id": "E2-025",
+  "role": "Sales",
+  "page": "Kho hàng",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-026",
+  "role": "Sales",
+  "page": "Master data",
+  "status": "PASS",
+  "sec": 5.5,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-027",
+  "role": "Sales",
+  "page": "CHẶN: Issue",
+  "status": "PASS",
+  "sec": 2.9,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-028",
+  "role": "Sales",
+  "page": "CHẶN: Người dùng",
+  "status": "PASS",
+  "sec": 2.7,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-029",
+  "role": "Kế toán",
+  "page": "(đăng nhập)",
+  "status": "PASS",
+  "sec": 5.5,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-030",
+  "role": "Kế toán",
+  "page": "Trung tâm công việc",
+  "status": "PASS",
+  "sec": 3.7,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-031",
+  "role": "Kế toán",
+  "page": "Việc hôm nay",
+  "status": "PASS",
+  "sec": 4.5,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-032",
+  "role": "Kế toán",
+  "page": "Dashboard",
+  "status": "PASS",
+  "sec": 5.4,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-033",
+  "role": "Kế toán",
+  "page": "Tracking",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-034",
+  "role": "Kế toán",
+  "page": "Giao nhận & sửa chữa",
+  "status": "PASS",
+  "sec": 2.5,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-035",
+  "role": "Kế toán",
+  "page": "Hóa đơn & Chứng từ",
+  "status": "PASS",
+  "sec": 3.2,
+  "exception": [],
+  "error_boxes": [
+   "Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn."
+  ]
+ },
+ {
+  "id": "E2-036",
+  "role": "Kế toán",
+  "page": "Master data",
+  "status": "PASS",
+  "sec": 2.9,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-037",
+  "role": "Kế toán",
+  "page": "CHẶN: Báo giá",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-038",
+  "role": "Kế toán",
+  "page": "CHẶN: Dự án",
+  "status": "PASS",
+  "sec": 3.1,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-039",
+  "role": "Kế toán",
+  "page": "CHẶN: Issue",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-040",
+  "role": "Kế toán",
+  "page": "CHẶN: Kho hàng",
+  "status": "PASS",
+  "sec": 3.1,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-041",
+  "role": "Kế toán",
+  "page": "CHẶN: Người dùng",
+  "status": "PASS",
+  "sec": 3.1,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-042",
+  "role": "Kế toán",
+  "page": "CHẶN: Quản lý PO",
+  "status": "PASS",
+  "sec": 3.0,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-043",
+  "role": "Admin",
+  "page": "(đăng nhập)",
+  "status": "PASS",
+  "sec": 5.2,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-044",
+  "role": "Admin",
+  "page": "Trung tâm công việc",
+  "status": "PASS",
+  "sec": 2.3,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-045",
+  "role": "Admin",
+  "page": "Giao nhận & sửa chữa",
+  "status": "PASS",
+  "sec": 2.4,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-046",
+  "role": "Admin",
+  "page": "Kho hàng",
+  "status": "PASS",
+  "sec": 3.1,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-047",
+  "role": "Admin",
+  "page": "Master data",
+  "status": "PASS",
+  "sec": 2.9,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-048",
+  "role": "Admin",
+  "page": "Issue",
+  "status": "PASS",
+  "sec": 3.2,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-049",
+  "role": "Admin",
+  "page": "Người dùng",
+  "status": "PASS",
+  "sec": 3.1,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-050",
+  "role": "Admin",
+  "page": "CHẶN: Báo giá",
+  "status": "PASS",
+  "sec": 2.6,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-051",
+  "role": "Admin",
+  "page": "CHẶN: Dashboard",
+  "status": "PASS",
+  "sec": 2.5,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-052",
+  "role": "Admin",
+  "page": "CHẶN: Dự án",
+  "status": "PASS",
+  "sec": 3.2,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-053",
+  "role": "Admin",
+  "page": "CHẶN: Hóa đơn & Chứng từ",
+  "status": "PASS",
+  "sec": 2.6,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-054",
+  "role": "Admin",
+  "page": "CHẶN: Quản lý PO",
+  "status": "PASS",
+  "sec": 2.7,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-055",
+  "role": "Admin",
+  "page": "CHẶN: Tracking",
+  "status": "PASS",
+  "sec": 2.7,
+  "exception": [],
+  "error_boxes": []
+ },
+ {
+  "id": "E2-056",
+  "role": "Admin",
+  "page": "CHẶN: Việc hôm nay",
+  "status": "PASS",
+  "sec": 2.6,
+  "exception": [],
+  "error_boxes": []
+ }
+]

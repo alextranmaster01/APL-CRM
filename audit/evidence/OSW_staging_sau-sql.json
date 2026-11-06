@@ -1,0 +1,68 @@
+[
+ {
+  "id": "OSW-001",
+  "goal": "Cột mới có trên staging: db_customer_orders.line_key",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "OSW-001",
+  "goal": "Cột mới có trên staging: db_supplier_orders.line_key",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "OSW-001",
+  "goal": "Cột mới có trên staging: crm_customs_lines.supplier_line_key",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "OSW-001",
+  "goal": "Cột mới có trên staging: crm_audit.before_data",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "OSW-002",
+  "goal": "Lưu PO NCC ghi line_key vào DB, khớp khóa tính lại",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "OSW-003",
+  "goal": "Tự gợi ý nối đủ 2 dòng tờ khai ↔ dòng PO NCC",
+  "status": "PASS",
+  "detail": "['AUDIT-NCC-0611|dfba4fd9fbae9ce1', 'AUDIT-NCC-0611|78c41bdb7c09722b']"
+ },
+ {
+  "id": "OSW-004",
+  "goal": "Lưu tờ khai ghi supplier_po + supplier_line_key từng dòng",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "OSW-005",
+  "goal": "Giá vốn item: thuế 50 vào đúng dòng AUDCODE1 (theo dòng, không chia 30/20 theo trị giá)",
+  "status": "PASS",
+  "detail": "{'AUDCODE1': 50, 'AUDCODE2': 0}"
+ },
+ {
+  "id": "OSW-006",
+  "goal": "Kiểm tra liên kết: dữ liệu AUDIT không bị báo mồ côi dòng tờ khai",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "id": "OSW-007",
+  "goal": "Sửa số tiền công nợ: crm_audit có before_data (1000) và after_data (900)",
+  "status": "PASS",
+  "detail": "{'b': [{'id': 29, 'amount': 1000}], 'a': {'amount': 900}}"
+ },
+ {
+  "id": "OSW-008",
+  "goal": "Dọn sạch dữ liệu AUDIT",
+  "status": "PASS",
+  "detail": "0"
+ }
+]
