@@ -123,6 +123,7 @@ def _fmt(v):
 
 def _go(st, page, pages, action=None):
     if page not in pages:
+        st.toast(f"Vai trò của bạn không mở được trang {page}.", icon="🔒")
         return
     if action is not None:
         st.session_state["_workflow_focus"] = {
@@ -165,11 +166,19 @@ def _drill(st, kind, **filters):
     st.rerun()
 
 
-def _dossier(st, customer, po):
+def _open_all(st):
+    """06/11: đang ở Trung tâm công việc -> 'Tất cả / +N việc' mở danh sách chi tiết ngay (bản cũ chuyển sang chính trang này = bấm không thấy gì)."""
+    st.session_state["_v4_open_all"] = True
+    st.rerun()
+
+
+def _dossier(st, customer, po, pages=None):
     """Navigate by the verified pair (customer, PO), never by PO alone."""
     if not customer or not po:
         st.warning("Thiếu khách hàng hoặc mã PO; không được mở sai hồ sơ.")
         return
+    if pages is not None and "Kho hàng" not in pages:   # vai trò không có Kho hàng → mở hồ sơ PO dạng hộp thoại tại chỗ
+        st.session_state["_po_open"] = po; st.rerun()
     st.session_state["_pending_unified_po"] = (customer, po)
     st.session_state.pop("_v4_dossier", None)
     st.session_state.pop("_v4_drill", None)
@@ -198,7 +207,7 @@ def _render_record_list(st, *, title, records, table, pages, year=None, month=No
             with c2:
                 if st.button("Chi tiết ↗", key=f"v4_drill_open_{i}", width="stretch"):
                     if who and po and "Kho hàng" in pages:
-                        _dossier(st, who, po)
+                        _dossier(st, who, po, pages)
                     else:
                         st.session_state["_v4_source_row"] = detail
                         st.session_state["_v4_source_table"] = table
@@ -495,9 +504,11 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
         # and let the task center show its exact rows and next action.
         st.session_state["_erp_alert_open_group"] = incoming_alert
         if "Trung tâm công việc" in pages:
-            st.session_state["_pending_nav"] = "Trung tâm công việc"
-            st.rerun()
-        st.warning("Không có quyền mở Trung tâm công việc; không thể liên kết cảnh báo này.")
+            # 06/11 sửa treo: home CHỈ chạy ở Trung tâm công việc -> đã đúng trang; mở luôn danh sách chi tiết.
+            # (Bản cũ đặt _pending_nav = trang hiện tại rồi st.rerun() -> lặp vô hạn, bấm thông báo bị treo.)
+            st.session_state["_v4_full_alerts"] = True
+        else:
+            st.warning("Không có quyền mở Trung tâm công việc; không thể liên kết cảnh báo này.")
     sales_scope = {_str(x).casefold() for x in (my_customers or ())}
     my_actions = ([a for a in actions if _str(a.get("Đối tác")).casefold() in sales_scope]
                   if _str((user or {}).get("role")) == "Sales"
@@ -536,7 +547,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                             for i, (who, po) in enumerate(found):
                                 if st.button(f"📂 {po} · {who} ↗", key=f"v4_search_po_{i}",
                                              width="stretch"):
-                                    _dossier(st, who, po)
+                                    _dossier(st, who, po, pages)
                             if not found:
                                 st.info("Không tìm thấy PO hợp lệ trong nguồn đã được cấp quyền.")
                     else:
@@ -659,7 +670,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                         info.markdown(f"**{escape(po)}** · {escape(who)}")
                                         if open_col.button("Hồ sơ ↗", key=f"v4_recent_po_open_{index}",
                                                            width="stretch"):
-                                            _dossier(st, who, po)
+                                            _dossier(st, who, po, pages)
                             else:
                                 st.caption("Chưa có PO với đủ mã khách hàng và mã PO để liên kết an toàn.")
                         else:
@@ -731,7 +742,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 h1, h2 = st.columns([4, 1], vertical_alignment="center")
                 h1.markdown(f"### 🚨 Công việc ưu tiên ({len(actions)})")
                 if h2.button("Tất cả →", key="v4_priority_all"):
-                    _go(st, "Trung tâm công việc", pages) if "Trung tâm công việc" in pages else _open_detail(st, actions[0], actions) if actions else None
+                    _open_all(st) if "Trung tâm công việc" in pages else _open_detail(st, actions[0], actions) if actions else None
                 labels = (("Quá hạn / khẩn","red"), ("Hôm nay","gold"), ("Sắp đến hạn","blue"))
                 columns = st.columns(3, gap="small")
                 for i, ((label, tone), c) in enumerate(zip(labels, columns)):
@@ -750,11 +761,11 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                 st.caption("Chưa có cảnh báo trong nhóm")
                             if len(groups[label]) > 2:
                                 if st.button(f"+{len(groups[label])-2} việc →", key=f"v4_kb_more_{i}"):
-                                    _go(st, "Trung tâm công việc", pages) if "Trung tâm công việc" in pages else _open_detail(st, groups[label][2], actions)
+                                    _open_all(st) if "Trung tâm công việc" in pages else _open_detail(st, groups[label][2], actions)
                 missing = len(groups["Cần hoàn thiện"])
                 if missing:
                     if st.button(f"📄 Cần hoàn thiện hồ sơ / thông tin · {missing} việc →", key="v4_missing_details"):
-                        _go(st, "Trung tâm công việc", pages) if "Trung tâm công việc" in pages else _open_detail(st, groups["Cần hoàn thiện"][0], actions)
+                        _open_all(st) if "Trung tâm công việc" in pages else _open_detail(st, groups["Cần hoàn thiện"][0], actions)
         with tracking_col:
             with st.container(key="v4_tracking"):
                 st.markdown("### 📦 Trạng thái đơn hàng")

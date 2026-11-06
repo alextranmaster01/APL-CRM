@@ -7758,6 +7758,8 @@ def po_dossier(g, key="dz"):
     a, b = st.columns([3, 2], vertical_alignment="center")
     a.markdown(f"### {_esc(g['number'])}  \n{_esc(g['customer'])}" + (f" · **{to_float(g['value']):,.0f} VND**" if price else ""))
     if nx and nx[1] in NAV_PAGES and b.button(f"➡️ {nx[0]}", key=f"{key}_go", type="primary", width="stretch", help=f"Mở {nx[1]}"):
+        _k = {"Tracking": "tracking", "Hóa đơn & Chứng từ": "payment"}.get(nx[1], "")
+        st.session_state["_workflow_focus"] = {"po": g["number"], "customer": g["customer"], "kind": _k, "next": nx[0]}
         st.session_state["_pending_nav"] = nx[1]; st.rerun()
     st.markdown(stage_bar_html(i) + flags_html(fl), unsafe_allow_html=True)
     if "Kho hàng" in NAV_PAGES and st.button("🔗 Mở Hồ sơ PO thống nhất (xem/sửa đủ dữ liệu)", key=f"{key}_hub"):   # nối hub V4 (khách + PO)
@@ -7804,6 +7806,54 @@ def po_open(q):
 def _gsearch_go():
     q = safe_str(st.session_state.get("gsearch")); st.session_state["gsearch"] = ""
     if q: po_open(q)
+# UX 06/11: thanh "Việc cần làm" – vào từ cảnh báo chỉ thấy 1 việc + 3 bước, không nhiễu
+FOCUS_STEPS = {
+    "tracking": ("Trang Tracking › tab 📦 THEO DÕI", ["Tìm số PO ở ô lọc", "Đổi trạng thái / ETA (Delivered cần ảnh)", "Bấm Lưu"]),
+    "follow": ("Trang Tracking › tab ⏱️ ĐẾM NGƯỢC", ["Tìm số PO", "Ghi ngày giao thực tế", "Bấm Lưu"]),
+    "customs": ("Trang Tracking › tab 🚛 KIỆN HÀNG & HQ", ["Chọn tờ khai", "Gắn tờ khai với PO", "Bấm Lưu"]),
+    "payment": ("Hóa đơn & Chứng từ › 💸 Thanh toán & xuất HĐ", ["Tick PO", "Nhập số HĐ / ngày thu", "Bấm nút xanh xác nhận"]),
+    "supplier_payment": ("Hóa đơn & Chứng từ › 🏦 Trả NCC", ["Chọn đợt trả", "Nhập số tiền thực trả", "Bấm Lưu"]),
+    "doc_review": ("Hóa đơn & Chứng từ › 📋 Theo PO", ["Xem cột Còn thiếu", "Tải file ở 📁 Chứng từ", "Kiểm cột chuyển ✓"]),
+}
+def render_focus_bar():
+    """Cuốn chiếu: 1 việc · 3 bước · tự nhận biết khi xong → mở luôn việc kế tiếp cùng loại (không quay lại danh sách)."""
+    import html
+    from erp_workflow import action_queue
+    if st.session_state.get("_workflow_focus"):          # các trang pop focus khi đã chọn PO → giữ bản sao cho thanh
+        st.session_state["_focus_bar"] = dict(st.session_state["_workflow_focus"])
+    f = st.session_state.get("_focus_bar") or {}
+    if not f or not (f.get("po") or f.get("kind") in FOCUS_STEPS): return
+    if f.get("page") and f["page"] != st.session_state.get("main_nav"):   # người dùng tự đi trang khác → ẩn thanh
+        st.session_state.pop("_focus_bar", None); return
+    f.setdefault("page", st.session_state.get("main_nav")); st.session_state["_focus_bar"] = f
+    where, steps = FOCUS_STEPS.get(f.get("kind"), ("", []))
+    grp = f.get("group"); _al = cached_alerts() if "Tracking" in NAV_PAGES else {}
+    queue = [a for a in action_queue(_al, NAV_PAGES) if a["_group"] == grp] if grp in _al else []
+    done = bool(grp in _al and f.get("po") and not any(po_key(a["PO"]) == po_key(f["po"]) for a in queue))
+    nxt = next((a for a in queue if po_key(a["PO"]) != po_key(f.get("po"))), None)
+    def _go_next():
+        st.session_state.pop("_focus_bar", None); st.session_state.pop("_workflow_focus", None)
+        if nxt:
+            st.session_state["_workflow_focus"] = {"po": nxt["PO"], "customer": nxt["Đối tác"], "kind": safe_str(nxt["_target_kind"]) or f.get("kind", ""),
+                                                   "group": grp, "next": nxt["Hành động tiếp"]}
+            st.session_state["_pending_nav"] = nxt["Trang xử lý"]
+        else: st.session_state["_pending_nav"] = "Việc hôm nay"
+        st.rerun()
+    e = lambda x: html.escape(safe_str(x))
+    with st.container(border=True):
+        c1, c2, c3 = st.columns([6, 1.6, .6], vertical_alignment="center")
+        if done:
+            c1.success(f"✅ Đã xử lý xong **{e(f['po'])}**." + (f" Còn {len(queue)} việc cùng loại." if queue else " Hết việc cùng loại."))
+            if c2.button(f"➡️ Việc kế: {nxt['PO']}" if nxt else "🏠 Về Việc của tôi", key="focus_next", type="primary"): _go_next()
+        else:
+            c1.markdown(f"🎯 **{e(f.get('po')) or 'Việc đang xử lý'}** · {e(f.get('customer'))}"
+                        + (f"  \n**Việc cần làm:** {e(f.get('next'))}" if f.get("next") else "")
+                        + (f"  \n📍 Làm ngay tại {where} bên dưới (đã lọc sẵn PO này)" if where else "")
+                        + ("  \n" + " → ".join(f"**{i}.** {x}" for i, x in enumerate(steps, 1)) if steps else ""))
+            if c2.button("✅ Xong, việc kế" if nxt else "✅ Xong", key="focus_done", help="Chuyển ngay sang việc tiếp theo cùng loại"): _go_next()
+        if c3.button("✖", key="focus_close", help="Ẩn thanh này"):
+            st.session_state.pop("_workflow_focus", None); st.session_state.pop("_focus_bar", None); st.rerun()
+
 
 @st.dialog("🗂 Hồ sơ PO", width="large")
 def po_dialog(q):
@@ -9998,6 +10048,7 @@ with st.container(key="crm_header"):
                 st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 if "Việc hôm nay" in NAV_PAGES and st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
+render_focus_bar()
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
@@ -10132,10 +10183,10 @@ if _nav == "Trung tâm công việc":
     )
     # Preserve the proven warning→row→owner flow, without making the home screen
     # another giant form. Never nest expanders (unsupported by Streamlit).
-    if st.session_state.get("_v4_full_alerts"):
+    if st.session_state.get("_v4_full_alerts") or st.session_state.get("_v4_open_all"):
         st.markdown("### Chi tiết công việc · mở đúng hồ sơ PO")
         if st.button("▴ Thu gọn danh sách chi tiết", key="v4_close_full_alerts"):
-            st.session_state["_v4_full_alerts"] = False
+            st.session_state["_v4_full_alerts"] = False; st.session_state.pop("_v4_open_all", None)
             st.rerun()
         render_control_center(
             st=st, user=CURRENT_USER, pages=NAV_PAGES, alerts=_erp_alerts,
@@ -14589,11 +14640,6 @@ if t5:
     with tk_r, toolbar():
         if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): _RUN_CACHE.clear(); st.cache_data.clear(); st.rerun()
     _focus = st.session_state.get("_workflow_focus") or {}
-    if _focus and _focus.get("kind") in ("tracking", "follow", "customs"):
-        _tab = ("📦 THEO DÕI (ACTIVE)" if _focus["kind"] == "tracking" else
-                "⏱️ ĐẾM NGƯỢC GIAO HÀNG" if _focus["kind"] == "follow" else "🚛 KIỆN HÀNG & HQ")
-        st.info(f"Đang xử lý **{_focus['po']}** · {_focus.get('customer', '')}. Mở tab **{_tab}** bên dưới. "
-                f"{_focus.get('next', '')}")
     # UX B (06/11): bỏ khối cảnh báo lặp ở đầu Tracking – mọi cảnh báo nằm ở "Việc của tôi" (1 nơi duy nhất)
     _tk_labels = ["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"]
     _tk_default = (_tk_labels[0] if _focus.get("kind") == "follow" else
@@ -16207,10 +16253,6 @@ if t_issue:
     # =============================================================================
 if t_docs:
     _focus_fin = st.session_state.get("_workflow_focus") or {}
-    if _focus_fin and _focus_fin.get("kind") in ("payment", "supplier_payment"):
-        _target_fin = "🏦 Trả NCC" if _focus_fin["kind"] == "supplier_payment" else "📋 Theo PO / 💸 Thanh toán & xuất HĐ"
-        st.info(f"Đang xử lý **{_focus_fin.get('po', '')}** · {_focus_fin.get('customer', '')}. "
-                f"Mở tab **{_target_fin}** bên dưới. {_focus_fin.get('next', '')}")
     sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
         f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
         help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.")
