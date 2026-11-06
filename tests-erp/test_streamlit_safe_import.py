@@ -29,8 +29,11 @@ class StreamlitSafeImportTests(unittest.TestCase):
         body = SOURCE.split('elif step == "executing":', 1)[1].split(
             '# --- BẢNG KHO (rộng hết màn hình) ---', 1)[0]
         self.assertIn('"expected"', body)
-        self.assertIn('"p_existing": enrich', body)
+        # 06/11: 'Chỉ import dòng mới' -> RPC chỉ điền ô trống; 'GHI ĐÈ' (mật khẩu) -> kho_overwrite_rows (nhật ký trước/sau, lỗi thì trả lại)
+        self.assertIn('"p_existing": rpc_existing', body)
+        self.assertIn('n_over = kho_overwrite_rows(pairs)', body)
         self.assertIn('planned_dup_ids', body)
+        self.assertNotIn('.delete()', body)   # không bao giờ xóa dòng kho khi import
 
 if __name__ == "__main__":
     unittest.main()
