@@ -7787,20 +7787,43 @@ FOCUS_STEPS = {
     "doc_review": ("Hóa đơn & Chứng từ › 📋 Theo PO", ["Xem cột Còn thiếu", "Tải file ở 📁 Chứng từ", "Kiểm cột chuyển ✓"]),
 }
 def render_focus_bar():
+    """Cuốn chiếu: 1 việc · 3 bước · tự nhận biết khi xong → mở luôn việc kế tiếp cùng loại (không quay lại danh sách)."""
     import html
-    f = st.session_state.get("_workflow_focus") or {}
+    from erp_workflow import action_queue
+    if st.session_state.get("_workflow_focus"):          # các trang pop focus khi đã chọn PO → giữ bản sao cho thanh
+        st.session_state["_focus_bar"] = dict(st.session_state["_workflow_focus"])
+    f = st.session_state.get("_focus_bar") or {}
     if not f or not (f.get("po") or f.get("kind") in FOCUS_STEPS): return
+    if f.get("page") and f["page"] != st.session_state.get("main_nav"):   # người dùng tự đi trang khác → ẩn thanh
+        st.session_state.pop("_focus_bar", None); return
+    f.setdefault("page", st.session_state.get("main_nav")); st.session_state["_focus_bar"] = f
     where, steps = FOCUS_STEPS.get(f.get("kind"), ("", []))
+    grp = f.get("group"); _al = cached_alerts() if "Tracking" in NAV_PAGES else {}
+    queue = [a for a in action_queue(_al, NAV_PAGES) if a["_group"] == grp] if grp in _al else []
+    done = bool(grp in _al and f.get("po") and not any(po_key(a["PO"]) == po_key(f["po"]) for a in queue))
+    nxt = next((a for a in queue if po_key(a["PO"]) != po_key(f.get("po"))), None)
+    def _go_next():
+        st.session_state.pop("_focus_bar", None); st.session_state.pop("_workflow_focus", None)
+        if nxt:
+            st.session_state["_workflow_focus"] = {"po": nxt["PO"], "customer": nxt["Đối tác"], "kind": safe_str(nxt["_target_kind"]) or f.get("kind", ""),
+                                                   "group": grp, "next": nxt["Hành động tiếp"]}
+            st.session_state["_pending_nav"] = nxt["Trang xử lý"]
+        else: st.session_state["_pending_nav"] = "Việc hôm nay"
+        st.rerun()
+    e = lambda x: html.escape(safe_str(x))
     with st.container(border=True):
-        c1, c2, c3 = st.columns([6, 1.4, 1], vertical_alignment="center")
-        c1.markdown(f"🎯 **{html.escape(safe_str(f.get('po')) or 'Việc đang xử lý')}** · {html.escape(safe_str(f.get('customer')))}"
-                    + (f"  \n**Việc cần làm:** {html.escape(safe_str(f.get('next')))}" if f.get("next") else "")
-                    + (f"  \n📍 {where}" if where else "")
-                    + ("  \n" + " → ".join(f"**{i}.** {x}" for i, x in enumerate(steps, 1)) if steps else ""))
-        if c2.button("✅ Xong", key="focus_done", help="Về Việc của tôi"):
-            st.session_state.pop("_workflow_focus", None); st.session_state["_pending_nav"] = "Việc hôm nay"; st.rerun()
+        c1, c2, c3 = st.columns([6, 1.6, .6], vertical_alignment="center")
+        if done:
+            c1.success(f"✅ Đã xử lý xong **{e(f['po'])}**." + (f" Còn {len(queue)} việc cùng loại." if queue else " Hết việc cùng loại."))
+            if c2.button(f"➡️ Việc kế: {nxt['PO']}" if nxt else "🏠 Về Việc của tôi", key="focus_next", type="primary"): _go_next()
+        else:
+            c1.markdown(f"🎯 **{e(f.get('po')) or 'Việc đang xử lý'}** · {e(f.get('customer'))}"
+                        + (f"  \n**Việc cần làm:** {e(f.get('next'))}" if f.get("next") else "")
+                        + (f"  \n📍 Làm ngay tại {where} bên dưới (đã lọc sẵn PO này)" if where else "")
+                        + ("  \n" + " → ".join(f"**{i}.** {x}" for i, x in enumerate(steps, 1)) if steps else ""))
+            if c2.button("✅ Xong, việc kế" if nxt else "✅ Xong", key="focus_done", help="Chuyển ngay sang việc tiếp theo cùng loại"): _go_next()
         if c3.button("✖", key="focus_close", help="Ẩn thanh này"):
-            st.session_state.pop("_workflow_focus", None); st.rerun()
+            st.session_state.pop("_workflow_focus", None); st.session_state.pop("_focus_bar", None); st.rerun()
 
 
 @st.dialog("🗂 Hồ sơ PO", width="large")
