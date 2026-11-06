@@ -7582,17 +7582,19 @@ def po_dossier(g, key="dz"):
     st.markdown(stage_bar_html(i) + flags_html(fl), unsafe_allow_html=True)
     if "Kho hàng" in NAV_PAGES and st.button("🔗 Mở Hồ sơ PO thống nhất (xem/sửa đủ dữ liệu)", key=f"{key}_hub"):   # nối hub V4 (khách + PO)
         st.session_state["_pending_unified_po"] = (g["customer"], g["number"]); st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
+    t_it, t_st, t_hi = st.tabs(["📦 Item", "🧭 Các bước", "🕘 Lịch sử"])   # UX A: chi tiết chia tab, không dồn 1 trang
     rows = g.get("rows") or g.get("suppliers") or []
-    if rows:
-        it = pd.DataFrame([{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Specs": safe_str(r.get("specs")), "SL": to_float(r.get("qty")),
-                            **({"Đơn giá": to_float(r.get("unit_price")), "Thành tiền": to_float(r.get("total_price"))} if price else {})} for r in rows])
-        st.dataframe(it, hide_index=True, width="stretch", height=min(36 * len(it) + 40, 260),
-                     column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Đơn giá", "Thành tiền")})
-    c1, c2 = st.columns(2)
-    with c1.expander("Chi tiết từng bước", expanded=False):
+    with t_it:
+        if rows:
+            it = pd.DataFrame([{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Specs": safe_str(r.get("specs")), "SL": to_float(r.get("qty")),
+                                **({"Đơn giá": to_float(r.get("unit_price")), "Thành tiền": to_float(r.get("total_price"))} if price else {})} for r in rows])
+            st.dataframe(it, hide_index=True, width="stretch", height=min(36 * len(it) + 40, 320),
+                         column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Đơn giá", "Thành tiền")})
+        else: st.caption("Chưa có dòng hàng.")
+    with t_st:
         ic = {"done": "✅", "doing": "🟠", "todo": "⚪", "na": "–"}
         st.markdown("\n".join(f"{ic[l]} **{_esc(n)}**: {_esc(t)}" for n, t, l, _ in steps))
-    with c2.expander("Lịch sử gần đây", expanded=False):
+    with t_hi:
         P = safe_str(g["number"]).upper()
         try: h = [r for r in fetch_all_rows("crm_audit") if P in f"{r.get('action')} {r.get('detail')}".upper()]
         except Exception: h = []
@@ -7745,6 +7747,64 @@ def render_po_profile(groups):
             index=lambda i: po_group_text(pool[i]))
         if pick is None: return
         po_dossier(pool[pick], "today_po")
+
+# ===== UX ĐỢT A (06/11): "Việc của tôi" – 1 mục đích: biết việc nào làm trước, bấm là làm =====
+_URG = {"bad": "🔴 Quá hạn / gấp", "warn": "🟠 Cần làm hôm nay", "info": "🔵 Sắp tới"}
+_AL_TXT = {"not_ordered": ("PO NCC chưa đặt hàng", "bad", "Đặt NCC"), "order_soon": ("Sắp hết hạn đặt NCC", "warn", "Đặt NCC"),
+           "late_ncc": ("NCC giao về trễ", "bad", "Hỏi NCC"), "overdue": ("Giao khách quá hạn", "bad", "Giao hàng"),
+           "due_soon": ("Sắp đến hạn giao", "info", "Chuẩn bị giao"), "ready": ("Hàng đã về – cần giao", "warn", "Giao hàng"),
+           "need_invoice": ("Đã giao – chờ xuất HĐ", "warn", "Xuất HĐ"), "pay_overdue": ("Công nợ quá hạn", "bad", "Thu tiền"),
+           "pay_soon": ("Công nợ sắp đến hạn", "info", "Nhắc thu")}
+
+def my_work_items(qk):
+    """Gom MỌI nguồn việc (cảnh báo, báo giá chờ, trả NCC, PO cần chốt, QC, chứng từ) thành 1 danh sách 1 dòng = 1 việc."""
+    al = cached_alerts() if "Tracking" in NAV_PAGES else {}
+    on = lambda k: qk is None or k in qk
+    out = []
+    for k, (txt, lv, act) in _AL_TXT.items():
+        if not on(k): continue
+        for r in al.get(k, []):
+            out.append({"lv": lv, "PO": safe_str(r.get("PO")), "Đối tác": safe_str(r.get("Đối tác") or r.get("Khách hàng")),
+                        "Việc": f"{txt} · {safe_str(r.get('Hạn'))}".strip(" ·"), "Làm": act, "_t": (r.get("__target_kind"), r.get("__target_id"))})
+    if on("follow") and "Báo giá" in NAV_PAGES:
+        try:
+            for f in quote_followups(fetch_all_rows("crm_quotations_log"), fetch_all_rows("crm_quote_outcomes"), vn_now().date(),
+                                     MY_CUSTOMERS if CURRENT_USER["role"] == "Sales" and MY_CUSTOMERS else None):
+                vals = list(f.values())
+                out.append({"lv": "info", "PO": safe_str(f.get("Số BG") or f.get("quote_no") or (vals[0] if vals else "")), "Đối tác": safe_str(f.get("Khách hàng") or f.get("customer") or (vals[1] if len(vals) > 1 else "")),
+                            "Việc": "Báo giá chờ khách phản hồi", "Làm": "Gọi hỏi lại", "_t": None})
+        except Exception: pass
+    if on("sup_pay") and can("pay_supplier"):
+        late, near = supplier_pay_due(supplier_pay_rows() or [])
+        for r, lv in [(r, "bad") for r in late] + [(r, "warn") for r in near]:
+            out.append({"lv": lv, "PO": safe_str(r.get("supplier_po")), "Đối tác": safe_str(r.get("supplier")), "Việc": f"Trả NCC · {deadline_badge(r.get('due_date'))}", "Làm": "Trả NCC", "_t": None})
+    try:
+        ex = queue_extra(qk)
+        for k, lv, act in (("po_draft", "warn", "Tạo PO NCC"), ("qc", "warn", "QC"), ("docs", "info", "Bổ sung")):
+            for r in ex.get(k, []): out.append({"lv": lv, "PO": r["PO"], "Đối tác": r["Khách hàng"], "Việc": r["Việc"], "Làm": act, "_t": None})
+    except Exception: pass
+    return out
+
+def render_my_work():
+    st.markdown(f"## Việc của tôi <span style='font-size:14px;opacity:.6'>· {vn_now():%d/%m}</span>", unsafe_allow_html=True)
+    qn = st.radio("Hàng đợi", list(WORK_QUEUES), index=list(WORK_QUEUES).index(default_queue()), key="today_queue", horizontal=True, label_visibility="collapsed")
+    items = my_work_items(WORK_QUEUES[qn])
+    if not items: st.success("✅ Không có việc cần xử lý. Gõ ô tìm phía trên để mở bất kỳ PO nào."); return
+    for lv in ("bad", "warn", "info"):
+        rows = [r for r in items if r["lv"] == lv]
+        if not rows: continue
+        with st.expander(f"{_URG[lv]} · {len(rows)}", expanded=lv != "info"):
+            ev = st.dataframe(pd.DataFrame([{k: r[k] for k in ("PO", "Đối tác", "Việc", "Làm")} for r in rows]), hide_index=True, width="stretch",
+                              on_select="rerun", selection_mode="single-row", key=f"mw_{lv}", height=min(36 * len(rows) + 40, 420))
+            sel = ev.selection.rows if ev else []
+            if sel and st.session_state.get(f"_mw_{lv}_last") != sel[0]:
+                st.session_state[f"_mw_{lv}_last"] = sel[0]; r = rows[sel[0]]
+                if r["_t"] and r["_t"][1] is not None and r["Làm"] in ("Giao hàng", "Đặt NCC", "Thu tiền"):   # việc có form tiến độ -> mở luôn form
+                    st.session_state["_progress_target"] = r["_t"]; st.session_state.pop("_progress_base", None)
+                else: po_open(r["PO"])
+                st.rerun()
+            elif not sel: st.session_state.pop(f"_mw_{lv}_last", None)
+    st.caption("Bấm 1 dòng: việc giao / đặt NCC / thu tiền mở ngay form cập nhật; việc khác mở hồ sơ PO.")
 
 def render_today():
     _h = vn_now().hour
@@ -9462,7 +9522,7 @@ for _k in ("_pending_nav", "main_nav"):
 if st.session_state.get("_pending_nav") in NAV_PAGES:
     st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
 if st.session_state.get("main_nav") not in NAV_PAGES:
-    st.session_state["main_nav"] = "Trung tâm công việc" if "Trung tâm công việc" in NAV_PAGES else NAV_PAGES[0]
+    st.session_state["main_nav"] = "Việc hôm nay" if "Việc hôm nay" in NAV_PAGES else "Trung tâm công việc" if "Trung tâm công việc" in NAV_PAGES else NAV_PAGES[0]   # UX A: màn đầu = Việc của tôi
 _nav = st.session_state["main_nav"]
 if st.session_state.get("_v4_last_page") != _nav:
     st.session_state["_v4_menu_open"] = False
@@ -9472,29 +9532,13 @@ _menu_open = False
 st.session_state["_v4_menu_open"] = False
 _short = (safe_str(CURRENT_USER["full_name"]).split() or [CURRENT_USER["username"]])[-1]
 with st.container(key="crm_header"):
-    _h_brand, _h_home, _h_sales, _h_finance, _h_ops, _h_report, _h_system, _h_bell, _h_user = st.columns(
-        [1.47, 1.13, .94, 1.07, .87, 1.05, 1.12, .57, 1.18], gap="small", vertical_alignment="center")
+    # UX A (06/11): header chỉ còn logo · ô tìm · chuông · tài khoản; menu trang ở thanh bên (không lặp 2 nơi)
+    _h_brand, _h_search, _h_bell, _h_user = st.columns([1.3, 5, .5, 1.1], gap="small", vertical_alignment="center")
     with _h_brand:
         st.markdown(f'<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>Xin chào, {_esc(_short)}</small></span></div>', unsafe_allow_html=True)
-    with _h_home:
-        if "Trung tâm công việc" in NAV_PAGES:
-            st.button("⌂  Trang chủ", key="v4_nav_home", type="primary" if _nav == "Trung tâm công việc" else "secondary",
-                      width="stretch", on_click=_go_page, args=("Trung tâm công việc",))
-    _top_groups = (
-        (_h_sales, "🛒 Sales", ("Báo giá","Quản lý PO","Dự án")),
-        (_h_finance, "▤ Finance", ("Hóa đơn & Chứng từ","Dashboard")),
-        (_h_ops, "🚚 Ops", ("Tracking","Kho hàng","Giao nhận & sửa chữa")),
-        (_h_report, "▥ Báo cáo", ("Dashboard","Việc hôm nay")),
-        (_h_system, "⚙ Hệ thống", ("Master data","Issue","Người dùng")),
-    )
-    for _column, _group_name, _group_pages in _top_groups:
-        _permitted = [p for p in _group_pages if p in NAV_PAGES]
-        if not _permitted: continue
-        with _column:
-            with st.popover(_group_name):
-                for _p in _permitted:
-                    st.button(_p, key=f"v4_nav_{_group_name}_{ALL_PAGES.index(_p)}",
-                              width="stretch", on_click=_go_page, args=(_p,))
+    with _h_search:
+        if "Việc hôm nay" in NAV_PAGES:
+            st.text_input("Tìm", key="gsearch", placeholder="🔍 Tìm PO, PO NCC, số hóa đơn, mã hàng, khách… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
             if not _notices: st.caption("Không có thông báo.")
@@ -9529,9 +9573,7 @@ with st.container(key="crm_header"):
             if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
                 st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
-if "Việc hôm nay" in NAV_PAGES:   # tìm toàn cục (06/11): PO / PO NCC / số HĐ / mã hàng / khách -> Enter mở thẳng hồ sơ PO
-    st.text_input("Tìm", key="gsearch", placeholder="🔍 Tìm PO, PO NCC, số hóa đơn, mã hàng, tên khách… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
-    if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
+if "Việc hôm nay" in NAV_PAGES and st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
@@ -9540,9 +9582,6 @@ with st.sidebar:
                 '<span class="crm-brand-txt">APL <b>CRM</b></span></div>', unsafe_allow_html=True)
     st.markdown(ico3d_css({f"sb_nav_{ALL_PAGES.index(p)}": NAV_ICONS[p] for p in NAV_PAGES if p in NAV_ICONS}), unsafe_allow_html=True)
     # Reference navigation: real, role-authorized tabs only; same callbacks.
-    st.caption("WORKSPACE · DANH MỤC")
-    if "Kho hàng" in NAV_PAGES and st.button("🔗 Tìm hồ sơ PO (mọi nghiệp vụ)",key="sb_hub_search",width="stretch"):
-        st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
     _sb_group = None
     for _p in NAV_PAGES:
         _sb_group_next = NAV_GROUPS.get(_p, "Khác")
@@ -9552,15 +9591,8 @@ with st.sidebar:
         st.button(_p, key=f"sb_nav_{ALL_PAGES.index(_p)}",
                   type="primary" if _p == _nav else "secondary",
                   width="stretch", on_click=_go_page, args=(_p,))
-    with st.container(key="v4_sidebar_status"):
-        st.markdown("**● Tình trạng hệ thống**")
-        st.caption("☁ Google Drive · " + ("Lỗi kết nối" if _drive_err else "Chưa phát hiện lỗi kết nối"))
-        st.caption("▣ Supabase · xem trạng thái từng nguồn dữ liệu")
-        st.caption(f"🔔 {len(_notices)} thông báo / cảnh báo theo quyền")
 # Staging-only taskbar: render after navigation and before page content.
-from erp_workspace_taskbar import render_taskbar as _render_workspace_taskbar
-_render_workspace_taskbar(NAV_PAGES, _nav)
-del _render_workspace_taskbar
+# UX A: bỏ taskbar (trùng menu bên trái)
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
@@ -9690,10 +9722,10 @@ if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
 _iss_tab = contextlib.nullcontext()
 if _nav == "Việc hôm nay":
     if "Issue" in _role_pages:
-        _td_tab, _iss_tab = st.tabs(["☀️ Việc hôm nay", "🐞 Issue"])
-        with _td_tab: render_today()
+        _td_tab, _iss_tab = st.tabs(["☀️ Việc của tôi", "🐞 Issue"])
+        with _td_tab: render_my_work()
         t_issue = True
-    else: render_today()
+    else: render_my_work()
 if _nav == "Dashboard" and "Báo cáo quản trị" in _role_pages:
     with st.expander("📈 Báo cáo quản trị – tuần / tháng / quý / năm, lãi dự kiến vs thực tế", expanded=False): render_report()
 # Staging Dashboard: lazily reveal sections without nesting Streamlit expanders.
