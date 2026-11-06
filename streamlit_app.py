@@ -7787,6 +7787,7 @@ FOCUS_STEPS = {
     "doc_review": ("Hóa đơn & Chứng từ › 📋 Theo PO", ["Xem cột Còn thiếu", "Tải file ở 📁 Chứng từ", "Kiểm cột chuyển ✓"]),
 }
 def render_focus_bar():
+    import html
     f = st.session_state.get("_workflow_focus") or {}
     if not f or not (f.get("po") or f.get("kind") in FOCUS_STEPS): return
     where, steps = FOCUS_STEPS.get(f.get("kind"), ("", []))
