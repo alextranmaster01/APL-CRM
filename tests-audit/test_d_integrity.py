@@ -228,3 +228,56 @@ def test_FL004_other_po_and_sheet_rows_untouched(A, fakedb):
                                      {"id": 902, "source": "CRM", "po_no": "P1", "customer": "BETA", "follow_key": "z", "status": "open"}]
     A.follow_from_crm_po("P1", "ACME", _po_df(("A", 1)), _dt.date(2026, 11, 1))
     assert {900, 901, 902} <= {r["id"] for r in fakedb.tables["crm_po_follow"]}
+
+
+# ---- Kho: nút "♻️ Import & GHI ĐÈ dòng trùng" phải ghi đè thật (06/11, lỗi từ thread test: 90 RMB vẫn là 100)
+def test_KO001_overwrite_replaces_price_keeps_blank_cells(A, fakedb):
+    fakedb.tables["crm_purchases"] = [{"id": 1, "po_no": "P1", "item_name": "Van", "buying_price_rmb": 100, "leadtime": "2W", "qty": 1}]
+    cur = dict(fakedb.tables["crm_purchases"][0])
+    assert A.kho_overwrite_rows([(cur, {"po_no": "P1", "item_name": "Van", "buying_price_rmb": 90, "leadtime": "", "qty": 1})]) == 1
+    row = fakedb.tables["crm_purchases"][0]
+    assert row["buying_price_rmb"] == 90 and row["leadtime"] == "2W"
+
+
+def test_KO002_overwrite_logs_before_after(A, fakedb, monkeypatch):
+    logs = []
+    monkeypatch.setitem(A._ns, "audit", lambda *a, **k: logs.append(k))
+    fakedb.tables["crm_purchases"] = [{"id": 1, "buying_price_rmb": 100}]
+    A.kho_overwrite_rows([(dict(fakedb.tables["crm_purchases"][0]), {"buying_price_rmb": 90})])
+    assert {"before": {"id": 1, "buying_price_rmb": 100}, "after": {"buying_price_rmb": 90}}.items() <= logs[-1].items()
+
+
+def test_KO003_failure_midway_restores_rows(A, fakedb, monkeypatch):
+    fakedb.tables["crm_purchases"] = [{"id": 1, "buying_price_rmb": 100}, {"id": 2, "buying_price_rmb": 200}]
+    real = A._ns["db_update"]; n = {"c": 0}
+    def flaky(t, pay, col, val):
+        n["c"] += 1
+        if n["c"] == 2: raise TimeoutError("mất mạng")
+        return real(t, pay, col, val)
+    monkeypatch.setitem(A._ns, "db_update", flaky)
+    cur = [dict(r) for r in fakedb.tables["crm_purchases"]]
+    import pytest
+    with pytest.raises(TimeoutError):
+        A.kho_overwrite_rows([(cur[0], {"buying_price_rmb": 90}), (cur[1], {"buying_price_rmb": 190})])
+    assert [r["buying_price_rmb"] for r in fakedb.tables["crm_purchases"]] == [100, 200]
+
+
+def test_KO004_identical_row_not_rewritten(A, fakedb):
+    fakedb.tables["crm_purchases"] = [{"id": 1, "buying_price_rmb": 100.0, "item_name": "Van"}]
+    assert A.kho_overwrite_rows([(dict(fakedb.tables["crm_purchases"][0]), {"buying_price_rmb": 100, "item_name": " Van "})]) == 0
+
+
+def test_KO005_unmatched_customer_message_restored():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+    assert "dòng chưa ghép được khách (bỏ qua – thêm khách ở Master data rồi import lại)" in src
+    assert "hrecs, n_dup, n_noc = price_history_records" in src
+
+
+def test_KO006_not_null_error_is_not_reported_as_missing_column(A):
+    """Ô bắt buộc trống (not-null) trước đây bị báo nhầm 'Supabase thiếu cột item_code' -> người dùng đi sửa DB sai chỗ."""
+    nn = 'null value in column "item_code" of relation "crm_purchases" violates not-null constraint'
+    miss = 'column "foo" of relation "crm_purchases" does not exist'
+    assert A._missing_column(Exception(nn)) is None
+    assert A._missing_column(Exception(miss)) == "foo"
+    assert A._missing_column(Exception("Could not find the 'bar' column of 'x' in the schema cache")) == "bar"

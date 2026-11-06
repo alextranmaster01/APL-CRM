@@ -1381,7 +1381,7 @@ supabase = _ClientProxy(_raw_supabase)
 def _missing_column(err):
     """Lấy tên cột không tồn tại từ thông báo lỗi Supabase/PostgREST (nếu là lỗi thiếu cột)."""
     s = str(err)
-    m = re.search(r"Could not find the '([^']+)' column", s) or re.search(r'column "([^"]+)" of relation', s)
+    m = re.search(r"Could not find the '([^']+)' column", s) or re.search(r'column "([^"]+)" of relation "[^"]+" does not exist', s)
     return m.group(1) if m else None
 
 def _warn_missing(table, col):
@@ -4418,6 +4418,35 @@ KHO_HISTORY_LOCK = {"po_date", "customer", "po_no", "supplier_name", "item_name"
 def is_kho_history(r):
     if safe_str(r.get("note")).startswith("Giá NCC mới"): return False
     return bool(safe_str(r.get("po_no")) or safe_str(r.get("po_date")))
+
+KHO_OVERWRITE_FIELDS = ("po_date", "customer", "po_no", "supplier_name", "item_code", "item_name", "specs", "hev_code", "imv_code", "qty",
+                        "po_unit_price_vnd", "po_total_price_vnd", "buying_price_rmb", "total_buying_price_rmb", "exchange_rate",
+                        "buying_price_vnd", "total_buying_price_vnd", "leadtime", "image_path", "type", "nuoc", "sku", "vat_pct", "image_source", "note")
+
+def kho_overwrite_plan(current, record):
+    """Ô cần GHI ĐÈ 1 dòng kho bằng dòng file: chỉ ô file CÓ giá trị và KHÁC hiện tại (ô trống trong file không xoá dữ liệu cũ)."""
+    same = lambda a, b: (abs(to_float(a) - to_float(b)) < 1e-9) if isinstance(b, (int, float)) and not isinstance(b, bool) else safe_str(a).strip() == safe_str(b).strip()
+    return {f: record[f] for f in KHO_OVERWRITE_FIELDS if f in record and safe_str(record[f]).strip() != "" and not same(current.get(f), record[f])}
+
+def kho_overwrite_rows(pairs):
+    """GHI ĐÈ dòng kho trùng (nút '♻️ Import & GHI ĐÈ'): pairs = [(dòng hiện tại trong DB, dòng file)].
+    Mỗi dòng ghi nhật ký TRƯỚC / SAU; lỗi giữa chừng -> trả lại giá trị cũ các dòng đã ghi (không để nửa vời). Trả số dòng đã đổi."""
+    done = []
+    try:
+        for cur, rec in pairs:
+            pay = kho_overwrite_plan(cur, rec)
+            if not pay: continue
+            db_update("crm_purchases", pay, "id", cur["id"])
+            done.append((cur, pay))
+    except Exception:
+        for cur, pay in reversed(done):
+            try: db_update("crm_purchases", {f: cur.get(f) for f in pay}, "id", cur["id"])
+            except Exception: pass
+        raise
+    for cur, pay in done:
+        audit("ghi đè kho từ Excel", "crm_purchases", f"id {cur['id']} · {safe_str(cur.get('po_no'))} · {safe_str(cur.get('item_name'))[:40]}",
+              before={"id": cur["id"], **{f: cur.get(f) for f in pay}}, after=pay)
+    return len(done)
 
 def kho_sig(rec):
     """Khóa trùng: dòng PO (có PO/ngày/khách) = PO + khách + ngày + mã + SL + giá bán; dòng giá mua kiểu cũ = mã + tên + quy cách + N/U."""
@@ -10938,23 +10967,28 @@ if t2:
                 st.dataframe(pd.DataFrame(st.session_state.import_dups).reindex(columns=_dv).dropna(axis=1, how="all"), hide_index=True)
 
             c1, c2 = st.columns(2)
-            if c1.button("✅ Chỉ Import dòng mới"):
+            if c1.button("✅ Chỉ Import dòng mới", help="Dòng trùng: chỉ điền ô đang trống, không đổi giá / SL đã có"):
                 st.session_state.final_import_list = st.session_state.import_non_dups
                 st.session_state.final_delete_ids = []
+                st.session_state.import_mode = "new"
                 st.session_state.import_step = "executing"; st.rerun()
-            if pw_button("♻️ Import & GHI ĐÈ dòng trùng", "btn_imp_overwrite", c2, help="Xoá các dòng trùng cũ rồi ghi dòng mới – cần mật khẩu"):
+            if pw_button("♻️ Import & GHI ĐÈ dòng trùng", "btn_imp_overwrite", c2,
+                         help="Dòng trùng: lấy giá trị trong file ghi đè lên dòng cũ (ô trống trong file giữ nguyên). Ghi nhật ký trước/sau – cần mật khẩu"):
                 st.session_state.final_import_list = st.session_state.import_dups + st.session_state.import_non_dups
                 st.session_state.final_delete_ids = st.session_state.import_dup_ids
+                st.session_state.import_mode = "overwrite"
                 st.session_state.import_step = "executing"; st.rerun()
 
         elif step == "auto_import":
             st.session_state.final_import_list = st.session_state.import_non_dups
             st.session_state.final_delete_ids = []
+            st.session_state.import_mode = "new"
             st.session_state.import_step = "executing"; st.rerun()
 
         elif step == "executing":
             final_list = [dict(r) for r in st.session_state.get("final_import_list", [])]
             planned_dup_ids = [int(i) for i in st.session_state.get("final_delete_ids", []) if i is not None]
+            overwrite = st.session_state.pop("import_mode", "new") == "overwrite"
             st.session_state.import_step = None   # uncertain RPC result: never retry blindly
             if final_list:
                 try:
@@ -10976,7 +11010,9 @@ if t2:
                         record = dups_by_sig.get(kho_sig(existing))
                         if record is None:
                             raise ValueError(f"ID {rid} đã thay đổi khóa trùng. Không được ghi đè.")
-                        enrich.append({"id": rid, "expected": expected, "record": record})
+                        if overwrite and any(safe_str(existing.get(f)) != safe_str(v) for f, v in expected.items()):
+                            raise ValueError(f"Dòng kho {rid} đã bị sửa từ khi xem trước. Hãy tải lại rồi import lại.")
+                        enrich.append({"id": rid, "expected": expected, "record": record, "_cur": existing})
                     new_rows = [r for r in final_list
                                 if not (planned_dup_ids and kho_sig(r) in dups_by_sig)]
                     if len(new_rows) + len(enrich) > 5000:
@@ -10992,30 +11028,46 @@ if t2:
                             if match:
                                 record["sku"] = match[0][1]
                                 auto_sku += 1
-                    # ONE transaction: no delete / replace. SQL updates only missing descriptive values.
-                    result = _raw_supabase.rpc("crm_import_kho_safe", {
-                        "p_new": new_rows, "p_existing": enrich,
-                        "p_actor": safe_str(CURRENT_USER.get("username")) or "staging-user"
-                    }).execute().data or {}
+                    # GHI ĐÈ (đã nhập mật khẩu): ghi giá trị file lên dòng trùng TRƯỚC, có nhật ký trước/sau; thêm dòng mới lỗi -> trả lại giá trị cũ
+                    n_over, pairs = 0, [(e.pop("_cur"), e["record"]) for e in enrich]
+                    if overwrite:
+                        n_over = kho_overwrite_rows(pairs)
+                        rpc_existing = []
+                    else: rpc_existing = [{k: v for k, v in e.items() if k != "_cur"} for e in enrich]
+                    try:
+                        # ONE transaction: thêm dòng mới (+ chế độ thường: chỉ điền ô trống dòng trùng)
+                        result = _raw_supabase.rpc("crm_import_kho_safe", {
+                            "p_new": new_rows, "p_existing": rpc_existing,
+                            "p_actor": safe_str(CURRENT_USER.get("username")) or "staging-user"
+                        }).execute().data or {}
+                    except Exception:
+                        if n_over:
+                            for cur, rec in pairs:
+                                pay = kho_overwrite_plan(cur, rec)
+                                if pay: db_update("crm_purchases", {f: cur.get(f) for f in pay}, "id", cur["id"])
+                        raise
                     if isinstance(result, list): result = result[0] if result else {}
                     inserted, enriched = int(result.get("inserted", -1)), int(result.get("enriched", -1))
-                    if inserted != len(new_rows) or enriched != len(enrich):
+                    if inserted != len(new_rows) or enriched != len(rpc_existing):
                         raise RuntimeError("Kết quả SQL không khớp, cần kiểm tra trước khi tiếp tục.")
                     _RUN_CACHE.clear()
                     _bump("crm_purchases")
-                    audit("import kho an toàn", "crm_purchases",
-                          f"{inserted} new, {enriched} enriched, no destructive replacement")
-                    msg = f"✅ Import {inserted} dòng mới · bổ sung ô trống {enriched} dòng cũ · không xóa dữ liệu."
+                    audit("import kho", "crm_purchases",
+                          f"{inserted} mới, {enriched} bổ sung ô trống, {n_over} ghi đè (nhật ký trước/sau từng dòng)")
+                    msg = (f"✅ Import {inserted} dòng mới" + (f" · tự gắn SKU MISA {auto_sku} dòng" if auto_sku else "") +
+                           (f" · GHI ĐÈ {n_over}/{len(pairs)} dòng trùng (dòng còn lại đã giống file) – xem nhật ký để biết giá trị cũ" if overwrite
+                            else f" · bổ sung ô trống {enriched} dòng cũ · không đổi giá / SL đã có") + ".")
                     hist = st.session_state.pop("_inv_hist_src", None)
                     if hist:
                         try:
                             custs = fetch_all_rows("crm_customers")
                             cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
-                            hrecs, _, _ = price_history_records([{"sheet": "KHO", "rows": hist}],
+                            hrecs, n_dup, n_noc = price_history_records([{"sheet": "KHO", "rows": hist}],
                                          cmap, fetch_all_rows("crm_quotations_log"), f"IMP-KHO-{int(time.time())}")
                             for k in range(0, len(hrecs), 200):
                                 db_insert("crm_quotations_log", hrecs[k:k + 200])
-                            msg += f" · lịch sử giá {len(hrecs)} dòng"
+                            msg += f" · Lịch sử giá đã báo: thêm {len(hrecs)}" + (f", đã có {n_dup}" if n_dup else "") + \
+                                   (f", {n_noc} dòng chưa ghép được khách (bỏ qua – thêm khách ở Master data rồi import lại)" if n_noc else "")
                         except Exception as exc:
                             msg += f" · ⚠️ Lịch sử giá chưa đồng bộ: {exc}"
                     st.session_state["_inv_msg"] = msg
