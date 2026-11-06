@@ -10,7 +10,7 @@ import subprocess
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKUP_SHA = "e5180a36eb89eae017b114afc0741da038084729"  # 06/11: mốc mới = staging sau UX đợt A/B (anh Alex duyệt cách a); commit squash trên staging (#172), vì commit nhánh e351281 không nằm trong lịch sử staging
+BACKUP_SHA = "deb5640aa017728055d07de1eb8579b48eed90da"  # 06/11: commit nhánh thao-tac-that, merge vào staging bằng MERGE COMMIT (không squash) nên nằm trong lịch sử staging
 SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
 CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
 BASE = subprocess.check_output(
