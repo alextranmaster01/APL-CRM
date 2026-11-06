@@ -40,3 +40,17 @@ Số liệu là thời gian chạy script phía server (AppTest, đã loại ph�
 - Dict memo cấp module bị xoá mỗi lần bấm → dùng `_app_memo("tên")` (chỉ cho hàm thuần).
 - Lần mở đầu tiên sau khi server khởi động vẫn ~5-10s (nạp thư viện + đọc ~15 bảng lần đầu), các lần sau nhanh.
 - Backup: /mnt/project-files/backup/staging_5cc9e3d_truoc-tang-toc-x2/.
+
+## Đợt 2 (06/11 tối) – bấm Job vẫn chậm (video QUA_HAN_DAT_HANG_NCC)
+**Nguyên nhân:** bấm 1 dòng "Việc của tôi" = 2 lần chạy script; nếu đúng lúc cache chung hết hạn (90s/lần, mà người dùng thường để app một lúc rồi mới bấm) thì app đọc lại ~20 bảng + tính lại rồi mới hiện form → 6-8s (khớp video trên Streamlit Cloud).
+**Đo (AppTest + staging, luồng bấm dòng → hiện form tiến độ):**
+| | Trước | Sau |
+|---|---|---|
+| Cache ấm | 1,7s (5 query) | 0,34s (1 query) |
+| Cache vừa hết hạn (90s) | 7,6s (24 query chờ) | 0,4s (đọc lại ở nền) |
+**Sửa:**
+- `_read_table_shared(table, ver)` thay cache_data bằng `_TABLE_STORE` (`_app_memo`): ghi qua app (phiên bản đổi) → đọc lại ngay như cũ; hết CACHE_TTL → trả bản đang có + `_refresh_bg` đọc lại ở luồng nền (chỉ thay nếu phiên bản không đổi); quá `STALE_MAX`=600s → đọc ngay. Mỗi lần trả bản sao (pickle).
+- `_data_epoch()` (cache_data): st.cache_data.clear() (nút ↻ Làm mới, test) → epoch đổi → bản cũ bỏ. `clear_data_cache()` thay mọi `st.cache_data.clear()`.
+- `cached_query` dùng cùng cơ chế (`_QUERY_STORE`); lịch sử tiến độ trong form tiến độ đi qua cached_query (crm_progress_events đã có _bump khi ghi).
+**Đánh đổi:** thay đổi NGOÀI app (sửa thẳng Supabase, Apps Script) hiện ở lần bấm kế tiếp sau khi nền đọc xong – tương đương trước (≤ 90s), không chậm hơn đáng kể.
+**Test:** PF07 (tests-audit/test_h_perf_equivalence.py) kiểm 5 trường hợp còn hạn/hết hạn/ghi/quá 10 phút/làm mới. Đo lại: `tests-audit/perf/job_click_bench.py`.
