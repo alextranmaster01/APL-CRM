@@ -7998,6 +7998,13 @@ FOCUS_STEPS = {
     "supplier_payment": ("Hóa đơn & Chứng từ › 🏦 Trả NCC", ["Chọn đợt trả", "Nhập số tiền thực trả", "Bấm Lưu"]),
     "doc_review": ("Hóa đơn & Chứng từ › 📋 Theo PO", ["Xem cột Còn thiếu", "Tải file ở 📁 Chứng từ", "Kiểm cột chuyển ✓"]),
 }
+# Cảnh báo cần THAO TÁC THẬT khác bước chung của trang (anh Alex 06/11: không chỉ bấm "đã làm")
+FOCUS_GROUP_STEPS = {
+    "not_ordered": ("Trang Tracking › khung PO NCC đang chọn", ["Mở file PO NCC (chưa có → bấm 🛒 Mở Đặt hàng NCC)", "Gửi NCC, chờ NCC xác nhận", "Tick xác nhận → ✅ Xác nhận đã đặt"]),
+    "order_soon": ("Trang Tracking › khung PO NCC đang chọn", ["Mở file PO NCC (chưa có → bấm 🛒 Mở Đặt hàng NCC)", "Gửi NCC, chờ NCC xác nhận", "Tick xác nhận → ✅ Xác nhận đã đặt"]),
+    "late_ncc": ("Trang Tracking › 📦 THEO DÕI", ["Liên hệ NCC lấy ngày giao mới", "Nhập ETA mới + đính kèm email/ảnh NCC", "Bấm 💾 LƯU TRẠNG THÁI"]),
+    "supplier_plan_review": ("Hóa đơn & Chứng từ › 🏦 Trả NCC", ["Bấm 🗓 Tạo lịch trả cho PO này", "Nhập VND thực trả + ngày (khi đã chuyển)", "Bấm Ghi nhận ĐÃ TRẢ"]),
+}
 def render_focus_bar():
     """Cuốn chiếu: 1 việc · 3 bước · tự nhận biết khi xong → mở luôn việc kế tiếp cùng loại (không quay lại danh sách)."""
     import html
@@ -8009,7 +8016,7 @@ def render_focus_bar():
     if f.get("page") and f["page"] != st.session_state.get("main_nav"):   # người dùng tự đi trang khác → ẩn thanh
         st.session_state.pop("_focus_bar", None); return
     f.setdefault("page", st.session_state.get("main_nav")); st.session_state["_focus_bar"] = f
-    where, steps = FOCUS_STEPS.get(f.get("kind"), ("", []))
+    where, steps = FOCUS_GROUP_STEPS.get(f.get("group")) or FOCUS_STEPS.get(f.get("kind"), ("", []))
     grp = f.get("group"); _al = cached_alerts() if "Tracking" in NAV_PAGES else {}
     queue = [a for a in action_queue(_al, NAV_PAGES) if a["_group"] == grp] if grp in _al else []
     done = bool(grp in _al and f.get("po") and not any(po_key(a["PO"]) == po_key(f["po"]) for a in queue))
@@ -8751,6 +8758,28 @@ def store_supplier_po_file(supplier_po, supplier, customer_po, customer, filenam
                    file_name=filename,file_id=fid,folder_link=folder,file_link=f"https://drive.google.com/file/d/{fid}/view",stored_path=" / ".join(path+[filename]))
     supabase.table("crm_po_files").upsert(payload,on_conflict="supplier_po").execute()
     return payload["file_link"]
+
+def supplier_po_file(po_no):
+    """File PO NCC đã xuất (bằng chứng có đơn đặt hàng thật)."""
+    return next((r for r in fetch_all_rows("crm_po_files") if safe_str(r.get("supplier_po")) == safe_str(po_no)), None)
+
+def supplier_order_action(po_no, key):
+    """THAO TÁC THẬT đặt hàng NCC (anh Alex 06/11: không cho bấm 'đã đặt' khi chưa có đơn).
+    Có file PO NCC → mở file để gửi NCC → NCC xác nhận → mới cho xác nhận. Chưa có → mở màn Đặt hàng NCC đúng PO khách."""
+    f = supplier_po_file(po_no)
+    if f:
+        st.markdown(f"**① Mở file PO NCC {po_no} và gửi cho nhà cung cấp** → **② NCC xác nhận đơn** → **③ Bấm xác nhận**")
+        if safe_str(f.get("file_link")).startswith("http"): st.link_button("📂 Mở file PO NCC để gửi", f["file_link"])
+        ok = st.checkbox("NCC đã nhận PO và xác nhận đơn", key=key + "_chk")
+        if st.button("✅ Xác nhận đã đặt hàng với NCC", key=key, type="primary", disabled=not ok):
+            try: confirm_supplier_order(po_no); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
+            except Exception as e: st.error(f"Chưa xác nhận được: {e}")
+        return
+    src = next((r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == safe_str(po_no)), {})
+    cpo, cus = safe_str(src.get("customer_po")), safe_str(src.get("customer"))
+    st.warning(f"Chưa có file PO NCC **{po_no}** → chưa đặt hàng thật. Tạo PO NCC từ PO khách {cpo or '?'} rồi gửi NCC.")
+    if "Quản lý PO" in NAV_PAGES and cpo and cus and st.button(f"🛒 Mở Đặt hàng NCC cho PO khách {cpo}", key=key + "_open", type="primary"):
+        st.session_state["_pending_nav"] = "Quản lý PO"; po_open_saved(cus, cpo)
 
 def confirm_supplier_order(po_no):
     """Xác nhận đã đặt hàng NCC – dùng chung cho Quản lý PO và Tracking."""
@@ -9783,10 +9812,7 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         if po is None: return
         tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po and r.get("order_type")=="NCC"),{})
         if tr.get("ordered_at"): st.success(f"Đã đặt hàng: {tr['ordered_at']} · {safe_str(tr.get('ordered_by'))}")
-        elif st.button("✅ Xác nhận đã đặt hàng với NCC",key="po_confirm_supplier",type="primary"):
-            try:
-                confirm_supplier_order(po); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
-            except Exception as e: st.error(f"Chưa xác nhận được: {e}")
+        else: supplier_order_action(po, "po_confirm_supplier")
         stored = next((r for r in fetch_all_rows("crm_po_files") if r.get("supplier_po")==po),None)
         if stored:
             st.caption(stored.get("stored_path","")); st.link_button("📂 Mở file PO NCC",stored["file_link"])
@@ -14419,9 +14445,11 @@ if t4:
                     st.toast("Đã lưu PO NCC lên Drive."); st.rerun()
                 except Exception as e: st.error(str(e))
             _tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==_o["po"] and r.get("order_type")=="NCC"),{})
-            if not _tr.get("ordered_at") and st.button("✅ Đã đặt hàng với NCC",key=f"confirm_ncc_out_{_o['po']}"):
-                try: confirm_supplier_order(_o["po"]); st.toast("Đã xác nhận đặt hàng."); st.rerun()
-                except Exception as e: st.error(str(e))
+            if not _tr.get("ordered_at"):
+                _ok_ncc = st.checkbox(f"Đã gửi file PO {_o['po']} cho NCC và NCC đã xác nhận đơn", key=f"confirm_ncc_out_{_o['po']}_chk")
+                if st.button("✅ Đã đặt hàng với NCC", key=f"confirm_ncc_out_{_o['po']}", disabled=not _ok_ncc):
+                    try: confirm_supplier_order(_o["po"]); st.toast("Đã xác nhận đặt hàng."); st.rerun()
+                    except Exception as e: st.error(str(e))
 
 # =============================================================================
 AGING_NO_DUE = "Chưa có hạn TT"
@@ -15031,10 +15059,8 @@ if t5:
                             _h = next((h for r_, h in order_pending([curr]) ), 0.0)
                             (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(
                                 f"⏳ PO này CHƯA xác nhận đã đặt hàng với NCC ({int(_h)} giờ"
-                                + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + "). Đặt hàng xong bấm nút bên dưới.")
-                            if st.button("✅ Đã đặt hàng với NCC", key=f"btn_ordered_{sel_po}", type="primary"):
-                                try: confirm_supplier_order(sel_po); st.success("Đã xác nhận đặt hàng."); time.sleep(0.3); st.rerun()
-                                except Exception as e: st.error(str(e))
+                                + (f", còn {order_left_txt(_h)}" if _h < ORDER_CONFIRM_HOURS else ", QUÁ HẠN") + ").")
+                            supplier_order_action(sel_po, f"btn_ordered_{sel_po}")
                         new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
                                               format_func=lambda v, t=otype: track_status_vi(v, t) if t == "NCC" else ("Đã giao" if v == "Delivered" else f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"))
                         new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
@@ -15062,6 +15088,8 @@ if t5:
                                 load = {"status": new_st, "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": new_eta.strftime("%d/%m/%Y")}
                                 if otype=="NCC" and new_st=="Arrived":load["received_on"]=actual_day.isoformat()
                                 if otype=="KH" and new_st=="Delivered":load["delivered_on"]=actual_day.isoformat()
+                                if otype == "NCC" and st_now == ORDER_WAIT and new_st != ORDER_WAIT and not supplier_po_file(sel_po):
+                                    st.error("⛔ Chưa có file PO NCC → không thể chuyển sang đã đặt/đang về. Tạo & gửi PO NCC ở khung phía trên."); st.stop()
                                 if otype == "NCC" and st_now == ORDER_WAIT and new_st != ORDER_WAIT:   # đổi qua ô chọn cũng ghi ai đặt, lúc nào
                                     load.update(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"), ordered_by=CURRENT_USER["username"])
                                 folder_link = ""
