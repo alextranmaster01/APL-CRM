@@ -121,6 +121,15 @@ def _fmt(v):
     return f"{v:,.0f}"
 
 
+def _po_filter(st, customer="Tất cả", year=None, month=None):
+    """Nút mở Quản lý PO phải mang theo khách/tháng đang bấm, không mở danh sách chung."""
+    ss = st.session_state
+    ss["po_search_kw"] = ""
+    ss["po_f_cust"] = customer or "Tất cả"
+    ss["po_f_year"] = str(year) if year else "Tất cả"
+    ss["po_f_mon"] = f"{int(month):02d}" if month else "Tất cả"
+
+
 def _go(st, page, pages, action=None):
     if page not in pages:
         st.toast(f"Vai trò của bạn không mở được trang {page}.", icon="🔒")
@@ -649,7 +658,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                         head.markdown("### 📋 Đơn hàng gần đây")
                         if more.button("PO tháng này ↗", key="v4_recent_orders_all",
                                        disabled=not (valid_sales and see_price)):
-                            _go(st, "Quản lý PO", pages)
+                            _po_filter(st, year=now.year, month=now.month); _go(st, "Quản lý PO", pages)
                         if valid_sales and see_price:
                             from erp_v4_drilldown import identity_for_row
                             po_latest = {}
@@ -803,7 +812,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                         chosen=st.selectbox("Kỳ",months,index=len(months)-1,
                                             format_func=lambda m:f"T{m}/{now.year}",key="v4_chart_month")
                         if st.button(f"Mở PO T{chosen} →",key="v4_chart_source",width="stretch"):
-                            _go(st, "Quản lý PO", pages)
+                            _po_filter(st, year=now.year, month=chosen); _go(st, "Quản lý PO", pages)
                     st.caption("Target là kế hoạch; Forecast chưa có nguồn xác thực.")
                 else:
                     st.caption("Chưa có quyền hoặc số liệu.")
@@ -816,7 +825,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                         for i,(customer,amount) in enumerate(top):
                             if st.button(f"▰ {customer} · {_fmt(amount)} ↗",
                                          key=f"v4_customer_{i}",width="stretch"):
-                                _go(st, "Quản lý PO", pages)
+                                _po_filter(st, customer, now.year, month); _go(st, "Quản lý PO", pages)
                     else:
                         st.caption("Chưa có PO bán hợp lệ trong tháng.")
                 else:
