@@ -1277,7 +1277,7 @@ def _audit_worker(client, q):
         batch = [q.get()]
         time.sleep(1.5)
         while not q.empty() and len(batch) < 200: batch.append(q.get_nowait())
-        try: client.table("crm_audit").insert(batch).execute()
+        try: client.table("crm_audit").insert(batch).execute(); _bump("crm_audit")
         except Exception: pass          # chưa chạy SQL / mất mạng: bỏ qua, không ảnh hưởng nghiệp vụ
 
 # Bảng TIỀN: sửa / xóa ghi kèm giá trị TRƯỚC và SAU (truy vết ai đổi số nào, từ bao nhiêu thành bao nhiêu) – anh Alex 06/11
@@ -1317,7 +1317,7 @@ def audit_flush():
     q, batch = _shared()["audit_q"], []
     while not q.empty(): batch.append(q.get_nowait())
     if batch:
-        try: _raw_supabase.table("crm_audit").insert(batch).execute()
+        try: _raw_supabase.table("crm_audit").insert(batch).execute(); _bump("crm_audit")
         except Exception: pass
 
 def _describe(op, a, filters):
@@ -2934,7 +2934,7 @@ def doc_pos(r):
 def docs_by_po(rows=None):
     """{PO: [chứng từ đang dùng]} – để Tracking / Thanh toán hiện chứng từ của PO."""
     if rows is None:
-        try: rows = _read_table(DOC_TABLE)
+        try: rows = read_table_cached(DOC_TABLE)
         except Exception: return {}
     out = {}
     for r in rows:
@@ -3253,9 +3253,20 @@ def is_true(v):
         return bool(v)
     except Exception: return False
 
-_NORM_KEY_MEMO = {}
+def _app_memo(name):
+    """Bộ nhớ đệm SỐNG QUA các lần chạy lại: Streamlit chạy lại cả file mỗi lần bấm nên dict khai báo ở module bị tạo mới mỗi lần
+    (memo norm_key / parse_date trước đây mất hết sau mỗi cú bấm). Chỉ dùng cho hàm thuần (cùng đầu vào -> cùng kết quả)."""
+    import sys, types
+    m = sys.modules.get("_apl_crm_memo") or sys.modules.setdefault("_apl_crm_memo", types.ModuleType("_apl_crm_memo"))
+    if not hasattr(m, name): setattr(m, name, {})
+    return getattr(m, name)
+
+_NORM_KEY_MEMO = _app_memo("norm_key")
 def norm_key(val):
     """Khóa so khớp: bỏ dấu tiếng Việt, chữ thường, chỉ giữ a-z0-9 ('Dây quay-01' == 'day quay 01')."""
+    if val.__class__ is str:            # đường nhanh: khóa memo luôn là chuỗi đã qua safe_str -> trúng memo = cùng kết quả
+        out = _NORM_KEY_MEMO.get(val)
+        if out is not None: return out
     raw = safe_str(val); out = _NORM_KEY_MEMO.get(raw)
     if out is None:
         import unicodedata
@@ -4063,16 +4074,59 @@ def _read_table(table, page_size=1000):
         if len(batch) < page_size: return rows
         start += page_size
 
+def _read_table_parallel(table, page_size=1000):
+    """Như _read_table (cùng các trang range 0-999, 1000-1999...) nhưng tải các trang SONG SONG: bảng 5.000 dòng 5 lượt -> ~1 lượt."""
+    first = supabase.table(table).select("*", count="exact").range(0, page_size - 1).execute()
+    rows, total = list(first.data or []), getattr(first, "count", None)
+    if len(rows) < page_size: return rows
+    starts = list(range(page_size, int(total or 0), page_size))
+    if starts:
+        from concurrent.futures import ThreadPoolExecutor
+        get = lambda a: supabase.table(table).select("*").range(a, a + page_size - 1).execute().data or []
+        with ThreadPoolExecutor(max_workers=min(6, len(starts))) as ex: parts = list(ex.map(get, starts))
+        for part in parts: rows.extend(part)
+        if len(parts[-1]) < page_size: return rows
+    start = page_size * (len(starts) + 1)       # có người thêm dòng sau khi đếm / không đếm được: đọc tiếp tuần tự như cũ
+    while True:
+        batch = supabase.table(table).select("*").range(start, start + page_size - 1).execute().data or []
+        rows.extend(batch)
+        if len(batch) < page_size: return rows
+        start += page_size
+
 @st.cache_data(ttl=90, show_spinner=False, max_entries=300)
 def _read_table_shared(table, ver, bucket):
     """Bản đọc DÙNG CHUNG mọi người dùng, khóa theo phiên bản bảng (tăng mỗi khi có người ghi) + mốc thời gian (làm mới sau CACHE_TTL giây).
     (Không đặt tên tham số bắt đầu bằng _ : st.cache_data bỏ qua tham số đó khi tạo khóa.)"""
-    return _read_table(table)
+    return _read_table_parallel(table)
+
+_PAGE_TABLES = _app_memo("page_tables")   # {(vai trò, trang): các bảng trang đó đã đọc} – để lần sau tải trước song song
+_PF_KEY = None
+
+def _note_table(table):
+    if _PF_KEY is not None: _PAGE_TABLES.setdefault(_PF_KEY, set()).add(table)
+
+def prefetch_tables(key):
+    """Tải SONG SONG các bảng mà trang `key` đã cần ở lần trước (chỉ bảng chưa có trong cache chung) -> mở trang / hết hạn cache
+    không còn đọc lần lượt 10-15 bảng. Chỉ làm ấm cache; lỗi bỏ qua (lần đọc thật sẽ báo lỗi như cũ)."""
+    global _PF_KEY
+    _PF_KEY = key
+    if CACHE_TTL <= 0: return
+    todo = sorted(t for t in _PAGE_TABLES.get(key, ()) if t not in _RUN_CACHE)
+    if len(todo) < 2: return
+    from concurrent.futures import ThreadPoolExecutor
+    ver, b = dict(_shared()["ver"]), int(time.time() // CACHE_TTL)
+    def one(t):
+        try: return t, _read_table_shared(t, ver.get(t, 0), b)
+        except Exception: return t, None
+    with ThreadPoolExecutor(max_workers=min(8, len(todo))) as ex:
+        for t, rows in ex.map(one, todo):
+            if rows is not None and t not in _RUN_CACHE: _RUN_CACHE[t] = rows
 
 def fetch_all_rows(table, page_size=1000):
     """Supabase chỉ trả tối đa 1000 dòng/lần -> đọc theo trang để không bị mất dữ liệu.
     Cache 2 tầng: trong lần chạy (_RUN_CACHE) + dùng chung giữa người dùng (theo phiên bản bảng, TTL CACHE_TTL giây)."""
     if table in _RUN_CACHE: return [dict(r) for r in _RUN_CACHE[table]]
+    _note_table(table)
     try:
         if CACHE_TTL > 0:
             rows = _read_table_shared(table, _shared()["ver"][table], int(time.time() // CACHE_TTL))
@@ -4088,6 +4142,28 @@ def fetch_all_rows(table, page_size=1000):
 
 def table_versions(tables):
     return tuple((t, _shared()["ver"][t]) for t in tables)
+
+def read_table_cached(table):
+    """Như _read_table (LỖI -> raise, không hiện thông báo) nhưng dùng chung cache của fetch_all_rows (khóa theo phiên bản bảng + CACHE_TTL)."""
+    if table not in _RUN_CACHE:
+        _note_table(table)
+        _RUN_CACHE[table] = _read_table_shared(table, _shared()["ver"][table], int(time.time() // CACHE_TTL)) if CACHE_TTL > 0 else _read_table(table)
+    return [dict(r) for r in _RUN_CACHE[table]]
+
+@st.cache_data(ttl=90, show_spinner=False, max_entries=200)
+def _query_shared(key, versions, bucket, _fn):
+    return _fn()
+
+def cached_query(key, tables, fn):
+    """Kết quả 1 truy vấn nhỏ (fn) dùng chung, tự làm mới khi 1 trong các bảng `tables` bị ghi qua app hoặc sau CACHE_TTL giây.
+    Lỗi KHÔNG được cache (raise như gọi thẳng). key phải duy nhất cho mỗi truy vấn."""
+    if CACHE_TTL <= 0: return fn()
+    return _query_shared(key, table_versions(tables), int(time.time() // CACHE_TTL), fn)
+
+@st.cache_resource(show_spinner=False, ttl=600)
+def _table_probe(table):
+    """Bảng có tồn tại không (đọc 1 dòng). Chỉ cache khi CÓ (thiếu bảng -> raise, lần sau thử lại)."""
+    _raw_supabase.table(table).select("id").limit(1).execute(); return True
 
 @st.cache_data(ttl=30, max_entries=8, show_spinner=False)
 def _alerts_snapshot(versions, bucket):
@@ -4106,7 +4182,7 @@ def cached_po_follow():
     return _follow_snapshot(table_versions(("crm_po_follow","db_customer_orders","crm_purchases","crm_tracking","crm_customers","crm_sales_assignments")), int(time.time()//30))
 
 # --- NGÀY THÁNG ---
-_PARSE_DATE_MEMO = {}
+_PARSE_DATE_MEMO = _app_memo("parse_date")
 def parse_date(val):
     """Đọc ngày dạng dd/mm/YYYY hoặc YYYY-mm-dd (có/không giờ). Trả về date hoặc None."""
     s = safe_str(val)
@@ -4154,7 +4230,19 @@ def sheet_month(name):
     m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*[-_ ]*\s*(20\d\d)\b", s)
     return (int(m.group(2)), _MONTHS[m.group(1)]) if m else None
 
+_PO_DATE_MEMO = _app_memo("parse_po_date")
+
 def parse_po_date(v, ym=None):
+    """parse_po_date_raw + nhớ kết quả cho chuỗi (Kho có ~5.000 dòng, mỗi lần bấm đọc lại cùng các chuỗi ngày)."""
+    if v.__class__ is not str: return parse_po_date_raw(v, ym)
+    k = (v, ym, datetime.now().year)          # năm hiện tại: chuỗi thiếu năm lấy năm nay
+    out = _PO_DATE_MEMO.get(k, _PO_DATE_MEMO)
+    if out is _PO_DATE_MEMO:
+        out = parse_po_date_raw(v, ym)
+        if len(_PO_DATE_MEMO) < 100_000: _PO_DATE_MEMO[k] = out
+    return out
+
+def parse_po_date_raw(v, ym=None):
     """Ngày PO trong file theo dõi: '16/9', '1/10/26', '2026-10-02', datetime. Excel hay đảo ngày/tháng ('3/9' thành 2026-03-09 ở
     sheet tháng 9) -> nếu tháng lệch với tháng của sheet mà NGÀY = tháng sheet thì đảo lại. Thiếu năm -> năm của sheet."""
     import datetime as _dt
@@ -5604,30 +5692,41 @@ def my_customers(periods, user, today=None):
 
 HEV_CODE_RE = re.compile(r"\d{5}-[A-Z0-9]{5}-\d{3}")     # mã HEV thật của Hansol (vd 02006-NOZZL-002); cột HEV CODE của khách khác hay chứa tên hàng
 
-def kho_sales_customers(r, customers):
+_KHO_SPLIT = re.compile(r"[\s\-_>/(]+")
+
+def _kho_cust_index(customers):
+    """Chuẩn hoá danh sách khách 1 lần (trước đây mỗi dòng Kho chuẩn hoá lại cả Master -> Dashboard chậm 2-7s)."""
+    rows = []
+    for c in customers:
+        sn = safe_str(c.get("short_name"))
+        rows.append((sn, norm_key(sn), norm_key(c.get("eng_name")) + norm_key(c.get("vn_name")),
+                     norm_key(_KHO_SPLIT.split(sn)[0]) if sn else ""))
+    return {"names": [(sn, nk) for sn, nk, _, _ in rows if sn], "rows": rows}
+
+def kho_sales_customers(r, customers, idx=None):
     """Luật phân doanh số cho dòng Kho (PO KHÔNG qua quy trình báo giá, user 25/10) -> (pháp nhân, [(khách, tỷ lệ)]):
     1) có mã HEV, không IMV CODE -> HANSOL · 2) có mã HEV + IMV CODE -> IMARKET
     3) DRT -> chia đều cho các công ty Dreamtech trong Master data
     4) 'OLP-DRT', 'CSG-DRT', 'NEXGA-AJAX' = pháp nhân OLP/CSG/NEXGA + khách; khách có nhiều xưởng trong Master -> chia đều."""
-    names = [safe_str(c.get("short_name")) for c in customers if safe_str(c.get("short_name"))]
+    idx = idx or _kho_cust_index(customers)
+    names, crow = idx["names"], idx["rows"]
     def find(*keys):
-        return next((n for n in names if norm_key(n) in keys), None) or next(
-            (safe_str(c.get("short_name")) for c in customers if any(k in norm_key(c.get("eng_name")) + norm_key(c.get("vn_name")) for k in keys if len(k) > 4)), None)
+        return next((n for n, nk in names if nk in keys), None) or next(
+            (sn for sn, _, ev, _ in crow if any(k in ev for k in keys if len(k) > 4)), None)
     raw = safe_str(r.get("customer"))
     m = re.match(r"^\s*(" + "|".join(ENTITIES) + r")\s*-\s*(.+)$", raw, re.I)
     ent, rest = (m.group(1).upper(), m.group(2).strip()) if m else ("APL", raw)
     hev = HEV_CODE_RE.search(safe_str(r.get("hev_code")).upper()) or HEV_CODE_RE.search(safe_str(r.get("item_code")).upper())
     if hev:
         return ent, [((find("imarket", "imv") or "IMARKET") if safe_str(r.get("imv_code")) else (find("hansol") or "HANSOL"), 1.0)]
-    first = norm_key(re.split(r"[\s\-_>/(]+", rest)[0]) if rest else ""
+    first = norm_key(_KHO_SPLIT.split(rest)[0]) if rest else ""
     if first in ("imv", "imarket"): return ent, [(find("imarket", "imv") or "IMARKET", 1.0)]    # IMV-SEMV, IMV-HSL, IMV-HS... (user 25/10)
     if first in ("hsl", "hansol"): return ent, [(find("hansol") or "HANSOL", 1.0)]              # HSL-IMV, HSL...
     is_drt = first in ("drt", "dreamtech")
-    group = [c for c in customers if safe_str(c.get("short_name")) and (
-             norm_key(re.split(r"[\s\-_>/(]+", safe_str(c.get("short_name")))[0]) in ({first} | ({"drt", "dreamtech"} if is_drt else set()))
-             or (is_drt and "dreamtech" in norm_key(c.get("eng_name")) + norm_key(c.get("vn_name"))))]
-    gnames = list(dict.fromkeys(safe_str(c.get("short_name")) for c in group))
-    exact = next((n for n in names if norm_key(n) == norm_key(rest)), None)
+    keys = {first} | ({"drt", "dreamtech"} if is_drt else set())
+    gnames = list(dict.fromkeys(sn for sn, _, ev, ft in crow if sn and (ft in keys or (is_drt and "dreamtech" in ev))))
+    nrest = norm_key(rest)
+    exact = next((n for n, nk in names if nk == nrest), None)
     if exact and not is_drt: return ent, [(exact, 1.0)]
     if gnames: return ent, [(n, 1.0 / len(gnames)) for n in gnames]
     return ent, [(rest or raw, 1.0)]
@@ -5648,11 +5747,11 @@ def link_cust_info(lines, customer, kho_rows, aliases=(), customers=()):
     for a in aliases:       # mã của khách đã học khi lưu báo giá (crm_item_aliases): (khách, SKU) -> mã
         if safe_str(a.get("alias_code")) and safe_str(a.get("sku")) and norm_key(a.get("partner")) == cn:
             al.setdefault(safe_str(a["sku"]).upper(), safe_str(a["alias_code"]))
-    mine_cache = {}
+    mine_cache, kidx = {}, (_kho_cust_index(customers) if customers else None)
     def mine(r):
         if id(r) not in mine_cache:
             mine_cache[id(r)] = customer_match(customer, r.get("customer")) or any(
-                norm_key(n) == cn for n, _ in (kho_sales_customers(r, customers)[1] if customers else []))
+                norm_key(n) == cn for n, _ in (kho_sales_customers(r, customers, kidx)[1] if customers else []))
         return mine_cache[id(r)]
     n = 0
     for ln in lines:
@@ -5703,7 +5802,7 @@ def kho_sales_orders(kho_rows, cust_orders=(), customers=(), archives=()):
         if d0: day_amt.add((c, d0.isoformat(), round(to_float(o.get("total_price")))))
     def in_app(c, p):
         return any(p == q or (min(len(p), len(q)) >= 6 and (p.startswith(q) or q.startswith(p))) for q in pos.get(c, ()) if q)
-    out, seen, near = [], set(), {}
+    out, seen, near, _kidx = [], set(), {}, None
     kho_sales_orders.dups = 0
     # File nguồn ghi 1 giao dịch iMarket 2 lần: dòng khách cuối (SEMV / HANSOL..., có số PO) + dòng 'IMV-xxx' hoặc trống khách
     # (số PO nằm ở cột HEV CODE). Giữ dòng đầy đủ nhất trước, dòng còn lại coi là trùng.
@@ -5734,7 +5833,8 @@ def kho_sales_orders(kho_rows, cust_orders=(), customers=(), archives=()):
         if any(abs((d - d2).days) <= 7 and (c2 != norm_key(cust) or not p2 or not norm_key(po)) for d2, c2, p2 in near.get(nk2, ())):
             kho_sales_orders.dups += 1; continue
         near.setdefault(nk2, []).append((d, norm_key(cust), norm_key(po)))
-        ent, split = kho_sales_customers(r, customers)
+        if _kidx is None: _kidx = _kho_cust_index(customers)
+        ent, split = kho_sales_customers(r, customers, _kidx)
         if not all(n for n, _ in split): continue          # không khách, không mã HEV -> không biết của ai
         cands = {norm_key(cust)} | {norm_key(n) for n, _ in split}
         if any(in_app(c, norm_key(po)) if norm_key(po) else (c, d.isoformat(), round(total)) in day_amt for c in cands): continue
@@ -5780,7 +5880,7 @@ def load_sales_assignments():
 
 def sales_user_names():
     """{username: 'Họ tên'} của tài khoản Sales / Giám đốc đang hoạt động."""
-    return {safe_str(u.get("username")): safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])
+    return {safe_str(u.get("username")): safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users_cached() or [])
             if safe_str(u.get("role")) in SALES_ROLES and safe_str(u.get("active") or "Y").upper() != "N"}
 
 def parse_sales_assignment_file(upload, customers, names, default_date):
@@ -6765,7 +6865,7 @@ def bill_apply(po_no, awb, carrier="DHL", note="", by=""):
     return True
 
 def bill_inbox_rows():
-    try: return _read_table(BILL_INBOX)   # đọc thẳng, im lặng: chưa chạy SQL (chưa có bảng) thì coi như hộp thư trống
+    try: return read_table_cached(BILL_INBOX)   # đọc (cache theo phiên bản bảng), im lặng: chưa chạy SQL (chưa có bảng) thì coi như hộp thư trống
     except Exception: return []
 
 def bill_inbox_sync():
@@ -7725,6 +7825,26 @@ def cached_po_groups():
             "crm_po_follow", "crm_payments", "crm_shared_history", "crm_sales_assignments")
     return _po_groups_snapshot(table_versions(tabs), int(time.time() // 60)) if CACHE_TTL > 0 else _po_groups_compute()
 
+def _dash_kho_compute():
+    """Doanh số Kho của Dashboard: ĐÚNG đầu vào cũ (load_data = DataFrame đã bỏ cột id) -> (dòng, số dòng trùng đã bỏ)."""
+    db_items, db_cust_po = load_data("crm_purchases"), load_data("db_customer_orders")
+    if db_items.empty: return [], 0
+    out = kho_sales_orders(db_items.to_dict("records"), db_cust_po.to_dict("records") if not db_cust_po.empty else [],
+                           fetch_all_rows("crm_customers"), fetch_all_rows("crm_po_archive"))
+    return out, kho_sales_orders.dups
+
+@st.cache_data(ttl=90, max_entries=8, show_spinner=False)
+def _dash_kho_snapshot(versions, bucket):
+    return _dash_kho_compute()
+
+def dash_kho_rows():
+    """Cache theo phiên bản 4 bảng (trước: tính lại ~1-2s mỗi lần bấm trên Dashboard). Gán lại kho_sales_orders.dups cho dòng ghi chú."""
+    tabs = ("crm_purchases", "db_customer_orders", "crm_customers", "crm_po_archive")
+    if CACHE_TTL <= 0 or any(_RUN_CACHE.get("_err_" + t) for t in tabs): rows, dups = _dash_kho_compute()
+    else: rows, dups = _dash_kho_snapshot(table_versions(tabs), int(time.time() // CACHE_TTL))
+    kho_sales_orders.dups = dups
+    return rows
+
 def placing_level(text):
     m = re.match(r"Đã xác nhận (\d+)/(\d+)", text)
     if text == "Không theo dõi NCC": return "na"
@@ -8256,8 +8376,13 @@ def _sha(s):
     return hashlib.sha256(safe_str(s).encode()).hexdigest()
 
 def load_users():
-    """Danh sách tài khoản; None nếu chưa có bảng crm_users (chưa chạy SUPABASE_MIGRATION.sql)."""
+    """Danh sách tài khoản; None nếu chưa có bảng crm_users (chưa chạy SUPABASE_MIGRATION.sql). Đọc thẳng DB (đăng nhập / kiểm quyền / mật khẩu)."""
     try: return supabase.table("crm_users").select("*").execute().data or []
+    except Exception: return None
+
+def load_users_cached():
+    """Như load_users nhưng dùng cache chung (chỉ để HIỂN THỊ tên / danh sách, không dùng kiểm quyền)."""
+    try: return cached_query("crm_users", ("crm_users",), lambda: supabase.table("crm_users").select("*").execute().data or [])
     except Exception: return None
 
 def _start_session(u):
@@ -9859,10 +9984,7 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
     tracking = fetch_all_rows("crm_tracking")
     archives = fetch_all_rows("crm_po_archive")
     customers = fetch_all_rows("crm_customers")
-    stock = kho_sales_orders(fetch_all_rows("crm_purchases"), orders, customers, archives)
-    groups = po_register_groups(orders, suppliers, tracking, fetch_all_rows("crm_po_follow"),
-        fetch_all_rows("crm_payments"), fetch_all_rows("crm_shared_history"), stock,
-        sales_periods(load_sales_assignments()[0]))
+    groups = cached_po_groups()   # = po_register_groups(...) trên đúng các bảng này, cache theo phiên bản bảng (trước: tính lại ~1s mỗi lần bấm)
     st.markdown("**Tất cả PO**")
     mode = st.radio("Danh sách PO", ["PO khách", "PO NCC", "Lưu trữ"], horizontal=True, key="po_register_mode", label_visibility="collapsed")
     if mode == "Lưu trữ":
@@ -10018,6 +10140,7 @@ ensure_telegram_worker()          # Telegram: gộp tin, chống trùng, tổng 
 NAV_PAGES = [p for p in NAV_ORDER if p in ROLE_PAGES.get(st.session_state["auth_user"]["role"], []) and NAV_MERGED.get(p) not in ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])]
 _boot.empty()
 st.session_state["_crm_initialized"] = True
+prefetch_tables((CURRENT_USER.get("role"), st.session_state.get("_pending_nav") or st.session_state.get("main_nav")))
 _drive_err = drive_health()
 # Thanh đầu trang (theo mẫu): logo + menu dạng pill + trạng thái kết nối
 # --- Thông báo hệ thống -> CHUÔNG (không chiếm diện tích màn hình) ---
@@ -10165,7 +10288,7 @@ if _nav == "Trung tâm công việc":
     def _erp_optional_rows(table):
         # Schema có thể chưa được cài trong staging: KHÔNG suy đoán bảng rỗng = đã đủ hồ sơ.
         try:
-            supabase.table(table).select("id").limit(1).execute()
+            _table_probe(table)
             return fetch_all_rows(table)
         except Exception:
             _RUN_CACHE[f"_err_{table}"] = True
@@ -10220,8 +10343,9 @@ if _nav == "Trung tâm công việc":
     _v4_targets = None
     if can("see_price"):
         try:
-            _v4_targets = supabase.table("crm_sales_targets").select("year,month,target_vnd").eq(
-                "year", int(vn_now().year)).execute().data or []
+            _ty = int(vn_now().year)
+            _v4_targets = [{k: r.get(k) for k in ("year", "month", "target_vnd")} for r in cached_query(f"targets:{_ty}", ("crm_sales_targets",),
+                lambda: supabase.table("crm_sales_targets").select("*").eq("year", _ty).execute().data or [])]
         except Exception:
             pass   # Forecast is unknown; it must never be invented from Target.
     _v4_tracking = _v4_rows("crm_tracking") if "Tracking" in NAV_PAGES else None
@@ -10340,7 +10464,7 @@ if t1:
     db_items = load_data("crm_purchases")
     USE_KHO = st.session_state.get("dash_kho", True)   # + doanh số từ Kho hàng (PO KH chưa lưu trong app)
     _cust_rows = db_cust_po.to_dict("records") if not db_cust_po.empty else []
-    kho_rev = kho_sales_orders(db_items.to_dict("records"), _cust_rows, fetch_all_rows("crm_customers"), fetch_all_rows("crm_po_archive")) if USE_KHO and not db_items.empty else []
+    kho_rev = dash_kho_rows() if USE_KHO and not db_items.empty else []
     sales_rows = _cust_rows + kho_rev
     # Dashboard chỉ hiển thị số liệu; bảng kiểm tra/xóa PO trùng đã chuyển về nơi quản lý PO.
     if "Quản lý PO" in NAV_PAGES:
@@ -10639,7 +10763,8 @@ if t1:
     # --- 3b. MỤC TIÊU DOANH SỐ (theo PO khách): năm / tháng – đạt bao nhiêu %, còn thiếu bao nhiêu ---
     def load_targets(year):
         """{tháng: mục tiêu} (0 = cả năm). None nếu chưa có bảng crm_sales_targets (chưa chạy SQL)."""
-        try: rows = supabase.table("crm_sales_targets").select("*").eq("year", int(year)).execute().data or []
+        try: rows = cached_query(f"targets:{int(year)}", ("crm_sales_targets",),
+                                 lambda: supabase.table("crm_sales_targets").select("*").eq("year", int(year)).execute().data or [])
         except Exception as e:
             st.session_state["_tg_err"] = str(e); return None
         return {int(to_float(r.get("month"))): to_float(r.get("target_vnd")) for r in rows if safe_str(r.get("month")) != ""}
@@ -15973,7 +16098,7 @@ if t6:
 if t7:
     _prj_all = fetch_all_rows("crm_projects")
     _today = vn_now().date()
-    _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])} - {""})
+    _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users_cached() or [])} - {""})
     _cdb = load_data("crm_customers")
     _cust_opts = [""] + (sorted(_cdb["short_name"].dropna().astype(str).unique().tolist()) if not _cdb.empty and "short_name" in _cdb.columns else [])
     _is_gd = CURRENT_USER["role"] == "Giám đốc"
@@ -16300,7 +16425,7 @@ if t_issue:
         _iss_bar = page_head("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
         _iss = fetch_all_rows("crm_issues")
         _has_watch = not _iss or "watch" in _iss[0]
-        _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users() or [])} - {""})
+        _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users_cached() or [])} - {""})
         _custs = load_data("crm_customers")
         _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
         if st.session_state.get("_iss_msg"): st.success(st.session_state.pop("_iss_msg"))
@@ -16383,7 +16508,7 @@ if t_docs:
         f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
         help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.")
     try:
-        _docs = [dict(r) for r in _read_table(DOC_TABLE)]; _docs_ok = True
+        _docs = read_table_cached(DOC_TABLE); _docs_ok = True
     except Exception as e:
         _docs, _docs_ok = [], False
         st.warning(f"Chưa có bảng `{DOC_TABLE}` – chạy **CRM_DOCUMENTS.sql** (hoặc SUPABASE_MIGRATION.sql) trong Supabase SQL Editor rồi tải lại trang. "
@@ -16705,7 +16830,7 @@ if t_users:
         # ---------- EMAIL cảnh báo quá hạn ----------
         st.markdown('<span class="crm-eyebrow">EMAIL · CẢNH BÁO QUÁ HẠN</span>', unsafe_allow_html=True)
         _ecfg = email_cfg()
-        try: _rcp = supabase.table("crm_notify_recipients").select("*").execute().data or []; _rcp_ok = True
+        try: _rcp = cached_query("notify_rcp", ("crm_notify_recipients",), lambda: supabase.table("crm_notify_recipients").select("*").execute().data or []); _rcp_ok = True
         except Exception: _rcp, _rcp_ok = [], False
         if not _ecfg:
             st.info("Chưa bật email. Tạo **App Password** cho Gmail gửi (myaccount.google.com › Bảo mật › Xác minh 2 bước › Mật khẩu ứng dụng), "
@@ -16857,7 +16982,7 @@ if t_users:
         st.caption("Lãi / biên lãi / GAP suy ra được giá vốn và giá bán → ẩn cùng: Kế toán không thấy lãi, Admin không thấy doanh số, lãi, GAP.")
     with tab_a:
         audit_flush()
-        try: logs = supabase.table("crm_audit").select("*").order("id", desc=True).limit(2000).execute().data or []
+        try: logs = cached_query("audit2000", ("crm_audit",), lambda: supabase.table("crm_audit").select("*").order("id", desc=True).limit(2000).execute().data or [])
         except Exception: logs = []
         f1, f2, f3 = st.columns(3)
         fu = f1.selectbox("Người dùng", ["Tất cả"] + sorted({safe_str(l.get("username")) for l in logs}), key="aud_user")
