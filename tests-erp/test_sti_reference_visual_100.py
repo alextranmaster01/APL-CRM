@@ -10,7 +10,7 @@ import subprocess
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKUP_SHA = "deb5640aa017728055d07de1eb8579b48eed90da"  # 06/11: commit nhánh thao-tac-that, merge vào staging bằng MERGE COMMIT (không squash) nên nằm trong lịch sử staging
+BACKUP_SHA = "c34055054d1eb983a0852c4458ea2fae4915a457"  # 06/11 tối: squash #176 trên staging (e5180a3 là commit nhánh, không nằm trong lịch sử staging). Trước đó: 06/11: mốc mới = staging sau UX đợt A/B (anh Alex duyệt cách a); commit squash trên staging (#172), vì commit nhánh e351281 không nằm trong lịch sử staging
 SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
 CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
 BASE = subprocess.check_output(
@@ -53,12 +53,14 @@ DATA_CHANGES_20261106 = {
     "kho_overwrite_plan", "kho_overwrite_rows", "_missing_column",   # 06/11: nút Import & GHI ĐÈ kho ghi đè thật (test_d_integrity KO*)
     "is_auto_lost", "outcome_state", "outcome_label", "quote_result", "win_rate_table", "record_quote_wins", "quote_followups",   # 06/11 d50: không tự đánh trượt, chờ quá hạn = trượt (test_d_integrity QW004-006)
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
-    "require_login", "render_progress_update",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
+    "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
     # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
     "_app_memo", "_audit_worker", "_dash_kho_compute", "_dash_kho_snapshot", "_kho_cust_index", "_note_table", "_query_shared",
     "_read_table_parallel", "_read_table_shared", "_table_probe", "audit_flush", "bill_inbox_rows", "cached_query", "dash_kho_rows",
     "docs_by_po", "fetch_all_rows", "kho_sales_customers", "kho_sales_orders", "link_cust_info", "load_users", "load_users_cached",
     "norm_key", "parse_po_date", "parse_po_date_raw", "prefetch_tables", "read_table_cached", "render_po_register", "sales_user_names",
+    # 06/11 tăng tốc đợt 2 (bấm Job): bảng dùng chung trả bản đang có + đọc lại nền khi hết hạn; nút Làm mới xoá cả bản này
+    "_data_epoch", "_refresh_bg", "_store_put", "clear_data_cache", "clear_deleted_quote_cache", "render_progress_update", "table_versions_raw",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
