@@ -1,0 +1,15 @@
+E       AssertionError: A top-level function was added, removed or modified
+E       assert {'_import_po_...)))))])', ...} == {'_import_po_...)))))])', ...}
+E         
+E         Omitting 484 identical items, use -vv to show
+E         Differing items:
+E         {'workflow_focus_selection': "FunctionDef(name='workflow_focus_selection', args=arguments(args=[arg(arg='kind'), arg(a..., ctx=Load()), args=[Constant(value='_workflow_focus'), Constant(value=None)])), Return(value=Constant(value=True))])"} != {'workflow_focus_selection': "FunctionDef(name='workflow_focus_selection', args=arguments(args=[arg(arg='kind'), arg(a..., ctx=Load()), args=[Constant(value='_workflow_focus'), Constant(value=None)])), Return(value=Constant(value=True))])"}
+E         {'render_shipments': "FunctionD...
+E         
+E         ...Full output truncated, use '-vv' to show
+
+tests-erp/test_sti_reference_visual_100.py:68: AssertionError
+=========================== short test summary info ============================
+FAILED tests-erp/test_sti_reference_visual_100.py::test_100_role_safe_reference_ui_regressions[0]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 1182 passed, 1226 subtests passed in 10.90s

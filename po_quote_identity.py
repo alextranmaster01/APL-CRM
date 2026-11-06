@@ -51,8 +51,26 @@ def _model_tokens(code, name, specs):
     return out
 
 
+_CONDITION = ({"new": "new", "brandnew": "new", "used": "used", "secondhand": "used", "refurbished": "used", "refurb": "used", "hangcu": "used", "hangmoi": "new"},
+              {"original": "orig", "genuine": "orig", "chinhhang": "orig", "copy": "copy", "replica": "copy", "compatible": "copy"})
+
+
+def _conditions(*texts):
+    """Tình trạng hàng ghi RÕ trong mô tả: NEW/USED, ORIGINAL/COPY (kiểm toán 06/11)."""
+    words = re.findall(r"[a-z0-9]+", _ascii(" ".join(_text(t) for t in texts)))
+    joined = {a + b for a, b in zip(words, words[1:])}
+    return [{g[w] for w in set(words) | joined if w in g} for g in _CONDITION]
+
+
+def _condition_conflict(a, b):
+    return any(x and y and x != y for x, y in zip(a, b))
+
+
 def _rank(code, name, specs, record, code_f, name_f, specs_f):
     rc, rn, rs = (_text(record.get(f)) for f in (code_f, name_f, specs_f))
+    # Cùng mã nhưng ghi rõ khác tình trạng (NEW vs USED, ORIGINAL vs COPY) = 2 mặt hàng khác giá: không ghép.
+    if _condition_conflict(_conditions(code, name, specs), _conditions(rc, rn, rs)):
+        return 0
     c, hc = _key(code), _key(rc)
     if c and hc and c != hc:
         return 0  # Two different, explicitly recorded part numbers: never text-match.

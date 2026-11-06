@@ -1,0 +1,95 @@
+"""CA: phân bổ cước/phí hải quan theo dòng tờ khai; PP: lãi thực PO (phân bổ thuế/cước tờ khai sang PO)."""
+import pytest
+from hypothesis import given, settings, strategies as st, HealthCheck
+
+
+def L(v, kg=0): return {"customs_value_vnd": v, "est_kg": kg}
+
+
+def test_CA001_by_kg_exact(A):
+    out = A.allocate_freight([L(100, 1), L(100, 3)], 1_000_000)
+    assert [l["freight_vnd"] for l in out] == [250000, 750000]
+
+
+def test_CA002_no_kg_uses_value_share(A):
+    out = A.allocate_freight([L(300), L(100)], 400_000, gross_kg=8)
+    assert [l["est_kg"] for l in out] == [6, 2] and [l["freight_vnd"] for l in out] == [300000, 100000]
+
+
+def test_CA003_sum_equals_source_with_rounding(A):
+    """Quy tắc 2: tổng phân bổ = tổng chi phí nguồn. 3 dòng bằng nhau, 1.000.000đ -> phải cộng lại đúng 1.000.000."""
+    out = A.allocate_freight([L(1, 1), L(1, 1), L(1, 1)], 1_000_000)
+    assert sum(l["freight_vnd"] for l in out) == 1_000_000
+
+
+def test_CA004_zero_cost(A):
+    assert [l["freight_vnd"] for l in A.allocate_freight([L(5, 1), L(5, 2)], 0)] == [0, 0]
+
+
+def test_CA005_no_lines(A):
+    assert A.allocate_freight([], 1000) == []
+
+
+def test_CA006_reallocation_idempotent(A):
+    lines = [L(1, 1), L(2, 0), L(3, 0)]
+    a = [l["freight_vnd"] for l in A.allocate_freight(lines, 999_999, gross_kg=12)]
+    b = [l["freight_vnd"] for l in A.allocate_freight(lines, 999_999, gross_kg=12)]
+    assert a == b
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(kgs=st.lists(st.integers(1, 5000), min_size=1, max_size=40), cost=st.integers(0, 2_000_000_000))
+def test_CA007_property_sum_conserved(A, kgs, cost):
+    out = A.allocate_freight([L(1, k) for k in kgs], cost)
+    assert sum(l["freight_vnd"] for l in out) == cost
+    assert all(l["freight_vnd"] >= 0 for l in out)
+
+
+@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(kgs=st.lists(st.integers(1, 5000), min_size=2, max_size=20), cost=st.integers(0, 10**9))
+def test_CA008_property_heavier_line_never_cheaper(A, kgs, cost):
+    out = A.allocate_freight([L(1, k) for k in kgs], cost)
+    pairs = sorted(zip(kgs, [l["freight_vnd"] for l in out]))
+    assert all(pairs[i][1] <= pairs[i + 1][1] for i in range(len(pairs) - 1))
+
+
+# ---------- PP: lãi thực PO khách -------------------------------------------------------------
+def hist(po, cust, buy, tax, ship, vat, profit):
+    import json
+    return {"quote_no": po, "customer": cust, "profit_vnd": profit,
+            "config_data": json.dumps({"full_data": [{"Total buying price(VND)": buy, "Import tax(%)": tax, "Transportation": ship, "VAT": vat}]})}
+
+
+def test_PP001_no_actuals_equals_expected(A):
+    r = A.po_profit_actual("POA", "ACME", [hist("POA", "ACME", 100, 10, 5, 10, 50)], [], [], [])
+    assert r["real"] == 50 and r["src"] == "chưa có dữ liệu thực"
+
+
+def test_PP002_actual_tax_lower_raises_profit(A):
+    so = [{"po_number": "N1", "customer_po": "POA", "total_vnd": 100}]
+    d = [{"kind": "IMP", "supplier_pos": "N1", "import_tax": 4, "freight_vnd": 5, "vat": 10}]
+    r = A.po_profit_actual("POA", "ACME", [hist("POA", "ACME", 100, 10, 5, 10, 50)], so, [], d)
+    assert r["real"] == pytest.approx(56)
+
+
+def test_PP003_shared_declaration_not_double_allocated(A):
+    """1 tờ khai gắn 2 PO NCC thuộc 2 PO khách khác nhau: thuế 100 phải chia theo trị giá (60/40), KHÔNG tính 100 cho mỗi PO."""
+    so = [{"po_number": "N1", "customer_po": "POA", "total_vnd": 600}, {"po_number": "N2", "customer_po": "POB", "total_vnd": 400}]
+    d = [{"kind": "IMP", "supplier_pos": "N1, N2", "import_tax": 100, "freight_vnd": 0, "vat": 0}]
+    ra = A.po_profit_actual("POA", "ACME", [hist("POA", "ACME", 600, 0, 0, 0, 0)], so, [], d)
+    rb = A.po_profit_actual("POB", "BETA", [hist("POB", "BETA", 400, 0, 0, 0, 0)], so, [], d)
+    assert ra["real"] == pytest.approx(-60) and rb["real"] == pytest.approx(-40)
+    assert ra["real"] + rb["real"] == pytest.approx(-100)
+
+
+def test_PP004_shared_supplier_po_cost_split(A):
+    """1 PO NCC phục vụ 2 PO khách: tiền đã trả NCC chỉ được tính phần của PO khách này."""
+    so = [{"po_number": "N1", "customer_po": "POA", "total_vnd": 300}, {"po_number": "N1", "customer_po": "POB", "total_vnd": 700}]
+    pays = [{"supplier_po": "N1", "status": "Đã trả", "amount_vnd_paid": 1000}]
+    r = A.po_profit_actual("POA", "ACME", [hist("POA", "ACME", 300, 0, 0, 0, 100)], so, pays, [])
+    assert r["real"] == pytest.approx(100)
+
+
+def test_PP005_other_customer_history_ignored(A):
+    r = A.po_profit_actual("POA", "ACME", [hist("POA", "OTHER", 1, 1, 1, 1, 999)], [], [], [])
+    assert r["exp"] == 0
