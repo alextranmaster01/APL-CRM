@@ -6796,7 +6796,7 @@ def close_ncc_placeholders(customer_po, new_pos):
            and po_key(r.get("po_no")) not in new | items
            and (po_key(r.get("po_no")).startswith(k + "-") or po_key(r.get("po_no")) in _focus_orphans(k))]
     for r in old:
-        supabase.table("crm_tracking").delete().eq("po_no", r["po_no"]).execute()
+        _raw_supabase.table("crm_tracking").delete().eq("po_no", r["po_no"]).execute(); _bump("crm_tracking"); _RUN_CACHE.clear()   # raw: 1 dòng audit có lý do, không ghi trùng
         audit("delete", "crm_tracking", f"{r['po_no']} → gộp vào {', '.join(sorted(new_pos))}", before=r)
     return [r["po_no"] for r in old]
 
