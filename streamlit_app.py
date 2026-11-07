@@ -6741,13 +6741,30 @@ def upsert_tracking(po_no, partner, order_type, status, eta):
                                     "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": eta,
                                     "created_ts": datetime.utcnow().isoformat(timespec="seconds")}])
 
+def _focus_orphans(customer_po_key):
+    """PO NCC của việc đang làm mà người dùng đã chọn PO khách gốc = customer_po (qua ncc_open_parent)."""
+    return {po_key(f.get("po")) for f in (st.session_state.get("_workflow_focus") or {}, st.session_state.get("_focus_bar") or {})
+            if f.get("po") and po_key(f.get("parent")) == customer_po_key} | set((st.session_state.get("_ncc_orphans") or {}).get(customer_po_key, ()))
+
+def ncc_orphan_box(po):
+    """PO NCC mồ côi: không mở cả trăm PO – nhập đúng số PO khách gốc rồi mở riêng PO đó (đặt xong dòng mồ côi tự gộp vào PO NCC mới)."""
+    st.warning("PO NCC này chưa gắn PO khách nào trong hệ thống. Nhập số PO khách gốc (trên email/PO của khách) để mở đúng PO đó.")
+    _q = st.text_input("Số PO khách gốc", key="po_ncc_parent_q", placeholder="VD: 4500123456")
+    _hits = [g for g in cached_po_groups() if _q.strip() and norm_key(_q) in norm_key(g["number"])][:5] if _q else []
+    for _i, _g in enumerate(_hits):
+        if st.button(f"➡️ Mở PO khách {_g['number']} · {_g['customer']}", key=f"po_ncc_parent_{_i}"):
+            st.session_state.setdefault("_ncc_orphans", {}).setdefault(po_key(_g["number"]), set()).add(po_key(po))
+            ncc_open_parent((_g["customer"], _g["number"])); st.rerun()
+    if _q and not _hits: st.caption("Không có PO khách nào khớp số này.")
+
 def close_ncc_placeholders(customer_po, new_pos):
     """Đặt NCC xong: gỡ dòng tracking 'Chờ đặt hàng' tạm dạng '<PO khách>-…' (chưa có item) để 1 việc không thành 2. Có audit."""
     k, new = po_key(customer_po), {po_key(p) for p in new_pos}
     if not k or not new: return []
     items = {po_key(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders")}
     old = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and safe_str(r.get("status")) in ("", "Waiting", ORDER_WAIT)
-           and po_key(r.get("po_no")).startswith(k + "-") and po_key(r.get("po_no")) not in new | items]
+           and po_key(r.get("po_no")) not in new | items
+           and (po_key(r.get("po_no")).startswith(k + "-") or po_key(r.get("po_no")) in _focus_orphans(k))]
     for r in old:
         supabase.table("crm_tracking").delete().eq("po_no", r["po_no"]).execute()
         audit("delete", "crm_tracking", f"{r['po_no']} → gộp vào {', '.join(sorted(new_pos))}", before=r)
@@ -10235,9 +10252,15 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
             st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
         st.button("Xóa bộ lọc PO", key="po_register_clear", on_click=clear_filters)
     visible = po_register_filter(groups, keyword, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
-    if not visible and keyword.strip() and (_par := ncc_parent_po(keyword.strip())):   # tìm theo số PO NCC → ra PO khách gốc
+    _kwpo = keyword.split("·")[0].strip()   # dán nguyên nhãn cảnh báo "PO · Đối tác" vẫn tìm được
+    if not visible and _kwpo and _kwpo != keyword.strip():
+        visible = po_register_filter(groups, _kwpo, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
+    _orphan = None
+    if not visible and _kwpo and (_par := ncc_parent_po(_kwpo)):   # tìm theo số PO NCC → ra PO khách gốc
         visible = [g for g in groups if po_register_key(g["customer"], g["number"]) == po_register_key(*_par)]
-        st.caption(f"🔎 PO NCC **{_esc(keyword.strip())}** thuộc PO khách **{_esc(_par[1])}** · {_esc(_par[0])}")
+        st.caption(f"🔎 PO NCC **{_esc(_kwpo)}** thuộc PO khách **{_esc(_par[1])}** · {_esc(_par[0])}")
+    elif not visible and _kwpo:   # PO NCC chỉ có ở Tracking (chưa gắn PO khách): vẫn tìm ra + chỉ cách xử lý
+        _orphan = next((r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and po_key(r.get("po_no")) == po_key(_kwpo)), None)
     table, identities = [], []
     if mode == "PO khách":
         for g in visible:
@@ -10307,14 +10330,11 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
             st.info(f"PO khách gốc: **{_esc(_parent[1])}** · {_esc(_parent[0])}")
             if st.button(f"➡️ Mở PO khách {_parent[1]} để đặt NCC", key="po_ncc_goto_customer", type="primary"):
                 ncc_open_parent(_parent); st.rerun()
-        else:   # PO NCC mồ côi: không mở cả trăm PO – nhập đúng số PO khách gốc rồi mở riêng PO đó
-            st.warning("PO NCC này chưa gắn PO khách nào trong hệ thống. Nhập số PO khách gốc (trên email/PO của khách) để mở đúng PO đó.")
-            _q = st.text_input("Số PO khách gốc", key="po_ncc_parent_q", placeholder="VD: 4500123456")
-            _hits = [g for g in cached_po_groups() if _q.strip() and norm_key(_q) in norm_key(g["number"])][:5] if _q else []
-            for _i, _g in enumerate(_hits):
-                if st.button(f"➡️ Mở PO khách {_g['number']} · {_g['customer']}", key=f"po_ncc_parent_{_i}"):
-                    ncc_open_parent((_g["customer"], _g["number"])); st.rerun()
-            if _q and not _hits: st.caption("Không có PO khách nào khớp số này.")
+        else: ncc_orphan_box(_wf.get("po"))
+    elif _orphan:
+        st.info(f"🔎 PO NCC **{_esc(_orphan['po_no'])}** · {_esc(_orphan.get('partner'))} · {_esc(track_status_vi(_orphan.get('status'), 'NCC'))} – "
+                "có ở Tracking nhưng chưa gắn PO khách nào nên chưa có item.")
+        ncc_orphan_box(_orphan["po_no"])
     if not table:
         st.info("Không có PO phù hợp bộ lọc.")
         render_po_workflow_actions(); return
