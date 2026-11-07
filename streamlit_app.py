@@ -2329,7 +2329,7 @@ def tg_watch_items(data, today, now_utc=None):
     """Các việc cần chú ý: {key: (mục, dòng mô tả, quá_hạn?)}. data = {'tracking','payments','tasks','projects','issues'} (list dict).
     key có kèm HẠN -> đổi hạn rồi lại quá hạn thì báo lại 1 lần."""
     out = {}
-    for r in data.get("tracking", []):
+    for r in trk_line_due(data.get("tracking", []), data.get("follow", [])):
         otype, status = safe_str(r.get("order_type")), safe_str(r.get("status"))
         if (otype == "NCC" and status in ("Arrived", "Delivered")) or (otype == "KH" and status == "Delivered"): continue
         d = parse_date(r.get("eta"))
@@ -4468,6 +4468,30 @@ def po_follow_rows():
     """(rows, lỗi). Lỗi = chưa có bảng crm_po_follow (chưa chạy SQL) / mất mạng."""
     try: return fetch_all_rows("crm_po_follow"), ""
     except Exception as e: return [], str(e)[:200]
+
+def kh_line_due(follow):
+    """Anh Alex 07/11 chốt: hạn giao của 1 PO khách = hạn SỚM NHẤT của dòng hàng CHƯA GIAO (bảng đếm ngược) – dùng chung mọi tab.
+    {(PO, khách): date}"""
+    out = {}
+    for r in follow or ():
+        if safe_str(r.get("status")) == "delivered" or safe_str(r.get("delivered_date")): continue
+        d = parse_po_date(r.get("deadline"))
+        d = d.date() if isinstance(d, datetime) else d
+        k = (po_key(r.get("po_no")), norm_key(r.get("customer")))
+        if d and k[0] and (k not in out or d < out[k]): out[k] = d
+    return out
+
+def trk_line_due(trk, follow=None):
+    """Dòng tracking PO khách chưa giao: eta = hạn dòng sớm nhất (kh_line_due); PO không có đếm ngược giữ eta cũ. Không ghi DB."""
+    due = kh_line_due(po_follow_rows()[0] if follow is None else follow)
+    if not due: return list(trk or ())
+    out = []
+    for r in trk or ():
+        k = (po_key(r.get("po_no")), norm_key(r.get("partner")))
+        if safe_str(r.get("order_type")) == "KH" and safe_str(r.get("status")) != "Delivered" and k in due:
+            r = dict(r, eta=due[k].strftime("%d/%m/%Y"))
+        out.append(r)
+    return out
 
 def follow_save_lines(lines, rows=None):
     """Ghi dòng PO vào bảng đếm ngược: thêm dòng mới, cập nhật thông tin dòng cũ (giữ trạng thái giao). Trả (số thêm, số cập nhật)."""
@@ -7030,7 +7054,7 @@ def is_paid_row(r):
 
 def compute_alerts():
     """Cảnh báo theo workflow: giao hàng quá hạn/sắp đến hạn, hàng đã về cần giao, công nợ quá hạn."""
-    trk = fetch_all_rows("crm_tracking"); pays = fetch_all_rows("crm_payments"); links = ncc_links(fetch_all_rows("db_supplier_orders"))
+    trk = trk_line_due(fetch_all_rows("crm_tracking")); pays = fetch_all_rows("crm_payments"); links = ncc_links(fetch_all_rows("db_supplier_orders"))
     al = {"overdue": [], "due_soon": [], "ready": [], "pay_overdue": [], "pay_soon": [], "need_invoice": [], "not_ordered": [], "order_soon": [], "late_ncc": []}
     for r, h in order_pending(trk):               # PO NCC quá 24h chưa xác nhận đã đặt hàng -> quên đặt hàng?
         if h >= ORDER_CONFIRM_HOURS:
@@ -10664,7 +10688,7 @@ if _nav == "Trung tâm công việc":
                 lambda: supabase.table("crm_sales_targets").select("*").eq("year", _ty).execute().data or [])]
         except Exception:
             pass   # Forecast is unknown; it must never be invented from Target.
-    _v4_tracking = _v4_rows("crm_tracking") if "Tracking" in NAV_PAGES else None
+    _v4_tracking = (lambda _r: None if _r is None else trk_line_due(_r))(_v4_rows("crm_tracking")) if "Tracking" in NAV_PAGES else None
     # Lazy, read-only role-checked source for the unified PO dossier. The entire
     # PO is scoped to (customer, number); missing sources are never treated as empty.
     def _v4_fetch_related(table):
@@ -15274,6 +15298,8 @@ if t5:
         s = safe_str(v); return len(s) > 10 and s.lower().startswith("http")
 
     df_track = sv_fetch_data("crm_tracking")
+    if not df_track.empty and {"po_no", "partner", "order_type", "eta"} <= set(df_track.columns):   # hạn PO khách = dòng chưa giao sớm nhất
+        df_track = pd.DataFrame(trk_line_due(df_track.to_dict("records")), index=df_track.index)
     df_pay = sv_fetch_data("crm_payments")
     _docs_po = docs_by_po()
     for c in ["po_no", "partner", "status", "order_type", "eta", "last_update", "proof_image"]:
@@ -15384,7 +15410,9 @@ if t5:
                             supplier_order_action(sel_po, f"btn_ordered_{sel_po}")
                         new_st = st.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
                                               format_func=lambda v, t=otype: track_status_vi(v, t) if t == "NCC" else ("Đã giao" if v == "Delivered" else f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"))
-                        new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}")
+                        _line_due = otype == "KH" and (po_key(sel_po), norm_key(curr.get("partner"))) in kh_line_due(po_follow_rows()[0])
+                        new_eta = st.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}",
+                                                disabled=_line_due, help="PO khách: hạn = dòng hàng chưa giao sớm nhất – sửa hạn từng dòng ở ⏱️ Đếm ngược" if _line_due else None)
                         actual_day=st.date_input("Ngày nhận / giao thực tế",value=parse_date(curr.get("received_on") if otype=="NCC" else curr.get("delivered_on")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"actual_act_{sel_po}")
                         # Bằng chứng giao hàng: file BẤT KỲ (ảnh, biên bản PDF / Word, phiếu xuất kho…) – user 24/10
                         up_imgs = st.file_uploader("📎 Bằng chứng giao hàng (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",

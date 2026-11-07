@@ -60,7 +60,8 @@ def chain():
 
 
 def tab_tracking():
-    ko, so, trk = chain()
+    global FOL
+    ko, so, trk = chain(); FOL = g.get("crm_po_follow", "po_no=like.TEST-R-PO*")
     for clock in CLOCKS:
         a = run(clock, _pending_nav="Tracking"); got = {}
         for df in frames(a, "HẠN GIAO"):
@@ -75,7 +76,9 @@ def tab_tracking():
             h = (now_utc - dt.datetime.fromisoformat(t["created_ts"][:19])).total_seconds() / 3600 if t.get("created_ts") else 0
             if ot == "NCC" and st_ in ("Chờ đặt hàng", "Waiting") and h >= 24: want = f"🔴 Chưa đặt hàng {int(h)} giờ"
             elif ot == "NCC" and st_ in ("Chờ đặt hàng", "Waiting") and h >= 20: want = "🟠 Còn"
-            else: want = badge(pdate(t["eta"]), today)
+            else:   # anh Alex 07/11: hạn PO khách = dòng hàng chưa giao sớm nhất (đếm ngược)
+                lines = [pdate(f["deadline"]) for f in FOL if f["po_no"] == t["po_no"] and f["customer"] == t["partner"] and not f.get("delivered_date")] if ot == "KH" else []
+                want = badge(min(lines) if lines else pdate(t["eta"]), today)
             if not str(got.get(t["po_no"])).startswith(want): bad.append(dict(po=t["po_no"], clock=str(clock), tt=st_, eta=t["eta"], app=got.get(t["po_no"]), dung=want))
         report(f"Tracking ({clock:%H:%M} VN)", len(trk), bad)
 
