@@ -5,9 +5,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]; os.chdir(ROOT); sys.path.ins
 import staging_full_chain as g
 from staging_full_chain_advance import page, btn, check, LOG
 sp = g.get("crm_supplier_payments", "customer_po=like.TEST-R-PO*&select=id,supplier_po,status")
-if any(r["status"] == "Đã trả" for r in sp): sys.exit("đã có đợt trả rồi – không xoá")
-pns = sorted({r["supplier_po"] for r in sp})
-g.delete("crm_supplier_payments", "customer_po=like.TEST-R-PO*")
+paid = {r["supplier_po"] for r in sp if r["status"] == "Đã trả"}   # PO đã trả đợt nào thì giữ nguyên (không xoá tiền đã ghi)
+pns = sorted({r["supplier_po"] for r in sp} - paid)
+for pn in pns: g.delete("crm_supplier_payments", f"supplier_po=eq.{pn}")
 for pn in pns:
     a = page("Hóa đơn & Chứng từ", _workflow_focus={"po": pn, "customer": "", "kind": "supplier_payment", "group": "", "next": "Tạo lịch trả"})
     a = btn(a, "suppay_gen_one")

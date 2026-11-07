@@ -69,8 +69,8 @@ def tab_tracking():
         for t in trk:
             ot, st_ = t["order_type"], t["status"]
             done = (ot == "NCC" and st_ in ("Arrived", "Delivered")) or (ot == "KH" and st_ == "Delivered")
-            if done:
-                if t["po_no"] in got: bad.append(dict(po=t["po_no"], clock=str(clock), tt=st_, app=got[t["po_no"]], dung="(xong → Lịch sử, không ở bảng đang theo dõi)"))
+            if done:   # PO NCC đã về vẫn hiện (PO khách chưa giao) nhưng phải ghi Hoàn tất
+                if t["po_no"] in got and got[t["po_no"]] != "✅ Hoàn tất": bad.append(dict(po=t["po_no"], clock=str(clock), tt=st_, app=got[t["po_no"]], dung="✅ Hoàn tất"))
                 continue
             h = (now_utc - dt.datetime.fromisoformat(t["created_ts"][:19])).total_seconds() / 3600 if t.get("created_ts") else 0
             if ot == "NCC" and st_ in ("Chờ đặt hàng", "Waiting") and h >= 24: want = f"🔴 Chưa đặt hàng {int(h)} giờ"
@@ -81,30 +81,22 @@ def tab_tracking():
 
 
 def tab_follow():
+    """Đếm ngược theo PO (gộp dòng hàng): hạn = hạn SỚM NHẤT của dòng chưa giao; giao hết -> không còn trong danh sách đến hạn."""
     fol = g.get("crm_po_follow", "po_no=like.TEST-R-PO*")
     for clock in CLOCKS:
-        a = run(clock, _pending_nav="Tracking"); txt = {}
-        for d_ in a.dataframe:
-            try: df = d_.value.astype(str)
-            except Exception: continue
-            for r in df.to_dict("records"):
-                v = " | ".join(r.values()); m = re.search(r"TEST-R-PO\d{3}", v)
-                if m:
-                    for f in fol:
-                        if f["po_no"] == m.group(0) and f["item_code"] in v: txt[(f["po_no"], f["item_code"])] = v
-        today = clock.date(); bad = []
-        for f in fol:
-            d, dd = pdate(f["deadline"]), pdate(f.get("delivered_date"))
-            if dd:
-                late = (dd - d).days if d else 0; want = f"⚠️ Giao trễ {late} ngày" if late > 0 else "✅ Đã giao"
-            else:
-                n = (d - today).days
-                want = (f"⛔ QUÁ HẠN {-n} ngày" if n < 0 else "🔴 HẠN GIAO HÔM NAY" if n == 0 else f"🔴 Còn {n} ngày" if n <= 3
-                        else f"🟠 Còn {n} ngày" if n <= 7 else f"🟡 Còn {n} ngày" if n <= 14 else f"🟢 Còn {n} ngày")
-            v = txt.get((f["po_no"], f["item_code"]))
-            if v is None and not dd: bad.append(dict(po=f["po_no"], item=f["item_code"], clock=str(clock), app="(không hiện)", dung=want))
-            elif v is not None and want not in v: bad.append(dict(po=f["po_no"], item=f["item_code"], clock=str(clock), han=f["deadline"], app=v[:160], dung=want))
-        report(f"Đếm ngược ({clock:%H:%M} VN)", len(fol), bad)
+        a = run(clock, _pending_nav="Tracking", _erp_section_tracking_follow=True); got = {}
+        for df in frames(a, "Tiến độ"):
+            for r in df.to_dict("records"): got[r["Số PO"]] = (r["Hạn giao"], r["Tiến độ"])
+        today = clock.date(); bad = []; seen = 0
+        for po, (han, tien) in got.items():
+            if not po.startswith("TEST-R-PO"): continue
+            seen += 1; pend = [pdate(f["deadline"]) for f in fol if f["po_no"] == po and not f.get("delivered_date")]
+            if not pend: bad.append(dict(po=po, clock=str(clock), app=tien, dung="(đã giao hết → không ở danh sách đến hạn)")); continue
+            d = min(pend); n = (d - today).days
+            want = (f"⛔ QUÁ HẠN {-n} ngày" if n < 0 else "🔴 HẠN GIAO HÔM NAY" if n == 0 else f"🔴 Còn {n} ngày" if n <= 3
+                    else f"🟠 Còn {n} ngày" if n <= 7 else f"🟡 Còn {n} ngày" if n <= 14 else f"🟢 Còn {n} ngày")
+            if han != d.isoformat() or want not in tien: bad.append(dict(po=po, clock=str(clock), app=(han, tien), dung=(d.isoformat(), want)))
+        report(f"Đếm ngược ({clock:%H:%M} VN) – {seen} PO mẫu đang hiện", seen, bad)
 
 
 def tab_payments():
@@ -136,7 +128,8 @@ def tab_suppay():
         oa = next((pdate(t["ordered_at"]) for t in trk if t["po_no"] == pn), None)   # cọc đến hạn khi thật sự đặt hàng
         od = max(od, oa) if oa else od
         eta = max(pdate(r["eta"]) for r in lines)
-        want = [(p, round(tot * p / 100), od if m == "order" else eta if m == "eta" else eta + dt.timedelta(days=30)) for p, m in TERMS[sup]]
+        want = [(p, round(tot * p / 100), max(od, od if m == "order" else eta if m == "eta" else eta + dt.timedelta(days=30))) for p, m in TERMS[sup]]
+        if any(r["status"] == "Đã trả" for r in sp if r["supplier_po"] == pn): n -= 1; continue   # lịch đã có đợt trả (tạo bằng code cũ) – bỏ qua
         have = sorted([(float(r["percent"]), round(float(r["amount_vnd_est"] or 0)), pdate(r["due_date"])) for r in sp if r["supplier_po"] == pn], key=lambda x: (x[2] or od, -x[0]))
         wantk = sorted(want, key=lambda x: (x[2], -x[0]))
         if [(float(p), a, d) for p, a, d in wantk] != have:

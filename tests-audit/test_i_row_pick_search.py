@@ -101,3 +101,4 @@ def test_SP02_supplier_terms_split_and_dates():
     body = SRC.split("def supplier_pay_create", 1)[1].split("\ndef ", 1)[0]
     assert "ordered_at" in body and "order_date=_ord[po.upper()]" in body
     assert "ETA XA NHẤT" in SRC.split("def supplier_po_totals", 1)[1].split("\ndef ", 1)[0]
+    assert "max(due, od)" in SRC.split("def supplier_pay_rows_for", 1)[1].split("\ndef ", 1)[0]   # đợt còn lại không đến hạn trước đợt cọc

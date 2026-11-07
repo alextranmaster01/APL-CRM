@@ -64,7 +64,7 @@ DATA_CHANGES_20261106 = {
     # 07/11 tự test toàn bộ tab: bấm ô bất kỳ chọn được dòng (sel_row/ROW_PICK), gõ đúng số PO thì PO đó lên đầu (tests-audit/test_i_row_pick_search.py)
     "sel_row", "work_list", "render_supplier_payments", "_initialize_po_search_helpers", "max_eta",
     # 07/11 bộ mẫu chuỗi đầy đủ: điều khoản NCC "50/50", cọc theo ngày đặt thật, ETA xa nhất, QC mở sau nhận hàng
-    "pay_term_pcts", "supplier_po_totals", "supplier_pay_create", "render_qc",
+    "pay_term_pcts", "supplier_po_totals", "supplier_pay_create", "render_qc", "supplier_pay_rows_for",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

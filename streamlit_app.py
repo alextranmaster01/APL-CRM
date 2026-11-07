@@ -9019,7 +9019,8 @@ def supplier_pay_rows_for(po, tot, term, today=None):
              "stage": lb, "percent": pc, "currency": "RMB" if tot["rmb"] > 0 else "VND",
              "amount_fc": round(tot["rmb"] * pc / 100, 2) if tot["rmb"] > 0 else 0.0,
              "amount_vnd_est": round(tot["vnd"] * pc / 100), "due_date": due.strftime("%d/%m/%Y"),
-             "status": "Chờ trả", "created_by": CURRENT_USER.get("username", "")} for lb, pc, due in supplier_pay_plan(term, od, tot["eta"])]
+             "status": "Chờ trả", "created_by": CURRENT_USER.get("username", "")}
+            for lb, pc, due in ((lb, pc, max(due, od)) for lb, pc, due in supplier_pay_plan(term, od, tot["eta"]))]   # 07/11: ETA đã qua -> đợt còn lại không đến hạn trước đợt cọc
 
 def supplier_pay_create(po_list=None):
     """Tạo lịch trả cho PO NCC chưa có lịch (po_list=None: mọi PO NCC đang chờ / đang về). Trả số PO đã tạo."""
