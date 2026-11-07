@@ -67,6 +67,8 @@ DATA_CHANGES_20261106 = {
     "pay_term_pcts", "supplier_po_totals", "supplier_pay_create", "render_qc", "supplier_pay_rows_for",
     # 07/11 anh Alex chốt: hạn PO khách = dòng chưa giao sớm nhất ở mọi tab (kh_line_due / trk_line_due)
     "tg_watch_items", "compute_alerts", "kh_line_due", "trk_line_due",
+    # 07/11 debug OCR: đọc ảnh báo giá/PO mọi thứ tự cột, RFQ không giá, bỏ phiếu ký tự (tests-audit/test_j_ocr.py)
+    "ocr_po_images", "_ocr_parse_row", "_ocr_vote_text", "_ocr_dom_shape",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

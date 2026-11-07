@@ -6530,6 +6530,39 @@ def find_tesseract():
 
 def _ocr_num(s): return float(re.sub(r"[.,](?=\d{3}\b)", "", s).replace(",", "."))
 
+OCR_NUM_TOK = re.compile(r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?")
+OCR_UNIT_TOK = re.compile(rf"(?:{OCR_UNITS})", re.I)
+OCR_RFQ_RE = re.compile(rf"^\s*(?P<no>\d{{1,3}})[_.)|]?\s+(?P<head>.+?)\s+(?:(?P<q1>\d+(?:[.,]\d+)?)\s*[|]?\s*(?:{OCR_UNITS})"
+                        rf"|(?:{OCR_UNITS})\s*[|]?\s*(?P<q2>\d+(?:[.,]\d+)?))\s*[|]?\s*$", re.I)
+OCR_ONE = {"i", "I", "l", "|", "!", "]", "["}            # số 1 hay bị đọc thành i / l / |
+
+def _ocr_parse_row(line):
+    """Dòng hàng OCR, KHÔNG phụ thuộc thứ tự cột (SL-ĐVT-Giá-Tiền / SL-Giá-ĐVT-Tiền / Giá-SL-Tiền...).
+    Quét từ cuối dòng lấy 3 số cuối (+ ĐVT, rác '|' '-' xen giữa), chọn cặp SL x Đơn giá = Thành tiền.
+    Trả (qty, price, amount, unit, head) hoặc None."""
+    toks = line.replace("|", " | ").split()
+    nums, unit, i = [], "", len(toks) - 1
+    while i >= 0 and len(nums) < 3:
+        t = toks[i].strip(".,:;'\"()_")
+        if OCR_NUM_TOK.fullmatch(t): nums.append((i, t))
+        elif OCR_UNIT_TOK.fullmatch(t) and not unit: unit = t
+        elif t in OCR_ONE and len(nums) == 2: nums.append((i, "1"))
+        elif not t or t in ("-", "—", "–", "|", "_") or re.fullmatch(r"[^\w]{1,2}", t): pass
+        elif t.upper() in ("VND", "USD", "VNĐ", "Đ", "$") : pass
+        else: break
+        i -= 1
+    if len(nums) < 3: return None
+    (ia, a), (ix, x), (iy, y) = nums
+    try: a, x, y = _ocr_num(a), _ocr_num(x), _ocr_num(y)
+    except ValueError: return None
+    tol = max(1.0 if a >= 1000 else 0.02, a * 0.0005)
+    cands = [(q, p) for q, p in ((y, x), (x, y)) if q > 0 and p > 0 and abs(q * p - a) <= tol]
+    if not cands: return None
+    q, p = min(cands, key=lambda c: c[0])                # SL thường nhỏ hơn đơn giá
+    head = " ".join(toks[:iy]).replace(" | ", " ").strip()
+    head = re.sub(r"(?:\s+[-—–|_])+$", "", head).strip()   # cột mã hàng trống '-'
+    return q, p, a, unit, head
+
 def _ocr_variants(pil_img):
     """Các cách xử lý ảnh khác nhau (mỗi cách đọc tốt dòng khác nhau) -> dùng để 'bỏ phiếu'."""
     import numpy as _np
@@ -6566,6 +6599,44 @@ def _snap_code_to_shape(c, shape):
         else: res += out[k]; k += 1
     return res
 
+def _ocr_vote_text(heads):
+    """Gộp nhiều bản OCR của cùng 1 ô chữ: bỏ phiếu TỪNG KÝ TỰ (cùng số từ, cùng độ dài từ).
+    Tesseract hay làm rơi dấu tiếng Việt hơn là tự thêm -> trong cùng chữ gốc (a/á/ả...) ưu tiên bản CÓ dấu."""
+    import unicodedata as _ud
+    from collections import Counter
+    def base(ch): return _ud.normalize("NFD", ch)[0] if ch not in "đĐ" else ch
+    toks = [re.sub(r"^\s*\d{1,3}[_.)|]?\s+(?:[_|.\-]+\s+)?", "", h).split() for h in heads if safe_str(h)]
+    if not toks: return ""
+    n = Counter(len(t) for t in toks).most_common(1)[0][0]
+    toks = [t for t in toks if len(t) == n]
+    out = []
+    for i in range(n):
+        words = [t[i] for t in toks]
+        ln = Counter(len(w) for w in words).most_common(1)[0][0]
+        same = [w for w in words if len(w) == ln]
+        word = ""
+        for j in range(ln):
+            cnt = Counter(w[j] for w in same)
+            groups = Counter()
+            for ch, k in cnt.items(): groups[base(ch)] += k
+            g = groups.most_common(1)[0][0]
+            accented = [(k, ch) for ch, k in cnt.items() if base(ch) == g and ch != g]
+            word += max(accented)[1] if accented else g
+        out.append(word)
+    return " ".join(out)
+
+def _ocr_dom_shape(rows):
+    """'Dạng mã' chung của PO (vd AAA9999-999): chỉ dùng khi >=2 dòng và >= nửa số dòng có mã cùng dạng.
+    Báo giá nhiều hãng (mã mỗi dòng 1 kiểu) -> None, KHÔNG ép sửa mã theo dạng của dòng khác."""
+    per_row = [{_code_shape(c) for c in r["codes"] if re.search(r"\d", c)} for r in rows.values()]
+    per_row = [x for x in per_row if x]
+    cnt = {}
+    for x in per_row:
+        for sh in x: cnt[sh] = cnt.get(sh, 0) + 1
+    if not cnt: return None
+    dom = max(cnt, key=cnt.get)
+    return dom if cnt[dom] >= 2 and cnt[dom] * 2 >= len(per_row) else None
+
 def ocr_po_images(images, known_codes=None, lang=None):
     """OCR ảnh PO -> (DataFrame dòng hàng, thông báo). Nhận dòng hàng theo cụm SL-ĐVT-Đơn giá-Thành tiền,
     chỉ giữ dòng có SL x Đơn giá = Thành tiền; nhiều cách xử lý ảnh bỏ phiếu chọn mã hàng; đối chiếu dòng TOTAL."""
@@ -6578,7 +6649,7 @@ def ocr_po_images(images, known_codes=None, lang=None):
     if lang is None:
         try: lang = "vie+eng" if "vie" in pytesseract.get_languages(config="") else "eng"
         except Exception: lang = "eng"
-    rows, order, total, first_text = {}, [], None, ""
+    rows, order, total, first_text, loose = {}, [], None, "", {}
     def _all_variants(img):
         yield from _ocr_variants(img)
         # Vòng 2 (chỉ khi chưa khớp TOTAL): phóng to ảnh -> đọc được thêm dòng chữ nhỏ/bị dấu đè
@@ -6589,31 +6660,49 @@ def ocr_po_images(images, known_codes=None, lang=None):
         for vi, vimg in enumerate(_all_variants(img)):
             txt = pytesseract.image_to_string(vimg, lang=lang, config="--psm 6")
             if page_no == 0 and vi == 0: first_text = txt
+            w = 2 if vi % 3 == 2 else 1      # ảnh xám gốc (không nhị phân) giữ nét chữ rõ nhất -> 2 phiếu
             for line in txt.splitlines():
                 line = line.strip()
                 mt = re.search(rf"^(?:SUB\s*)?TOTAL\s*[:]?\s*({OCR_NUM})\s*$", line, re.I)
                 if mt and total is None: total = _ocr_num(mt.group(1))
-                m = OCR_ROW_RE.search(line)
-                if not m: continue
-                q, p, a = _ocr_num(m["qty"]), _ocr_num(m["price"]), _ocr_num(m["amt"])
-                if q <= 0 or abs(q * p - a) > max(1.0, a * 0.0005): continue     # kiểm tra chéo
+                parsed = _ocr_parse_row(line)                                    # đã kiểm tra chéo SL x Giá = Tiền
+                if not parsed:
+                    lm = OCR_RFQ_RE.match(line)                                   # RFQ chưa có giá: STT + tên + SL + ĐVT
+                    if lm:
+                        lr = loose.setdefault((page_no, int(lm["no"])), {"heads": [], "qty": []})
+                        lr["heads"] += [re.sub(r"(?:\s+[-—–|_])+$", "", lm["head"])] * w
+                        lr["qty"].append(_ocr_num(lm["q1"] or lm["q2"]))
+                    continue
+                q, p, a, unit, head = parsed
                 key = (page_no, q, p, a)
-                head = line[:m.start()]
                 codes = [c.upper() for c in OCR_CODE_RE.findall(head) if "_" not in c]
                 if key not in rows:
-                    rows[key] = {"codes": [], "head": head, "unit": m["unit"]}; order.append(key)
-                rows[key]["codes"] += codes
+                    rows[key] = {"codes": [], "head": head, "heads": [], "unit": unit}; order.append(key)
+                rows[key]["codes"] += codes; rows[key]["heads"] += [head] * w
             got = sum(k[3] for k in rows)
-            all_shapes = [_code_shape(c) for r in rows.values() for c in r["codes"] if re.search(r"\d", c)]
-            dom = max(set(all_shapes), key=all_shapes.count) if all_shapes else None
+            dom = _ocr_dom_shape(rows)
             codes_ok = (not dom) or all(any(_code_shape(c) == dom for c in r["codes"]) or
                                         any(_snap_code_to_shape(c, dom) for c in r["codes"]) for r in rows.values())
             if total and abs(got - total) < 1 and codes_ok and vi >= 0 and page_no == len(images) - 1:
                 break   # đủ dòng, tổng khớp, mã hợp lệ -> dừng sớm cho nhanh
+    if not rows and loose:   # RFQ / ảnh chỉ có tên + số lượng (chưa có giá) -> vẫn lấy dòng hàng, giá để trống
+        from collections import Counter
+        out = []
+        for k in sorted(loose):
+            lr = loose[k]; name = _ocr_vote_text(lr["heads"]).strip(" -—:;,.?|")
+            pns = part_numbers(strip_machine_codes(name))
+            out.append({"code": pns[0] if pns else "", "name": name, "specs": "", "qty": Counter(lr["qty"]).most_common(1)[0][0],
+                        "unit_price": 0.0, "po_no": "", "customer": "", "leadtime": "", "ocr": True})
+        return pd.DataFrame(out), f"🔎 OCR đọc {len(out)} dòng (ảnh không có đơn giá) – hãy rà lại tên hàng / số lượng."
     if not rows:
-        return pd.DataFrame(), "⚠️ OCR không nhận ra dòng hàng nào (ảnh mờ/nghiêng?). Hãy dùng file Excel của PO."
-    all_shapes = [_code_shape(c) for r in rows.values() for c in r["codes"] if re.search(r"\d", c)]
-    dom = max(set(all_shapes), key=all_shapes.count) if all_shapes else None
+        return pd.DataFrame(), "⚠️ OCR không nhận ra dòng hàng nào. Ảnh cần có bảng: STT, tên/mã hàng, số lượng (+ ĐVT, đơn giá, thành tiền). Ảnh chụp nghiêng/mờ hãy chụp lại thẳng."
+    dom = _ocr_dom_shape(rows)
+    def _stt(k):   # STT đầu dòng (đa số các bản đọc) -> giữ đúng thứ tự trên giấy dù bản đọc sau mới thấy dòng
+        ns = [int(m.group(1)) for h in rows[k].get("heads") or [] for m in [re.match(r"^\s*(\d{1,3})(?!\d)", h)] if m]
+        return max(set(ns), key=ns.count) if ns else None
+    _stts = {k: _stt(k) for k in order}
+    if all(v is not None for v in _stts.values()) and len({(k[0], v) for k, v in _stts.items()}) == len(order):
+        order = sorted(order, key=lambda k: (k[0], _stts[k]))
     # known_codes: list mã hoặc list (mã, đơn giá đã báo) -> {mã_phẳng: (mã, {giá})}
     known = {}
     for k in (known_codes or []):
@@ -6644,9 +6733,17 @@ def ocr_po_images(images, known_codes=None, lang=None):
                 if same_price: code = known[same_price[0]][0]                         # giống mã + trùng đơn giá đã báo
                 elif sims and sims[0][0] >= 0.9 and exact_votes == 0 and (len(sims) == 1 or sims[1][0] < sims[0][0] - 0.05):
                     code = known[sims[0][1]][0]                                        # mã OCR yếu, chỉ 1 ứng viên rõ ràng
-        name = r["head"]
+        hs = r.get("heads") or [r["head"]]
+        name = _ocr_vote_text(hs)                                       # bỏ phiếu từng ký tự giữa các cách xử lý ảnh
+        if not dom:   # báo giá nhiều hãng / không có cột mã riêng: mã lấy từ CHÍNH tên đã chọn, giữ nguyên tên như trên file
+            in_name = part_numbers(strip_machine_codes(name))                # cùng hàm tách mã với tìm ảnh / matching
+            code = in_name[0] if in_name else ""
+            if code and known and re.sub(r"[^A-Z0-9]", "", code) in known: code = known[re.sub(r"[^A-Z0-9]", "", code)][0]
+            name = re.sub(r"^\s*\d{1,3}[\s.)|]+", "", name).strip(" -—:;,.?|")      # bỏ số thứ tự dòng
+            out.append({"code": code, "name": name, "specs": "", "qty": key[1], "unit_price": key[2], "po_no": "",
+                        "customer": "", "leadtime": "", "amount": key[3], "ocr": True}); continue
         for c in r["codes"]: name = name.replace(c, " ").replace(c.lower(), " ")
-        name = re.sub(r"\b[A-Z]{2,}\d{6,}_?\w*", " ", name)            # bỏ Req.No (SMD1061524118_D001...)
+        name = re.sub(r"\b[A-Z]{2,}\d{9,}_?\w*|\b[A-Z]{2,}\d{6,}_\w*", " ", name)   # bỏ Req.No (SMD1061524118_D001...), giữ mã hàng FL386376
         name = re.sub(r"[|\[\]{}_()]+", " ", name)
         keep = []
         for tok in name.split():
