@@ -68,3 +68,9 @@ def test_TZ01_process_runs_in_vn_time():
                           'from datetime import datetime as d;print(round((d.now()-d.utcnow()).total_seconds()/3600))'],
                          env={**os.environ, "TZ": "UTC"}, capture_output=True, text=True)
     assert out.stdout.strip() == "7"
+
+
+def test_ME01_tracking_eta_counts_from_po_date():
+    """PO nhập muộn (Ngày PO lùi): hạn tracking = ngày PO + leadtime, khớp hạn từng dòng / đếm ngược (trước tính từ hôm nay)."""
+    assert SRC.count("max_eta(df[\"Leadtime\"].tolist(), now)") == 1 and SRC.count("max_eta(group[\"Leadtime\"].tolist(), now)") == 1
+    assert "def max_eta(leadtimes, start=None)" in SRC

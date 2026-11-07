@@ -62,7 +62,7 @@ DATA_CHANGES_20261106 = {
     # 06/11 tăng tốc đợt 2 (bấm Job): bảng dùng chung trả bản đang có + đọc lại nền khi hết hạn; nút Làm mới xoá cả bản này
     "_data_epoch", "_refresh_bg", "_store_put", "clear_data_cache", "clear_deleted_quote_cache", "render_progress_update", "table_versions_raw",
     # 07/11 tự test toàn bộ tab: bấm ô bất kỳ chọn được dòng (sel_row/ROW_PICK), gõ đúng số PO thì PO đó lên đầu (tests-audit/test_i_row_pick_search.py)
-    "sel_row", "work_list", "render_supplier_payments", "_initialize_po_search_helpers",
+    "sel_row", "work_list", "render_supplier_payments", "_initialize_po_search_helpers", "max_eta",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

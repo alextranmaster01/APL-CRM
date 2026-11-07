@@ -6987,10 +6987,12 @@ def order_left_txt(h):
     m = max(0, int(round((ORDER_CONFIRM_HOURS - h) * 60)))
     return f"{m // 60} giờ {m % 60:02d} phút" if m >= 60 else f"{m} phút"
 
-def max_eta(leadtimes):
-    ds = [parse_date(calc_eta(datetime.now(), lt)) for lt in leadtimes]
+def max_eta(leadtimes, start=None):
+    """Hạn xa nhất = NGÀY PO + leadtime (07/11: trước tính từ hôm nay -> PO nhập muộn có hạn tracking trễ hơn hạn từng dòng / đếm ngược)."""
+    start = start or datetime.now()
+    ds = [parse_date(calc_eta(start, lt)) for lt in leadtimes]
     ds = [d for d in ds if d]
-    return max(ds).strftime("%d/%m/%Y") if ds else datetime.now().strftime("%d/%m/%Y")
+    return max(ds).strftime("%d/%m/%Y") if ds else start.strftime("%d/%m/%Y")
 
 PAID_STATUS = "Đã nhận thanh toán"
 
@@ -14509,7 +14511,7 @@ if t4:
                     if _err: st.session_state["_po_doc_err"] = f"File PO gốc {_err}"
                 except Exception as _e: st.session_state["_po_doc_err"] = f"File PO gốc chưa vào kho chứng từ: {str(_e)[:200]}"
             if track:   # 'Chỉ lưu doanh số' (PO không qua báo giá / PO cũ): bỏ tracking + đếm ngược
-                upsert_tracking(curr_po, cust_name, "KH", "Waiting", max_eta(df["Leadtime"].tolist()))
+                upsert_tracking(curr_po, cust_name, "KH", "Waiting", max_eta(df["Leadtime"].tolist(), now))
                 try: follow_from_crm_po(curr_po, cust_name, df, now.date())   # PO theo quy trình cũng vào bảng đếm ngược giao hàng
                 except Exception as _e: st.session_state["_follow_err"] = str(_e)[:300]   # chưa chạy SQL -> không chặn lưu PO
             return lnk, bool(old_ids)
@@ -14574,7 +14576,7 @@ if t4:
                         link = store_supplier_po_file(ncc_po,supp_name,curr_po,cust_name,fname,data)
                     except Exception as e:
                         link = ""; st.session_state["_ncc_drive_err"] = str(e)[:200]
-                    upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist()))   # chờ xác nhận đã đặt (≤ 24h)
+                    upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist(), now))   # chờ xác nhận đã đặt (≤ 24h)
                     created.append(f"{supp_name}: {ncc_po}")
                     text = supplier_po_text(group.to_dict('records'),rmb)
                     txt_folder = ""
