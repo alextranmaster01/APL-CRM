@@ -57,3 +57,48 @@ def test_RS03_inline_copy_same_rule():
 
 def test_TB01_tracking_badge_order_wait():
     assert 'f"🔴 Chưa đặt hàng {int(_h)} giờ" if _h >= ORDER_CONFIRM_HOURS' in SRC
+
+
+def test_TZ01_process_runs_in_vn_time():
+    """Server Streamlit Cloud chạy UTC: 0h-7h sáng VN hạn 'Còn n ngày' lệch 1 ngày, nhật ký lệch 7 giờ -> đặt TZ=ICT-7 ngay đầu file."""
+    head = SRC.split("import streamlit as st", 1)[0]
+    assert 'environ["TZ"] = "ICT-7"' in head and "tzset()" in head
+    import os, time, subprocess
+    out = subprocess.run([sys.executable, "-c", 'import os,time;os.environ["TZ"]="ICT-7";time.tzset();'
+                          'from datetime import datetime as d;print(round((d.now()-d.utcnow()).total_seconds()/3600))'],
+                         env={**os.environ, "TZ": "UTC"}, capture_output=True, text=True)
+    assert out.stdout.strip() == "7"
+
+
+def test_ME01_tracking_eta_counts_from_po_date():
+    """PO nhập muộn (Ngày PO lùi): hạn tracking = ngày PO + leadtime, khớp hạn từng dòng / đếm ngược (trước tính từ hôm nay)."""
+    assert SRC.count("max_eta(df[\"Leadtime\"].tolist(), now)") == 1 and SRC.count("max_eta(group[\"Leadtime\"].tolist(), now)") == 1
+    assert "def max_eta(leadtimes, start=None)" in SRC
+
+
+def test_SP01_supplier_payment_list_has_search():
+    """Trả NCC: danh sách đợt chờ trả có ô tìm (PO NCC / PO khách / NCC / khách) như mọi danh sách; còn 1 đợt -> mở form luôn."""
+    body = SRC.split("def render_supplier_payments", 1)[1].split("\ndef ", 1)[0]
+    assert 'key="suppay_q"' in body and "if len(todo) == 1: focused_id" in body
+
+
+def test_QC01_receive_goods_opens_qc_for_that_po():
+    """Nhận hàng xong -> bước tiếp QC: khung 🧪 QC tự mở, lọc đúng PO khách vừa nhận (trước: khung gập, phải tự tìm)."""
+    assert SRC.count('_qc_open=safe_str(i0.get("customer_po")), _erp_section_tracking_qc=True') == 2
+    assert 'st.session_state.get("_qc_open")' in SRC.split("def render_qc", 1)[1].split("\ndef ", 1)[0]
+
+
+def test_SP02_supplier_terms_split_and_dates():
+    """Bộ mẫu chuỗi đầy đủ 07/11: NCC 'T/T 50/50' bị ghi 'Trả 100%' ngay lúc đặt; PO nhiều dòng lấy ETA dòng đầu."""
+    import re
+    ns = {"re": re, "safe_str": lambda x: "" if x is None else str(x), "to_float": lambda x: float(x or 0)}
+    for name in ("pay_term_pcts",):
+        node = next(n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name == name)
+        exec(compile(ast.Module([node], []), "x", "exec"), ns)
+    f = ns["pay_term_pcts"]
+    assert f("T/T 50/50") == [50, 50] and f("30/70") == [30, 70] and f("30/30/40") == [30, 30, 40]
+    assert f("30% deposit, 70% before delivery") == [30, 70] and f("NET 30") == [] and f("10-20 days") == [] and f("PI 12/11/2026") == []
+    body = SRC.split("def supplier_pay_create", 1)[1].split("\ndef ", 1)[0]
+    assert "ordered_at" in body and "order_date=_ord[po.upper()]" in body
+    assert "ETA XA NHẤT" in SRC.split("def supplier_po_totals", 1)[1].split("\ndef ", 1)[0]
+    assert "max(due, od)" in SRC.split("def supplier_pay_rows_for", 1)[1].split("\ndef ", 1)[0]   # đợt còn lại không đến hạn trước đợt cọc
