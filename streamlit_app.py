@@ -8169,12 +8169,26 @@ FOCUS_GROUP_STEPS = {
     "late_ncc": ("Trang Tracking › 📦 THEO DÕI", ["Liên hệ NCC lấy ngày giao mới", "Nhập ETA mới + đính kèm email/ảnh NCC", "Bấm 💾 LƯU TRẠNG THÁI"]),
     "supplier_plan_review": ("Hóa đơn & Chứng từ › 🏦 Trả NCC", ["Bấm 🗓 Tạo lịch trả cho PO này", "Nhập VND thực trả + ngày (khi đã chuyển)", "Bấm Ghi nhận ĐÃ TRẢ"]),
 }
+# Lựa chọn còn lại của việc trước (PO đang chọn, khung đang mở, ô chọn PO NCC/thanh toán/tracking…) – mở việc mới phải xoá sạch
+FOCUS_RESET_KEYS = ("po_supplier_pick", "po_rename_pick", "po_archive_pick", "po_hub_pick", "_po_reg_selected", "_po_action_panel",
+                    "_po_tools_identity", "po_ncc_parent_q", "sel_pay_row", "sel_po_act", "today_po_pick", "tracking_active_select_grid")
+
+def reset_stale_selection(focus):
+    """1 lúc 1 việc: khi việc (PO + loại) đổi, xoá mọi lựa chọn của việc trước ở mọi tab để không hiện nhầm PO cũ."""
+    owner = (po_key(focus.get("po")), safe_str(focus.get("kind")))
+    if st.session_state.get("_sel_owner") == owner: return
+    st.session_state["_sel_owner"] = owner
+    keep = {"_po_action_panel"} if st.session_state.get("_po_focus_panel") else set()
+    for k in FOCUS_RESET_KEYS:
+        if k not in keep: st.session_state.pop(k, None)
+
 def render_focus_bar():
     """Cuốn chiếu: 1 việc · 3 bước · tự nhận biết khi xong → mở luôn việc kế tiếp cùng loại (không quay lại danh sách)."""
     import html
     from erp_workflow import action_queue
     if st.session_state.get("_workflow_focus"):          # các trang pop focus khi đã chọn PO → giữ bản sao cho thanh
         st.session_state["_focus_bar"] = dict(st.session_state["_workflow_focus"])
+        reset_stale_selection(st.session_state["_workflow_focus"])
     f = st.session_state.get("_focus_bar") or {}
     if not f or not (f.get("po") or f.get("kind") in FOCUS_STEPS): return
     if f.get("page") and f["page"] != st.session_state.get("main_nav"):   # người dùng tự đi trang khác → ẩn thanh
@@ -10044,6 +10058,12 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         if not unique: st.info("Chưa có PO NCC. Tải PO khách rồi bấm Đặt hàng NCC để tạo."); return
         supplier_search = {}
         for _r in orders: supplier_search.setdefault(safe_str(_r.get("po_number")), []).append(po_row_text(_r))
+        _fw = st.session_state.get("_focus_bar") or st.session_state.get("_workflow_focus") or {}
+        if _fw.get("kind") == "ncc_order" and _fw.get("po") and not context:
+            _fk = po_key(_fw["po"]); _own = [p for p in unique if po_key(p) == _fk]
+            if not _own:
+                st.info(f"PO NCC **{_esc(_fw['po'])}** chưa có nội dung đặt hàng nên chưa có gì để kiểm tra/xác nhận. Làm theo hướng dẫn ở trên (chọn PO khách gốc → 🏭 Đặt hàng NCC)."); return
+            unique = {p: unique[p] for p in _own}
         po = po_pick_one("Tìm PO nhà cung cấp", sorted(unique), key="po_supplier_pick",
             display=lambda p:f"{p} · {safe_str(unique[p].get('supplier'))} · KH {safe_str(unique[p].get('customer_po'))}",
             index=lambda p:" ".join(supplier_search.get(p, [])))
