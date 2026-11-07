@@ -10115,6 +10115,24 @@ def po_register_groups(orders, suppliers=(), tracking=(), follows=(), payments=(
     return sorted(result, key=lambda g: (g["date"] or datetime.min.date(), g["number"]), reverse=True)
 
 
+def ncc_parent_po(supplier_po):
+    """(khách, PO khách) gốc của 1 PO NCC – dò db_supplier_orders → lịch trả NCC → tên PO dạng '<PO khách>-<NCC>'."""
+    k = po_key(supplier_po)
+    for tb in ("db_supplier_orders", "crm_supplier_payments"):
+        try: r = next((r for r in fetch_all_rows(tb) if po_key(r.get("po_number") or r.get("supplier_po")) == k and safe_str(r.get("customer_po"))), None)
+        except Exception: r = None
+        if r:
+            g = next((g for g in cached_po_groups() if po_key(g["number"]) == po_key(r.get("customer_po"))), None)
+            if g: return (g["customer"], g["number"])
+    return next(((g["customer"], g["number"]) for g in cached_po_groups()
+                 if g["number"] and k.startswith(po_key(g["number"]) + "-")), None)
+
+def ncc_open_parent(parent):
+    """Mở danh sách PO khách CHỈ có đúng PO gốc (ô tìm = số PO) và chọn sẵn để bấm 🏭 Đặt hàng NCC."""
+    st.session_state.update(_po_mode_next="PO khách", _po_kw_next=parent[1], _po_focus_select=parent[1], _po_filters_reset_next=True)
+    for k in ("_workflow_focus", "_focus_bar"):
+        if st.session_state.get(k): st.session_state[k] = {**st.session_state[k], "parent": parent[1]}
+
 def po_register_filter(groups, keyword="", customer="Tất cả", year="Tất cả", month="Tất cả", sources=(), sales=(), stages=(), alerts=()):
     words = [norm_key(w) for w in keyword.split() if norm_key(w)]
     return [g for g in groups if (not words or all(w in g["search"] for w in words))
@@ -10156,6 +10174,8 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
     groups = cached_po_groups()   # = po_register_groups(...) trên đúng các bảng này, cache theo phiên bản bảng (trước: tính lại ~1s mỗi lần bấm)
     st.markdown("**Tất cả PO**")
     if st.session_state.get("_po_mode_next"): st.session_state["po_register_mode"] = st.session_state.pop("_po_mode_next")
+    if st.session_state.pop("_po_filters_reset_next", False):   # mở 1 PO cụ thể: bỏ mọi bộ lọc cũ để PO đó chắc chắn hiện
+        st.session_state.update(po_reg_sources=[], po_reg_sales=[], po_reg_stages=[], po_reg_alerts=[])
     mode = st.radio("Danh sách PO", ["PO khách", "PO NCC", "Lưu trữ"], horizontal=True, key="po_register_mode", label_visibility="collapsed")
     if mode == "Lưu trữ":
         st.caption("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
@@ -10178,6 +10198,9 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
             st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
         st.button("Xóa bộ lọc PO", key="po_register_clear", on_click=clear_filters)
     visible = po_register_filter(groups, keyword, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
+    if not visible and keyword.strip() and (_par := ncc_parent_po(keyword.strip())):   # tìm theo số PO NCC → ra PO khách gốc
+        visible = [g for g in groups if po_register_key(g["customer"], g["number"]) == po_register_key(*_par)]
+        st.caption(f"🔎 PO NCC **{_esc(keyword.strip())}** thuộc PO khách **{_esc(_par[1])}** · {_esc(_par[0])}")
     table, identities = [], []
     if mode == "PO khách":
         for g in visible:
@@ -10211,6 +10234,15 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
                 "Giá mua (RMB)": sum(to_float(r.get("total_rmb")) for r in rows), "Đặt hàng": "Đã xác nhận" if tr.get("ordered_at") else "Chưa xác nhận", "Trạng thái nhận": ncc_state_label(tr)})
             identities.append((parent, number))
         st.caption(f"{len(table)} PO NCC · Tiền mua VND/RMB tách riêng; không cộng vào doanh số PO khách.")
+    _oj = one_job() or (st.session_state.get("_workflow_focus") or {})
+    if _oj.get("po") and table:   # CHẾ ĐỘ 1 VIỆC: chỉ PO liên quan việc đang xử lý (PO đó, PO khách gốc, PO NCC con)
+        _par = ncc_parent_po(_oj["po"])
+        _rel = {po_key(_oj["po"])} | ({po_key(_par[1])} if _par else set()) | ({po_key(_oj["parent"])} if _oj.get("parent") else set())
+        _keep = [i for i, r in enumerate(table) if {po_key(r.get(c)) for c in ("Số PO", "PO NCC", "PO khách")} & _rel]
+        if _keep or mode == "PO khách":
+            table, identities = [table[i] for i in _keep], [identities[i] for i in _keep]
+            visible = [g for g in visible if po_key(g["number"]) in _rel]
+            st.caption(f"🎯 Chỉ hiện PO liên quan **{_esc(_oj['po'])}**" + (f" (PO khách gốc {_esc(_par[1])})" if _par else "") + " · bấm ✖ trên thanh để xem tất cả.")
     signature = repr((mode, keyword, customer, year, month, sources, sales, stages, ncc_states, alerts, identities))
     if st.session_state.get("_po_reg_signature") != signature:
         st.session_state["_po_reg_signature"] = signature
@@ -10231,8 +10263,19 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
     if mode == "PO NCC" and _wf.get("kind") == "ncc_order" and not any(po_key(i[1]) == po_key(_wf.get("po")) for i in identities):
         st.error(f"🛒 PO NCC **{_esc(_wf.get('po'))}** chưa có nội dung đặt hàng (chưa tạo từ PO khách nên chưa có item / file để gửi NCC). "
                  "Cách đặt: chọn **PO khách** gốc → ✏️ Sửa PO khách → 🏭 **Đặt hàng NCC** (app tách item theo NCC, xuất file PO) → gửi NCC → quay lại đây xác nhận.")
-        if st.button("➡️ Chuyển sang danh sách PO khách để đặt NCC", key="po_ncc_goto_customer", type="primary"):
-            st.session_state.update(_po_mode_next="PO khách", _po_kw_next=""); st.rerun()
+        _parent = ncc_parent_po(_wf.get("po"))
+        if _parent:
+            st.info(f"PO khách gốc: **{_esc(_parent[1])}** · {_esc(_parent[0])}")
+            if st.button(f"➡️ Mở PO khách {_parent[1]} để đặt NCC", key="po_ncc_goto_customer", type="primary"):
+                ncc_open_parent(_parent); st.rerun()
+        else:   # PO NCC mồ côi: không mở cả trăm PO – nhập đúng số PO khách gốc rồi mở riêng PO đó
+            st.warning("PO NCC này chưa gắn PO khách nào trong hệ thống. Nhập số PO khách gốc (trên email/PO của khách) để mở đúng PO đó.")
+            _q = st.text_input("Số PO khách gốc", key="po_ncc_parent_q", placeholder="VD: 4500123456")
+            _hits = [g for g in cached_po_groups() if _q.strip() and norm_key(_q) in norm_key(g["number"])][:5] if _q else []
+            for _i, _g in enumerate(_hits):
+                if st.button(f"➡️ Mở PO khách {_g['number']} · {_g['customer']}", key=f"po_ncc_parent_{_i}"):
+                    ncc_open_parent((_g["customer"], _g["number"])); st.rerun()
+            if _q and not _hits: st.caption("Không có PO khách nào khớp số này.")
     if not table:
         st.info("Không có PO phù hợp bộ lọc.")
         render_po_workflow_actions(); return
@@ -13851,7 +13894,9 @@ if t4:
         # Số PO, khách, ngày, file PO, cấu hình phí, nút Tải: gom vào 1 menu ☰ xổ xuống (user 26/10, giống Dashboard)
         _lab = " · ".join(x for x in [safe_str(st.session_state.get("po_no_input_val")), safe_str(st.session_state.get("po_cust_sel"))] if x)
         po_menu = st.popover(f"☰ {_lab or 'Nhập PO mới'}", help="Số PO, khách hàng, ngày PO, file PO, cấu hình chi phí, Tải PO")
-        if "_po_kw_next" in st.session_state: st.session_state["po_search_kw"] = st.session_state.pop("_po_kw_next")
+        if "_po_kw_next" in st.session_state:
+            st.session_state["po_search_kw"] = st.session_state.pop("_po_kw_next")
+            if st.session_state.get("_po_filters_reset_next"): st.session_state.update(po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
         kw = search_box("po_search_kw", "Tra cứu số PO, khách, NCC, mã hàng, specs, HEV code…", width=300)
         with st.popover("⏷ Lọc", help="Lọc kết quả tra cứu theo khách / năm / tháng"):
             _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
