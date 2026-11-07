@@ -3564,6 +3564,14 @@ def po_customer_quote_history(rows, customer, preferred_quote=""):
         to_float(r.get("id")), safe_str(r.get("history_id"))), reverse=True)
 
 
+QUOTE_HIST_SEL_KEYS = ("qh_sel", "_qh_sel_seen", "_qh_autoload", "qh_sum", "loaded_quote_id")
+
+def clear_quote_history_selection():
+    """Bỏ chọn báo giá cũ: xoá lựa chọn + bảng preview (qh_pick_/qh_pono_) -> không còn hiện báo giá cũ / nút ĐƠN BÁN, ĐƠN MUA."""
+    for key in list(st.session_state):
+        if key in QUOTE_HIST_SEL_KEYS or key.startswith(("qh_pick_", "qh_pono_", "qh_delete_")):
+            st.session_state.pop(key, None)
+
 def clear_deleted_quote_cache(customer=None, quote_no=None):
     """Discard cached history and loaded previews only after a successful deletion."""
     state = st.session_state
@@ -3571,8 +3579,7 @@ def clear_deleted_quote_cache(customer=None, quote_no=None):
         return customer is None or (norm_key(cust) == norm_key(customer) and safe_str(number) == safe_str(quote_no))
     clear_data_cache()
     # The history table selection belongs to the snapshot that was just invalidated.
-    for key in ("qh_sel", "_qh_sel_seen", "_qh_autoload", "qh_sum", "loaded_quote_id"):
-        state.pop(key, None)
+    clear_quote_history_selection()
     if same(state.get("_pending_q_cust") or state.get("q_cust"), state.get("_pending_q_no") or state.get("q_no")):
         active = state.get("quote_df", pd.DataFrame())
         # Workspace copies of the loaded preview must not restore it on a mode switch.
@@ -8280,6 +8287,7 @@ FOCUS_GROUP_STEPS = {
 # Lựa chọn còn lại của việc trước (PO đang chọn, khung đang mở, ô chọn PO NCC/thanh toán/tracking…) – mở việc mới phải xoá sạch
 FOCUS_RESET_KEYS = ("po_supplier_pick", "po_rename_pick", "po_archive_pick", "po_hub_pick", "_po_reg_selected", "_po_action_panel",
                     "_po_tools_identity", "po_ncc_parent_q", "sel_pay_row", "sel_po_act", "today_po_pick", "tracking_active_select_grid")
+FOCUS_RESET_KEYS += QUOTE_HIST_SEL_KEYS
 
 def reset_stale_selection(focus):
     """1 lúc 1 việc: khi việc (PO + loại) đổi, xoá mọi lựa chọn của việc trước ở mọi tab để không hiện nhầm PO cũ."""
@@ -12475,8 +12483,13 @@ if t3:
                               st.session_state["_qh_sel_seen"] = selected
                               st.session_state["qh_sel"] = selected
                               st.session_state["_qh_autoload"] = selected
-                          else:
-                              st.session_state.pop("_qh_sel_seen", None)
+                          else:                                   # bỏ chọn -> bảng trống, không giữ báo giá cũ
+                              _old_q = safe_str(st.session_state.get("qh_sel")).rpartition("Quote: ")[2]
+                              clear_quote_history_selection()
+                              if _old_q and safe_str(st.session_state.get("q_no")) == _old_q:   # bảng tính đang là BG vừa bỏ chọn -> làm trống luôn
+                                  st.session_state.quote_df = pd.DataFrame(); st.session_state.show_review = False
+                                  st.session_state["q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)
+                                  st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                       _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
                                          height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
                                          selection_mode=ROW_PICK, key="qh_sum")
@@ -12661,7 +12674,7 @@ if t3:
 
 
     # 3. INPUTS CHÍNH
-    if st.session_state.get("_pending_q_no"): st.session_state["q_no"] = st.session_state.pop("_pending_q_no")
+    if st.session_state.get("_pending_q_no") is not None: st.session_state["q_no"] = st.session_state.pop("_pending_q_no")   # "" = Làm mới xoá số BG
     if "q_input_source" in st.session_state:   # rerun trước khi radio được vẽ -> Streamlit dọn state widget, nguồn tự về Nhập tay
         st.session_state["q_input_source"] = st.session_state["q_input_source"]
     if st.session_state.get("_pending_q_cust"): st.session_state["q_cust"] = st.session_state.pop("_pending_q_cust")
@@ -12714,6 +12727,8 @@ if t3:
         st.session_state["_q_reset_source"] = st.session_state.get("q_input_source", "✍️ Nhập tay")
         st.session_state["rfq_upload_ver"] = st.session_state.get("rfq_upload_ver",0)+1
         delete_draft()
+        clear_quote_history_selection()
+        st.session_state["_pending_q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)   # số BG cũ không theo sang báo giá mới
         st.session_state.quote_df = pd.DataFrame(); st.session_state.pop("_quote_project", None)
         st.session_state.show_review = False
         st.session_state.pop(f"_manual_input_{quote_mode}", None)
@@ -14149,6 +14164,9 @@ if t4:
             f_mon = st.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
         if st.button("↺ Làm mới", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
             reset_po_workspace(); bump_po_editor()
+            for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
+            st.session_state["_po_action_panel"] = ""
+            st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
             st.rerun()
     render_po_register(pn_parse(kw) or kw, f_cust, f_year, f_mon)
 
@@ -15485,7 +15503,9 @@ if t5:
                     po_list = df_track_active['po_no'].unique()
                     # Apply row-click selection before the selection input is instantiated.
                     _grid_po = st.session_state.pop("_tracking_pending_grid_po", None)
-                    if _grid_po is not None and _grid_po in po_list:
+                    if _grid_po == "":                     # bỏ chọn dòng ở bảng -> không giữ PO cũ
+                        for _k in ("sel_po_act", "sel_po_act__query", "_tracking_focus_context"): st.session_state.pop(_k, None)
+                    elif _grid_po is not None and _grid_po in po_list:
                         st.session_state["sel_po_act"] = _grid_po
                         st.session_state["sel_po_act__query"] = ""
                         st.session_state.pop("_tracking_focus_context", None)
@@ -15613,10 +15633,13 @@ if t5:
                     show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
                 st.caption("👆 Chạm một dòng PO để mở form cập nhật phía trên. Chọn dòng không tự ghi dữ liệu.")
                 _tracking_table_height = min(460, max(220, 35 * (len(show) + 1)))
+                def _tracking_grid_changed():
+                    if sel_row(st.session_state.get("tracking_active_select_grid", {})) is None:
+                        st.session_state["_tracking_pending_grid_po"] = ""
                 _grid = st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
                              width="stretch", hide_index=True, height=_tracking_table_height,
-                             on_select="rerun", selection_mode=ROW_PICK, key="tracking_active_select_grid")
+                             on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key="tracking_active_select_grid")
                 _picked_rows = [] if (_selr := sel_row(_grid)) is None else [_selr]
                 if _picked_rows:
                     _picked_idx = _picked_rows[0]
