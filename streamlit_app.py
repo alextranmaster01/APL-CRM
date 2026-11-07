@@ -6741,6 +6741,18 @@ def upsert_tracking(po_no, partner, order_type, status, eta):
                                     "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": eta,
                                     "created_ts": datetime.utcnow().isoformat(timespec="seconds")}])
 
+def close_ncc_placeholders(customer_po, new_pos):
+    """Đặt NCC xong: gỡ dòng tracking 'Chờ đặt hàng' tạm dạng '<PO khách>-…' (chưa có item) để 1 việc không thành 2. Có audit."""
+    k, new = po_key(customer_po), {po_key(p) for p in new_pos}
+    if not k or not new: return []
+    items = {po_key(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders")}
+    old = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and safe_str(r.get("status")) in ("", "Waiting", ORDER_WAIT)
+           and po_key(r.get("po_no")).startswith(k + "-") and po_key(r.get("po_no")) not in new | items]
+    for r in old:
+        supabase.table("crm_tracking").delete().eq("po_no", r["po_no"]).execute()
+        audit("delete", "crm_tracking", f"{r['po_no']} → gộp vào {', '.join(sorted(new_pos))}", before=r)
+    return [r["po_no"] for r in old]
+
 def order_pending(trk, now_utc=None):
     """PO NCC còn 'Chờ đặt hàng': [(dòng, số giờ đã chờ)]. Mốc = created_ts (app ghi) hoặc created_at (Supabase tự ghi)."""
     now_utc = now_utc or datetime.utcnow()
@@ -8121,7 +8133,9 @@ def render_focus_bar():
     where, steps = FOCUS_GROUP_STEPS.get(f.get("group")) or FOCUS_STEPS.get(f.get("kind"), ("", []))
     grp = f.get("group"); _al = cached_alerts() if "Tracking" in NAV_PAGES else {}
     queue = [a for a in action_queue(_al, NAV_PAGES) if a["_group"] == grp] if grp in _al else []
-    done = bool(grp in _al and f.get("po") and not any(po_key(a["PO"]) == po_key(f["po"]) for a in queue))
+    _inq = bool(f.get("po")) and any(po_key(a["PO"]) == po_key(f["po"]) for a in queue)
+    if _inq: f["_in_q"] = True   # chỉ báo "xong" khi việc từng nằm trong hàng đợi rồi biến mất (không suy xong từ việc chưa từng có)
+    done = bool(grp in _al and f.get("_in_q") and not _inq)
     nxt = next((a for a in queue if po_key(a["PO"]) != po_key(f.get("po"))), None)
     def _go_next():
         st.session_state.pop("_focus_bar", None); st.session_state.pop("_workflow_focus", None)
@@ -13951,6 +13965,8 @@ if t4:
     st.session_state["po_no_input"] = po_no_input.strip()
     cust_db = load_data("crm_customers")
     cust_list = cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else []
+    _cur = safe_str(st.session_state.get("po_cust_sel"))
+    if _cur and _cur not in cust_list: cust_list = cust_list + [_cur]   # khách trên PO cũ chưa có trong danh mục: vẫn giữ, không lỗi
     cust_name = c_in2.selectbox("Khách Hàng", [""] + cust_list, key="po_cust_sel")
     # Multiple customers must not silently share one PO identifier: notify user before save.
     if po_no_input.strip() and cust_name:
@@ -14582,6 +14598,7 @@ if t4:
                 for _new, _old in reversed(renamed): rename_supplier_po(_new, _old)
                 raise
             if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
+            close_ncc_placeholders(curr_po, {o["po"] for o in outs})
             st.session_state["_ncc_out"] = outs          # link Drive + nút tải file cho từng NCC (hiện dưới các nút Lưu)
             return created
 

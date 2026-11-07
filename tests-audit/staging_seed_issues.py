@@ -118,6 +118,7 @@ def seed():
           dict(po_no=ncc("07"), partner=N1, order_type="NCC", status="Delivered", eta=d(-10), created_ts=ago(600)),
           dict(po_no=ncc("10"), partner=N2, order_type="NCC", status="Delivered", eta=d(-10), created_ts=ago(600)),
           dict(po_no=ncc("95"), partner=N2, order_type="NCC", status="Ordered", eta=d(20), created_ts=ago(50)),   # mồ côi
+          dict(po_no=f"{po('05')}-NCC", partner=N1, order_type="NCC", status="Chờ đặt hàng", eta=d(14), created_ts=ago(26)),   # chưa có item, PO gốc dò theo tên → nút sang PO khách → 🏭
           dict(po_no=po("01"), partner=KA, order_type="KH", status="Ordered", eta=d(-3)),
           dict(po_no=po("02"), partner=KA, order_type="KH", status="Ordered", eta=d(4)),
           dict(po_no=po("03"), partner=KB, order_type="KH", status="Ordered", eta=d(20)),
@@ -127,7 +128,9 @@ def seed():
           dict(po_no=po("07"), partner=KA, order_type="KH", status="Delivered", eta=d(-8), delivered_on=d(-8)),
           dict(po_no=po("08"), partner=KB, order_type="KH", status="Ordered", eta=d(25)),
           dict(po_no=po("10"), partner=KA, order_type="KH", status="Delivered", eta=d(-5), delivered_on=d(-5))]
-    for r in TR: r.setdefault("created_ts", ago(200)); r["last_update"] = dmy(0)
+    for r in TR:
+        r.setdefault("created_ts", ago(200)); r["last_update"] = dmy(0)
+        r["eta"] = datetime.fromisoformat(r["eta"]).strftime("%d/%m/%Y")   # cùng định dạng app ghi (upsert_tracking)
     ins("crm_tracking", TR)
 
     # ---------- Đếm ngược giao hàng ----------
