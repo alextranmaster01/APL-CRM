@@ -7176,24 +7176,35 @@ def render_progress_update():
         # Chỉ được đổi hạn tại popup. Nhận hàng, giao hàng và thanh toán phải đi qua
         # màn hình chính có kiểm tra SL/QC/chứng từ & sinh chứng từ/công nợ liên động.
         _owner = "Hóa đơn & Chứng từ" if kind == "payment" else "Tracking"
-        st.warning("Để chốt đã nhận, đã giao hoặc đã thanh toán, mở nghiệp vụ chính bên dưới. "
-                   "Không sử dụng đường tắt bỏ qua QC, bằng chứng hoặc đối chiếu công nợ.")
-        if st.button(f"➡️ Đi tới {_owner}", key=prefix+"_owner", type="primary"):
+        _due = row.get("eta") or row.get("due_date") or row.get("next_date"); _dl = days_left(_due)
+        _late = f" · trễ **{-_dl} ngày**" if _dl is not None and _dl < 0 else (f" · còn {_dl} ngày" if _dl is not None else "")
+        st.markdown(f"⏰ Hạn hiện tại: **{fmt_dmy(_due) or 'chưa có'}**{_late}")
+        _ncc = kind == "tracking" and safe_str(row.get("order_type")) == "NCC"
+        _done_lbl, _done_steps, _wait_lbl = (
+            ("📦 NCC ĐÃ GIAO tới kho → Nhận hàng PO này", "mở Tracking của đúng PO → nhập SL nhận, QC, ảnh/biên bản → Lưu", "NCC CHƯA GIAO") if _ncc else
+            ("🚚 ĐÃ GIAO cho khách → Ghi giao hàng", "mở Tracking của đúng PO → nhập ngày giao, biên bản/ảnh giao → Lưu", "CHƯA GIAO") if kind == "tracking" else
+            ("💰 KHÁCH ĐÃ TRẢ → Ghi thu tiền", "mở Hóa đơn & Chứng từ › Thanh toán của đúng PO → nhập số tiền, ngày, ủy nhiệm chi → Lưu", "CHƯA TRẢ") if kind == "payment" else
+            ("✅ ĐÃ XỬ LÝ → Mở PO để chốt", "mở Tracking của đúng PO → cập nhật trạng thái → Lưu", "CHƯA XỬ LÝ"))
+        _who = "NCC" if _ncc else "khách"
+        st.info(f"**Chọn 1 trong 2 trường hợp:**\n\n**① {_done_lbl}**: bấm nút xanh bên dưới, {_done_steps}. Cảnh báo tự hết.\n\n"
+                f"**② {_wait_lbl}**: gọi/email {_who} hỏi ngày mới → nhập **Hạn mới** + lý do (vd: \"NCC báo hàng kẹt cảng, giao 15/11\") ở form dưới → tick Xác nhận → bấm **💾 Lưu tiến độ mới**.")
+        if st.button(_done_lbl, key=prefix+"_owner", type="primary"):
             st.session_state.pop("_progress_target", None)
             # Mang theo PO để trang đích mở sẵn đúng PO (không rơi vào danh sách chung)
             st.session_state["_workflow_focus"] = {"po": po, "customer": who, "kind": kind, "group": "", "next": ""}
             st.session_state["_pending_nav"] = _owner
             st.rerun()
-        actions={"reschedule":"Hẹn lại / cập nhật hạn mới"}
-        action=st.selectbox("Điều chỉnh", list(actions),format_func=actions.get,key=prefix+"_action")
+        action="reschedule"; st.markdown(f"**② {_wait_lbl} → Hẹn lại**")
         with st.form(prefix+"_form_"+action):
             existing=row.get("payment_date") if kind=="payment" else row.get("received_on" if action=="received" else "delivered_on" if kind=="tracking" else "delivered_date")
-            day=st.date_input("Hạn mới" if action=="reschedule" else "Ngày thực tế",value=vn_now().date() if action=="reschedule" else parse_date(existing) or vn_now().date(),format="DD/MM/YYYY")
+            day=st.date_input("Hạn mới" if action=="reschedule" else "Ngày thực tế",value=(max(parse_date(_due) or vn_now().date(), vn_now().date())+timedelta(days=7)) if action=="reschedule" else parse_date(existing) or vn_now().date(),format="DD/MM/YYYY")
             note=st.text_area("Ghi chú / lý do hẹn lại")
             files=st.file_uploader("Bằng chứng giao / nhận hàng",accept_multiple_files=True,key=prefix+"_files_"+action) if action in ("delivered","received") else []
             confirmed=st.checkbox("Xác nhận tiến độ và ngày đã nhập chính xác")
             save=st.form_submit_button("💾 Lưu tiến độ mới",type="primary")
-        st.caption(f"Ngày nhận: {fmt_dmy(row.get('received_on')) or '—'} · Ngày giao: {fmt_dmy(row.get('delivered_on') or row.get('delivered_date')) or '—'} · Ngày thanh toán: {fmt_dmy(row.get('payment_date')) or '—'}")
+        st.caption(f"Ngày đặt NCC: {fmt_dmy(row.get('ordered_at')) or '—'} · Hạn giao: {fmt_dmy(_due) or '—'}" if _ncc else
+                   f"Ngày giao: {fmt_dmy(row.get('delivered_on') or row.get('delivered_date')) or '—'}" if kind == "tracking" else
+                   f"Ngày thanh toán: {fmt_dmy(row.get('payment_date')) or '—'}")
         if save:
             try:
                 if not confirmed:raise ValueError("Cần xác nhận trước khi lưu.")

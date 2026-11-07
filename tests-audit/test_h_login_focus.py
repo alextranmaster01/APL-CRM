@@ -26,7 +26,7 @@ def test_lh02_login_form_inside_slot():
 
 def test_lh03_owner_button_carries_po_focus():
     src = ast.unparse(_fn("render_progress_update"))
-    i = src.index("_owner'")
+    i = src.index("_owner', type='primary'")
     seg = src[i:i + 600]
     assert "st.session_state['_workflow_focus'] = {'po': po, 'customer': who, 'kind': kind" in seg
 
