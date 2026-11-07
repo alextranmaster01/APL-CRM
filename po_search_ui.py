@@ -30,6 +30,13 @@ def match(query, content):
                for token in fold(query).split())
 
 
+def rank(query, shown):
+    """0: gõ đúng số PO/mã đang hiện (đứng đầu) · 1: khớp phần hiển thị · 2: chỉ khớp dữ liệu liên quan."""
+    q, d = fold(query).strip(), fold(shown)
+    if q and q in re.split(r"[\s·|,;()]+", d): return 0
+    return 1 if match(query, shown) else 2
+
+
 def row_text(row):
     return " ".join(str(row.get(k) or "") for k in FIELDS)
 
@@ -63,6 +70,7 @@ def pick_one(label, options, *, key, display=str, index=None, limit=16, initial=
         on_change=_clear_one, args=(key,))
     if q.strip():
         hits = [v for v in options if match(q, str(display(v)) + " " + (str(index(v)) if index else ""))]
+        hits.sort(key=lambda v: rank(q, str(display(v))))   # gõ đúng số PO thì PO đó lên đầu
         st.caption(f"Tìm thấy {len(hits)} kết quả — nhấn để chọn đúng PO:")
         for i, value in enumerate(hits[:limit]):
             st.button("↳ " + str(display(value))[:200], key=f"{key}__hit_{i}",
@@ -101,6 +109,7 @@ def pick_many(label, options, *, key, display=str, index=None, limit=12):
     if q.strip():
         hits = [v for v in options if v not in selected and
                 match(q, str(display(v)) + " " + (str(index(v)) if index else ""))]
+        hits.sort(key=lambda v: rank(q, str(display(v))))
         st.caption(f"{len(hits)} kết quả mới")
         for i, value in enumerate(hits[:limit]):
             st.button("＋ " + str(display(value))[:190], key=f"{key}__add_{i}",

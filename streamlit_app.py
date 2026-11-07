@@ -53,6 +53,13 @@ def _initialize_po_search_helpers():
                    for token in fold(query).split())
     
     
+    def rank(query, shown):
+        """0: gõ đúng số PO/mã đang hiện (đứng đầu) · 1: khớp phần hiển thị · 2: chỉ khớp dữ liệu liên quan."""
+        q, d = fold(query).strip(), fold(shown)
+        if q and q in re.split(r"[\s·|,;()]+", d): return 0
+        return 1 if match(query, shown) else 2
+
+
     def row_text(row):
         return " ".join(str(row.get(k) or "") for k in FIELDS)
     
@@ -86,6 +93,7 @@ def _initialize_po_search_helpers():
             on_change=_clear_one, args=(key,))
         if q.strip():
             hits = [v for v in options if match(q, str(display(v)) + " " + (str(index(v)) if index else ""))]
+            hits.sort(key=lambda v: rank(q, str(display(v))))   # gõ đúng số PO thì PO đó lên đầu
             st.caption(f"Tìm thấy {len(hits)} kết quả — nhấn để chọn đúng PO:")
             for i, value in enumerate(hits[:limit]):
                 st.button("↳ " + str(display(value))[:200], key=f"{key}__hit_{i}",
@@ -124,6 +132,7 @@ def _initialize_po_search_helpers():
         if q.strip():
             hits = [v for v in options if v not in selected and
                     match(q, str(display(v)) + " " + (str(index(v)) if index else ""))]
+            hits.sort(key=lambda v: rank(q, str(display(v))))
             st.caption(f"{len(hits)} kết quả mới")
             for i, value in enumerate(hits[:limit]):
                 st.button("＋ " + str(display(value))[:190], key=f"{key}__add_{i}",
@@ -448,6 +457,20 @@ def _st_base(f):
     return f
 st.dataframe = _wrap_rows(_st_base(st.dataframe))
 st.data_editor = _typed_editor(_wrap_rows(_st_base(st.data_editor)))   # bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)
+
+# Bảng chọn 1 dòng: bấm Ô BẤT KỲ của dòng cũng chọn được (trước chỉ ô vuông nhỏ đầu dòng – người dùng bấm vào chữ không ăn).
+ROW_PICK = ["single-row", "single-cell"]
+
+def sel_row(ev):
+    """Dòng đang chọn của st.dataframe(selection_mode=ROW_PICK): ô vuông đầu dòng hoặc ô bất kỳ trong dòng; None nếu chưa chọn."""
+    s = (ev.get("selection") if isinstance(ev, dict) else getattr(ev, "selection", None)) or {}
+    get = s.get if isinstance(s, dict) else (lambda k, d=None: getattr(s, k, d))
+    rows, cells = list(get("rows", []) or []), list(get("cells", []) or [])
+    if rows: return rows[0]
+    if cells:
+        c = cells[0]
+        return c[0] if isinstance(c, (list, tuple)) else (c.get("row") if isinstance(c, dict) else None)
+    return None
 
 def grid_focus_keeper():
     """Preserve grid viewport and cell focus when Streamlit replaces edited data."""
@@ -8140,8 +8163,8 @@ def po_dialog(q):
     if len(hits) > 1 and pick is None:
         st.caption(f"{len(hits)} PO khớp “{q}” – bấm 1 dòng để mở hồ sơ")
         ev = st.dataframe(pd.DataFrame([{"PO": g["number"], "Khách": g["customer"], "Ngày": g["date"].strftime("%d/%m/%Y") if g.get("date") else "", "Trạng thái": po_master_of(g)[0]} for g in hits]),
-                          hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="po_dlg_list")
-        sel = ev.selection.rows if ev else []
+                          hide_index=True, width="stretch", on_select="rerun", selection_mode=ROW_PICK, key="po_dlg_list")
+        sel = [] if (_selr := sel_row(ev)) is None else [_selr]
         if not sel: return
         st.session_state["_po_pick"] = pick = sel[0]; st.rerun(scope="fragment")
     g = hits[pick or 0]
@@ -8179,9 +8202,9 @@ def work_list(title, rows, key):
     """Bảng việc: bấm 1 dòng -> mở hồ sơ PO."""
     if not rows: return
     st.markdown(f"**{title}: {len(rows)}**")
-    ev = st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key=key,
+    ev = st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", on_select="rerun", selection_mode=ROW_PICK, key=key,
                       column_config={"__target_kind": None, "__target_id": None})
-    sel = ev.selection.rows if ev else []
+    sel = [] if (_selr := sel_row(ev)) is None else [_selr]
     if sel and st.session_state.get(f"_{key}_last") != sel[0]:
         st.session_state[f"_{key}_last"] = sel[0]; po_open(rows[sel[0]].get("PO")); st.rerun()
     elif not sel: st.session_state.pop(f"_{key}_last", None)
@@ -8338,8 +8361,8 @@ def render_my_work():
         if not rows: continue
         with st.expander(f"{_URG[lv]} · {len(rows)}", expanded=lv != "info"):
             ev = st.dataframe(pd.DataFrame([{k: r[k] for k in ("PO", "Đối tác", "Việc", "Làm")} for r in rows]), hide_index=True, width="stretch",
-                              on_select="rerun", selection_mode="single-row", key=f"mw_{lv}", height=min(36 * len(rows) + 40, 420))
-            sel = ev.selection.rows if ev else []
+                              on_select="rerun", selection_mode=ROW_PICK, key=f"mw_{lv}", height=min(36 * len(rows) + 40, 420))
+            sel = [] if (_selr := sel_row(ev)) is None else [_selr]
             if sel and st.session_state.get(f"_mw_{lv}_last") != sel[0]:
                 st.session_state[f"_mw_{lv}_last"] = sel[0]; r = rows[sel[0]]
                 open_work_item(r)
@@ -9142,9 +9165,9 @@ def render_supplier_payments(one=False):
     } for r in todo])
     event = st.dataframe(table, hide_index=True, width="stretch",
         height=min(300, 38 + 35 * (len(todo) + 1)), key="suppay_choose_row",
-        on_select="rerun", selection_mode="single-row",
+        on_select="rerun", selection_mode=ROW_PICK,
         column_config={"ID": None, "VND dự kiến": st.column_config.NumberColumn(format="localized")})
-    indices = list(event.selection.rows)
+    indices = [] if (_selr := sel_row(event)) is None else [_selr]
     selected = (todo[indices[0]] if indices and indices[0] < len(todo) else
                 next((r for r in todo if r.get("id") == focused_id), None))
     if selected is None and len(todo) == 1: selected = todo[0]
@@ -10250,6 +10273,8 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
         st.session_state.pop("_po_reg_selected", None)
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
+        if keyword and len(table) == 1 and po_key(keyword) in {po_key(table[0].get(c)) for c in ("Số PO", "PO NCC", "PO khách")}:
+            st.session_state["_po_reg_selected"] = identities[0]   # gõ đúng số PO, ra 1 PO -> chọn luôn, khỏi tick thêm
     _fs = st.session_state.pop("_po_focus_select", None)     # đến từ hồ sơ PO / Việc của tôi: chọn sẵn đúng PO
     if _fs and mode == "PO khách":
         _g = next((g for g in visible if po_key(g["number"]) == po_key(_fs)), None)
@@ -10282,11 +10307,11 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
     widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}"
     def choose_po():
         event = st.session_state.get(widget_key, {})
-        selected = event.get("selection", {}).get("rows", [])
+        selected = [] if (_selr := sel_row(event)) is None else [_selr]
         st.session_state["_po_reg_selected"] = identities[selected[0]] if selected and 0 <= selected[0] < len(identities) else None
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
-    st.dataframe(pd.DataFrame(table), key=widget_key, on_select=choose_po, selection_mode="single-row", hide_index=True,
+    st.dataframe(pd.DataFrame(table), key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
                  width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
     selected = st.session_state.get("_po_reg_selected")
     chosen = next((g for g in visible if selected and g["key"] == selected[0]), None)
@@ -12229,7 +12254,7 @@ if t3:
                       _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
                       def _open_history_selection(displays=_history_displays):
                           # Capture the event before any app rerun; rows belong to the rendered list.
-                          rows = st.session_state.get("qh_sum", {}).get("selection", {}).get("rows", [])
+                          rows = [] if (_selr := sel_row(st.session_state.get("qh_sum", {}))) is None else [_selr]
                           if rows and 0 <= rows[0] < len(displays):
                               selected = displays[rows[0]]
                               st.session_state["_qh_sel_seen"] = selected
@@ -12239,8 +12264,8 @@ if t3:
                               st.session_state.pop("_qh_sel_seen", None)
                       _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
                                          height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
-                                         selection_mode="single-row", key="qh_sum")
-                      _rows_sel = list(_ev.get("selection", {}).get("rows", []) or [])
+                                         selection_mode=ROW_PICK, key="qh_sum")
+                      _rows_sel = [] if (_selr := sel_row(_ev)) is None else [_selr]
                       if _rows_sel and _rows_sel[0] < len(_sum):
                           _r = _sum.iloc[_rows_sel[0]]
                           _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
@@ -15212,6 +15237,9 @@ if t5:
             row["TRANG_THAI_TIEN"] = ("✅ ĐÃ TRẢ" if is_paid else "❌ CHƯA") if otype == "KH" else "—"
             done = (otype == "NCC" and status in ("Arrived", "Delivered")) or (otype == "KH" and status == "Delivered")
             row["HẠN GIAO"] = deadline_badge(row.get("eta"), done)
+            if otype == "NCC" and (_oh := order_pending([row])) and _oh[0][1] >= ORDER_CONFIRM_HOURS - ORDER_SOON_HOURS:   # chưa đặt NCC: hạn đặt 24h gấp hơn ETA
+                _h = _oh[0][1]
+                row["HẠN GIAO"] = f"🔴 Chưa đặt hàng {int(_h)} giờ" if _h >= ORDER_CONFIRM_HOURS else f"🟠 Còn {order_left_txt(_h)} để đặt hàng"
             (history_rows if to_history else active_rows).append(row); (history_idx if to_history else active_idx).append(idx)
     df_track_active = pd.DataFrame(active_rows, index=active_idx)
     if (_ojt := one_job()).get("kind") in ("tracking", "qc") and not df_track_active.empty:   # chế độ 1 việc: chỉ PO đang xử lý
@@ -15366,8 +15394,8 @@ if t5:
                 _grid = st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
                              width="stretch", hide_index=True, height=_tracking_table_height,
-                             on_select="rerun", selection_mode="single-row", key="tracking_active_select_grid")
-                _picked_rows = list(_grid.selection.rows)
+                             on_select="rerun", selection_mode=ROW_PICK, key="tracking_active_select_grid")
+                _picked_rows = [] if (_selr := sel_row(_grid)) is None else [_selr]
                 if _picked_rows:
                     _picked_idx = _picked_rows[0]
                     if isinstance(_picked_idx, int) and 0 <= _picked_idx < len(show):
