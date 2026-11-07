@@ -6,7 +6,7 @@ import os, sys, json
 from streamlit.testing.v1 import AppTest
 
 PW = os.environ.get("AUDIT_PW"); USER = os.environ.get("AUDIT_USER", "audit_gd")
-NCCS = os.environ.get("NCC_PO", "TEST-S-N01,TEST-WQ-NCC-003").split(",")  # N01: có PO khách gốc (đi trọn tới 🏭); WQ-003: mồ côi
+NCCS = os.environ.get("NCC_PO", "TEST-S-N01,TEST-S-PO05-NCC,TEST-S-N02,TEST-WQ-NCC-003").split(",")  # N01: có PO khách gốc (đi trọn tới 🏭); WQ-003: mồ côi
 out, bad = [], 0
 
 
@@ -54,6 +54,11 @@ for NCC in NCCS:
         if e:
             e[0].click().run(timeout=300)
             log(NCC + " · Đặt NCC: ✏️ Sửa → có nút 🏭 Đặt hàng NCC", not exc(a) and any(x.key == "btn_po_ncc_only" for x in a.button), exc=exc(a))
+            o = [x for x in a.button if x.key == "btn_po_ncc_only"]
+            if o and os.environ.get("E2E_WRITE"):   # bấm thật 🏭 (dữ liệu TEST-S, dọn bằng seed --clean)
+                o[0].click().run(timeout=300)
+                log(NCC + " · Đặt NCC: bấm 🏭 → tách item theo NCC", not exc(a), exc=exc(a),
+                    msg=[x.value[:120] for x in list(a.success) + list(a.error) + list(a.warning)][:5])
     elif any(x.key and x.key.startswith("po_ncc_parent") for x in a.text_input):
         log(NCC + " · Đặt NCC: PO NCC chưa gắn PO khách → hỏi số PO khách gốc (không đổ cả trăm PO)", True)
     else:
