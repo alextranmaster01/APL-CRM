@@ -10649,6 +10649,8 @@ def _dashboard_fold(label, key):
 # existing expander/form widgets inside operational modules and avoids hidden
 # updates or duplicate widget keys.
 def _erp_section_fold(label, key, expanded=False):
+    if not expanded and globals().get("one_job", dict)() and st.session_state.get("main_nav") == "Tracking":
+        return False   # chế độ 1 việc: ẩn hẳn mục không liên quan việc đang xử lý
     state_key = "_erp_section_" + key
     if state_key not in st.session_state:
         st.session_state[state_key] = bool(expanded)
@@ -14957,6 +14959,8 @@ def render_po_follow():
         chosen_groups = [g for g in chosen_groups if (not g["pending"] if _pf_bucket == "delivered" else g["level"] == _pf_bucket)]
         st.info(f"Đang lọc {len(chosen_groups)} PO trong nhóm **{dict(chips).get(_pf_bucket, 'Đã giao')}**. Chọn số PO để xem các item và xử lý ngay tại đây.")
     show = [r for g in chosen_groups for r in g["items"]]
+    if (_ojf := one_job()).get("kind") == "follow":   # chế độ 1 việc: chỉ PO đang xử lý
+        show = [r for g in order_groups for r in g["items"] if po_key(r.get("po_no")) == po_key(_ojf["po"])] or show
     if cust_f: show = [r for r in show if safe_str(r.get("customer")) in cust_f]
     if only_mine: show = [r for r in show if any(customer_match(c, r.get("customer")) for c in _mine)]
     if q:
@@ -15137,9 +15141,9 @@ if t5:
     _tk_default = (_tk_labels[0] if _focus.get("kind") == "follow" else
                    _tk_labels[2] if _focus.get("kind") in ("customs", "qc") else
                    _tk_labels[1] if _focus.get("kind") == "tracking" else None)
-    _oj_t = one_job() if one_job().get("kind") in ("tracking", "follow", "customs") else {}
+    _oj_t = one_job() if one_job().get("kind") in ("tracking", "follow", "customs", "qc") else {}
     if _oj_t:   # CHẾ ĐỘ 1 VIỆC: chỉ hiện đúng 1 khung xử lý, các tab khác ẩn hẳn
-        _want = {"follow": 0, "tracking": 1, "customs": 2}[_oj_t["kind"]]
+        _want = {"follow": 0, "tracking": 1, "customs": 2, "qc": 2}[_oj_t["kind"]]
         st.markdown('<style>[class*="st-key-onejob_hide_"]{display:none!important}</style>', unsafe_allow_html=True)
         _tk_boxes = [st.container(key=f"onejob_hide_{i}") if i != _want else st.container(border=True) for i in range(4)]
         t5_0, t5_1, t5_ship, t5_3 = _tk_boxes
@@ -15210,6 +15214,9 @@ if t5:
             row["HẠN GIAO"] = deadline_badge(row.get("eta"), done)
             (history_rows if to_history else active_rows).append(row); (history_idx if to_history else active_idx).append(idx)
     df_track_active = pd.DataFrame(active_rows, index=active_idx)
+    if (_ojt := one_job()).get("kind") in ("tracking", "qc") and not df_track_active.empty:   # chế độ 1 việc: chỉ PO đang xử lý
+        _m = df_track_active["po_no"].apply(po_key) == po_key(_ojt["po"])
+        if _m.any(): df_track_active = df_track_active[_m]
     df_track_history = pd.DataFrame(history_rows, index=history_idx)
 
     # ==========================================================================
