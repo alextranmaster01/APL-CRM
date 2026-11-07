@@ -9161,6 +9161,13 @@ def render_supplier_payments(one=False):
         n = supplier_pay_create()
         st.session_state["_msg_suppay"] = f"Đã tạo lịch cho {n} PO NCC." if n else "Không còn PO NCC thiếu lịch."
         st.rerun()
+    # 07/11: ô tìm như mọi danh sách khác (PO NCC / PO khách / NCC / khách / đợt); còn đúng 1 đợt -> mở form luôn
+    _sq = st.text_input("🔎 Tìm PO NCC / PO khách / NCC / khách", key="suppay_q", placeholder="VD: P26-K7M3X-Q hoặc số PO khách") if todo and focused_id is None else ""
+    if safe_str(_sq).strip():
+        _nq = norm_key(_sq)
+        todo = [r for r in todo if _nq in norm_key(" ".join(safe_str(r.get(c)) for c in ("supplier_po", "customer_po", "supplier", "customer", "stage", "ref_no")))]
+        if not todo: st.warning(f"Không có đợt chờ trả khớp '{_sq}'."); return
+        if len(todo) == 1: focused_id = todo[0].get("id")
     if not todo:
         st.info("Không còn đợt chờ trả.")
         return

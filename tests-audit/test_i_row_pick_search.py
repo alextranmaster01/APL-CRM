@@ -74,3 +74,9 @@ def test_ME01_tracking_eta_counts_from_po_date():
     """PO nhập muộn (Ngày PO lùi): hạn tracking = ngày PO + leadtime, khớp hạn từng dòng / đếm ngược (trước tính từ hôm nay)."""
     assert SRC.count("max_eta(df[\"Leadtime\"].tolist(), now)") == 1 and SRC.count("max_eta(group[\"Leadtime\"].tolist(), now)") == 1
     assert "def max_eta(leadtimes, start=None)" in SRC
+
+
+def test_SP01_supplier_payment_list_has_search():
+    """Trả NCC: danh sách đợt chờ trả có ô tìm (PO NCC / PO khách / NCC / khách) như mọi danh sách; còn 1 đợt -> mở form luôn."""
+    body = SRC.split("def render_supplier_payments", 1)[1].split("\ndef ", 1)[0]
+    assert 'key="suppay_q"' in body and "if len(todo) == 1: focused_id" in body
