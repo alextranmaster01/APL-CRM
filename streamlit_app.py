@@ -1,3 +1,9 @@
+# 07/11: server Streamlit Cloud chạy giờ UTC -> datetime.now()/date.today() lệch 7 giờ: 0h–7h sáng VN mọi hạn (Còn n ngày / Quá hạn),
+# ngày mặc định (ngày HĐ, ETA, ngày giao) bị lùi 1 ngày, Nhật ký thao tác lệch 7 giờ. Đặt múi giờ VN cho cả tiến trình (utcnow() không đổi).
+import os as _os_tz, time as _time_tz
+_os_tz.environ["TZ"] = "ICT-7"   # chuỗi POSIX (UTC+7), không cần gói tzdata
+if hasattr(_time_tz, "tzset"): _time_tz.tzset()
+del _os_tz, _time_tz
 from urllib.parse import urlparse
 import streamlit as st
 # Streamlit can delete a watched module from sys.modules during an import while

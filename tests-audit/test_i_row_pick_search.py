@@ -57,3 +57,14 @@ def test_RS03_inline_copy_same_rule():
 
 def test_TB01_tracking_badge_order_wait():
     assert 'f"🔴 Chưa đặt hàng {int(_h)} giờ" if _h >= ORDER_CONFIRM_HOURS' in SRC
+
+
+def test_TZ01_process_runs_in_vn_time():
+    """Server Streamlit Cloud chạy UTC: 0h-7h sáng VN hạn 'Còn n ngày' lệch 1 ngày, nhật ký lệch 7 giờ -> đặt TZ=ICT-7 ngay đầu file."""
+    head = SRC.split("import streamlit as st", 1)[0]
+    assert 'environ["TZ"] = "ICT-7"' in head and "tzset()" in head
+    import os, time, subprocess
+    out = subprocess.run([sys.executable, "-c", 'import os,time;os.environ["TZ"]="ICT-7";time.tzset();'
+                          'from datetime import datetime as d;print(round((d.now()-d.utcnow()).total_seconds()/3600))'],
+                         env={**os.environ, "TZ": "UTC"}, capture_output=True, text=True)
+    assert out.stdout.strip() == "7"
