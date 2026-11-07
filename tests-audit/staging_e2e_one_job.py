@@ -6,7 +6,7 @@ import os, sys, json
 from streamlit.testing.v1 import AppTest
 
 PW = os.environ.get("AUDIT_PW"); USER = os.environ.get("AUDIT_USER", "audit_gd")
-NCC = os.environ.get("NCC_PO", "TEST-WQ-NCC-003")
+NCCS = os.environ.get("NCC_PO", "TEST-S-N01,TEST-S-PO05-NCC,TEST-S-N02,TEST-WQ-NCC-003").split(",")  # N01: có PO khách gốc (đi trọn tới 🏭); WQ-003: mồ côi
 out, bad = [], 0
 
 
@@ -37,38 +37,45 @@ else:   # không có mật khẩu: dùng tài khoản THẬT đang active trên 
     tok = None
     log("đăng nhập (phiên giả lập tài khoản " + USER + ")", True)
 
-# 1) Đặt NCC: Việc của tôi → Quản lý PO › PO NCC (giống open_work_item kind ncc_order)
-a = app(tok, _workflow_focus={"po": NCC, "customer": "", "kind": "ncc_order", "group": "not_ordered", "next": "Đặt NCC"},
-        po_register_mode="PO NCC", po_search_kw=NCC, _po_focus_select=NCC, _po_focus_panel="supplier", main_nav="Quản lý PO")
-log("Đặt NCC: mở Quản lý PO", not exc(a), exc=exc(a), nav=a.session_state["main_nav"],
-    info=[x.value[:120] for x in list(a.error) + list(a.info) + list(a.warning) if NCC in x.value or "gốc" in x.value][:4])
-b = [x for x in a.button if x.key in ("po_ncc_goto_customer",)]
-if b:
-    b[0].click().run(timeout=300)
-    one = caps(a, "PO ·")
-    log("Đặt NCC: sang PO khách gốc", not exc(a) and any(c.startswith("1 PO") for c in one) and "_po_reg_selected" in a.session_state,
-        exc=exc(a), captions=one + caps(a, "Chỉ hiện PO liên quan"),
-        edit=[x.label for x in a.button if x.key == "po_register_edit"])
-    e = [x for x in a.button if x.key == "po_register_edit"]
-    if e:
-        e[0].click().run(timeout=300)
-        log("Đặt NCC: ✏️ Sửa → có nút 🏭 Đặt hàng NCC", not exc(a) and any(x.key == "btn_po_ncc_only" for x in a.button), exc=exc(a))
-elif any(x.key and x.key.startswith("po_ncc_parent") for x in a.text_input):
-    log("Đặt NCC: PO NCC chưa gắn PO khách → hỏi số PO khách gốc (không đổ cả trăm PO)", True)
-else:
-    log("Đặt NCC: PO NCC đã có item → khung 🏭 chọn sẵn", "_po_reg_selected" in a.session_state, exc=exc(a))
+for NCC in NCCS:
+    # 1) Đặt NCC: Việc của tôi → Quản lý PO › PO NCC (giống open_work_item kind ncc_order)
+    a = app(tok, _workflow_focus={"po": NCC, "customer": "", "kind": "ncc_order", "group": "not_ordered", "next": "Đặt NCC"},
+            po_register_mode="PO NCC", po_search_kw=NCC, _po_focus_select=NCC, _po_focus_panel="supplier", main_nav="Quản lý PO")
+    log(NCC + " · Đặt NCC: mở Quản lý PO", not exc(a), exc=exc(a), nav=a.session_state["main_nav"],
+        info=[x.value[:120] for x in list(a.error) + list(a.info) + list(a.warning) if NCC in x.value or "gốc" in x.value][:4])
+    b = [x for x in a.button if x.key in ("po_ncc_goto_customer",)]
+    if b:
+        b[0].click().run(timeout=300)
+        one = caps(a, "PO ·")
+        log(NCC + " · Đặt NCC: sang PO khách gốc", not exc(a) and any(c.startswith("1 PO") for c in one) and "_po_reg_selected" in a.session_state,
+            exc=exc(a), captions=one + caps(a, "Chỉ hiện PO liên quan"),
+            edit=[x.label for x in a.button if x.key == "po_register_edit"])
+        e = [x for x in a.button if x.key == "po_register_edit"]
+        if e:
+            e[0].click().run(timeout=300)
+            log(NCC + " · Đặt NCC: ✏️ Sửa → có nút 🏭 Đặt hàng NCC", not exc(a) and any(x.key == "btn_po_ncc_only" for x in a.button), exc=exc(a))
+            o = [x for x in a.button if x.key == "btn_po_ncc_only"]
+            if o and os.environ.get("E2E_WRITE"):   # bấm thật 🏭 (dữ liệu TEST-S, dọn bằng seed --clean)
+                o[0].click().run(timeout=300)
+                log(NCC + " · Đặt NCC: bấm 🏭 → tách item theo NCC", not exc(a), exc=exc(a),
+                    msg=[x.value[:120] for x in list(a.success) + list(a.error) + list(a.warning)][:5])
+    elif any(x.key and x.key.startswith("po_ncc_parent") for x in a.text_input):
+        log(NCC + " · Đặt NCC: PO NCC chưa gắn PO khách → hỏi số PO khách gốc (không đổ cả trăm PO)", True)
+    else:
+        log(NCC + " · Đặt NCC: PO NCC đã có item → khung 🏭 chọn sẵn", "_po_reg_selected" in a.session_state, exc=exc(a))
 
-# 2) Tìm theo số PO NCC trong ô tìm (không có focus)
-a = app(tok, main_nav="Quản lý PO"); a.text_input(key="po_search_kw").set_value(NCC).run(timeout=300)
-log("Tìm số PO NCC ra PO khách", not exc(a) and bool(caps(a, "thuộc PO khách") or caps(a, "PO ·")), exc=exc(a),
-    captions=caps(a, "thuộc PO khách") + caps(a, "PO ·"))
+    # 2) Tìm theo số PO NCC trong ô tìm (không có focus)
+    a = app(tok, main_nav="Quản lý PO"); a.text_input(key="po_search_kw").set_value(NCC).run(timeout=300)
+    log(NCC + " · Tìm số PO NCC ra PO khách", not exc(a) and bool(caps(a, "thuộc PO khách") or caps(a, "PO ·")), exc=exc(a),
+        captions=caps(a, "thuộc PO khách") + caps(a, "PO ·"))
 
-# 3) Trả NCC 1 việc
-a = app(tok, _workflow_focus={"po": NCC, "customer": "", "kind": "supplier_payment", "group": "supplier_pay_overdue", "next": "Trả NCC"},
-        _pending_nav="Hóa đơn & Chứng từ")
-log("Trả NCC: chỉ form PO này (không tab, không số liệu tổng)", not exc(a) and len(a.tabs) == 0 and len(a.metric) == 0,
-    exc=exc(a), tabs=len(a.tabs), metrics=len(a.metric),
-    form=[m.value[:80] for m in a.markdown if "Đợt đang xử lý" in str(m.value)] + [w.value[:80] for w in a.warning if NCC in w.value])
+    # 3) Trả NCC 1 việc
+    a = app(tok, _workflow_focus={"po": NCC, "customer": "", "kind": "supplier_payment", "group": "supplier_pay_overdue", "next": "Trả NCC"},
+            _pending_nav="Hóa đơn & Chứng từ")
+    log(NCC + " · Trả NCC: chỉ form PO này (không tab, không số liệu tổng)", not exc(a) and len(a.tabs) == 0 and len(a.metric) == 0,
+        exc=exc(a), tabs=len(a.tabs), metrics=len(a.metric),
+        form=[m.value[:80] for m in a.markdown if "Đợt đang xử lý" in str(m.value)] + [w.value[:80] for w in a.warning if NCC in w.value])
+
 
 print(json.dumps({"fail": bad, "total": len(out)}, ensure_ascii=False))
 sys.exit(1 if bad else 0)
