@@ -102,3 +102,27 @@ def test_SP02_supplier_terms_split_and_dates():
     assert "ordered_at" in body and "order_date=_ord[po.upper()]" in body
     assert "ETA XA NHẤT" in SRC.split("def supplier_po_totals", 1)[1].split("\ndef ", 1)[0]
     assert "max(due, od)" in SRC.split("def supplier_pay_rows_for", 1)[1].split("\ndef ", 1)[0]   # đợt còn lại không đến hạn trước đợt cọc
+
+
+def test_KD01_customer_po_due_is_earliest_open_line():
+    """Anh Alex 07/11 chốt: hạn PO khách = dòng hàng CHƯA GIAO sớm nhất, mọi tab (Tracking, cảnh báo, Telegram, trang chủ V4)."""
+    import datetime as dt, re as _re
+    ns = {"safe_str": lambda x: "" if x is None else str(x), "norm_key": lambda x: _re.sub(r"\s+", "", str(x or "")).lower(),
+          "po_key": lambda x: str(x or "").strip().upper(), "datetime": dt.datetime,
+          "parse_po_date": lambda v: dt.date.fromisoformat(v) if v else None, "po_follow_rows": lambda: ([], "")}
+    for name in ("kh_line_due", "trk_line_due"):
+        node = next(n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name == name)
+        exec(compile(ast.Module([node], []), "x", "exec"), ns)
+    fol = [{"po_no": "P1", "customer": "KH A", "deadline": "2026-10-13", "status": "pending"},
+           {"po_no": "P1", "customer": "KH A", "deadline": "2026-10-31", "status": "pending"},
+           {"po_no": "P1", "customer": "KH A", "deadline": "2026-10-01", "status": "delivered", "delivered_date": "2026-10-01"},
+           {"po_no": "P1", "customer": "KH B", "deadline": "2026-12-01", "status": "pending"}]
+    trk = [{"po_no": "P1", "partner": "KH A", "order_type": "KH", "status": "Waiting", "eta": "31/10/2026"},
+           {"po_no": "P1", "partner": "KH B", "order_type": "KH", "status": "Waiting", "eta": "05/12/2026"},
+           {"po_no": "N1", "partner": "NCC", "order_type": "NCC", "status": "Ordered", "eta": "20/10/2026"},
+           {"po_no": "P2", "partner": "KH A", "order_type": "KH", "status": "Waiting", "eta": "09/11/2026"}]
+    out = ns["trk_line_due"](trk, fol)
+    assert [r["eta"] for r in out] == ["13/10/2026", "01/12/2026", "20/10/2026", "09/11/2026"]
+    for anchor in ('trk = trk_line_due(fetch_all_rows("crm_tracking"))', 'for r in trk_line_due(data.get("tracking", []), data.get("follow", []))',
+                   'df_track = pd.DataFrame(trk_line_due(', 'trk_line_due(_r))(_v4_rows("crm_tracking"))'):
+        assert anchor in SRC, anchor
