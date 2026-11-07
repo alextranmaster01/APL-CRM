@@ -64,6 +64,7 @@ CURRENT_MAIN_20261102_SHA256 = {
 # Hash = sha256(ast.unparse(hàm)) – KHÔNG phụ thuộc phiên bản Python (ast.dump khác giữa Python 3.11 của CI và 3.13 máy dev).
 # Thay đổi CÓ CHỦ ĐÍCH trên staging (kiểm toán 06/11/2026, có test tái hiện trong tests-audit/). Mọi thay đổi khác vẫn bị chặn.
 APPROVED_STAGING_CHANGES = {
+    'supplier_po_totals': ('d4a8f7e0bcde14e8b3adbab028aa002be8839624d572c39773661e32b7d0e309', '07/11 tự test chuỗi đầy đủ: PO NCC nhiều dòng -> ETA = dòng xa nhất (như Tracking), đợt còn lại không đến hạn sớm (tests-audit/test_i_row_pick_search.py SP02)'),
     'report_data': ('108da751f4757cf1839d171ab890422348ea1160b46c81e8b2e7715d18b173bf', 'B3 06/11: truyền dòng tờ khai vào po_profit_actual'),
     'eval_cell_formula': ('9a6e847afb17083e7956de9a9757192b664def683a9be152cc8efa492e3a7efd', 'AUD-P2-05: công thức lỗi/chia 0 trả None (báo lỗi) thay vì 0 âm thầm'),
     'po_profit_actual': ('683cddae50b76e8fdb49c64877778ca1eff84e80c82508719bba0e80b4cd047a', 'AUD-P1-01/02 + B3/B4 06/11: số thực lấy từ item_landed_cost (thuế/cước theo dòng tờ khai khi đã nối; PO NCC chưa có lịch trả dùng giá trị PO NCC)'),

@@ -7854,8 +7854,9 @@ def render_qc():
     """Tracking › Kiện hàng: hàng về kho -> QC Đạt / Lỗi (SL lỗi, ghi chú). Chỉ hàng Đạt mới giao khách không cần xác nhận thêm."""
     orders = fetch_all_rows("db_supplier_orders"); pend = qc_pending(orders)
     _qf = st.session_state.get("_workflow_focus") or {}
-    if _qf.get("kind") == "qc" and _qf.get("po"):      # đến từ Việc của tôi: chỉ hiện dòng QC của đúng PO
-        _mine = [o for o in pend if po_key(o.get("customer_po")) == po_key(_qf["po"])]
+    _qpo = _qf.get("po") if _qf.get("kind") == "qc" else st.session_state.get("_qc_open")   # từ Việc của tôi / vừa nhận hàng
+    if _qpo:      # chỉ hiện dòng QC của đúng PO
+        _mine = [o for o in pend if po_key(o.get("customer_po")) == po_key(_qpo)]
         if _mine: pend = _mine
     fail = [o for o in orders if safe_str(o.get("qc_status")) == QC_FAIL]
     with st.expander(f"🔍 Kiểm tra chất lượng (QC) – {len(pend)} dòng chờ QC · {len(fail)} dòng lỗi", expanded=bool(pend)):
@@ -7882,7 +7883,7 @@ def render_qc():
                     nf = sum(e["QC"] == QC_FAIL for e in picks)
                     if nf: tg_event(f"qc:{vn_now():%Y%m%d%H%M}", f"⚠️ QC lỗi {nf} dòng: " + "; ".join(tg_esc(e["Hàng"]) for e in picks if e["QC"] == QC_FAIL)[:300], "po")
                     _bump("db_supplier_orders"); audit("QC hàng về", "db_supplier_orders", f"{len(picks)} dòng, {nf} lỗi")
-                    st.session_state["_msg_qc"] = f"Đã ghi QC {len(picks)} dòng ({nf} lỗi)."
+                    st.session_state["_msg_qc"] = f"Đã ghi QC {len(picks)} dòng ({nf} lỗi)."; st.session_state.pop("_qc_open", None)
                     st.session_state["editor_ver"] = st.session_state.get("editor_ver", 0) + 1; st.rerun()
         if fail:
             st.markdown("**Hàng QC lỗi – xử lý với NCC (đổi / trả / giảm giá):**")
@@ -8968,7 +8969,14 @@ def supplier_pay_rows():
     return fetch_all_rows(SUP_PAY_TABLE)
 
 def pay_term_pcts(term):
-    return [float(x.replace(",", ".")) for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", safe_str(term).lower())]
+    t = safe_str(term).lower()
+    p = [float(x.replace(",", ".")) for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", t)]
+    if p: return p
+    # 07/11: cách ghi phổ biến của NCC "T/T 50/50", "30/70", "30-70", "30/30/40" (không có %) -> các đợt, chỉ nhận khi cộng đúng 100
+    for m in re.finditer(r"(?<![\d/.-])(\d{1,3})\s*[/-]\s*(\d{1,3})(?:\s*[/-]\s*(\d{1,3}))?(?![\d/.-])", t):
+        v = [float(x) for x in m.groups() if x]
+        if abs(sum(v) - 100) < 0.01 and all(x > 0 for x in v): return v
+    return []
 
 def pay_term_error(term):
     """'' nếu điều khoản hợp lệ; câu báo lỗi nếu các mức % cộng lại > 100% (vd '30% cọc, 70% trước giao, 10% bảo hành')."""
@@ -9000,6 +9008,8 @@ def supplier_po_totals(orders):
                                 "customer_po": safe_str(o.get("customer_po")), "order_date": parse_date(o.get("order_date")),
                                 "eta": safe_str(o.get("eta")), "rmb": 0.0, "vnd": 0.0})
         g["rmb"] += to_float(o.get("total_rmb")); g["vnd"] += to_float(o.get("total_vnd"))
+        _e = parse_date(o.get("eta"))   # 07/11: PO nhiều dòng -> hàng về đủ = ETA XA NHẤT (như Tracking), không lấy dòng đầu
+        if _e and (not parse_date(g["eta"]) or _e > parse_date(g["eta"])): g["eta"] = _e.strftime("%d/%m/%Y")
     return out
 
 def supplier_pay_rows_for(po, tot, term, today=None):
@@ -9022,10 +9032,13 @@ def supplier_pay_create(po_list=None):
         po_list = [safe_str(r.get("po_no")) for r in fetch_all_rows("crm_tracking")
                    if r.get("order_type") == "NCC" and safe_str(r.get("status")) in open_st]
     terms = {norm_key(r.get("short_name")): safe_str(r.get("payment_term")) for r in fetch_all_rows("crm_suppliers")}
+    # 07/11: cọc đến hạn khi THẬT SỰ đặt hàng (ordered_at), không phải ngày PO khách – PO nhập muộn không bị 'quá hạn cọc' ngay khi tạo
+    _ord = {safe_str(r.get("po_no")).upper(): parse_date(safe_str(r.get("ordered_at"))[:10]) for r in fetch_all_rows("crm_tracking") if safe_str(r.get("ordered_at"))}
     rows, done, bad = [], 0, []
     for po in {safe_str(p).strip() for p in po_list} - {""}:
         tot = tots.get(po)
         if po.upper() in have or not tot or (tot["rmb"] <= 0 and tot["vnd"] <= 0): continue
+        if _ord.get(po.upper()) and (not tot["order_date"] or _ord[po.upper()] > tot["order_date"]): tot = dict(tot, order_date=_ord[po.upper()])
         try: rows += supplier_pay_rows_for(po, tot, terms.get(norm_key(tot["supplier"]), "")); done += 1
         except ValueError as e: bad.append(f"{po} ({tot['supplier']}): {e}")
     if bad: notify("Chưa tạo lịch trả NCC – sửa điều khoản ở Master data › Nhà cung cấp: " + "; ".join(bad)[:400], level="bad", key="suppay_bad_term")
@@ -15455,12 +15468,14 @@ if t5:
                         db_update("crm_tracking", {"status": "Arrived" if full else "Shipping", "bill_note": "" if full else "Nhận thiếu – chờ đợt sau",
                                                    "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
                     tg_event(f"rcv:{pn}:{int(time.time())}", f"📦 Nhận hàng PO NCC <b>{tg_esc(pn)}</b>: " + ("ĐỦ" if full else "<b>THIẾU</b> – chờ đợt sau"), "po")
-                    st.success("Đã lưu SL nhận." + ("" if full else " Còn thiếu → xem bảng Matching ở trang PO.")); time.sleep(0.3); st.rerun()
+                    st.session_state.update(_qc_open=safe_str(i0.get("customer_po")), _erp_section_tracking_qc=True)
+                    st.success("Đã lưu SL nhận → kiểm QC ở khung 🧪 QC." + ("" if full else " Còn thiếu → xem bảng Matching ở trang PO.")); time.sleep(0.3); st.rerun()
                 if _open and st.button("📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết)", key="btn_rcv_pn", type="primary"):
                     for r in items: db_update("db_supplier_orders", {"qty_received": to_float(r.get("qty"))}, "id", r["id"])
                     db_update("crm_tracking", {"status": "Arrived", "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
                     tg_event(f"trk:{pn}", f"📦 Hàng về PO NCC <b>{tg_esc(pn)}</b> · {tg_esc(i0.get('supplier'))} → PO khách <b>{tg_esc(i0.get('customer_po'))}</b>", "po")
-                    st.success("Đã ghi hàng về kho. Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'."); time.sleep(0.3); st.rerun()
+                    st.session_state.update(_qc_open=safe_str(i0.get("customer_po")), _erp_section_tracking_qc=True)   # bước tiếp: QC đúng hàng vừa về
+                    st.success("Đã ghi hàng về kho → kiểm QC ở khung 🧪 QC (đã mở sẵn đúng PO). Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'."); time.sleep(0.3); st.rerun()
 
         with st.expander("🚚 Bill / vận đơn NCC (AWB)", expanded=False):
             _nb = bill_inbox_sync()

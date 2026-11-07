@@ -65,6 +65,7 @@ def check(po, step, cond, a=None):
 
 
 def ordered(pn):
+    if trk(pn).get("ordered_at"): return
     a = page("Tracking", _tracking_pending_grid_po=pn)
     chk = [c for c in a.checkbox if c.key == f"btn_ordered_{pn}_chk"]
     if not chk: return check(pn, "đặt NCC: không thấy form xác nhận", False, a)
@@ -75,12 +76,14 @@ def ordered(pn):
 
 
 def shipping(pn, rng):
+    if trk(pn).get("status") != "Ordered": return
     a = page("Tracking", bill_po=pn, bill_awb=f"{rng.randint(10**9, 10**10 - 1)}", bill_car="DHL")
     a = btn(a, "btn_bill_save"); t = trk(pn)
     check(pn, "gán bill -> Shipping + AWB", t.get("status") == "Shipping" and t.get("awb"), a)
 
 
 def arrived(pn):
+    if trk(pn).get("status") in ("Arrived", "Delivered"): return
     a = page("Tracking", rcv_pn=pn); a = btn(a, "btn_rcv_pn")
     t = trk(pn); so = g.get("db_supplier_orders", f"po_number=eq.{pn}")
     check(pn, "nhận hàng -> Arrived + SL nhận đủ", t.get("status") == "Arrived" and all(float(r["qty_received"] or 0) >= float(r["qty"]) for r in so), a)
@@ -91,18 +94,21 @@ def qc(cpo, rng):
 
     def fill(df):
         mine = df["PO khách"] == cpo
+        if not mine.any(): return df
         df.loc[mine, "QC"] = "Đạt" if not fail else df.loc[mine, "QC"]
         if fail:
             i = df[mine].index[0]; df.loc[mine, "QC"] = "Đạt"; df.loc[i, ["QC", "SL lỗi", "Ghi chú"]] = ["Lỗi", 1.0, "móp vỏ hộp"]
         return df
-    EDITS["ed_qc_"] = fill
-    a = page("Tracking"); a = btn(a, "btn_qc_save"); EDITS.clear()
+    if all(r.get("qc_status") for r in g.get("db_supplier_orders", f"customer_po=eq.{cpo}")): return fail
+    EDITS["ed_qc_"] = fill   # vào QC như người dùng: hàng vừa về -> khung QC tự mở (hoặc từ Việc của tôi)
+    a = page("Tracking", _qc_open=cpo, _erp_section_tracking_qc=True); a = btn(a, "btn_qc_save"); EDITS.clear()
     so = g.get("db_supplier_orders", f"customer_po=eq.{cpo}")
     check(cpo, "QC" + (" (1 dòng lỗi)" if fail else " đạt"), all(r.get("qc_status") for r in so), a)
     return fail
 
 
 def delivered(cpo, cust, qc_fail):
+    if trk(cpo).get("status") == "Delivered": return
     UPLOADS[f"up_img_act_{cpo}"] = [_F(f"BB_giao_{cpo}.pdf", b"%PDF-1.4 bien ban giao hang " + cpo.encode(), "application/pdf")]
     a = page("Tracking", _tracking_pending_grid_po=cpo)
     a.session_state[f"sel_st_act_{cpo}"] = "Delivered"; a.run(timeout=300)
@@ -126,18 +132,22 @@ def pick(a, key, q):
 
 def invoice(cpo, cust, rng):
     no = f"TR{rng.randint(10**5, 10**6 - 1)}"
+    if (g.get("crm_payments", f"po_no=eq.{cpo}") or [{}])[0].get("invoice_no"):
+        _p = g.get("crm_payments", f"po_no=eq.{cpo}")[0]
+        check(cpo, f"(đã xuất HĐ {_p['invoice_no']}) file HĐ trong kho chứng từ", g.get("crm_documents", f"doc_no=eq.{_p['invoice_no']}&select=doc_type,file_id")); return
     EDITS["ed_inv_"] = lambda df: df.assign(**{"Chọn": df["PO"] == cpo})
     UPLOADS["inv_file_batch"] = [_F(f"HD_{no}.pdf", b"%PDF-1.4 hoa don " + no.encode(), "application/pdf")]
     a = page("Hóa đơn & Chứng từ"); a = pick(a, "inv_cus", cust)
     a.text_input(key="inv_no_batch").set_value(no); a.run(timeout=300)
     a = btn(a, "btn_inv_batch"); EDITS.clear(); UPLOADS.clear()
     p = (g.get("crm_payments", f"po_no=eq.{cpo}") or [{}])[0]
-    d = g.get("crm_documents", f"doc_no=eq.{no}&select=doc_type,file_link")
+    d = g.get("crm_documents", f"doc_no=eq.{no}&select=doc_type,file_id")
     check(cpo, f"xuất HĐ {no} -> Đợi thanh toán + hạn TT + file HĐ vào kho chứng từ",
           p.get("invoice_no") == no and p.get("eta_payment") and p.get("payment_status") == "Đợi thanh toán" and d, a)
 
 
 def paid(cpo):
+    if (g.get("crm_payments", f"po_no=eq.{cpo}") or [{}])[0].get("payment_status") == "Đã nhận thanh toán": return
     a = page("Hóa đơn & Chứng từ"); a = pick(a, "sel_pay_row", cpo)
     p = (g.get("crm_payments", f"po_no=eq.{cpo}") or [{}])[0]; rid = p.get("id")
     a.selectbox(key=f"sel_st_pay_{rid}").set_value("Đã nhận thanh toán"); a.run(timeout=300)
