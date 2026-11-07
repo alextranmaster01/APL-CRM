@@ -10649,7 +10649,7 @@ def _dashboard_fold(label, key):
 # existing expander/form widgets inside operational modules and avoids hidden
 # updates or duplicate widget keys.
 def _erp_section_fold(label, key, expanded=False):
-    if not expanded and one_job() and st.session_state.get("main_nav") == "Tracking":
+    if not expanded and globals().get("one_job", dict)() and st.session_state.get("main_nav") == "Tracking":
         return False   # chế độ 1 việc: ẩn hẳn mục không liên quan việc đang xử lý
     state_key = "_erp_section_" + key
     if state_key not in st.session_state:
