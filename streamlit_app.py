@@ -10336,7 +10336,7 @@ def render_po_register(keyword="", customer="Tất cả", year="Tất cả", mon
                 "có ở Tracking nhưng chưa gắn PO khách nào nên chưa có item.")
         ncc_orphan_box(_orphan["po_no"])
     if not table:
-        st.info("Không có PO phù hợp bộ lọc.")
+        if not _orphan: st.info("Không có PO phù hợp bộ lọc.")   # PO NCC mồ côi đã hiện 🔎 + ô PO khách gốc ở trên
         render_po_workflow_actions(); return
     widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}"
     def choose_po():
