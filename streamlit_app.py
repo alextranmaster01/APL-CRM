@@ -6637,6 +6637,419 @@ def _ocr_dom_shape(rows):
     dom = max(cnt, key=cnt.get)
     return dom if cnt[dom] >= 2 and cnt[dom] * 2 >= len(per_row) else None
 
+# --- OCR BẢNG THEO LƯỚI (07/11 v2): dò & xoá đường kẻ -> đọc chữ kèm toạ độ -> chia ô theo đường kẻ / khoảng trống
+#     -> tự nhận cột SL / Đơn giá / Thành tiền (SL x Giá = Tiền), ĐVT, mã, tên. Không phụ thuộc thứ tự cột hay dòng tiêu đề.
+def _ocr_cell_num(s):
+    t = safe_str(s).strip().strip("|[]{}()'\"")
+    if t in OCR_ONE: return 1.0
+    t = re.sub(r"(?<=\d)[\s]+(?=[\d.,])|(?<=[.,])\s+(?=\d)", "", t)          # '2, 850,000' -> '2,850,000'
+    t = re.sub(r"^(?:VND|USD|VNĐ|\$|đ)\s*|\s*(?:VND|USD|VNĐ|đ|₫)$", "", t, flags=re.I).strip(" .:;")
+    t = re.sub(r"(?<=\d):(?=\d{1,2}$)", ".", t)                                # '55:5' -> 55.5
+    if re.fullmatch(r"\d+[.,]\d{4,}", t): return float(t.replace(",", "."))      # số lẻ dài (giá USD = công thức Excel)
+    if not OCR_NUM_TOK.fullmatch(t):
+        m = re.fullmatch(r"[^\d\s]{1,6}\s*(\d{1,3}(?:[.,]\d{3})+)", t)    # tiền tệ đọc lệch: 'Y¥NDS3,500,000' -> 3,500,000
+        if not m: return None
+        t = m.group(1)
+    try: return _ocr_num(t)
+    except ValueError: return None
+
+def _ocr_bands(mask_1d, min_len):
+    idx = np.flatnonzero(mask_1d); out = []
+    for i in idx:
+        if out and i - out[-1][1] <= 2: out[-1][1] = i
+        else: out.append([i, i])
+    return [b for b in out if b[1] - b[0] + 1 >= min_len]
+
+def _ocr_deskew(g):
+    """Ảnh chụp/scan hơi nghiêng (±3°) -> xoay thẳng: chọn góc làm hình chiếu ngang 'sắc' nhất (dòng chữ thẳng hàng)."""
+    from PIL import Image as _Image
+    small = g.copy(); small.thumbnail((900, 900))
+    b = np.asarray(small) < 160
+    if b.sum() < 50: return g
+    ys, xs = np.nonzero(b); cx = small.width / 2
+    def score(deg):
+        t = np.deg2rad(deg)
+        y = (ys + (xs - cx) * np.tan(t)).astype(int); y -= y.min()
+        return float(np.var(np.bincount(y)))
+    best = max(np.arange(-3, 3.01, 0.25), key=score)
+    best = max(np.arange(best - 0.2, best + 0.21, 0.05), key=score)
+    if abs(best) < 0.1: return g
+    return g.rotate(-best, resample=_Image.BICUBIC, expand=True, fillcolor=255)
+
+def _ocr_words(img, lang):
+    """Ảnh -> (danh sách chữ có toạ độ, đường kẻ ngang, đường kẻ dọc, hệ số phóng). Đường kẻ bị xoá trước khi đọc."""
+    import pytesseract, os as _os
+    from PIL import Image as _Image
+    _os.environ.setdefault("OMP_THREAD_LIMIT", "1")    # Tesseract đa luồng OpenMP chậm hơn trên máy chủ ít lõi
+    g = _ocr_deskew(img.convert("L"))
+    a = np.asarray(g).astype(np.uint8)
+    ink = a < 215
+    ink = ink[:, ink.sum(0) < 0.5 * a.shape[0]]          # bỏ cột đường kẻ dọc
+    # Cỡ chữ: đo chiều cao dải chữ trong từng dải dọc hẹp (đường kẻ ngang hơi nghiêng không làm dính các dòng)
+    # -> phóng ảnh cho chữ cao ~34px (cỡ Tesseract đọc tốt nhất, giữ dấu tiếng Việt)
+    runs, sw = [], max(40, ink.shape[1] // 10)
+    for x in range(0, max(1, ink.shape[1] - sw // 2), sw):
+        s_ = ink[:, x:x + sw]
+        rs = s_.sum(1)
+        runs += [b[1] - b[0] + 1 for b in _ocr_bands((rs > 0) & (rs < 0.6 * s_.shape[1]), 1)]
+    runs = [r for r in runs if r >= 5]
+    th = float(np.median(runs)) if runs else 20.0
+    f = max(0.6, min(4.0, 34.0 / max(th, 1.0)))
+    if abs(f - 1.0) > 0.08: g = g.resize((int(g.width * f), int(g.height * f)), _Image.LANCZOS)
+    a = np.asarray(g).astype(np.uint8).copy()
+    H, W = a.shape
+    ink = a < 215
+    hb = _ocr_bands(ink.sum(1) >= 0.5 * W, 1)          # đường kẻ ngang (hoặc dải nền tô màu)
+    vb = _ocr_bands(ink.sum(0) >= 0.5 * H, 1)          # đường kẻ dọc
+    hb = [b for b in hb if b[1] - b[0] < 0.08 * H]; vb = [b for b in vb if b[1] - b[0] < 0.05 * W]
+    for y0, y1 in hb: a[max(0, y0 - 1):y1 + 2, :] = 255
+    for x0, x1 in vb: a[:, max(0, x0 - 1):x1 + 2] = 255
+    clean = _Image.fromarray(a)
+    d = pytesseract.image_to_data(clean, lang=lang, config="--psm 6", output_type=pytesseract.Output.DICT)
+    words = [{"t": t.strip(), "x0": l, "x1": l + w, "y0": tp, "y1": tp + h, "cx": l + w / 2, "cy": tp + h / 2, "h": h}
+             for t, l, tp, w, h, c in zip(d["text"], d["left"], d["top"], d["width"], d["height"], d["conf"])
+             if t.strip() and float(c) > -1 and not re.fullmatch(r"[|_\-—–~.,:;'\"`!\[\]{}()]+", t.strip())]
+    _ocr_reread_numbers(clean, words)
+    words = _OcrWords(words); words.img, words.lang = clean, lang
+    return words, [(b[0] + b[1]) / 2 for b in hb], [(b[0] + b[1]) / 2 for b in vb], H, W
+
+class _OcrWords(list):
+    """Danh sách chữ OCR + ảnh đã xoá đường kẻ (để đọc lại riêng từng cột chữ khi cần)."""
+    img = None; lang = None
+
+def _ocr_reread_columns(words, rows, cuts, mh):
+    """Bảng KHÔNG kẻ dọc, các cột chữ sát nhau, dòng chữ 2 cột lệch nhau (căn giữa/căn dưới): Tesseract đọc cả hàng ngang
+    thành 1 dòng -> chữ 2 cột trộn lẫn / sai dấu. Đọc lại RIÊNG từng cột chữ rồi thay chữ của cột đó (trả về danh sách chữ mới, None = không đổi)."""
+    import pytesseract
+    img = getattr(words, "img", None)
+    if img is None or len(cuts) < 4: return None
+    txt = [j for j in range(len(cuts) - 1) if cuts[j + 1] - cuts[j] >= 6 * mh and
+           sum(any(cuts[j] <= w["cx"] < cuts[j + 1] and re.search(r"[A-Za-zÀ-ỹ]{2}", w["t"]) for w in r) for r in rows) >= max(2, 0.3 * len(rows))]
+    if len(txt) < 2: return None
+    y0 = int(max(0, min(w["y0"] for r in rows for w in r) - mh)); y1 = int(min(img.height, max(w["y1"] for r in rows for w in r) + mh))
+    allw = [w for r in rows for w in r]; changed = False
+    for j in txt:
+        x0, x1 = int(max(0, cuts[j] - 2)), int(min(img.width, cuts[j + 1] + 2))
+        d = pytesseract.image_to_data(img.crop((x0, y0, x1, y1)), lang=words.lang, config="--psm 6", output_type=pytesseract.Output.DICT)
+        new = [{"t": t.strip(), "x0": l + x0, "x1": l + x0 + w, "y0": tp + y0, "y1": tp + y0 + h, "cx": l + x0 + w / 2, "cy": tp + y0 + h / 2, "h": h}
+               for t, l, tp, w, h, c in zip(d["text"], d["left"], d["top"], d["width"], d["height"], d["conf"])
+               if t.strip() and float(c) > -1 and not re.fullmatch(r"[|_\-—–~.,:;'\"`!\[\]{}()]+", t.strip())]
+        new = [w for w in new if cuts[j] <= w["cx"] < cuts[j + 1]]
+        if not new: continue
+        allw = [w for w in allw if not (cuts[j] <= w["cx"] < cuts[j + 1])] + new; changed = True
+    return allw if changed else None
+
+def _ocr_reread_numbers(clean, words):
+    """Đọc lại MỌI ô số trong 1 lần gọi: cắt từng số, phóng to, xếp chồng thành 1 ảnh, đọc với bộ ký tự chỉ gồm 0-9 . ,
+    (Tesseract hay đọc nhầm 3->2, 8->6, 0->Q khi lẫn chữ; đọc riêng chữ số chính xác hơn rõ rệt)."""
+    import pytesseract
+    from PIL import Image as _Image
+    cand = [w for w in words if sum(ch.isdigit() for ch in w["t"]) >= max(1, 0.7 * len(re.sub(r"[\s.,]", "", w["t"])))
+            and len(re.sub(r"[^0-9A-Za-z]", "", w["t"])) <= 16]
+    if not cand: return
+    SH, PAD = 80, 6
+    mh = float(np.median([w["h"] for w in words]))
+    crops = []
+    for w in cand:
+        c = clean.crop((max(0, w["x0"] - PAD), max(0, int(w["cy"] - 0.7 * mh) - 2), w["x1"] + PAD, int(w["cy"] + 0.7 * mh) + 2))
+        f = 44.0 / max(1, c.height); crops.append(c.resize((max(1, int(c.width * f)), 44), _Image.LANCZOS))
+    W2 = max(c.width for c in crops) + 40
+    sheet = _Image.new("L", (W2, SH * len(crops) + 20), 255)
+    for i, c in enumerate(crops): sheet.paste(c, (20, 10 + i * SH + (SH - c.height) // 2))
+    d = pytesseract.image_to_data(sheet, lang="eng", config="--psm 6 -c tessedit_char_whitelist=0123456789.,",
+                                  output_type=pytesseract.Output.DICT)
+    got = {}
+    for t, l, tp, h in zip(d["text"], d["left"], d["top"], d["height"]):
+        if not t.strip(): continue
+        k = int((tp + h / 2 - 10) // SH)
+        if 0 <= k < len(crops): got.setdefault(k, []).append((l, t.strip()))
+    for k, w in enumerate(cand):
+        new = "".join(t for _, t in sorted(got.get(k, [])))
+        if new and _ocr_cell_num(new) is not None and re.sub(r"\D", "", new) != re.sub(r"\D", "", w["t"]):
+            w["alt"] = new
+
+def _ocr_y_clusters(ws, mh):
+    """Gom chữ thành các dòng theo toạ độ y (trên -> dưới)."""
+    rows = []
+    for w in sorted(ws, key=lambda w: w["cy"]):
+        if rows and abs(w["cy"] - np.mean([x["cy"] for x in rows[-1]])) < 0.6 * mh: rows[-1].append(w)
+        else: rows.append([w])
+    return rows
+
+def _ocr_has_triple(ws):
+    """Dòng chữ có 3 số SL x Giá = Tiền (dòng hàng chắc chắn)."""
+    ns = [[v for v in {_ocr_cell_num(w["t"]), _ocr_cell_num(w.get("alt"))} if v] for w in sorted(ws, key=lambda w: w["x0"])]
+    ns = [x for x in ns if x]
+    for k in range(len(ns)):
+        for i in range(k):
+            for j in range(i + 1, k):
+                if any(abs(x * y - z) <= max(1.0 if z >= 1000 else 0.011, min(x, y) * 0.006) for x in ns[i] for y in ns[j] for z in ns[k]): return True
+    return False
+
+def _ocr_group_rows(lines):
+    """Dòng chữ -> dòng hàng. Ô nhiều dòng (tên dài xuống dòng, ghi chú 2 dòng) gộp vào đúng dòng hàng:
+    dòng 'chính' = có SL x Giá = Tiền (không có thì có >= 2 số); dòng phụ gộp theo cách căn chữ của bảng
+    (số căn dưới -> dòng phụ thuộc dòng chính BÊN DƯỚI; căn trên -> BÊN TRÊN; căn giữa -> gần nhất)."""
+    nnum = [sum(_ocr_cell_num(w["t"]) is not None or _ocr_cell_num(w.get("alt")) is not None for w in c) for c in lines]
+    main = [k for k, c in enumerate(lines) if _ocr_has_triple(c)]
+    if main:   # dòng có đủ số như dòng hàng nhưng đọc sai 1 chữ số (không khớp SL x Giá) vẫn là dòng hàng riêng
+        isnum = lambda w: _ocr_cell_num(w["t"]) is not None or _ocr_cell_num(w.get("alt")) is not None
+        # số phải nằm ở vùng cột số (bên phải, như các dòng khớp) – STT / mã số trong tên không tính
+        zone = float(np.median([sorted(w["x0"] for w in lines[k] if isnum(w))[-3] for k in main]))
+        mh_ = float(np.median([w["h"] for c in lines for w in c]))
+        rnum = [sum(1 for w in c if isnum(w) and w["x0"] >= zone - 2 * mh_) for c in lines]
+        need = max(2, min(rnum[k] for k in main) - 1)
+        main = [k for k in range(len(lines)) if k in main or rnum[k] >= need]
+    else: main = [k for k in range(len(lines)) if nnum[k] >= 2]
+    if len(main) < 1: return lines
+    hdr_end = -1   # dòng tiêu đề (chữ, ngay trên dòng chính đầu tiên, có từ khoá cột) không tính là dòng phụ
+    for k in range(main[0] - 1, -1, -1):
+        if _map_header_row([w["t"] for w in lines[k]]) or re.search(r"(?i)\b(q'?ty|qty|amount|price|đơn giá|số lượng|thành tiền|description|item)\b", " ".join(w["t"] for w in lines[k])):
+            hdr_end = k; break
+    before = sum(1 for k in range(hdr_end + 1, main[0]))
+    after = sum(1 for k in range(main[-1] + 1, len(lines)) if not re.search(r"(?i)total|tổng|cộng|vat", " ".join(w["t"] for w in lines[k])))
+    mode = "below" if before and not after else "above" if after and not before else "near"
+    cy = lambda c: float(np.mean([w["cy"] for w in c]))
+    groups = {k: list(lines[k]) for k in main}
+    for k, c in enumerate(lines):
+        if k in groups or k <= hdr_end: continue
+        if mode == "below": tgt = next((m for m in main if m > k), None)
+        elif mode == "above": tgt = next((m for m in reversed(main) if m < k), None)
+        else: tgt = min(main, key=lambda m: abs(cy(lines[m]) - cy(c)))
+        if tgt is None: continue
+        edge = (mode == "below" and tgt == main[0]) or (mode == "above" and tgt == main[-1]) or mode == "near"
+        if edge and abs(cy(lines[tgt]) - cy(c)) > 6 * max(1.0, float(np.median([w["h"] for w in c]))): continue   # quá xa: chữ ngoài bảng
+        groups[tgt] += c
+    return [lines[k] for k in range(hdr_end + 1)] + [groups[k] for k in main]
+
+class _OcrCell(str):
+    """Chữ 1 ô; .alt = bản đọc lại chỉ-chữ-số (nếu khác) để chọn bản khớp SL x Giá = Tiền."""
+    alt = None
+
+def _ocr_cell_text(ws, mh):
+    """Chữ trong 1 ô: gom theo dòng (y gần nhau) rồi trái -> phải."""
+    lines = []
+    for w in sorted(ws, key=lambda w: w["cy"]):
+        if lines and abs(w["cy"] - np.mean([x["cy"] for x in lines[-1]])) < 0.5 * mh: lines[-1].append(w)
+        else: lines.append([w])
+    order = [w for ln in lines for w in sorted(ln, key=lambda w: w["x0"])]
+    t = " ".join(w["t"] for w in order)
+    t = re.sub(r"(?<=[\d*])ó|ó(?=[\d*])", "6", t)              # tiếng Việt hay đọc '6' thành 'ó' trong mã/số đo (103ó -> 1036)
+    c = _OcrCell(t)
+    if any(w.get("alt") for w in order): c.alt = " ".join(w.get("alt") or w["t"] for w in order)
+    return c
+
+def _ocr_grid(words, hl, vl, H, W):
+    """Chữ có toạ độ -> bảng ô (list dòng, mỗi dòng list chuỗi theo cột)."""
+    if not words: return []
+    mh = float(np.median([w["h"] for w in words]))
+    # DÒNG: theo đường kẻ ngang nếu có đủ, không thì gom theo toạ độ y
+    def build_rows(words):
+        if len(hl) >= 2:
+            cuts = sorted(set([0.0] + hl + [float(H)]))
+            rows = [[w for w in words if lo <= w["cy"] < hi] for lo, hi in zip(cuts, cuts[1:])]
+            # 1 ô có 2 dòng chữ chỉ khi dòng kẻ thật; dải quá cao (nhiều dòng hàng không kẻ ngang) -> gom lại theo y
+            return [g for r in rows if r for g in _ocr_group_rows(_ocr_y_clusters(r, mh))]
+        return _ocr_group_rows(_ocr_y_clusters(words, mh))
+    rows = build_rows(words)
+    # CỘT: theo đường kẻ dọc nếu có, không thì theo khoảng trống chung của mọi dòng
+    if len(vl) >= 2:
+        cuts = sorted(set([0.0] + vl + [float(W)]))
+    else:
+        cover = np.zeros(W + 2, bool)
+        for r in rows:
+            r = sorted(r, key=lambda w: w["x0"]); ph = []
+            for w in r:   # chữ cách nhau < 1.2 chiều cao chữ = cùng 1 ô
+                if ph and w["x0"] - ph[-1][1] < 1.2 * mh: ph[-1][1] = max(ph[-1][1], w["x1"])
+                else: ph.append([w["x0"], w["x1"]])
+            for x0, x1 in ph: cover[max(0, x0):min(W, x1) + 1] = True
+        gaps = _ocr_bands(~cover[:W], max(4, int(0.6 * mh)))
+        cuts = [0.0] + [(g0 + g1) / 2 for g0, g1 in gaps if 0 < g0 and g1 < W - 1] + [float(W)]
+        # cột sát nhau (chữ cột trước tràn gần cột sau): nhận theo mép trái thẳng hàng của chữ ở nhiều dòng
+        tls = _ocr_y_clusters([w for r in rows for w in r], mh)   # đếm theo DÒNG CHỮ (không theo dòng hàng nhiều dòng)
+        def _gap(w, ln):   # khoảng trống trước chữ trong cùng dòng chữ
+            prev = [x["x1"] for x in ln if x["x1"] <= w["x0"] + 1 and x is not w]
+            return w["x0"] - max(prev) if prev else 1e9
+        starts = sorted((w["x0"], k, _gap(w, r)) for k, r in enumerate(tls) for w in r
+                        if re.search(r"[A-Za-zÀ-ỹ]", w["t"]))   # chỉ chữ (cột số căn phải, mép trái không có nghĩa)
+        tol_x, extra, i0 = max(3, 0.35 * mh), [], 0
+        while i0 < len(starts):
+            i1 = i0
+            while i1 + 1 < len(starts) and starts[i1 + 1][0] - starts[i0][0] <= tol_x: i1 += 1
+            x0 = int(starts[i0][0]); support = len({k for _, k, _ in starts[i0:i1 + 1]})
+            wide = sum(1 for *_, gp in starts[i0:i1 + 1] if gp >= 1.0 * mh)   # mép cột thật: nhiều dòng có khoảng trống lớn phía trước
+            if support >= max(3, 0.3 * len(tls)) and wide >= max(2, 0.4 * (i1 - i0 + 1)) and x0 > mh and cover[max(0, x0 - int(0.6 * mh))] \
+                    and not any(0 <= x0 - c < 1.5 * mh for c in cuts + extra):
+                extra.append(x0 - 0.2 * mh)
+            i0 = i1 + 1
+        cuts = sorted(cuts + extra)
+        w2 = _ocr_reread_columns(words, rows, cuts, mh)
+        if w2 is not None: rows = build_rows(w2)
+    grid = []
+    for r in rows:
+        cells = [[] for _ in range(len(cuts) - 1)]
+        for w in r:
+            k = max(0, min(len(cells) - 1, int(np.searchsorted(cuts, w["cx"])) - 1))
+            cells[k].append(w)
+        grid.append([_ocr_cell_text(c, mh) for c in cells])
+    keep = [j for j in range(len(cuts) - 1) if any(r[j] for r in grid)]
+    return [[r[j] for j in keep] for r in grid]
+
+_VI_DIAC = r"[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]"
+
+_OCR_CONF = {"0": "986", "9": "08", "8": "0365", "6": "085", "5": "68", "1": "74", "7": "1", "4": "1", "3": "8"}
+
+def _ocr_digit_variants(vals):
+    """Các bản đọc + bản sửa đúng 1 chữ số hay bị Tesseract đọc nhầm."""
+    out = set(vals)
+    for v in vals:
+        if not float(v).is_integer() or v >= 1e11: continue
+        t = str(int(v))
+        for k, ch in enumerate(t):
+            for r in _OCR_CONF.get(ch, ""):
+                if k == 0 and r == "0": continue
+                out.add(float(t[:k] + r + t[k + 1:]))
+    return out
+
+def _ocr_grid_lines(grid):
+    """Bảng ô -> dòng hàng [{code,name,qty,unit_price,amount,unit}]. Tự nhận vai trò cột."""
+    if not grid: return []
+    nc = max(len(r) for r in grid); grid = [r + [""] * (nc - len(r)) for r in grid]
+    alts = [[[v for v in dict.fromkeys([_ocr_cell_num(c), _ocr_cell_num(getattr(c, "alt", None))]) if v is not None] for c in r] for r in grid]
+    nums = [[(x[0] if x else None) for x in r] for r in alts]
+    def tol(z, x=1.0): return max(1.0 if z >= 1000 else 0.011, x * 0.006)   # chỉ cho sai số làm tròn đơn giá (≤ 0,5 xu × SL)
+    def combo(i, q, p, a):   # bộ (SL, Giá, Tiền) khớp nhau từ các bản đọc của 3 ô
+        for x in alts[i][q]:
+            for y in alts[i][p]:
+                for z in alts[i][a]:
+                    if x > 0 and y > 0 and abs(x * y - z) <= tol(z, min(x, y)): return x, y, z
+    numrows = [i for i, r in enumerate(nums) if sum(v is not None for v in r) >= 2]
+    hmap = {}
+    for r in grid[:6]:
+        m = _map_header_row(r)
+        if "qty" in m and ("name" in m or "code" in m): hmap = m; break
+    best, bscore = None, 0
+    cand = [j for j in range(nc) if sum(nums[i][j] is not None for i in numrows) >= max(1, 0.4 * len(numrows))]
+    for q in cand:
+        for p in cand:
+            for a in cand:
+                if len({q, p, a}) < 3: continue
+                sc = sum(1 for i in numrows if combo(i, q, p, a))
+                if sc == 0: continue
+                medq = np.median([nums[i][q] for i in numrows if nums[i][q]] or [0]); medp = np.median([nums[i][p] for i in numrows if nums[i][p]] or [0])
+                key = (sc, medq <= medp, a > max(q, p), -abs(a - p))
+                if best is None or key > bscore: best, bscore = (q, p, a), key
+    def repair(q, p, a):
+        fixed = {i: combo(i, q, p, a) for i in numrows}
+        for i in numrows:   # sửa 1 chữ số hay nhầm (0↔9, 1↔7, 5↔6…) ở mỗi ô sao cho SL × Giá = Tiền khớp DUY NHẤT
+            if fixed[i] or not (alts[i][q] and alts[i][p] and alts[i][a]): continue
+            sols = {(x, y, z) for x in _ocr_digit_variants(alts[i][q]) for y in _ocr_digit_variants(alts[i][p])
+                    for z in _ocr_digit_variants(alts[i][a]) if x > 0 and y > 0 and abs(x * y - z) <= tol(z, min(x, y))}
+            if len(sols) == 1: fixed[i] = sols.pop()
+        for i in numrows:   # SL đọc sai/không ra nhưng Đơn giá & Thành tiền đọc được: SL = Tiền / Giá (khi ra số nguyên)
+            if fixed[i]: continue
+            for y in alts[i][p]:
+                z = next((z for z in alts[i][a] if y > 0 and z >= y and abs(z / y - round(z / y)) < 1e-6), None)
+                if z: fixed[i] = (float(round(z / y)), y, z); break
+            if not fixed[i] and nums[i][q] and nums[i][a] and nums[i][p] is None:   # thiếu Đơn giá: Giá = Tiền / SL
+                y = nums[i][a] / nums[i][q]
+                if abs(y * 100 - round(y * 100)) < 1e-6: fixed[i] = (nums[i][q], y, nums[i][a])
+        return fixed
+    fixed = repair(*best) if best else {}
+    thr = max(1, 0.5 * len(numrows))
+    # chọn cột SL/Giá/Tiền khi đủ dòng khớp (tính cả dòng sửa được 1 chữ số / suy ra SL)
+    if best and (bscore[0] >= thr or sum(1 for v in fixed.values() if v) >= max(2, thr)):
+        q, p, a = best
+        # dòng có SL & Giá nhưng không khớp Tiền (đọc sai 1 chữ số): VẪN giữ dòng (không làm mất dòng), đánh dấu cần kiểm tra
+        data = [i for i in numrows if fixed[i] or (nums[i][q] and nums[i][p] and any(re.search(r"[A-Za-zÀ-ỹ]", c) for c in grid[i]))]
+        for i in data:
+            if fixed[i]: nums[i][q], nums[i][p], nums[i][a] = fixed[i]
+        used = {q, p, a}
+    else:   # RFQ không có giá: cột SL theo tiêu đề, không có tiêu đề thì cột số nguyên duy nhất không phải STT
+        q = hmap.get("qty")
+        if q is None:   # tiêu đề SL bị đọc lệch: O'ty, Q1y, Qtv…
+            q = next((j for r in grid[:3] for j, c in enumerate(r) if re.fullmatch(r"[QO0][\W_]?[t1l][yv]\.?|s[ốoô]\s*l[ưuượ]*ng", c.strip(), re.I)), None)
+        ints = [j for j in range(nc) if sum(1 for r in nums if r[j] is not None and float(r[j]).is_integer()) >= max(1, 0.5 * len(grid) - 1)]
+        def _seq(v): return len(v) >= 3 and all(b > a for a, b in zip(v, v[1:]))   # STT tăng dần (1,2,3… / 231,232… / 1148,1149,1243…)
+        stt = [j for j in ints if _seq([int(r[j]) for r in nums if r[j] is not None])]
+        if q is None:
+            rest = [j for j in ints if j not in stt]
+            q = rest[0] if len(rest) == 1 else None
+        if q is None: return []
+        p = hmap.get("unit_price") if hmap.get("unit_price") not in (None, q) else None   # có cột Đơn giá nhưng không có Thành tiền
+        a = None
+        data = [i for i in range(len(grid)) if nums[i][q] and any(re.search(r"[A-Za-zÀ-ỹ]", c) for j, c in enumerate(grid[i]) if j != q)]
+        data = [i for i in data if not any(_map_header_row(grid[i]).get(k) is not None for k in ("qty",))]
+        if p is None and data:   # tiêu đề cột giá đọc không ra: lấy cột số duy nhất bên phải cột SL (không phải STT)
+            pc = [j for j in range(q + 1, nc) if j not in stt and sum(nums[i][j] is not None for i in data) >= 0.6 * len(data)]
+            p = pc[0] if len(pc) == 1 else None
+        used = {q} | ({p} if p is not None else set()); fixed = {}
+    if not data: return []
+    # cột STT, ĐVT, mã, tên
+    for j in range(nc):
+        vals = [nums[i][j] for i in data]
+        if j not in used and all(v is not None for v in vals) and [int(v) for v in vals if float(v).is_integer()] == sorted(int(v) for v in vals) and len(set(vals)) == len(vals) and max(vals) <= 500:
+            used.add(j)   # STT
+    unit_re = re.compile(rf"^(?:{OCR_UNITS})$", re.I)
+    unit_col = next((j for j in range(nc) if j not in used and sum(bool(unit_re.match(grid[i][j].strip(" .|"))) for i in data) >= 0.5 * len(data)), None)
+    if unit_col is not None: used.add(unit_col)
+    text = [j for j in range(nc) if j not in used and sum(bool(re.search(r"[A-Za-zÀ-ỹ]", grid[i][j])) for i in data) >= 0.5 * len(data)]
+    def partlike(s):
+        s = s.strip(); return bool(s and len(s.split()) == 1 and len(s) >= 4 and re.search(r"\d", s) and re.search(r"[A-Za-z]", s))
+    code_col = hmap.get("code") if hmap.get("code") in text else None
+    if code_col is None:
+        sc = [(sum(partlike(grid[i][j]) for i in data) / len(data), -j, j) for j in text]
+        sc = [x for x in sc if x[0] >= 0.6]
+        code_col = max(sc)[2] if sc and len(text) > 1 else None
+    names = [j for j in text if j != code_col]
+    name_col = hmap.get("name") if hmap.get("name") in names else (
+        max(names, key=lambda j: (sum(bool(re.search(_VI_DIAC, grid[i][j].lower())) for i in data) >= 0.5 * len(data),   # tên hàng thường có tiếng Việt
+                                  sum(len(re.findall(r"[A-Za-zÀ-ỹ]", grid[i][j])) for i in data), -j)) if names else None)
+    out = []
+    for i in data:
+        name = re.sub(r"^\s*\d{1,3}[\s.)|_]+(?=\D)", "", grid[i][name_col]).strip(" -—:;,.?|") if name_col is not None else ""
+        code = grid[i][code_col].strip(" |.,") if code_col is not None else ""
+        if not code:
+            pns = part_numbers(strip_machine_codes(name)); code = pns[0] if pns else ""
+        if not name: name = code
+        out.append({"code": code, "name": name, "qty": nums[i][q],
+                    "unit_price": (nums[i][p] or 0.0) if p is not None else 0.0, "amount": nums[i][a] if a is not None else 0.0,
+                    "unit": grid[i][unit_col].strip() if unit_col is not None else "",
+                    "check": bool(a is not None and not fixed.get(i))})
+    return out
+
+def _ocr_finish(lines, first_text, all_text, known_codes=None):
+    """Dòng hàng OCR -> (DataFrame chuẩn, thông báo). Đối chiếu dòng TOTAL nếu có; số PO / bên mua từ đầu trang."""
+    known = {re.sub(r"[^A-Z0-9]", "", safe_str(k[0] if isinstance(k, (tuple, list)) else k).upper()): safe_str(k[0] if isinstance(k, (tuple, list)) else k)
+             for k in (known_codes or []) if safe_str(k[0] if isinstance(k, (tuple, list)) else k)}
+    out = []
+    for r in lines:
+        code = r["code"]; flat = re.sub(r"[^A-Z0-9]", "", code.upper())
+        if flat in known: code = known[flat]
+        out.append({"code": code, "name": r["name"], "specs": "", "qty": r["qty"], "unit_price": r["unit_price"], "po_no": "",
+                    "customer": "", "leadtime": "", "ocr": True})
+    df = pd.DataFrame(out)
+    m = re.search(r"P\.?\s*O\.?\s*(?:No|Number|số)\.?\s*[:#]?\s*([A-Z0-9][A-Z0-9/\-_.]{3,})", first_text, re.I)
+    if m: df["po_no"] = m.group(1).strip(" .")
+    mb = re.search(r"(?:Buyer|Bên mua|Purchaser)\s*[:]?\s*(.+)", first_text, re.I)
+    if mb: df["customer"] = mb.group(1).strip()
+    got = sum(r["amount"] or r["qty"] * r["unit_price"] for r in lines)
+    total = None
+    for line in all_text.splitlines():
+        mt = re.search(rf"(?:SUB\s*)?TOTAL|T[ỔO]NG\s*C[ỘO]NG", line, re.I)
+        if mt:
+            ns = [_ocr_cell_num(x) for x in line[mt.end():].split()]; ns = [x for x in ns if x]
+            if ns and total is None: total = ns[-1] if abs(ns[-1] - got) < 1 or not any(abs(x - got) < 1 for x in ns) else got
+    no_price = all(not r["unit_price"] for r in lines)
+    if no_price: msg = f"🔎 OCR đọc {len(df)} dòng (ảnh không có đơn giá) – hãy rà lại tên hàng / số lượng."
+    elif total:
+        msg = (f"🔎 OCR đọc {len(df)} dòng – tổng {fmt_num(got)} KHỚP dòng TOTAL trên PO. Vẫn nên rà lại mã/tên hàng." if abs(got - total) < 1 else
+               f"⚠️ OCR đọc {len(df)} dòng – tổng {fmt_num(got)} ≠ TOTAL trên PO {fmt_num(total)} → có dòng bị sót, hãy kiểm tra & bổ sung tay.")
+    else: msg = f"🔎 OCR đọc {len(df)} dòng (tổng {fmt_num(got)}; không thấy dòng TOTAL để đối chiếu) – hãy rà lại."
+    bad = [str(k + 1) for k, r in enumerate(lines) if r.get("check")]
+    if bad: msg += f" ⚠️ Dòng {', '.join(bad)}: SL × Đơn giá ≠ Thành tiền trên ảnh → kiểm tra lại số của dòng này."
+    return df, msg
+
 def ocr_po_images(images, known_codes=None, lang=None):
     """OCR ảnh PO -> (DataFrame dòng hàng, thông báo). Nhận dòng hàng theo cụm SL-ĐVT-Đơn giá-Thành tiền,
     chỉ giữ dòng có SL x Đơn giá = Thành tiền; nhiều cách xử lý ảnh bỏ phiếu chọn mã hàng; đối chiếu dòng TOTAL."""
@@ -6649,6 +7062,19 @@ def ocr_po_images(images, known_codes=None, lang=None):
     if lang is None:
         try: lang = "vie+eng" if "vie" in pytesseract.get_languages(config="") else "eng"
         except Exception: lang = "eng"
+    # 1) Đọc theo LƯỚI ô (07/11 v2) – đúng cho ảnh chụp Excel/PO có kẻ ô hoặc cột thẳng hàng
+    try:
+        tab, texts = [], []
+        for img in images:
+            words, hl, vl, H, W = _ocr_words(img, lang)
+            grid = _ocr_grid(words, hl, vl, H, W)
+            texts.append("\n".join(" ".join(c for c in r if c) for r in grid))
+            tab += _ocr_grid_lines(grid)
+        if tab:
+            return _ocr_finish(tab, texts[0] if texts else "", "\n".join(texts), known_codes)
+    except Exception as _e:
+        pass
+    # 2) Dự phòng: đọc theo dòng chữ (bảng không thẳng cột)
     rows, order, total, first_text, loose = {}, [], None, "", {}
     def _all_variants(img):
         yield from _ocr_variants(img)
