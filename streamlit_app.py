@@ -3004,6 +3004,22 @@ def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount
     meta = {"doc_type": doc_type, "doc_no": safe_str(doc_no).strip(), "doc_date": (doc_date or vn_now().date()).strftime("%d/%m/%Y"),
             "entity": ent, "customer": safe_str(customer), "po_no": "; ".join(pos), "amount": float(amount or 0), "note": note}
     _saved, _dups, errs = doc_save(files, meta, existing)
+    # File đã có trong kho (trùng nội dung): cùng loại + cùng số CT -> gắn thêm PO vào chứng từ đó; khác chứng từ -> báo lỗi,
+    # KHÔNG báo "đã lưu" khi PO chưa có file (trước: HĐ dùng lại cho PO thứ 2 bị bỏ qua -> thu tiền đòi file lại)
+    if _dups:
+        have = {safe_str(r.get("sha256")): r for r in existing if safe_str(r.get("sha256")) and not is_true(r.get("purged"))}
+        for f in files:
+            o = have.get(doc_sha(f.getvalue()))
+            if not o or o in _saved: continue
+            same = safe_str(o.get("doc_type")) == doc_type and safe_str(o.get("doc_no")).strip() in ("", meta["doc_no"]) and not is_true(o.get("deleted"))
+            if not same:
+                errs.append(f"{f.name} đã lưu là {o.get('doc_type')} {safe_str(o.get('doc_no'))} · {o.get('customer')}" + (" (🗑 Thùng rác)" if is_true(o.get("deleted")) else ""))
+                continue
+            have_pos = [x.strip() for x in safe_str(o.get("po_no")).split(";") if x.strip()]
+            add = [x for x in pos if po_key(x) not in {po_key(y) for y in have_pos}]
+            if add:
+                db_update(DOC_TABLE, {"po_no": "; ".join(have_pos + add), **({"doc_no": meta["doc_no"]} if meta["doc_no"] and not safe_str(o.get("doc_no")) else {})}, "id", o.get("id"))
+                audit("gắn thêm PO vào chứng từ", DOC_TABLE, f"{safe_str(o.get('file_name'))}: + {', '.join(add)}")
     return (not errs), (f"chưa lưu được vào kho chứng từ: {', '.join(errs)}" if errs else "")
 
 # --- TẠO BIÊN BẢN GIAO HÀNG (user 26/10): theo PO / khách cũ chưa có PO / khách mới. Bản in (chưa ký) lưu loại "Biên bản giao hàng (bản in)";
@@ -9086,8 +9102,12 @@ def my_work_items(qk):
     for k, (txt, lv, act) in _AL_TXT.items():
         if not on(k): continue
         for r in al.get(k, []):
-            out.append({"lv": lv, "PO": safe_str(r.get("PO")), "Đối tác": safe_str(r.get("Đối tác") or r.get("Khách hàng")),
-                        "Việc": f"{txt} · {safe_str(r.get('Hạn'))}".strip(" ·"), "Làm": act, "_t": (r.get("__target_kind"), r.get("__target_id"))})
+            t, a, l = txt, act, lv
+            if safe_str(r.get("Loại")) == "NCC" and k in ("late_ncc", "due_soon"):
+                if safe_str(r.get("Trạng thái")) == ORDER_WAIT: t, a, l = "PO NCC chưa đặt hàng, sắp/đã tới hạn hàng về", "Đặt NCC", "bad"   # chưa đặt thì chưa thể hỏi NCC giao
+                elif k == "due_soon": t, a = "NCC sắp đến hạn giao về", "Hỏi NCC"   # PO NCC: NCC giao cho mình, không phải mình giao khách
+            out.append({"lv": l, "PO": safe_str(r.get("PO")), "Đối tác": safe_str(r.get("Đối tác") or r.get("Khách hàng")),
+                        "Việc": f"{t} · {safe_str(r.get('Hạn'))}".strip(" ·"), "Làm": a, "_t": (r.get("__target_kind"), r.get("__target_id"))})
     if on("follow") and "Báo giá" in NAV_PAGES:
         try:
             for f in quote_followups(fetch_all_rows("crm_quotations_log"), fetch_all_rows("crm_quote_outcomes"), vn_now().date(),
@@ -9098,8 +9118,11 @@ def my_work_items(qk):
         except Exception: pass
     if on("sup_pay") and can("pay_supplier"):
         late, near = supplier_pay_due(supplier_pay_rows() or [])
+        n_dot = collections.Counter(po_key(r.get("supplier_po")) for r in late + near)   # nhiều đợt trả của 1 PO NCC -> 1 dòng (đợt gấp nhất)
         for r, lv in [(r, "bad") for r in late] + [(r, "warn") for r in near]:
-            out.append({"lv": lv, "PO": safe_str(r.get("supplier_po")), "Đối tác": safe_str(r.get("supplier")), "Việc": f"Trả NCC · {deadline_badge(r.get('due_date'))}", "Làm": "Trả NCC", "_t": None})
+            n = n_dot[po_key(r.get("supplier_po"))]
+            out.append({"lv": lv, "PO": safe_str(r.get("supplier_po")), "Đối tác": safe_str(r.get("supplier")),
+                        "Việc": f"Trả NCC{f' ({n} đợt)' if n > 1 else ''} · {deadline_badge(r.get('due_date'))}", "Làm": "Trả NCC", "_t": None})
     try:
         ex = queue_extra(qk)
         for k, lv, act in (("po_draft", "warn", "Tạo PO NCC"), ("qc", "warn", "QC"), ("docs", "info", "Bổ sung")):
@@ -9107,7 +9130,7 @@ def my_work_items(qk):
     except Exception: pass
     rank = {"bad": 0, "warn": 1, "info": 2}; seen = {}
     for r in sorted(out, key=lambda r: rank[r["lv"]]):      # 1 PO cùng 1 phiếu theo dõi chỉ hiện 1 lần (việc gấp nhất), không lặp ở 2 nhóm
-        fam = {"Giao hàng": "giao", "Chuẩn bị giao": "giao", "Thu tiền": "thu", "Nhắc thu": "thu", "Đặt NCC": "ncc", "Hỏi NCC": "ncc"}.get(r["Làm"])
+        fam = {"Giao hàng": "giao", "Chuẩn bị giao": "giao", "Thu tiền": "thu", "Nhắc thu": "thu", "Đặt NCC": "ncc", "Hỏi NCC": "ncc", "Trả NCC": "tra"}.get(r["Làm"])
         k = (po_key(r["PO"]), fam) if fam else id(r)
         seen.setdefault(k, r)
     return list(seen.values())
