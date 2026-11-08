@@ -484,13 +484,14 @@ def grid_focus_keeper():
     components.html(r'''<script>
 (() => {
   const w = window.parent, d = w.document;
-  if (w.__crmGridKeeperV2) return;
+  if (w.__crmGridKeeperV3) return;
   const states = new Map(); let restoring = false, lastRoot = null;
   const rootOf = e => e && e.closest && e.closest('[class*="st-key-crm_grid_"]');
   const keyOf = r => [...r.classList].find(c => c.startsWith('st-key-crm_grid_'));
-  const scrolls = r => [...r.querySelectorAll('div')].filter(e => e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2);
+  // Chỉ đọc khung cuộn của Glide (.dvn-scroller) – quét mọi div + đọc scrollWidth ép trình duyệt tính lại layout cả trang mỗi lần bấm/cuộn -> treo (08/11).
+  const scrolls = r => { const g=[...r.querySelectorAll('.dvn-scroller')]; return g.length ? g : [...r.querySelectorAll('div')].filter(e => e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2); };
   const remember = (event) => {
-    if(w.__crmGridKeeper && w.__crmGridKeeper!==w.__crmGridKeeperV2) w.__crmGridKeeper.states.clear();
+    if(w.__crmGridKeeper && w.__crmGridKeeper!==w.__crmGridKeeperV3) w.__crmGridKeeper.states.clear();
     if (restoring || !event.isTrusted) return;
     if(event.type==='wheel' || event.type==='pointerdown') states.forEach(s=>{s.pending=false;});
     const r = rootOf(event.target) || (event.target.closest && event.target.closest('.gdg-input,[id^="gdg-overlay-"]') ? lastRoot : null);
@@ -526,7 +527,11 @@ def grid_focus_keeper():
     }
     states.set(key,old);
   };
-  ['pointerdown','keydown','keyup','input','scroll','wheel'].forEach(t=>d.addEventListener(t,remember,true));
+  // scroll/wheel bắn hàng chục lần/giây: gom về 1 lần mỗi khung hình; đo thời gian, >50ms ghi console để dò treo.
+  let queued=null;
+  const timed=e=>{const t=w.performance.now(); remember(e); const ms=w.performance.now()-t; if(ms>50) w.console.warn('[crm-grid] '+e.type+' '+ms.toFixed(0)+'ms');};
+  const onEvent=e=>{ if(e.type==='scroll'||e.type==='wheel'){ if(!queued) w.requestAnimationFrame(()=>{const q=queued; queued=null; if(q) timed(q);}); queued=e; return; } timed(e); };
+  ['pointerdown','keydown','keyup','input','scroll','wheel'].forEach(t=>d.addEventListener(t,onEvent,{capture:true,passive:true}));
   let scheduled=false;
   const restore=()=> {
     scheduled=false;
@@ -558,7 +563,7 @@ def grid_focus_keeper():
     }
   };
   new MutationObserver(()=>{if(!scheduled){scheduled=true;w.requestAnimationFrame(()=>w.requestAnimationFrame(restore));}}).observe(d.body,{childList:true,subtree:true});
-  w.__crmGridKeeperV2={states};
+  w.__crmGridKeeperV3={states};
 })();
 </script>''', height=0, scrolling=False)
 
