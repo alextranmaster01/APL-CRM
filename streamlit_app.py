@@ -10122,8 +10122,44 @@ def supplier_po_pay_guard(olds, new_lines, pays):
         if done and paid > n[cur] * 1.005 + (0.01 if rmb else 1):
             errs.append(f"PO NCC {o['po']} ({o['sup']}): đã trả {paid:,.0f} {unit} > giá trị mới {n[cur]:,.0f} {unit} – không được giảm dưới số đã trả")
         elif abs(n[cur] - o[cur]) > max(o[cur] * 0.005, 0.01 if rmb else 1):
-            warns.append(f"PO NCC {o['po']} ({o['sup']}) đổi giá trị {o[cur]:,.0f} -> {n[cur]:,.0f} {unit}: lịch trả cũ tính theo giá trị cũ – vào Trả NCC chỉnh các đợt chưa trả")
+            warns.append(f"PO NCC {o['po']} ({o['sup']}) đổi giá trị {o[cur]:,.0f} -> {n[cur]:,.0f} {unit}: các đợt chưa trả sẽ tự chia lại theo giá trị mới")
     return errs, warns
+
+def supplier_pay_resync_rows(tot, pays):
+    """08/11 (thật: 01APTC-8QGL5-1-1 lịch 4.220 RMB tạo 12:47, PO sửa còn 3.979 RMB lúc 12:53, lịch không đổi -> trả theo số cũ).
+    PO NCC đổi giá trị -> chia lại các đợt CHƯA TRẢ = (giá trị mới - đã trả) theo tỷ lệ % của các đợt đó. Đợt đã trả giữ nguyên.
+    Trả [(id, payload)] chỉ cho đợt có số tiền đổi."""
+    rs = [r for r in pays or [] if po_key(r.get("supplier_po")) == po_key(tot["po"])]
+    todo = [r for r in rs if safe_str(r.get("status")) != SUP_PAY_DONE and r.get("id") is not None]
+    if not todo: return []
+    rmb = tot["rmb"] > 0
+    done = [r for r in rs if safe_str(r.get("status")) == SUP_PAY_DONE]
+    paid = sum(to_float(r.get("amount_fc")) if rmb else to_float(r.get("amount_vnd_paid")) or to_float(r.get("amount_vnd_est")) for r in done)
+    rest = max((tot["rmb"] if rmb else tot["vnd"]) - paid, 0.0)
+    wsum = sum(to_float(r.get("percent")) for r in todo)
+    rate = tot["vnd"] / tot["rmb"] if rmb and tot["rmb"] else 1.0
+    out = []
+    for r in todo:
+        share = rest * (to_float(r.get("percent")) / wsum if wsum > 0 else 1.0 / len(todo))
+        pl = {"amount_fc": round(share, 2), "amount_vnd_est": round(share * rate)} if rmb else {"amount_fc": 0.0, "amount_vnd_est": round(share)}
+        if abs(to_float(r.get("amount_fc")) - pl["amount_fc"]) > 0.005 or abs(to_float(r.get("amount_vnd_est")) - pl["amount_vnd_est"]) >= 1:
+            out.append((r["id"], pl))
+    return out
+
+def supplier_pay_resync(po_list):
+    """Ghi lại các đợt chưa trả của PO NCC vừa sửa (có audit trước/sau). Trả số đợt đã chỉnh."""
+    pays = supplier_pay_rows()
+    if not pays or not po_list: return 0
+    rows = supabase.table("db_supplier_orders").select("*").in_("po_number", list(po_list)).execute().data or []
+    n = 0
+    for tot in supplier_po_totals(rows).values():
+        for rid, pl in supplier_pay_resync_rows(tot, pays):
+            old = next((r for r in pays if r.get("id") == rid), {})
+            db_update(SUP_PAY_TABLE, pl, "id", rid)
+            audit("chia lại lịch trả NCC theo giá trị PO mới", SUP_PAY_TABLE, tot["po"], before={k: old.get(k) for k in pl}, after=pl)
+            n += 1
+    if n: _bump(SUP_PAY_TABLE)
+    return n
 
 def customer_po_pay_guard(customer, po_no, new_total, payments, tol=1000.0):
     """Cùng nguyên lý supplier_po_pay_guard cho PO KHÁCH: không lưu lại PO với tổng tiền < số đã xuất HĐ / đã thu (crm_payments)."""
@@ -15811,6 +15847,10 @@ if t4:
             if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
             close_ncc_placeholders(curr_po, {o["po"] for o in outs})
             if _pwarn:
+                try:
+                    _rs = supplier_pay_resync({o["po"] for o in outs})
+                    if _rs: _pwarn = _pwarn + [f"Đã tự chia lại {_rs} đợt chưa trả theo giá trị PO NCC mới"]
+                except Exception as e: _pwarn = _pwarn + [f"Chưa tự chỉnh được lịch trả: {str(e)[:120]} – vào Trả NCC chỉnh tay"]
                 st.session_state["_ncc_pay_warn"] = _pwarn
                 notify("Sửa PO NCC đã có lịch trả: " + "; ".join(_pwarn)[:400], level="warn", key=f"suppay_edit_{curr_po}")
             st.session_state["_ncc_out"] = outs          # link Drive + nút tải file cho từng NCC (hiện dưới các nút Lưu)

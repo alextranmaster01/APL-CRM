@@ -14,6 +14,7 @@ db["db_supplier_orders"] = [{"id": 1, "po_number": "ABC-X1-1-1", "customer_po": 
                              "item_code": "A1", "item_name": "Valve", "qty": 10, "buying_price_vnd": 300000, "total_vnd": 3000000, "total_rmb": 0}]
 db["crm_supplier_payments"] = [{"id": 1, "supplier_po": "ABC-X1-1-1", "supplier": "ABC", "customer": "ACME", "customer_po": "PO-PAID", "stage": "100%", "percent": 100,
                                 "currency": "VND", "amount_fc": 0, "amount_vnd_est": 3000000, "amount_vnd_paid": 3000000, "status": "Đã trả", "due_date": "01/12/2026"}]
+if os.environ.get("UNPAID"): db["crm_supplier_payments"][0].update(status="Chờ trả", amount_vnd_paid=0)   # UNPAID=1 P=400000: lịch tự chia lại 4tr
 out = {}
 at = AppTest.from_file("streamlit_app.py", default_timeout=300)
 at.query_params["s"] = "tok-audit_gd"; at.session_state["main_nav"] = "Quản lý PO"
@@ -39,4 +40,5 @@ out["writes"] = [w for w in realfake.WRITES if w[1] in ("db_customer_orders", "d
 after = json.dumps({t: db.get(t) for t in ("db_customer_orders", "db_supplier_orders", "crm_supplier_payments")}, default=str, sort_keys=True)
 out["db_unchanged"] = before == after
 out["warnings"] = [str(w.value)[:200] for w in at.warning]; out["success"] = [str(x.value)[:160] for x in at.success]; out["sup_after"] = [(r["po_number"], r["total_vnd"]) for r in db["db_supplier_orders"]]
+out["pays_after"] = [(r["status"], r["amount_vnd_est"]) for r in db["crm_supplier_payments"]]
 print(json.dumps(out, ensure_ascii=False, indent=1))
