@@ -10,7 +10,7 @@ import subprocess
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKUP_SHA = "30499854e86faf4721fc66e1150b7db8b87b5278"  # 06/11 tối: merge commit nhánh thao-tac-that; PR này merge vào staging bằng MERGE COMMIT (không squash) nên sha nằm trong lịch sử staging
+BACKUP_SHA = "ddceb5761a63e38f7193c972b32436095d2a57d9"  # 06/11 tối: merge commit nhánh thao-tac-that; PR này merge vào staging bằng MERGE COMMIT (không squash) nên sha nằm trong lịch sử staging
 SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
 CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
 BASE = subprocess.check_output(
