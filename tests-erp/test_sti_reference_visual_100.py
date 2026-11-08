@@ -76,6 +76,8 @@ DATA_CHANGES_20261106 = {
     # 08/11 Việc của tôi + mẫu đủ chuỗi: file chứng từ trùng nội dung cùng số CT -> gắn thêm PO (tests-audit/test_k_my_work.py MW05)
     "doc_link_po",
     "_ocr_read_digits", "_ocr_wvals", "_ocr_reread_cells", "_ocr_langs", "_ocr_read_stack", "_ocr_fix_lowconf",
+    # 08/11 Dashboard: báo cáo giao dịch theo kỳ + xuất Excel (logic ở erp_period_report.py, test tests-erp/test_period_report.py)
+    "_period_kho_compute", "_period_kho_snapshot", "render_period_trade",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
