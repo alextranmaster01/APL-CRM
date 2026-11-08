@@ -6055,7 +6055,7 @@ def kho_sales_customers(r, customers, idx=None):
         return next((n for n, nk in names if nk in keys), None) or next(
             (sn for sn, _, ev, _ in crow if any(k in ev for k in keys if len(k) > 4)), None)
     raw = safe_str(r.get("customer"))
-    m = re.match(r"^\s*(" + "|".join(ENTITIES) + r")\s*-\s*(.+)$", raw, re.I)
+    m = re.match(r"^\s*(" + "|".join(ENTITIES) + r")(?:\s*-\s*|\s+)(.+)$", raw, re.I)   # 'CSG-COSMO' = 'CSG COSMO' (08/11)
     ent, rest = (m.group(1).upper(), m.group(2).strip()) if m else ("APL", raw)
     hev = HEV_CODE_RE.search(safe_str(r.get("hev_code")).upper()) or HEV_CODE_RE.search(safe_str(r.get("item_code")).upper())
     if hev:
@@ -6077,7 +6077,8 @@ def kho_sales_customers(r, customers, idx=None):
     if not hit and len(first) >= 5: hit = sorted(idx.get("lead", {}).get(first, ()))
     hit = list(dict.fromkeys(hit))
     if len(hit) == 1: return ent, [(hit[0], 1.0)]
-    return ent, [(rest or raw, 1.0)]
+    # Chưa có trong Master: gom các cách viết hoa/thường, thừa dấu cách về 1 tên ('Cosmo' = 'COSMO', 'Haesung Mr Toàn' = 'HAESUNG mr Toàn')
+    return ent, [(re.sub(r"\s+", " ", safe_str(rest or raw)).upper(), 1.0)]
 
 def link_cust_info(lines, customer, kho_rows, aliases=(), customers=()):
     """Chọn khách là đủ (user 26/10, không cần pháp nhân): dòng báo giá tự điền MÃ NỘI BỘ của khách (HEV CODE / IMV CODE / bí danh đã học)
