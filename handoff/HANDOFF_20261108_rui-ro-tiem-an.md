@@ -26,3 +26,13 @@
 
 ## Check chéo
 record_quote_wins (Lưu PO, nút TRÚNG ở Lịch sử), supplier_pay_plan (Đặt NCC, lịch trả, Việc của tôi), win_rate_table/quote_followups (Báo cáo, Trung tâm), khoá lưu (Lưu báo giá, Lưu PO). Guard: DATA_CHANGES + APPROVED_STAGING_CHANGES cập nhật.
+
+## Đợt 2 (08/11 tối) – 4 rủi ro còn lại
+| Rủi ro | Kết quả |
+|---|---|
+| Sửa PO NCC sau khi đã trả (thật: 01APTC-8QGL5-1-1) | `supplier_po_pay_guard`: chặn giảm dưới số đã trả / bỏ NCC đã trả / lưu trữ PO có PO NCC đã trả; tăng giá thì lưu + cảnh báo chỉnh lịch trả. Kiểm TRƯỚC khi ghi (`ncc_pay_check`), XÁC NHẬN PO không còn lưu dở |
+| Cùng nguyên lý cho PO khách | `customer_po_pay_guard`: không giảm PO dưới số đã xuất HĐ / đã thu (nút XÁC NHẬN PO và Chỉ lưu doanh số) |
+| Kho "14 nhóm trùng" | Kiểm lại main: các dòng khác mã khách (hev_code) hoặc giá bán -> KHÔNG phải trùng, không dọn. 88 dòng tên nằm ở Specs: index báo giá khớp được |
+| Tên khách gõ tay ở Kho | `kho_sales_customers` gom về Master khi chỉ khác dấu cách / gạch (SIFLEX, 4PHP) hoặc là chữ đầu tên công ty (Foxlink, Sunhouse). Lỗi chính tả (Haesung…) không tự đoán |
+| Tốc độ khi dữ liệu lớn | Đo dữ liệu gấp 5 lần: kho_sales_orders 0,42s, po_register_groups 0,24s – tăng tuyến tính, chưa cần sửa |
+Test: tests-audit/test_k_supplier_pay_guard.py (14), tests-audit/apptest_k_paid_po.py (người dùng thật: chặn, DB không đổi; P=400000: lưu + cảnh báo).

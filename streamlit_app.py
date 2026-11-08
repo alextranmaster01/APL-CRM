@@ -5913,7 +5913,13 @@ def _kho_cust_index(customers):
         sn = safe_str(c.get("short_name"))
         rows.append((sn, norm_key(sn), norm_key(c.get("eng_name")) + norm_key(c.get("vn_name")),
                      norm_key(_KHO_SPLIT.split(sn)[0]) if sn else ""))
-    return {"names": [(sn, nk) for sn, nk, _, _ in rows if sn], "rows": rows}
+    lead = {}   # chữ đầu tên công ty (Anh / Việt) -> khách: 'foxlink' -> {FOXLING}
+    for c in customers:
+        sn = safe_str(c.get("short_name"))
+        for f in ("eng_name", "vn_name"):
+            w = norm_key(_KHO_SPLIT.split(safe_str(c.get(f)).strip())[0]) if safe_str(c.get(f)).strip() else ""
+            if sn and w: lead.setdefault(w, set()).add(sn)
+    return {"names": [(sn, nk) for sn, nk, _, _ in rows if sn], "rows": rows, "lead": lead}
 
 def kho_sales_customers(r, customers, idx=None):
     """Luật phân doanh số cho dòng Kho (PO KHÔNG qua quy trình báo giá, user 25/10) -> (pháp nhân, [(khách, tỷ lệ)]):
@@ -5941,6 +5947,13 @@ def kho_sales_customers(r, customers, idx=None):
     exact = next((n for n, nk in names if nk == nrest), None)
     if exact and not is_drt: return ent, [(exact, 1.0)]
     if gnames: return ent, [(n, 1.0 / len(gnames)) for n in gnames]
+    # 08/11 dữ liệu thật: tên gõ tay khác Master chỉ vì dấu cách / gạch ('SIFLEX'='SI FLEX', '4PHP'='4P HP') hoặc là chữ đầu
+    # tên công ty ('Foxlink' = FOXLINK DA NANG..., 'Sunhouse' = SUNHOUSE ...). Không đoán theo lỗi chính tả.
+    sq = re.sub(r"[^a-z0-9]", "", nrest)
+    hit = [sn for sn, nk, _, _ in crow if sn and len(sq) >= 3 and re.sub(r"[^a-z0-9]", "", nk) == sq]
+    if not hit and len(first) >= 5: hit = sorted(idx.get("lead", {}).get(first, ()))
+    hit = list(dict.fromkeys(hit))
+    if len(hit) == 1: return ent, [(hit[0], 1.0)]
     return ent, [(rest or raw, 1.0)]
 
 def link_cust_info(lines, customer, kho_rows, aliases=(), customers=()):
@@ -9709,7 +9722,7 @@ def supplier_po_path(supplier, customer_po, today=None):
     return ["PO_NCC",str(today.year),safe_fname(supplier),f"{today.month:02d}",safe_fname(customer_po)]
 
 def clear_po_outputs():
-    for key in ("_ncc_out", "_ncc_form_err", "_ncc_drive_err", "_ncc_renum", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err"):
+    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_ncc_renum", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err"):
         st.session_state.pop(key, None)
 
 def reset_po_workspace():
@@ -9941,6 +9954,56 @@ def supplier_pay_due(rows, today=None, soon=WARN_DAYS):
         if d < today: late.append(r)
         elif (d - today).days <= soon: near.append(r)
     return late, near
+
+def supplier_po_pay_guard(olds, new_lines, pays):
+    """08/11 (dữ liệu thật: PO NCC sửa sau khi đã trả -> trả thừa). Trước khi lưu lại / lưu trữ PO NCC:
+    olds = dòng db_supplier_orders cũ; new_lines = dòng mới (Supplier, Total buying price(VND)/(rmb)) hoặc None khi lưu trữ.
+    Trả (lỗi chặn, cảnh báo): chặn khi bỏ NCC đã trả hoặc tổng mới < số đã trả; cảnh báo khi đổi giá trị PO NCC đã có lịch trả."""
+    pays = [r for r in (pays or []) if safe_str(r.get("supplier_po"))]
+    if not pays: return [], []
+    by_po = {}
+    for r in olds:
+        k = po_key(r.get("po_number"))
+        if not k: continue
+        g = by_po.setdefault(k, {"po": safe_str(r.get("po_number")), "sup": safe_str(r.get("supplier")).strip().upper(), "vnd": 0.0, "rmb": 0.0})
+        g["vnd"] += to_float(r.get("total_vnd")); g["rmb"] += to_float(r.get("total_rmb"))
+    new = None
+    if new_lines is not None:
+        new = {}
+        for r in new_lines:
+            g = new.setdefault(safe_str(r.get("Supplier")).strip().upper(), {"vnd": 0.0, "rmb": 0.0})
+            g["vnd"] += to_float(r.get("Total buying price(VND)")); g["rmb"] += to_float(r.get("Total buying price(rmb)"))
+    errs, warns = [], []
+    for k, o in by_po.items():
+        rs = [r for r in pays if po_key(r.get("supplier_po")) == k]
+        if not rs: continue
+        done = [r for r in rs if safe_str(r.get("status")) == SUP_PAY_DONE]
+        rmb = any(safe_str(r.get("currency")).upper() == "RMB" for r in rs)
+        paid = sum(to_float(r.get("amount_fc")) for r in done) if rmb else sum(to_float(r.get("amount_vnd_paid")) for r in done)
+        cur, unit = ("rmb", "RMB") if rmb else ("vnd", "đ")
+        if new is None:
+            if done: errs.append(f"PO NCC {o['po']} đã trả {len(done)} đợt ({paid:,.0f} {unit}) – không lưu trữ được, xử lý thanh toán trước")
+            continue
+        n = new.get(o["sup"])
+        if n is None:
+            if done: errs.append(f"PO NCC {o['po']} ({o['sup']}) đã trả {paid:,.0f} {unit} – không được bỏ NCC này khỏi PO")
+            else: warns.append(f"PO NCC {o['po']} ({o['sup']}) bị bỏ khỏi PO nhưng còn lịch trả – vào Trả NCC kiểm lại")
+            continue
+        if done and paid > n[cur] * 1.005 + (0.01 if rmb else 1):
+            errs.append(f"PO NCC {o['po']} ({o['sup']}): đã trả {paid:,.0f} {unit} > giá trị mới {n[cur]:,.0f} {unit} – không được giảm dưới số đã trả")
+        elif abs(n[cur] - o[cur]) > max(o[cur] * 0.005, 0.01 if rmb else 1):
+            warns.append(f"PO NCC {o['po']} ({o['sup']}) đổi giá trị {o[cur]:,.0f} -> {n[cur]:,.0f} {unit}: lịch trả cũ tính theo giá trị cũ – vào Trả NCC chỉnh các đợt chưa trả")
+    return errs, warns
+
+def customer_po_pay_guard(customer, po_no, new_total, payments, tol=1000.0):
+    """Cùng nguyên lý supplier_po_pay_guard cho PO KHÁCH: không lưu lại PO với tổng tiền < số đã xuất HĐ / đã thu (crm_payments)."""
+    rs = [p for p in (payments or []) if po_key(p.get("po_no")) == po_key(po_no) and customer_match(customer, p.get("partner"))]
+    inv = sum(to_float(p.get("amount")) for p in rs if safe_str(p.get("invoice_no")))
+    got = sum(to_float(p.get("amount")) for p in rs if is_paid_row(p))
+    top, what = max((inv, "đã xuất hóa đơn"), (got, "đã thu"))
+    if top > to_float(new_total) * 1.005 + tol:
+        return [f"PO {safe_str(po_no)} {what} {top:,.0f} đ > tổng mới {to_float(new_total):,.0f} đ – sửa hóa đơn / phiếu thu trước, không giảm PO dưới số này"]
+    return []
 
 def supplier_pay_status(sup_pos, pays):
     """Chữ trạng thái trả NCC cho các PO NCC của 1 PO khách -> (chữ, mức)."""
@@ -11289,6 +11352,10 @@ def render_po_manager():
     if st.button("🗂 Đưa PO đã chọn vào lưu trữ",key="po_manage_delete",disabled=not selected):
         try:
             if not confirm or not verify_password(pw): raise ValueError("Cần xác nhận và mật khẩu đúng.")
+            _sel = {safe_str(n).upper() for n in selected}
+            _perr, _ = supplier_po_pay_guard([r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("customer")).lower() == safe_str(customer).lower()
+                                              and safe_str(r.get("customer_po")).upper() in _sel], None, supplier_pay_rows() or [])
+            if _perr: raise ValueError("; ".join(_perr))
             _raw_supabase.rpc("crm_archive_po",dict(p_customer=customer,p_numbers=selected,p_actor=CURRENT_USER["username"])).execute()
             po_invalidate_all(); reset_po_workspace(); st.toast("Đã đưa PO vào lưu trữ. Dữ liệu hoạt động đã bị rút; có thể khôi phục từ bản lưu."); st.rerun()
         except Exception as e: st.error(f"Chưa xóa PO: {e}")
@@ -12942,6 +13009,8 @@ if t3:
         for c in db_recs:
             k_code = normalize_match_str(c.get('item_code'))
             idx["triple"].setdefault((k_code, normalize_match_str(c.get('item_name')), normalize_match_str(c.get('specs'))), []).append(c)
+            if not safe_str(c.get('item_name')) and safe_str(c.get('specs')):   # 08/11 dữ liệu thật: 88 dòng kho cũ ghi tên vào cột Specs
+                idx["triple"].setdefault((k_code, normalize_match_str(c.get('specs')), ""), []).append(c)
             if k_code: idx["code"].setdefault(k_code, []).append(c)
             for alt in ("hev_code", "imv_code"):      # form Kho mới: mã của khách (HEV / IMV) cũng tra được giá mua
                 k_alt = normalize_match_str(c.get(alt))
@@ -15445,6 +15514,20 @@ if t4:
                 except Exception as _e: st.session_state["_follow_err"] = str(_e)[:300]   # chưa chạy SQL -> không chặn lưu PO
             return lnk, bool(old_ids)
 
+        def ncc_pay_check(ncc=True):
+            """Chặn TRƯỚC khi ghi bất cứ gì (XÁC NHẬN PO lưu PO khách trước rồi mới tách NCC -> không để lưu dở).
+            PO khách: tổng mới không thấp hơn số đã xuất HĐ / đã thu; PO NCC: theo supplier_po_pay_guard."""
+            curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
+            errs = customer_po_pay_guard(cust_name, curr_po, df["Total price(VND)"].apply(to_float).sum() if "Total price(VND)" in df.columns else 0,
+                                         fetch_all_rows("crm_payments"))
+            if errs: raise ValueError("⛔ Chưa lưu gì: " + "; ".join(errs) + ".")
+            if not ncc: return
+            df["Supplier"] = df["Supplier"].apply(lambda s: safe_str(s).strip().upper())
+            olds = [r for r in _read_table("db_supplier_orders") if safe_str(r.get("customer_po")).upper() == curr_po.upper()
+                    and safe_str(r.get("customer")).lower() == str(cust_name).lower()]
+            errs, _ = supplier_po_pay_guard(olds, df.to_dict("records"), supplier_pay_rows() or [])
+            if errs: raise ValueError("⛔ Chưa lưu gì: " + "; ".join(errs) + ".")
+
         def create_supplier_pos():
             curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
             missing = po_missing_suppliers(df)
@@ -15461,6 +15544,8 @@ if t4:
             core = old_core or pn_core_new(cores)
             sups = {safe_str(r.get("short_name")).upper(): r for r in fetch_all_rows("crm_suppliers")}
             groups = list(df.groupby("Supplier")); n_sup = len(groups)
+            _perr, _pwarn = supplier_po_pay_guard(olds, df.to_dict("records"), supplier_pay_rows() or [])
+            if _perr: raise ValueError("⛔ Chưa lưu PO NCC: " + "; ".join(_perr) + ".")
             old_ids = [r["id"] for r in olds if r.get("id") is not None]
             new_ids, renamed = [], []   # ghi PO NCC mới trước; xong hết mới xóa bản cũ, lỗi giữa chừng -> gỡ phần mới + trả số tracking cũ
             tmpl = template_bytes("QUOTE-APL")   # form PO NCC = form báo giá APL (user 26/10)
@@ -15520,6 +15605,9 @@ if t4:
                 raise
             if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
             close_ncc_placeholders(curr_po, {o["po"] for o in outs})
+            if _pwarn:
+                st.session_state["_ncc_pay_warn"] = _pwarn
+                notify("Sửa PO NCC đã có lịch trả: " + "; ".join(_pwarn)[:400], level="warn", key=f"suppay_edit_{curr_po}")
             st.session_state["_ncc_out"] = outs          # link Drive + nút tải file cho từng NCC (hiện dưới các nút Lưu)
             return created
 
@@ -15570,7 +15658,7 @@ if t4:
                         help="Lưu PO khách + tách PO NCC + chi phí + tracking"):
             if check_ready(need_supplier=True) and not _blocked():
                 try:
-                    with _po_save_lock(): lnk, _ = save_customer_po(); supps = create_supplier_pos(); save_cost()
+                    with _po_save_lock(): ncc_pay_check(); lnk, _ = save_customer_po(); supps = create_supplier_pos(); save_cost()
                     st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!")
                     if lnk: st.markdown(f"📂 [Link File Drive]({lnk}) – form PO chuẩn + file PO gốc của khách")
                     if st.session_state.get("_po_doc_err"): st.warning(f"⚠️ {st.session_state.pop('_po_doc_err')} – thêm tay ở Hóa đơn & Chứng từ.")
@@ -15585,7 +15673,7 @@ if t4:
                 try:
                     _df = st.session_state.po_main_df
                     n0 = int((_df["Unit price(VND)"].apply(to_float) <= 0).sum())
-                    with _po_save_lock(): lnk, _ = save_customer_po(track=False)
+                    with _po_save_lock(): ncc_pay_check(ncc=False); lnk, _ = save_customer_po(track=False)
                     st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']} vào doanh số: {len(_df)} dòng · "
                                f"{_df['Total price(VND)'].apply(to_float).sum():,.0f} VND · ngày {today_s}.")
                     if n0: st.warning(f"⚠️ {n0} dòng giá bán = 0 → chưa có doanh số. Sửa cột Unit price rồi lưu lại (ghi đè).")
@@ -15600,6 +15688,7 @@ if t4:
                 except Exception as e: st.error(f"Lỗi đặt NCC: {e}")
         # File PO NCC vừa tạo: link Drive + tải về máy để gửi NCC
         if st.session_state.pop("_ncc_renum", None): st.warning("🔢 Số nhà cung cấp của PO đã đổi → số PO NCC được đánh lại thứ tự. Gửi lại file PO mới cho NCC.")
+        for _w in st.session_state.pop("_ncc_pay_warn", None) or []: st.warning("⚠️ " + _w)
         if st.session_state.get("_ncc_form_err"): st.warning(f"⚠️ Không điền được form QUOTE-APL ({st.session_state.pop('_ncc_form_err')}) – đã xuất bảng đơn giản.")
         for _o in st.session_state.get("_ncc_out", []):
             if (_o.get("customer_po"),_o.get("customer")) != (st.session_state.get("po_no_input"),cust_name): continue
