@@ -1,6 +1,7 @@
 tesseract-ocr
 tesseract-ocr-vie
 tesseract-ocr-eng
+tesseract-ocr-chi-sim
 libreoffice-calc-nogui
 fonts-crosextra-carlito
 fonts-crosextra-caladea

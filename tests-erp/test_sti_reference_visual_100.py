@@ -73,6 +73,7 @@ DATA_CHANGES_20261106 = {
     "_OcrCell", "_OcrWords", "_ocr_bands", "_ocr_cell_num", "_ocr_cell_text", "_ocr_deskew", "_ocr_digit_variants", "_ocr_finish", "_ocr_grid", "_ocr_grid_lines", "_ocr_group_rows", "_ocr_has_triple", "_ocr_num", "_ocr_reread_columns", "_ocr_reread_numbers", "_ocr_variants", "_ocr_words", "_ocr_y_clusters",
     # 08/11 Việc của tôi + mẫu đủ chuỗi: file chứng từ trùng nội dung cùng số CT -> gắn thêm PO (tests-audit/test_k_my_work.py MW05)
     "doc_link_po",
+    "_ocr_read_digits", "_ocr_wvals", "_ocr_reread_cells", "_ocr_langs", "_ocr_read_stack", "_ocr_fix_lowconf",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
