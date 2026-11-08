@@ -1284,19 +1284,72 @@ def _shared():
     import threading, queue
     return {"ver": collections.defaultdict(int), "lock": threading.Lock(), "audit_q": queue.Queue(), "audit_thread": None}
 
+SAVE_LOCK_TABLE = "crm_save_locks"
+
+def _db_lease_acquire(key, ttl=90, wait=30):
+    """Giữ 1 dòng crm_save_locks (khóa có hạn) trên DATABASE -> 2 máy chủ / 2 tiến trình app cùng lưu cũng phải xếp hàng (08/11).
+    Bảng chưa tạo (sql/20261108_khoa_luu.sql) -> None: chỉ còn khóa trong tiến trình như cũ. Quá `wait` giây -> báo người dùng thử lại."""
+    import time, uuid
+    from datetime import timezone
+    try:
+        if not table_has_col(SAVE_LOCK_TABLE, "lock_key"): return None
+    except Exception: return None
+    owner, end = uuid.uuid4().hex, time.time() + wait
+    holder = safe_str((CURRENT_USER or {}).get("username")) if isinstance(CURRENT_USER, dict) else ""
+    while True:
+        now = datetime.now(timezone.utc)
+        try:
+            _raw_supabase.table(SAVE_LOCK_TABLE).insert({"lock_key": key, "owner": owner, "expires_at": (now + timedelta(seconds=ttl)).isoformat(),
+                                                         "holder": holder}).execute()
+            return owner
+        except Exception as e:
+            if not re.search(r"duplicate|23505|unique", str(e), re.I): return None   # lỗi khác (mạng…): không chặn lưu, giữ khóa tiến trình
+        try:
+            cur = (_raw_supabase.table(SAVE_LOCK_TABLE).select("owner,expires_at,holder").eq("lock_key", key).execute().data or [None])[0]
+        except Exception: cur = None
+        if cur and (_ts := pd.to_datetime(cur.get("expires_at"), utc=True, errors="coerce")) is not pd.NaT and _ts < now:
+            try: _raw_supabase.table(SAVE_LOCK_TABLE).delete().eq("lock_key", key).eq("owner", cur.get("owner")).execute()   # khóa hết hạn (app chết giữa chừng)
+            except Exception: pass
+            continue
+        if time.time() > end:
+            raise RuntimeError(f"{safe_str((cur or {}).get('holder')) or 'Người khác'} đang lưu cùng lúc – đợi vài giây rồi bấm lưu lại (dữ liệu chưa bị ghi).")
+        time.sleep(0.4)
+
+def _db_lease_release(key, owner):
+    try: _raw_supabase.table(SAVE_LOCK_TABLE).delete().eq("lock_key", key).eq("owner", owner).execute()
+    except Exception: pass   # không xóa được -> tự hết hạn sau ttl
+
+class _SaveLock:
+    """Khóa lưu dùng chung: khóa luồng (mọi người dùng trong 1 tiến trình) + khóa DB có hạn (mọi tiến trình / máy chủ). Lồng nhau được."""
+    def __init__(self, key):
+        import threading
+        self.key, self._t, self._depth, self._owner = key, threading.RLock(), 0, None
+    def __enter__(self):
+        self._t.acquire()
+        self._depth += 1
+        if self._depth == 1:
+            try: self._owner = _db_lease_acquire(self.key)
+            except BaseException:
+                self._depth -= 1; self._t.release(); raise
+        return self
+    def __exit__(self, *exc):
+        self._depth -= 1
+        if self._depth == 0 and self._owner:
+            _db_lease_release(self.key, self._owner); self._owner = None
+        self._t.release()
+        return False
+
 @st.cache_resource(show_spinner=False)
 def _quote_save_lock():
     """1 khoá chung cho mọi người dùng: lưu báo giá lần lượt từng người (đọc số BG mới nhất -> chọn số / -R -> ghi) – 20 người bấm Lưu cùng lúc
-    không lấy trùng số, không nhập 2 báo giá khác nhau vào cùng 1 số."""
-    import threading
-    return threading.Lock()
+    không lấy trùng số, không nhập 2 báo giá khác nhau vào cùng 1 số. 08/11: thêm khóa trên DB (nhiều tiến trình)."""
+    return _SaveLock("quote")
 
 @st.cache_resource(show_spinner=False)
 def _po_save_lock():
     """Khóa chung khi LƯU PO (khách / NCC / chi phí): 2 người lưu cùng lúc không tạo 2 bộ dòng (kiểm toán 06/11, DBW-007).
-    Trong khóa luôn đọc thẳng DB (không cache) để thấy ngay bản người trước vừa lưu."""
-    import threading
-    return threading.RLock()
+    Trong khóa luôn đọc thẳng DB (không cache) để thấy ngay bản người trước vừa lưu. 08/11: thêm khóa trên DB (nhiều tiến trình)."""
+    return _SaveLock("po")
 
 def _bump(table):
     sh = _shared()
@@ -3643,6 +3696,17 @@ def price_history_index(logs, customer, exclude_quote=""):
     for k in idx: idx[k].sort(key=lambda v: (v["date"], v["quote_no"]), reverse=True)
     return idx
 
+QUOTE_TOTAL_KEYS = ("total", "subtotal", "tongcong", "tong", "grandtotal", "tongtien", "cong")
+def quote_line_junk(r):
+    """Dòng không phải hàng (Total cuối file RFQ / dòng trắng): không mã, tên, quy cách – hoặc nhãn Total mà không có giá."""
+    code, name, specs = (safe_str(r.get(k)) for k in ("Item code", "Item name", "Specs"))
+    if not (code or name or specs): return True
+    return (norm_key(code) in QUOTE_TOTAL_KEYS or norm_key(name) in QUOTE_TOTAL_KEYS) and not specs and local_parse_money(r.get("Unit price(VND)")) <= 0
+
+def quote_log_junk(h):
+    """Như quote_line_junk cho 1 dòng crm_quotations_log (dòng Total đã lỡ lưu trước 08/11 không tính vào tỷ lệ trúng / follow-up)."""
+    return quote_line_junk({"Item code": h.get("item_code"), "Item name": h.get("item_name"), "Specs": h.get("specs"), "Unit price(VND)": h.get("unit_price")})
+
 def lead_codes(*texts):
     """Mã nằm ở ĐẦU tên / specs khi file không có cột mã (RFQ AJAX: '213510\n(Vòi phun 3510)') -> ['213510'].
     Chỉ nhận token đầu có số, >= 5 ký tự, không phải thông số (24VDC, 10MM…)."""
@@ -5669,10 +5733,13 @@ def record_quote_wins(customer, po_no, df, user=""):
         qn = safe_str(r.get("_quote_no"))
         if not qn: continue
         key = safe_str(r.get("_bg_key")) or quote_item_key(r.get("Item code"), r.get("Item name"), r.get("SPECS"))   # khoá item CỦA BÁO GIÁ (mã PO có thể khác)
-        g = groups.setdefault((qn, key), dict(r, **{"Q'ty": 0.0}))
+        # 08/11 (dữ liệu thật): dòng PO lấy từ 2 bản BG-…-R1 và BG-… cùng 1 item -> trước tạo 2 dòng trúng; nay gộp theo SỐ BG GỐC, ghi bản mới nhất
+        g = groups.setdefault((quote_base(qn), key), dict(r, **{"Q'ty": 0.0, "_rev": qn}))
         g["Q'ty"] = to_float(g.get("Q'ty")) + to_float(r.get("Q'ty"))
-    for (qn, key), r in groups.items():
-        old = have.get((safe_str(customer).lower(), quote_base(qn), key))
+        if quote_rev_num(qn) > quote_rev_num(g["_rev"]): g["_rev"] = qn
+    for (qb, key), r in groups.items():
+        qn = r["_rev"]
+        old = have.get((safe_str(customer).lower(), qb, key))
         rec = {"quote_no": quote_base(qn), "quote_rev": qn, "customer": customer, "item_key": key, "item_code": safe_str(r.get("Item code")),
                "item_name": safe_str(r.get("Item name")), "status": "won", "reason": "", "updated_by": user,
                "updated_at": vn_now().strftime("%Y-%m-%d %H:%M")}
@@ -5685,6 +5752,7 @@ def record_quote_wins(customer, po_no, df, user=""):
             db_update("crm_quote_outcomes", rec, "id", old.get("id"))
         else:
             rec.update(po_no=po_no, qty=to_float(r.get("Q'ty"))); db_insert("crm_quote_outcomes", [rec])
+            have[(safe_str(customer).lower(), qb, key)] = rec
         n += 1
     return n
 
@@ -5756,7 +5824,7 @@ def win_rate_table(logs, outcomes, by="customer", today=None):
     """Tỷ lệ trúng báo giá: mỗi item của bản MỚI NHẤT mỗi báo giá = 1 lượt. by = customer | category | created_by."""
     oi = quote_outcomes_index(outcomes)
     logs, _, _ = winrate_unique_logs(logs, outcomes)
-    q = [h for h in logs if not safe_str(h.get("history_id")).startswith("IMP-") and safe_str(h.get("quote_no"))]
+    q = [h for h in logs if not safe_str(h.get("history_id")).startswith("IMP-") and safe_str(h.get("quote_no")) and not quote_log_junk(h)]
     latest = {}
     for h in q:
         k = (safe_str(h.get("customer")).lower(), quote_base(h.get("quote_no")))
@@ -8680,7 +8748,7 @@ def quote_followups(logs, outcomes, today, customers=None):
     done = {(safe_str(o.get("customer")).lower(), quote_base(o.get("quote_no"))) for o in outcomes if not is_auto_lost(o)}
     last = {}
     for h in logs:
-        if safe_str(h.get("history_id")).startswith("IMP-"): continue
+        if safe_str(h.get("history_id")).startswith("IMP-") or quote_log_junk(h): continue
         cust = safe_str(h.get("customer"))
         if customers is not None and not any(customer_match(c, cust) for c in customers): continue
         k = (cust.lower(), quote_base(h.get("quote_no"))); d = parse_date(h.get("date"))
@@ -9793,12 +9861,20 @@ def supplier_pay_plan(term, order_date, eta=None):
     Tổng % > 100 -> ValueError (không tự đổi thành trả 100% ngay)."""
     t = safe_str(term).lower()
     pcts = pay_term_pcts(t)
-    days = [int(x) for x in re.findall(r"(\d+)\s*(?:days?|ngày|ngay)", t) + re.findall(r"net\s*(\d+)", t)]
+    # 08/11 (dữ liệu thật NCC: "Within 45 working days from the date of receive…"): trước không nhận "working days" -> báo trả ngay lúc đặt
+    days = [(int(n), bool(w1 or w2)) for n, w1, w2 in re.findall(r"(\d+)\s*((?:working|business)\s+)?(?:days?|ngày|ngay)(\s+làm\s+việc|\s+lam\s+viec)?", t)] \
+        + [(int(x), False) for x in re.findall(r"net\s*(\d+)", t)]
     arrive = parse_date(eta) or order_date
     if pay_term_error(t): raise ValueError(pay_term_error(t))
     if not pcts: pcts = [100.0]
     elif sum(pcts) < 99.5: pcts.append(round(100 - sum(pcts), 2))
-    late = arrive + timedelta(days=days[0]) if days else arrive
+    late = arrive
+    if days:
+        n, work = days[0]
+        if work:
+            while n > 0:
+                late += timedelta(days=1); n -= late.weekday() < 5
+        else: late = arrive + timedelta(days=n)
     if len(pcts) == 1: return [("Trả 100%", 100.0, late if days else order_date)]
     return [(f"Cọc {pcts[0]:g}%", pcts[0], order_date)] + [(f"Còn lại {p:g}%", p, late) for p in pcts[1:]]
 
@@ -14418,10 +14494,12 @@ if t3:
             elif not customer_code: st.error("Khách chưa có mã nội bộ. Bổ sung cust_code tại Master Data trước khi lưu báo giá.")
             elif not quote_no.strip(): st.error("Nhập Số Báo Giá trước khi lưu!")
             elif _q_other_cust: st.error(f"Số báo giá {quote_no.strip()} đã dùng cho khách {', '.join(_q_other_cust)} – bấm 'Tạo Số Báo Giá tự động' để lấy số mới.")
+            elif all(quote_line_junk(r) for r in st.session_state.quote_df.to_dict("records")): st.error("Báo giá chưa có dòng hàng nào!")
             else:
                 clean_params = {k: (0.0 if isinstance(v, float) and (np.isnan(v) or np.isinf(v)) else v) for k, v in params.items()}
                 full_data_list = []
-                for r in st.session_state.quote_df.to_dict('records'):
+                _q_rows = [r for r in st.session_state.quote_df.to_dict('records') if not quote_line_junk(r)]   # bỏ dòng Total / dòng trống từ file RFQ
+                for r in _q_rows:
                     clean_row = {}
                     for k_row, v_row in r.items():
                         if isinstance(v_row, (pd.Timestamp, datetime)): clean_row[k_row] = str(v_row)
@@ -14439,7 +14517,7 @@ if t3:
                 history_id_gen = f"{cust_name}_{int(time.time())}_{uuid.uuid4().hex[:6]}"      # 2 người lưu cùng giây không chung history_id
                 now_str = vn_now().strftime("%Y-%m-%d")
                 recs = []
-                for r in st.session_state.quote_df.to_dict('records'):
+                for r in _q_rows:
                     def get_num(key): return local_parse_money(r.get(key, 0))
                     recs.append({
                         "history_id": history_id_gen, "date": now_str, "quote_no": quote_no.strip(), "customer": cust_name,

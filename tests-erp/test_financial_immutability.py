@@ -69,7 +69,7 @@ APPROVED_STAGING_CHANGES = {
     'eval_cell_formula': ('9a6e847afb17083e7956de9a9757192b664def683a9be152cc8efa492e3a7efd', 'AUD-P2-05: công thức lỗi/chia 0 trả None (báo lỗi) thay vì 0 âm thầm'),
     'po_profit_actual': ('683cddae50b76e8fdb49c64877778ca1eff84e80c82508719bba0e80b4cd047a', 'AUD-P1-01/02 + B3/B4 06/11: số thực lấy từ item_landed_cost (thuế/cước theo dòng tờ khai khi đã nối; PO NCC chưa có lịch trả dùng giá trị PO NCC)'),
     'receivable_aging': ('37918334ec6d78fc4dc1c8f8104271cbed6582a199118e744bb5fff79f191048', 'AUD-P2-08: HĐ chưa có hạn TT vẫn tính vào tổng nợ (cột riêng)'),
-    'supplier_pay_plan': ('92b75555669e24947ace85ba504108f45e9b7cd4fcf7c18b8529060a9aef8835', 'AUD-P2 SP09 (anh Alex 06/11): điều khoản NCC >100% báo lỗi, không tự đổi thành trả 100% ngay'),
+    'supplier_pay_plan': ('6242b517473103b6261dc58dbb602df760e270147287b2e514613c70a5a5edba', 'AUD-P2 SP09 (anh Alex 06/11): điều khoản NCC >100% báo lỗi, không tự đổi thành trả 100% ngay; 08/11 dữ liệu thật: "45 working days" cộng ngày làm việc, không coi là trả ngay (tests-audit/test_j_real_data_fixes.py)'),
 }
 
 class FinancialIntegrityTests(unittest.TestCase):
