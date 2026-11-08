@@ -139,6 +139,9 @@ def invoice(cpo, cust, rng):
     UPLOADS["inv_file_batch"] = [_F(f"HD_{no}.pdf", b"%PDF-1.4 hoa don " + no.encode(), "application/pdf")]
     a = page("Hóa đơn & Chứng từ"); a = pick(a, "inv_cus", cust)
     a.text_input(key="inv_no_batch").set_value(no); a.run(timeout=300)
+    if (back := int(os.environ.get("INV_BACK_DAYS", "0"))):   # ngày HĐ lùi (ô Ngày hoá đơn) -> có công nợ quá hạn / sắp hạn để test
+        import datetime as dt
+        a.date_input(key="inv_dt_batch").set_value(dt.date.today() - dt.timedelta(days=rng.randint(0, back))); a.run(timeout=300)
     a = btn(a, "btn_inv_batch"); EDITS.clear(); UPLOADS.clear()
     p = (g.get("crm_payments", f"po_no=eq.{cpo}") or [{}])[0]
     d = g.get("crm_documents", f"doc_no=eq.{no}&select=doc_type,file_id")
@@ -159,7 +162,8 @@ if __name__ == "__main__":
     chain = json.load(open(os.environ.get("CHAIN_JSON", "/tmp/claude-0/s100/chain.json")))
     rng = random.Random(11); plan = []
     for c in chain:
-        lvl = rng.choices([0, 1, 2, 3, 4, 5, 6, 7], [12, 12, 12, 12, 12, 12, 14, 14])[0]; plan.append((c, lvl))
+        lvl = rng.choices([0, 1, 2, 3, 4, 5, 6, 7], [12, 12, 12, 12, 12, 12, 14, 14])[0]
+        lvl = min(max(lvl, int(os.environ.get("ADV_MIN", 0))), int(os.environ.get("ADV_MAX", 7))); plan.append((c, lvl))
     for c, lvl in plan:
         print(c["po"], "-> mức", lvl, c["ncc"])
         for pn in c["ncc"]:

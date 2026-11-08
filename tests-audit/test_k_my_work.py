@@ -13,7 +13,7 @@ TREE = ast.parse(SRC)
 def _items(al, late=(), near=()):
     keep = [n for n in TREE.body if (isinstance(n, ast.FunctionDef) and n.name == "my_work_items")
             or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "_AL_TXT")]
-    ns = {"collections": collections, "safe_str": lambda v: "" if v is None else str(v).strip(),
+    ns = {"collections": collections, "ORDER_WAIT": "Chờ đặt hàng", "safe_str": lambda v: "" if v is None else str(v).strip(),
           "po_key": lambda v: ("" if v is None else str(v)).strip().upper(), "cached_alerts": lambda: al,
           "NAV_PAGES": ["Tracking"], "can": lambda p: True, "supplier_pay_rows": lambda: [1],
           "supplier_pay_due": lambda rows: (list(late), list(near)), "deadline_badge": lambda d: f"hạn {d}",
@@ -48,3 +48,30 @@ def test_mw02_ncc_due_soon_is_ncc_followup_and_merges_with_not_ordered():
 def test_mw03_customer_due_soon_still_prepare_delivery():
     rows = _items({"due_soon": [{"PO": "PO-K1", "Loại": "KH", "Đối tác": "Khách 1", "Hạn": "🟠 Còn 1 ngày"}]})
     assert rows[0]["Làm"] == "Chuẩn bị giao" and rows[0]["Việc"].startswith("Sắp đến hạn giao")
+
+
+def test_mw04_unordered_ncc_past_eta_is_order_task_not_ask_supplier():
+    """PO NCC còn 'Chờ đặt hàng' mà đã quá ETA: việc là ĐẶT NCC (chưa đặt thì không thể hỏi NCC giao), 1 dòng."""
+    al = {"late_ncc": [{"PO": "TRNA-5", "Loại": "NCC", "Đối tác": "NCC A", "Trạng thái": "Chờ đặt hàng", "Hạn": "🔴 Quá hạn 1 ngày"}],
+          "due_soon": [{"PO": "TRNB-6", "Loại": "NCC", "Đối tác": "NCC B", "Trạng thái": "Chờ đặt hàng", "Hạn": "🟠 Còn 2 ngày"}]}
+    rows = _items(al)
+    assert {(r["PO"], r["Làm"], r["lv"]) for r in rows} == {("TRNA-5", "Đặt NCC", "bad"), ("TRNB-6", "Đặt NCC", "bad")}
+
+
+def test_mw05_same_invoice_file_for_second_po_links_po_not_silently_skipped():
+    """HĐ đã lưu cho PO A, xuất HĐ cùng số + cùng file cho PO B: chứng từ gắn thêm PO B (trước: bỏ qua -> thu tiền PO B đòi file lại)."""
+    fn = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == "doc_link_po")
+    ns, upd = {}, []
+    old = {"id": 7, "sha256": "H", "doc_type": "Hóa đơn GTGT", "doc_no": "HD1", "po_no": "PO-A", "customer": "K", "deleted": False, "file_name": "f"}
+    class _F:
+        name = "HD1.pdf"
+        def getvalue(self): return b"x"
+    ns.update(safe_str=lambda v: "" if v is None else str(v).strip(), po_key=lambda v: str(v).strip().upper(), is_true=lambda v: v is True,
+              _read_table=lambda t: [old], DOC_TABLE="crm_documents", po_entity=lambda p: "", vn_now=__import__("datetime").datetime.now,
+              doc_save=lambda files, meta, ex: ([], [("HD1.pdf", "dup")], []), doc_sha=lambda d: "H",
+              db_update=lambda t, d, c, v: upd.append((d, v)), audit=lambda *a: None)
+    exec(compile(ast.Module([fn], []), "x", "exec"), ns)
+    ok, err = ns["doc_link_po"](["PO-B"], [_F()], "Hóa đơn GTGT", "K", "HD1")
+    assert ok and upd == [({"po_no": "PO-A; PO-B"}, 7)]
+    upd.clear(); ok, err = ns["doc_link_po"](["PO-B"], [_F()], "Biên bản giao hàng", "K", "BB1")   # file trùng nhưng là chứng từ khác
+    assert not ok and "đã lưu là Hóa đơn GTGT HD1" in err and not upd
