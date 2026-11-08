@@ -6,7 +6,21 @@ import openpyxl
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageFilter, ImageOps
 OUT = pathlib.Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
-R = random.Random(7112026)
+import os, re as _re
+R = random.Random(int(os.environ.get("SEED", 7112026)))
+NKHO, NHQ, FORMS = int(os.environ.get("NKHO", 60)), int(os.environ.get("NHQ", 30)), os.environ.get("FORMS", "1") == "1"
+PFX = os.environ.get("PFX", "real")
+USED = {"KHO": set(), "HQ": set()}   # EXCLUDE=expected.json của bộ cũ: không lấy lại dòng Excel đã dùng
+if os.environ.get("EXCLUDE"):
+    for c in json.load(open(os.environ["EXCLUDE"], encoding="utf-8")):
+        m = _re.search(r"dòng Excel (\d+)–(\d+)", c.get("note") or "")
+        if m: USED["HQ" if "_hq_" in c["file"] else "KHO"].update(range(int(m[1]), int(m[2]) + 1))
+def pick(key, good):
+    for _ in range(500):
+        st = R.randrange(0, len(good) - 15); rows = good[st:st + R.randint(2, 12)]
+        if not os.environ.get("EXCLUDE"): return rows   # bộ 100 ảnh cũ: giữ nguyên như trước
+        if not USED[key] & set(range(rows[0], rows[-1] + 1)): USED[key].update(range(rows[0], rows[-1] + 1)); return rows
+    raise SystemExit("hết dòng chưa dùng")
 SRC = {
   "KHO": ("/mnt/project-files/kho-export/KHO_HANG_20261025.xlsx", "Sheet1", 1),
   "HQ": ("/tmp/claude-0/ocr/up/809175a7-2660-422b-bd18-f06543beb0d0.xlsx", "all", 1),
@@ -70,24 +84,24 @@ good = [r for r in range(2, ws.max_row + 1) if all(isinstance(ws.cell(r, c).valu
         and ws.cell(r, cQ).value > 0 and ws.cell(r, cU).value > 0 and abs(ws.cell(r, cQ).value * ws.cell(r, cU).value - ws.cell(r, cT).value) < 1
         and str(ws.cell(r, cN).value or "").strip()]
 LAY = [[cNo, cN, cS, cQ, cU, cT], [cN, cQ, cU, cT], [cNo, cN, cQ, cU, cT], [cN, cS, cHev, cQ, cU, cT], [cNo, cS, cN, cQ, cU, cT]]
-for i in range(60):
-    st = R.randrange(0, len(good) - 15); n = R.randint(2, 12); rows = good[st:st + n]
+for i in range(NKHO):
+    rows = pick("KHO", good)
     cols = [c for c in LAY[i % len(LAY)] if c]; hdr = [hr] if R.random() < 0.7 else []
-    im, dpi = build("KHO", rows, cols, hdr, f"real_kho_{i+1:03d}")
+    im, dpi = build("KHO", rows, cols, hdr, f"{PFX}_kho_{i+1:03d}")
     exp = [{"name": str(ws.cell(r, cN).value).strip(), "qty": ws.cell(r, cQ).value, "price": ws.cell(r, cU).value} for r in rows]
-    emit("KHO_HANG_20261025.xlsx (PO khách thật)", f"real_kho_{i+1:03d}", im, dpi, exp, f"dòng Excel {rows[0]}–{rows[-1]}, cột {'/'.join(ws.cell(hr, c).value.split(chr(10))[0] for c in cols)}{'' if hdr else ', cắt mất tiêu đề'}")
+    emit("KHO_HANG_20261025.xlsx (PO khách thật)", f"{PFX}_kho_{i+1:03d}", im, dpi, exp, f"dòng Excel {rows[0]}–{rows[-1]}, cột {'/'.join(ws.cell(hr, c).value.split(chr(10))[0] for c in cols)}{'' if hdr else ', cắt mất tiêu đề'}")
 # 2) HQ: danh sách hàng nhập khẩu thật (Name / Q'ty / UOM / Import price USD) – không có cột thành tiền
 ws = WB["HQ"][1]["all"]; hr = 1
 cNo, cN, cN2, cQ, cU, cP = (col_of(ws, hr, "no"), col_of(ws, hr, "forwarder"), col_of(ws, hr, "customer"), col_of(ws, hr, "q'ty"), col_of(ws, hr, "uom"), col_of(ws, hr, "import price"))
 good = [r for r in range(2, ws.max_row + 1) if isinstance(ws.cell(r, cQ).value, (int, float)) and isinstance(ws.cell(r, cP).value, (int, float)) and ws.cell(r, cP).value > 0]
-for i in range(30):
-    st = R.randrange(0, len(good) - 15); n = R.randint(2, 12); rows = good[st:st + n]
+for i in range(NHQ):
+    rows = pick("HQ", good)
     cols = [cNo, cN, cQ, cU, cP] if i % 2 else [cNo, cN, cN2, cQ, cU, cP]
-    im, dpi = build("HQ", rows, cols, [hr], f"real_hq_{i+1:03d}")
+    im, dpi = build("HQ", rows, cols, [hr], f"{PFX}_hq_{i+1:03d}")
     exp = [{"name": str(ws.cell(r, cN).value).strip(), "qty": ws.cell(r, cQ).value, "price": ws.cell(r, cP).value} for r in rows]
-    emit("809175a7 danh sách hàng NK thật (USD)", f"real_hq_{i+1:03d}", im, dpi, exp, f"dòng Excel {rows[0]}–{rows[-1]}")
+    emit("809175a7 danh sách hàng NK thật (USD)", f"{PFX}_hq_{i+1:03d}", im, dpi, exp, f"dòng Excel {rows[0]}–{rows[-1]}")
 # 3) Form báo giá thật NEXGA / AJAX (nguyên trang: logo/tiêu đề trên, bảng dưới, ô nhiều dòng)
-for key, fn in (("NEXGA", "QT-NOZZLE-NEXGA.xlsx"), ("AJAX", "04e71d6d báo giá AJAX")):
+for key, fn in () if not FORMS else (("NEXGA", "QT-NOZZLE-NEXGA.xlsx"), ("AJAX", "04e71d6d báo giá AJAX")):
     ws = WB[key][1]["INDRECT"]; hr = hdr_index(ws, ["item", "uom", "qty"])
     cN, cQ, cP = col_of(ws, hr, "description"), col_of(ws, hr, "qty"), col_of(ws, hr, "unit price")
     rows = [r for r in range(hr + 1, ws.max_row + 1) if isinstance(ws.cell(r, cQ).value, (int, float)) and isinstance(ws.cell(r, cP).value, (int, float))]
@@ -97,7 +111,7 @@ for key, fn in (("NEXGA", "QT-NOZZLE-NEXGA.xlsx"), ("AJAX", "04e71d6d báo giá 
         exp = [{"name": str(ws.cell(r, cN).value).strip(), "qty": ws.cell(r, cQ).value, "price": ws.cell(r, cP).value} for r in rows]
         emit(fn + " (form báo giá thật, nguyên trang)", f"real_{key.lower()}_{k+1}", im, dpi, exp, f"{len(rows)} dòng, dpi {dpi}")
 # 4) 2 ảnh anh Alex gửi
-for f, src, exp in (("bao_gia_namuga.jpg", "Ảnh anh Alex gửi 07/11 (báo giá NAMUGA)",
+for f, src, exp in () if not FORMS else (("bao_gia_namuga.jpg", "Ảnh anh Alex gửi 07/11 (báo giá NAMUGA)",
                      [("Quạt làm mát IT-35240TSMB", 1, 32680000), ("Vòng bi 5203ZZ", 5, 295000), ("Vòng bi 6203ZZ", 5, 165000),
                       ("Van điện từ 3QB119-C2NAHV FL386376", 3, 4950000), ("Bản mạch AMP 40044535", 1, 18500000),
                       ("Bộ gioăng cao su bảo dưỡng máy bơm chân không", 1, 9500000), ("Van điện từ ARJ210-M5BG", 3, 1250000)]),
