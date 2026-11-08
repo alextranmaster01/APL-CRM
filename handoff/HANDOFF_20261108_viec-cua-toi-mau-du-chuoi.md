@@ -28,7 +28,9 @@
 ## Test
 - `tests-audit/test_k_my_work.py` MW01–04 (chạy đúng hàm của app với dữ liệu giả): code cũ lỗi 3/4, code mới đạt.
 - pytest tests-erp + tests-audit/test_h_login_focus + test_i_row_pick_search + test_k: 3656+ đạt (cần fetch origin/main + lịch sử staging).
-- Trình duyệt thật (Playwright, staging, audit_gd): `/mnt/project-files/test-robot/pw/sc_mw.js` – không dòng lặp, không mẫu chắp vá, PO NCC không bị gán việc giao khách, mỗi loại việc bấm 1 dòng → đúng chỗ + đúng PO.
+- Trình duyệt thật (Playwright, staging, audit_gd): `/mnt/project-files/test-robot/pw/sc_mw.js` 19/19 đạt – đọc đủ 185 dòng (cuộn bảng), không dòng lặp, không mẫu chắp vá, PO NCC không bị gán việc giao khách; 7 loại việc đang có trên staging (Giao hàng, Xuất HĐ, Trả NCC, QC, Hỏi NCC, Chuẩn bị giao, Gọi hỏi lại) bấm 1 dòng → đúng chỗ + đúng PO.
+- Sinh mẫu: 55 PO + 8 BG đạt 63/63; đẩy trạng thái ~700 bước kiểm DB, 1 lỗi thật (PO126: HĐ trùng file) → đã sửa doc_link_po, chạy lại đạt.
+- Loại việc hiện chưa có dòng trên staging (do dữ liệu, không phải lỗi): Đặt NCC (PO NCC chưa đặt sẽ hiện sau 24h), Thu tiền/Nhắc thu (HĐ chưa tới hạn), Bổ sung, Tạo PO NCC – đã có test đơn vị LH12–17.
 
 ## Lưu ý lần sau
 - Robot bấm bảng glide: đo chiều cao dòng bằng đường kẻ canvas (dòng tự xuống dòng nên cao 68–76px, không phải 35px).
