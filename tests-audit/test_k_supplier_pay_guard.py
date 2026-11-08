@@ -76,7 +76,14 @@ def test_KC03_existing_rules_unchanged(A):
 
 
 def test_KC04_typo_not_guessed(A):
-    assert _who(A, "Haesung") == ["Haesung"] and _who(A, "Cong ty ABC") == ["Cong ty ABC"]
+    assert _who(A, "Haesung") == ["HAESUNG"] and _who(A, "Cong ty  ABC") == ["CONG TY ABC"]
+
+
+def test_KC05_case_and_dash_variants_one_customer(A):
+    """08/11 thật: COSMO / Cosmo / CSG COSMO / CSG-Cosmo tính thành nhiều khách."""
+    got = {(e, tuple(n for n, _ in w)) for e, w in (A.kho_sales_customers({"customer": c}, CUST) for c in ["CSG COSMO", "CSG-Cosmo", "CSG-COSMO", "csg  cosmo"])}
+    assert got == {("CSG", ("COSMO",))}
+    assert _who(A, "COSMO") == _who(A, "Cosmo") == _who(A, " cosmo ") == ["COSMO"]
 
 
 # ---------- CG: cùng nguyên lý cho PO KHÁCH (học 1 biết 10) ----------
