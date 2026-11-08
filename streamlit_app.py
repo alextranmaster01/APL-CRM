@@ -6029,6 +6029,10 @@ HEV_CODE_RE = re.compile(r"\d{5}-[A-Z0-9]{5}-\d{3}")     # mã HEV thật của 
 
 _KHO_SPLIT = re.compile(r"[\s\-_>/(]+")
 
+# Tên gõ tay ở Kho khác chính tả nhưng CÙNG khách (anh Alex xác nhận 08/11). Chỉ thêm khi anh xác nhận, không tự đoán.
+KHO_NAME_ALIASES = {"haesung": "HAENGSUNG", "heasung": "HAENGSUNG", "haessung": "HAENGSUNG", "haengsug": "HAENGSUNG",
+                    "uinigen": "UNIGEN", "cosia": "COASIA", "hanna": "HANA", "imw": "IMV", "iim": "IMV"}
+
 def _kho_cust_index(customers):
     """Chuẩn hoá danh sách khách 1 lần (trước đây mỗi dòng Kho chuẩn hoá lại cả Master -> Dashboard chậm 2-7s)."""
     rows = []
@@ -6057,6 +6061,8 @@ def kho_sales_customers(r, customers, idx=None):
     raw = safe_str(r.get("customer"))
     m = re.match(r"^\s*(" + "|".join(ENTITIES) + r")(?:\s*-\s*|\s+)(.+)$", raw, re.I)   # 'CSG-COSMO' = 'CSG COSMO' (08/11)
     ent, rest = (m.group(1).upper(), m.group(2).strip()) if m else ("APL", raw)
+    tok = _KHO_SPLIT.split(rest)[0] if rest else ""
+    if norm_key(tok) in KHO_NAME_ALIASES: rest = KHO_NAME_ALIASES[norm_key(tok)] + rest[len(tok):]   # anh Alex xác nhận 08/11
     hev = HEV_CODE_RE.search(safe_str(r.get("hev_code")).upper()) or HEV_CODE_RE.search(safe_str(r.get("item_code")).upper())
     if hev:
         return ent, [((find("imarket", "imv") or "IMARKET") if safe_str(r.get("imv_code")) else (find("hansol") or "HANSOL"), 1.0)]
