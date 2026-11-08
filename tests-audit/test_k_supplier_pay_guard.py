@@ -22,7 +22,7 @@ def test_PG03_drop_paid_supplier_blocked(A):
 
 def test_PG04_change_above_paid_warns(A):
     e, w = A.supplier_po_pay_guard(OLD, [line("ABC", 12_000_000), line("XYZ", 5_000_000)], PAID)
-    assert not e and len(w) == 1 and "lịch trả cũ" in w[0]
+    assert not e and len(w) == 1 and "tự chia lại" in w[0]
 
 
 def test_PG05_same_value_ok(A):
@@ -110,3 +110,28 @@ def test_CG02_above_invoiced_ok_and_other_po_ignored(A):
     assert A.customer_po_pay_guard("ACME", "PO-9", 8_000_000, INV) == []
     assert A.customer_po_pay_guard("ACME", "PO-1", 1, INV) == []
     assert A.customer_po_pay_guard("OTHER", "PO-9", 1, INV) == []
+
+
+# ---------- RS: PO NCC đổi giá trị -> chia lại đợt CHƯA TRẢ (thật: 01APTC-8QGL5-1-1 lịch 4.220 RMB, PO sửa còn 3.979) ----------
+def _tot(rmb=0.0, vnd=0.0): return {"po": "N1", "rmb": rmb, "vnd": vnd}
+
+
+def test_RS01_real_case_unpaid_single_stage_follows_new_value(A):
+    pays = [{"id": 6, "supplier_po": "N1", "percent": 100, "currency": "RMB", "status": "Chờ trả", "amount_fc": 4220, "amount_vnd_est": 16880000}]
+    assert A.supplier_pay_resync_rows(_tot(3979, 15916000), pays) == [(6, {"amount_fc": 3979.0, "amount_vnd_est": 15916000})]
+
+
+def test_RS02_paid_stage_kept_rest_split_by_percent(A):
+    pays = [{"id": 1, "supplier_po": "N1", "percent": 30, "status": "Đã trả", "amount_vnd_paid": 3_000_000, "amount_vnd_est": 3_000_000},
+            {"id": 2, "supplier_po": "N1", "percent": 40, "status": "Chờ trả", "amount_vnd_est": 4_000_000},
+            {"id": 3, "supplier_po": "N1", "percent": 30, "status": "Chờ trả", "amount_vnd_est": 3_000_000}]
+    got = dict(A.supplier_pay_resync_rows(_tot(vnd=12_000_000), pays))
+    assert 1 not in got and got[2]["amount_vnd_est"] == 5_142_857 and got[3]["amount_vnd_est"] == 3_857_143
+    assert got[2]["amount_vnd_est"] + got[3]["amount_vnd_est"] + 3_000_000 == 12_000_000
+
+
+def test_RS03_unchanged_or_all_paid_no_write(A):
+    same = [{"id": 1, "supplier_po": "N1", "percent": 100, "status": "Chờ trả", "amount_fc": 0, "amount_vnd_est": 5_000_000}]
+    assert A.supplier_pay_resync_rows(_tot(vnd=5_000_000), same) == []
+    assert A.supplier_pay_resync_rows(_tot(vnd=1), [dict(same[0], status="Đã trả")]) == []
+    assert A.supplier_pay_resync_rows(_tot(vnd=1), [dict(same[0], supplier_po="KHAC")]) == []
