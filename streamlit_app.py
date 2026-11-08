@@ -11810,6 +11810,77 @@ def _erp_section_fold(label, key, expanded=False):
         st.rerun()
     return opened
 
+# Báo cáo giao dịch theo kỳ (anh Alex 08/11): tháng/năm -> đơn khách, item, giá bán, mua NCC, trả NCC + xuất Excel.
+def _period_kho_compute():
+    k = fetch_all_rows("crm_purchases")
+    rows = kho_sales_orders(k, fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_customers"), fetch_all_rows("crm_po_archive"))
+    return rows, {str(r["id"]): {"supplier_name": r.get("supplier_name"), "buying_price_vnd": r.get("buying_price_vnd")} for r in k if r.get("id") is not None}
+
+@st.cache_data(ttl=90, max_entries=4, show_spinner=False)
+def _period_kho_snapshot(versions, bucket):
+    return _period_kho_compute()
+
+def render_period_trade():
+    import unicodedata
+    from erp_period_report import period_range, period_trade_report, to_xlsx
+    see_price, see_cost, see_pay = can("see_price"), can("see_cost"), can("pay_supplier")
+    st.markdown("#### 🧾 Giao dịch theo kỳ: đơn hàng khách · item · mua NCC · trả NCC")
+    today = vn_now().date()
+    c = st.columns([2.2, 1, 1, 1.6, 1.6, 2], vertical_alignment="bottom")
+    kind = c[0].segmented_control("Kỳ", ["Tháng này", "Tháng trước", "Năm nay", "Năm trước", "Chọn"], default="Tháng này", key="pt_kind") or "Tháng này"
+    y = c[1].selectbox("Năm", list(range(today.year, today.year - 8, -1)), key="pt_year", disabled=kind != "Chọn")
+    m = c[2].selectbox("Tháng", ["Cả năm"] + list(range(1, 13)), key="pt_month", disabled=kind != "Chọn")
+    d0, d1, label = period_range(kind, today, y, None if m == "Cả năm" else m)
+    tabs = ("db_customer_orders", "crm_purchases", "crm_customers", "crm_po_archive")
+    kho, kho_by_id = (_period_kho_compute() if CACHE_TTL <= 0 or any(_RUN_CACHE.get("_err_" + t) for t in tabs)
+                      else _period_kho_snapshot(table_versions(tabs), int(time.time() // CACHE_TTL)))
+    orders, sup = fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders")
+    pays = (supplier_pay_rows() or []) if see_pay or see_cost else []
+    sales = orders + kho
+    custs = sorted({safe_str(o.get("customer")) for o in sales if d0 <= (parse_date(o.get("order_date")) or datetime.min.date()) <= d1} - {""}, key=str.lower)
+    sups = sorted(({safe_str(o.get("supplier")) for o in sup} | {safe_str(p.get("supplier")) for p in pays}) - {""}, key=str.lower) if see_cost or see_pay else []
+    cu = c[3].selectbox("Khách hàng", ["Tất cả"] + custs, key="pt_cust")
+    su = c[4].selectbox("Nhà cung cấp", ["Tất cả"] + sups, key="pt_sup", disabled=not sups)
+    q = c[5].text_input("Tìm PO / mã hàng", key="pt_q", placeholder="PO khách, PO NCC, mã, tên…")
+    r = period_trade_report(sales, sup, pays, kho_by_id, d0, d1, pdate=parse_date, num=to_float, s=safe_str, cmatch=customer_match,
+                            customer="" if cu == "Tất cả" else cu, supplier="" if su == "Tất cả" else su, text=q, done_status=SUP_PAY_DONE)
+    S = r["summary"]
+    ty = lambda v: fmt_short(v)
+    k = st.columns(5)
+    k[0].metric(f"Đơn khách · {label}", f"{S['Số PO khách']} PO", f"{S['Số dòng hàng']} dòng hàng", delta_color="off", delta_arrow="off")
+    k[1].metric("Doanh số", ty(S["Doanh số"]) if see_price else "🔒")
+    k[2].metric("Giá mua NCC (của đơn trong kỳ)", ty(S["Giá mua NCC"]) if see_cost else "🔒",
+                f"{S['Dòng chưa có giá mua']} dòng chưa có giá mua" if see_cost and S["Dòng chưa có giá mua"] else None, delta_color="off", delta_arrow="off")
+    k[3].metric("Lãi gộp (dòng đủ giá)", ty(S["Lãi gộp"]) if see_cost and see_price else "🔒",
+                f"{S['Lãi gộp'] / S['Doanh số có giá mua'] * 100:.1f}%" if see_cost and see_price and S["Doanh số có giá mua"] else None, delta_color="off", delta_arrow="off")
+    k[4].metric("Đã trả NCC trong kỳ", ty(S["Đã trả NCC"]) if see_pay else "🔒",
+                f"chờ trả đến hạn {ty(S['Chờ trả đến hạn'])}" if see_pay and S["Chờ trả đến hạn"] else None, delta_color="off", delta_arrow="off")
+    drop = ([] if see_price else ["Đơn giá bán", "Thành tiền bán", "Doanh số"]) + ([] if see_cost else ["Giá mua / 1", "Thành tiền mua", "Giá mua NCC", "Giá trị đặt mua (VND)",
+            "Giá mua cho đơn khách trong kỳ", "Giá mua (RMB)", "Tỷ giá", "Giá mua (VND)", "Thành tiền (VND)"]) + ([] if see_cost and see_price else ["Lãi gộp", "% lãi"])
+    def df(rows):
+        d = pd.DataFrame(rows)
+        return d.drop(columns=[x for x in drop if x in d.columns]) if not d.empty else d
+    sheets = {"Đơn hàng khách": df(r["orders"]), "Chi tiết item": df(r["items"])}
+    if see_cost: sheets["PO NCC đặt trong kỳ"] = df(r["sup_lines"])
+    if see_pay: sheets["Trả NCC"] = df(r["pays"])
+    if see_cost or see_pay: sheets["Theo NCC"] = df(r["by_supplier"])
+    if "Theo NCC" in sheets and not see_pay: sheets["Theo NCC"] = sheets["Theo NCC"].drop(columns=["Đã trả trong kỳ", "Chờ trả đến hạn trong kỳ"], errors="ignore")
+    cfg = {c_: st.column_config.NumberColumn(format="localized") for c_ in ("Đơn giá bán", "Thành tiền bán", "Giá mua / 1", "Thành tiền mua", "Lãi gộp", "Doanh số", "Giá mua NCC",
+           "Giá mua (VND)", "Thành tiền (VND)", "Dự kiến (VND)", "Đã trả (VND)", "Giá trị đặt mua (VND)", "Giá mua cho đơn khách trong kỳ", "Đã trả trong kỳ", "Chờ trả đến hạn trong kỳ", "Số tiền ngoại tệ")}
+    cfg.update({c_: st.column_config.DateColumn(format="DD/MM/YYYY") for c_ in ("Ngày PO", "Ngày đặt", "Hạn trả", "Ngày trả")})
+    tag = re.sub(r"[^A-Za-z0-9]+", "_", unicodedata.normalize("NFKD", label.replace("Đ", "D").replace("đ", "d")).encode("ascii", "ignore").decode()).strip("_")
+    st.download_button(f"⬇️ Xuất Excel {label} ({len(sheets)} sheet)", lambda: to_xlsx({"Tổng hợp": pd.DataFrame([{"Kỳ": label, "Từ": d0, "Đến": d1,
+                       **{a: b for a, b in S.items() if (see_price or a not in ("Doanh số", "Lãi gộp", "Doanh số có giá mua"))
+                          and (see_cost or a not in ("Giá mua NCC", "Lãi gộp", "Đặt mua NCC", "Dòng chưa có giá mua", "Doanh số có giá mua")) and (see_pay or a not in ("Đã trả NCC", "Chờ trả đến hạn"))}}]), **sheets}),
+                       f"GIAO_DICH_{tag}_{vn_now():%Y%m%d_%H%M}.xlsx", key="pt_dl", type="primary")
+    for t_, (name, d) in zip(st.tabs([f"{n} ({len(d)})" for n, d in sheets.items()]), sheets.items()):
+        with t_:
+            if d.empty: st.caption(f"Không có dữ liệu trong {label.lower()}."); continue
+            st.dataframe(d, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(d)), column_config=cfg)
+    st.caption("Doanh số theo ngày PO khách (gồm PO cũ trong Kho, không tính trùng). Giá mua: PO NCC nối theo PO khách + mã hàng; PO cũ lấy giá mua trong Kho. "
+               "Lãi gộp = bán − giá mua NCC (chưa gồm thuế NK, cước; lãi sau phí xem Báo cáo quản trị). "
+               "Trả NCC: đã trả theo ngày trả, chờ trả theo hạn trả.")
+
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -11833,6 +11904,8 @@ if t1:
                 st.rerun()
 
     if can("see_price"): render_exec_panel()   # 5 chỉ số điều hành + Top rủi ro (06/11)
+    if can("see_price") or can("see_cost") or can("pay_supplier"):
+        with st.container(border=True, key="pt_box"): render_period_trade()
     # --- 2. LOAD DATA ---
     # Doanh thu = PO khách hàng (tự cập nhật ngay khi lưu PO), Chi phí mua = PO nhà cung cấp,
     # Lợi nhuận = bảng chi phí PO (crm_shared_history, có đủ các loại phí)
