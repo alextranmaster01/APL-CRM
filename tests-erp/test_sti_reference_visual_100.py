@@ -1,0 +1,187 @@
+"""100 read-only role/navigation/UI integration regression cases for the reference redesign.
+
+These tests DO NOT claim 100 browser E2E runs or database-safe live operation.
+All operations are read-only static/AST checks against backed-up staging source.
+"""
+from __future__ import annotations
+import ast
+from pathlib import Path
+import subprocess
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKUP_SHA = "7396d4f707c5a48afe71382bf75ea99d3b7f985a"  # 08/11: commit code PR #201 (grid_focus_keeper chống treo). Merge PR bằng MERGE COMMIT để sha nằm trong lịch sử staging
+SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
+BASE = subprocess.check_output(
+    ["git", "show", f"{BACKUP_SHA}:streamlit_app.py"],
+    cwd=ROOT, text=True, encoding="utf-8"
+)
+TREE = ast.parse(SOURCE)
+BEFORE = ast.parse(BASE)
+
+def assignment(tree: ast.Module, name: str):
+    nodes = [n for n in tree.body if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+    assert len(nodes) == 1, f"{name}: expected single top-level assignment"
+    return nodes[0].value
+
+def defs(tree: ast.Module):
+    return {n.name: ast.dump(n, include_attributes=False)
+            for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+SNAPSHOT_NAMES = ("ALL_PAGES", "NAV_ORDER", "NAV_GROUPS", "NAV_MERGED", "ROLE_PAGES", "PERMS")
+ORIGINAL = {key: assignment(BEFORE, key) for key in SNAPSHOT_NAMES}
+CURRENT = {key: assignment(TREE, key) for key in SNAPSHOT_NAMES}
+PAGES = ast.literal_eval(CURRENT["ALL_PAGES"])
+ORDER = ast.literal_eval(CURRENT["NAV_ORDER"])
+_role_ast = CURRENT["ROLE_PAGES"]
+assert isinstance(_role_ast, ast.Dict)
+ROLES = {
+    ast.literal_eval(k): (PAGES if isinstance(v, ast.Name) and v.id == "ALL_PAGES" else ast.literal_eval(v))
+    for k, v in zip(_role_ast.keys, _role_ast.values)
+}
+MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
+# Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
+# test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
+DATA_CHANGES_20261106 = {
+    "_audit_has_diff_cols", "_compact", "_money_before", "_ref_norm", "audit", "data_orphans", "decl_costs", "decl_line_rows",
+    "follow_drop_removed", "follow_from_crm_po", "follow_stale_rows", "item_landed_cost", "line_keys_of", "order_line_key",
+    "pay_term_error", "pay_term_pcts", "po_profit_actual", "po_reconcile", "rename_supplier_po", "render_customs_decl",
+    "render_report", "report_data", "save_declaration", "suggest_decl_links", "supplier_lines_ref", "supplier_pay_create",
+    "supplier_pay_plan", "table_has_col", "with_line_keys",
+    "kho_overwrite_plan", "kho_overwrite_rows", "_missing_column",   # 06/11: nút Import & GHI ĐÈ kho ghi đè thật (test_d_integrity KO*)
+    "is_auto_lost", "outcome_state", "outcome_label", "quote_result", "win_rate_table", "record_quote_wins", "quote_followups",   # 06/11 d50: không tự đánh trượt, chờ quá hạn = trượt (test_d_integrity QW004-006)
+    "quote_line_junk", "quote_log_junk", "_db_lease_acquire", "_db_lease_release", "_quote_save_lock", "_po_save_lock",   # 08/11 rà dữ liệu thật: bỏ dòng Total, khoá lưu qua DB (tests-audit/test_j_real_data_fixes.py)
+    "supplier_po_pay_guard", "customer_po_pay_guard", "clear_po_outputs", "render_po_manager",   # 08/11 chặn sửa/lưu trữ PO đã trả / đã xuất HĐ (tests-audit/test_k_supplier_pay_guard.py)
+    "read_misa_book", "_inv_key", "misa_reconcile_sales", "misa_reconcile_ar", "misa_reconcile_purchases", "render_misa_reconcile",   # 08/11 đưa PR #162 (main) vào staging trước khi lên main
+    "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
+    "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
+    # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
+    "_app_memo", "_audit_worker", "_dash_kho_compute", "_dash_kho_snapshot", "_kho_cust_index", "_note_table", "_query_shared",
+    "_read_table_parallel", "_read_table_shared", "_table_probe", "audit_flush", "bill_inbox_rows", "cached_query", "dash_kho_rows",
+    "docs_by_po", "fetch_all_rows", "kho_sales_customers", "kho_sales_orders", "link_cust_info", "load_users", "load_users_cached",
+    "norm_key", "parse_po_date", "parse_po_date_raw", "prefetch_tables", "read_table_cached", "render_po_register", "sales_user_names",
+    # 06/11 tăng tốc đợt 2 (bấm Job): bảng dùng chung trả bản đang có + đọc lại nền khi hết hạn; nút Làm mới xoá cả bản này
+    "_data_epoch", "_refresh_bg", "_store_put", "clear_data_cache", "clear_deleted_quote_cache", "render_progress_update", "table_versions_raw",
+    # 07/11 tự test toàn bộ tab: bấm ô bất kỳ chọn được dòng (sel_row/ROW_PICK), gõ đúng số PO thì PO đó lên đầu (tests-audit/test_i_row_pick_search.py)
+    "sel_row", "work_list", "render_supplier_payments", "_initialize_po_search_helpers", "max_eta",
+    # 07/11 bộ mẫu chuỗi đầy đủ: điều khoản NCC "50/50", cọc theo ngày đặt thật, ETA xa nhất, QC mở sau nhận hàng
+    "pay_term_pcts", "supplier_po_totals", "supplier_pay_create", "render_qc", "supplier_pay_rows_for",
+    # 07/11 anh Alex chốt: hạn PO khách = dòng chưa giao sớm nhất ở mọi tab (kh_line_due / trk_line_due)
+    "tg_watch_items", "compute_alerts", "kh_line_due", "trk_line_due",
+    # 07/11 debug OCR: đọc ảnh báo giá/PO mọi thứ tự cột, RFQ không giá, bỏ phiếu ký tự (tests-audit/test_j_ocr.py)
+    "ocr_po_images", "_ocr_parse_row", "_ocr_vote_text", "_ocr_dom_shape",
+    # 08/11 engine OCR lưới bảng (đọc theo ô, đọc lại số, sửa chữ số nhầm, cột chữ sát nhau) – bộ 100 ảnh thật tests-audit/ocr_bench
+    "_OcrCell", "_OcrWords", "_ocr_bands", "_ocr_cell_num", "_ocr_cell_text", "_ocr_deskew", "_ocr_digit_variants", "_ocr_finish", "_ocr_grid", "_ocr_grid_lines", "_ocr_group_rows", "_ocr_has_triple", "_ocr_num", "_ocr_reread_columns", "_ocr_reread_numbers", "_ocr_variants", "_ocr_words", "_ocr_y_clusters",
+    # 08/11 Việc của tôi + mẫu đủ chuỗi: file chứng từ trùng nội dung cùng số CT -> gắn thêm PO (tests-audit/test_k_my_work.py MW05)
+    "doc_link_po",
+    "_ocr_read_digits", "_ocr_wvals", "_ocr_reread_cells", "_ocr_langs", "_ocr_read_stack", "_ocr_fix_lowconf",
+    # 08/11 Dashboard: báo cáo giao dịch theo kỳ + xuất Excel (logic ở erp_period_report.py, test tests-erp/test_period_report.py)
+    "_period_kho_compute", "_period_kho_snapshot", "render_period_trade",
+}
+ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
+CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
+
+@pytest.mark.parametrize("case", range(100))
+def test_100_role_safe_reference_ui_regressions(case):
+    role = list(ROLES)[case % len(ROLES)]
+    requested_page = PAGES[(case // len(ROLES)) % len(PAGES)]
+    permitted = ROLES[role]
+    visible = [p for p in ORDER if p in permitted and MERGED.get(p) not in permitted]
+    expected = requested_page in ORDER and requested_page in permitted and MERGED.get(requested_page) not in permitted
+
+    # Exactly the same authorization expression as before the UI redesign.
+    assert (requested_page in visible) is expected
+    assert len(visible) == len(set(visible))
+    assert set(visible).issubset(set(PAGES))
+    assert set(visible).issubset(set(permitted))
+
+    # All base policy definitions remain AST-identical (not merely same keywords).
+    for name in SNAPSHOT_NAMES:
+        assert ast.dump(CURRENT[name], include_attributes=False) == ast.dump(
+            ORIGINAL[name], include_attributes=False
+        ), f"{name}: visual redesign must not modify role/menu policy"
+
+    # All top-level business/service functions remain unchanged from backup.
+    assert CURRENT_DEFS == ORIGINAL_DEFS, "A top-level function was added, removed or modified"
+    assert 'for _p in NAV_PAGES:' in SOURCE
+    assert 'on_click=_go_page, args=(_p,)' in SOURCE
+    assert 'key=f"sb_nav_{ALL_PAGES.index(_p)}"' in SOURCE
+    assert '_search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES' in SOURCE
+
+    # Dashboard is read-only for new image-inspired panels, and source KPI logic remains.
+    assert SOURCE.count('margin_pct = (profit_total / margin_base * 100)') == 1
+    assert 'c1, c2, c3, c4, c5, c6 = st.columns(6)' in SOURCE
+    assert 'if SEE_PRICE:' in SOURCE
+    assert 'if "Tracking" in NAV_PAGES:' in SOURCE
+    assert 'kpi(c1, "Doanh thu (PO khách)"' in SOURCE
+    assert 'kpi(c4, "Biên lợi nhuận"' in SOURCE
+    assert 'key="card_dash_sales_trend"' in SOURCE
+    assert 'key="card_dash_order_status"' in SOURCE
+    assert 'key="card_dash_top_customers"' in SOURCE
+    assert 'key="card_dash_recent_orders"' in SOURCE
+    assert 'key="card_dash_tracking"' in SOURCE
+    assert 'key="card_dash_activity"' in SOURCE
+    assert '] if page in NAV_PAGES]' in SOURCE
+    assert 'if SEE_PRICE and not rev.empty:' in SOURCE
+    assert 'if "Tracking" in NAV_PAGES:' in SOURCE
+
+    # Reference CSS applies to Streamlit, not Vercel, without changing table behavior.
+    assert 'sti-zip-vercel-glass-20261101' in CSS
+    assert 'backdrop-filter:none !important' in CSS
+    assert '[data-testid="stDataEditor"]' in CSS
+    assert '@media (max-width:768px)' in CSS
+    assert '@media (prefers-reduced-motion:reduce)' in CSS
+
+def test_backup_reference_is_an_ancestor_of_the_running_branch():
+    upstream = subprocess.run(["git", "merge-base", "--is-ancestor", BACKUP_SHA, "HEAD"],
+                              cwd=ROOT, check=False)
+    assert upstream.returncode == 0, "Required full-code backup must be retained in history"
+
+
+def test_theme_uses_style_only_html_not_markdown_raw_css():
+    """Regression for screenshot 2026-11-03: CSS was printed as giant text block."""
+    import runpy
+    theme = runpy.run_path(str(ROOT / "streamlit_glass_theme.py"))["STAGING_GLASS_CSS"]
+    assert 'st.html(STAGING_GLASS_CSS)' in SOURCE
+    assert 'st.markdown(STAGING_GLASS_CSS' not in SOURCE
+    assert theme.count("<style") == 1
+    assert theme.count("</style>") == 1
+    assert theme.startswith("<style ")
+    assert theme.rstrip().endswith("</style>")
+    assert len(theme) > 10000
+    assert "sti-zip-vercel-glass-20261101" in theme
+    assert "data:image/svg+xml" in theme
+    assert "onload=" not in theme
+    assert "<script" not in theme
+
+def test_business_source_is_only_changed_in_theme_renderer():
+    """The previous theme-load invocation must be the only change in this fix."""
+    assert SOURCE.count("st.html(STAGING_GLASS_CSS)") == 1
+    assert SOURCE.count('from streamlit_glass_theme import STAGING_GLASS_CSS') == 1
+
+
+def test_zip_vercel_material_tokens_and_streamlit_safe_selectors():
+    """Visual regression against canonical color/material values in the supplied ZIP."""
+    assert "rgba(210,230,245,.16)" in CSS
+    assert "rgba(45,75,105,.18)" in CSS
+    assert "blur(24px) saturate(150%)" in CSS
+    assert "rgba(225,245,255,.22)" in CSS
+    assert "15.3vw" in CSS
+    for token in ("#101E30", "#0A1626", "#1479FF", "#2F9BFF",
+                  "#58D5FF", "#BDEBFF", "#E8C89D", "#F4C46A",
+                  "#26D991", "#FFB547", "#F45D67", "#F6FAFF", "#C3D2E2"):
+        assert token in CSS
+    assert "transform:none !important;backdrop-filter:none !important" in CSS
+    assert "sti-zip-vercel-glass-20261101" in CSS
+
+def test_native_widget_config_matches_zip_theme():
+    import tomllib
+    with (ROOT / ".streamlit/config.toml").open("rb") as fh:
+        cfg = tomllib.load(fh)["theme"]
+    assert cfg["primaryColor"] == "#2F9BFF"
+    assert cfg["backgroundColor"] == "#0A1626"
+    assert cfg["secondaryBackgroundColor"] == "#152740"
+    assert cfg["textColor"] == "#EAF2FB"
+    assert cfg["borderColor"] == "#284466"

@@ -2,48 +2,217 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Nền: văn phòng kính lúc hoàng hôn (vẽ bằng CSS, không ảnh nặng) – nắng vàng phải, ánh xanh trái, khung cửa, bóng tòa nhà */
-html { background: #0A1626; }
+/*
+ * APL ERP / STI 3D Glass cinematic skin.
+ * UI ONLY: no data, permissions, calculations, workflow or API changes.
+ * Source of truth: GIAO DIỆN 3D.txt — Master UI/UX Specification V1.0.
+ */
+:root {
+  color-scheme: dark;
+  --navy: #101E30;
+  --midnight: #0A1626;
+  --royal-blue: #1479FF;
+  --electric-blue: #2F9BFF;
+  --cyan-glow: #58D5FF;
+  --ice-blue: #BDEBFF;
+  --silver-glass: #D8E5EF;
+  --champagne: #E8C89D;
+  --soft-gold: #F4C46A;
+  --success: #26D991;
+  --warning: #FFB547;
+  --danger: #F45D67;
+  --text-primary: #F6FAFF;
+  --text-secondary: #C3D2E2;
+}
+
+html {
+  min-height: 100%;
+  background: var(--midnight);
+}
+
 body {
-  color: #F6FAFF; font-feature-settings: "tnum" 1;
-  background:
-    radial-gradient(900px 620px at 92% 0%, rgba(232,200,157,.30), transparent 60%),
-    radial-gradient(1000px 600px at 5% -10%, rgba(47,155,255,.30), transparent 60%),
-    radial-gradient(800px 600px at 60% 115%, rgba(88,213,255,.12), transparent 60%),
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 300' preserveAspectRatio='none'><path fill='rgba(140,180,240,0.08)' d='M0 300V170h60v-40h50v60h40V90h70v100h30v-60h60v-50h20v-30h30v80h50v100h40V120h80v70h30V60h25V30h30v30h25v130h40v-70h60v-40h40v110h50V100h70v90h40v-50h50v-90h20v-20h30v110h60v60h40V130h60v60h50v-80h40v80h45V150h55v150z'/></svg>") bottom / 100% 34vh no-repeat,
-    repeating-linear-gradient(90deg, transparent 0 15vw, rgba(189,235,255,.035) 15vw calc(15vw + 4px)),
-    linear-gradient(180deg, #0E2036 0%, #0A1626 55%, #081120 100%);
+  min-height: 100vh;
+  color: var(--text-primary);
+  font-feature-settings: "tnum" 1;
+  /*
+   * Gold-hour office atmosphere: actual light sources, window mullions,
+   * a distant city skyline and rich midnight-blue shadows. Pure CSS/SVG:
+   * no external assets or expensive 3D runtime.
+   */
+  background-color: #0A1626;
+  background-image:
+    radial-gradient(ellipse 45% 46% at 90% 9%, rgba(250,214,154,.47) 0%, rgba(232,200,157,.21) 32%, transparent 76%),
+    linear-gradient(117deg, transparent 48%, rgba(245,211,166,.12) 68%, rgba(232,200,157,.025) 83%, transparent 100%),
+    radial-gradient(ellipse 66% 50% at 7% 5%, rgba(47,155,255,.30), transparent 70%),
+    radial-gradient(ellipse 65% 52% at 55% 110%, rgba(88,213,255,.11), transparent 78%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 350' preserveAspectRatio='none'%3E%3Cpath fill='%231A3551' fill-opacity='.55' d='M0 350V203h70v-39h44v63h42V124h61v82h30v-48h56v-75h27v-40h34v113h45v80h55V148h70v69h24V84h25V36h29v49h27v124h47v-76h71v-46h37v145h53V134h72v98h39v-52h61v-94h25V57h28v116h55v54h39V167h61v51h53v-75h48v89h40v-47h53v165z'/%3E%3Cpath fill='%23648AA7' fill-opacity='.08' d='M0 350v-98h95v-44h42v72h84v-65h52v85h80v-76h63v56h72v-45h45v78h88v-56h44v66h70v-88h34v75h85v-45h68v69h65v-60h72v50h73v-80h54v72h93v-51h50v65h108v-48h70v68z'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(90deg, transparent 0, transparent calc(24vw - 3px), rgba(189,235,255,.075) calc(24vw - 2px), rgba(189,235,255,.09) 24vw),
+    linear-gradient(180deg, #152B46 0%, #10243D 32%, #0A1626 76%, #071220 100%);
+  background-position: center, center, center, center, center bottom, center, center;
+  background-size: auto, auto, auto, auto, 100% 37vh, auto, auto;
+  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat, no-repeat;
   background-attachment: fixed;
 }
 
+::selection { color: #071526; background: #BDEBFF; }
+
 @layer components {
-  /* Tấm kính: trong suốt 15–30%, blur 24px, viền ice, highlight trong, bóng đổ dọc */
+  /*
+   * True translucent glass: 24px backdrop blur, cool silver reflection,
+   * icy rim lighting, warm subtle top-right reflection, layered depth.
+   */
   .glass {
     @apply relative overflow-hidden rounded-[20px];
-    background: linear-gradient(135deg, rgba(210,230,245,.16), rgba(45,75,105,.18));
-    backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%);
-    border: 1px solid rgba(225,245,255,.22);
-    box-shadow: 0 12px 32px rgba(0,12,30,.35), inset 0 1px 0 rgba(255,255,255,.30), inset 0 -1px 0 rgba(90,170,220,.14);
+    isolation: isolate;
+    background:
+      linear-gradient(137deg, rgba(216,229,239,.25) 0%, rgba(156,198,226,.14) 41%, rgba(45,75,105,.24) 100%),
+      linear-gradient(20deg, rgba(11,26,47,.28), transparent 70%);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+    border: 1px solid rgba(225,245,255,.37);
+    box-shadow:
+      0 12px 32px rgba(0,12,30,.35),
+      0 2px 9px rgba(2,18,42,.20),
+      inset 0 1px 0 rgba(255,255,255,.40),
+      inset 0 -1px 0 rgba(88,213,255,.17);
   }
-  .glass::before { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
-    background: linear-gradient(125deg, rgba(255,255,255,.12), transparent 45%, rgba(95,180,255,.05)); }
+  .glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background:
+      linear-gradient(127deg, rgba(255,255,255,.16) 0%, transparent 36%, rgba(88,213,255,.045) 65%, transparent),
+      radial-gradient(ellipse 70% 30% at 100% 0%, rgba(232,200,157,.11), transparent);
+    z-index: 0;
+  }
   .glass > * { position: relative; z-index: 1; }
-  .lift { transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease; }
-  .lift:hover { transform: translateY(-4px); border-color: rgba(189,235,255,.45); box-shadow: 0 20px 40px rgba(0,12,30,.45), 0 0 24px rgba(47,155,255,.25), inset 0 1px 0 rgba(255,255,255,.4); }
-  /* Đế phát sáng dưới icon 3D */
-  .pedestal { position: absolute; left: 50%; bottom: 6px; width: 70%; height: 16px; transform: translateX(-50%); border-radius: 50%;
-    background: radial-gradient(closest-side, rgba(88,213,255,.75), rgba(47,155,255,.25) 60%, transparent); filter: blur(2px); }
-  .ico3d { filter: drop-shadow(0 14px 14px rgba(0,0,0,.45)) drop-shadow(0 0 18px rgba(47,155,255,.30)); }
-  .pill { @apply inline-flex items-center rounded-full px-3 py-0.5 text-xs font-medium text-white; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
-}
-@media (prefers-reduced-motion: reduce) { .lift, .lift:hover { transition: none; transform: none; } }
 
-/* In báo giá: chỉ in tờ báo giá, nền trắng, ẩn menu / header */
+  .erp-header {
+    background: linear-gradient(180deg, rgba(10,22,38,.84), rgba(16,30,48,.58));
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    backdrop-filter: blur(24px) saturate(140%);
+    border-bottom: 1px solid rgba(189,235,255,.17);
+    box-shadow: 0 8px 30px rgba(4,16,34,.20), inset 0 1px 0 rgba(255,255,255,.045);
+  }
+  .erp-sidebar {
+    background:
+      radial-gradient(ellipse 160% 44% at 0% -8%, rgba(47,155,255,.21), transparent 75%),
+      linear-gradient(180deg, #101E30 0%, #0A1626 100%);
+    border-right: 1px solid rgba(189,235,255,.20);
+    box-shadow: 10px 0 35px rgba(0,6,18,.33), inset -1px 0 0 rgba(216,229,239,.045);
+  }
+  .erp-nav-active {
+    color: #fff;
+    background: linear-gradient(130deg, #2F9BFF 0%, #1479FF 69%, #1859B5 100%);
+    border: 1px solid rgba(189,235,255,.67);
+    box-shadow:
+      0 7px 20px rgba(20,121,255,.42),
+      0 0 20px rgba(88,213,255,.16),
+      inset 0 1px 0 rgba(255,255,255,.48);
+  }
+  .erp-nav-idle {
+    color: #C3D2E2;
+    border: 1px solid transparent;
+  }
+  .erp-nav-idle:hover {
+    color: #F6FAFF;
+    background: rgba(88,213,255,.11);
+    border-color: rgba(189,235,255,.19);
+  }
+  .erp-kpi {
+    background:
+      radial-gradient(ellipse 70% 85% at 103% 100%, rgba(88,213,255,.11), transparent 73%),
+      linear-gradient(137deg, rgba(216,229,239,.25), rgba(45,75,105,.24));
+  }
+  .erp-kpi::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 14%;
+    width: 67%;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.78), transparent);
+  }
+  .erp-panel-title {
+    color: #F6FAFF;
+    font-weight: 700;
+    letter-spacing: -.015em;
+  }
+  .erp-action {
+    background:
+      radial-gradient(ellipse at 50% 100%, rgba(47,155,255,.19), transparent 73%),
+      linear-gradient(137deg, rgba(216,229,239,.23), rgba(45,75,105,.20));
+  }
+  .lift { transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease; }
+  .lift:hover {
+    transform: translateY(-4px);
+    border-color: rgba(189,235,255,.59);
+    box-shadow: 0 20px 40px rgba(0,12,30,.43), 0 0 24px rgba(47,155,255,.18), inset 0 1px 0 rgba(255,255,255,.46);
+  }
+  .pedestal {
+    position: absolute;
+    left: 50%;
+    bottom: 6px;
+    width: 70%;
+    height: 16px;
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(88,213,255,.72), rgba(47,155,255,.23) 60%, transparent);
+    filter: blur(2px);
+  }
+  .ico3d {
+    object-fit: contain;
+    filter: drop-shadow(0 11px 13px rgba(0,0,0,.43)) drop-shadow(0 0 15px rgba(47,155,255,.23));
+  }
+  .pill {
+    @apply inline-flex items-center rounded-full px-3 py-0.5 text-xs font-medium text-white;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.30);
+  }
+}
+
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--ice-blue);
+  outline-offset: 3px;
+}
+table { font-variant-numeric: tabular-nums; }
+table tbody tr { transition: background-color 160ms ease; }
+table tbody tr:hover { background-color: rgba(189,235,255,.055); }
+input::placeholder, textarea::placeholder { color: rgba(195,210,226,.70); }
+button:disabled, input:disabled { cursor: not-allowed; }
+
+/* No blur fallback: make panels opaque enough to preserve data contrast. */
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .glass, .erp-header { background-color: rgba(16,30,48,.96); }
+}
+
+@media (max-width: 767px) {
+  body {
+    background-image:
+      radial-gradient(ellipse 80% 35% at 100% 0%, rgba(232,200,157,.25), transparent),
+      radial-gradient(ellipse 90% 60% at 0% 0%, rgba(47,155,255,.22), transparent),
+      linear-gradient(180deg, #132740, #0A1626);
+    background-attachment: scroll;
+    background-size: auto;
+  }
+  .glass { -webkit-backdrop-filter: blur(18px) saturate(135%); backdrop-filter: blur(18px) saturate(135%); }
+  .lift:hover { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  .lift:hover { transform: none; }
+}
+
+/* Print quotes on white paper with existing sheet isolation. */
 @media print {
-  html, body { background: #fff !important; }
+  :root { color-scheme: light; }
+  html, body { background: #fff !important; color: #000 !important; }
   aside, .print\:hidden { display: none !important; }
   main { padding: 0 !important; }
   body * { visibility: hidden; }
   #quote-sheet, #quote-sheet * { visibility: visible; }
   #quote-sheet { position: absolute; inset: 0 auto auto 0; width: 100%; }
+  .glass { box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }

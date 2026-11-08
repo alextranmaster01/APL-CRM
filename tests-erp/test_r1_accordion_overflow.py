@@ -1,0 +1,136 @@
+"""R1 staging: accordion navigation and unclipped operational tables.
+
+These tests intentionally do not touch Supabase, Drive or live business data.
+They check the real Python source/AST and the actual section-fold callback.
+"""
+import ast
+from pathlib import Path
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+STYLE = (ROOT / "erp_v4_style.py").read_text(encoding="utf-8")
+TREE = ast.parse(APP)
+
+
+class _Rerun(Exception):
+    pass
+
+
+class _FakeStreamlit:
+    def __init__(self):
+        self.session_state = {}
+        self.pressed = None
+        self.calls = []
+    def button(self, label, *, key, **kwargs):
+        self.calls.append((label, key))
+        return self.pressed == key
+    def rerun(self):
+        raise _Rerun()
+
+
+def _fold():
+    func = next(n for n in TREE.body
+                if isinstance(n, ast.FunctionDef) and n.name == "_erp_section_fold")
+    fake = _FakeStreamlit()
+    namespace = {"st": fake}
+    exec(compile(ast.Module(body=[func], type_ignores=[]), "<erp-fold>", "exec"), namespace)
+    return namespace["_erp_section_fold"], fake
+
+
+def test_real_section_fold_opens_and_closes_independently():
+    fold, st = _fold()
+    assert fold("Kiện", "tracking_shipments") is False
+    assert fold("ECUS", "tracking_ecus") is False
+    assert st.session_state["_erp_section_tracking_ecus"] is False
+    st.pressed = "erp_section_btn_tracking_ecus"
+    with pytest.raises(_Rerun):
+        fold("ECUS", "tracking_ecus")
+    st.pressed = None
+    assert fold("ECUS", "tracking_ecus") is True
+    assert fold("Kiện", "tracking_shipments") is False
+    st.pressed = "erp_section_btn_tracking_ecus"
+    with pytest.raises(_Rerun):
+        fold("ECUS", "tracking_ecus")
+    st.pressed = None
+    assert fold("ECUS", "tracking_ecus") is False
+
+
+def test_tracking_expanders_are_role_gated_and_lazily_rendered():
+    area = APP.split("    with t5_ship:", 1)[1].split("    with t5_0:", 1)[0]
+    for marker in ("tracking_shipments", "tracking_ecus", "tracking_customs_valuation",
+                   "tracking_qc"):
+        assert marker in area
+    assert 'if "Invoice(HQ)" in _role_pages:' in area
+    assert 'if _erp_section_fold("📑 Tờ khai hải quan (ECUS)"' in area
+    assert "render_customs_decl()" in area
+    assert "render_qc()" in area
+    assert "with st.expander(" not in area  # no nested expander for form widgets
+    assert 'expanded=_customs_focus' in area
+
+
+def test_inert_top_search_is_removed_but_global_search_still_exists():
+    assert "v4_top_po_search" not in APP
+    # UX A 06/11: ô tìm header là tìm THẬT (global_search -> hồ sơ PO), không còn ô giả
+    assert 'key="gsearch"' in APP and "on_change=_gsearch_go" in APP and "def global_search(q):" in APP
+    assert "v4_home_global_search" in (ROOT / "erp_v4_home.py").read_text(encoding="utf-8")
+    assert "with _h_bell:" in APP
+    assert "with _h_user:" in APP
+
+
+def _shipment_grid_height_ast():
+    func = next(n for n in TREE.body if isinstance(n, ast.FunctionDef)
+                and n.name == "render_shipments")
+    for node in ast.walk(func):
+        if not isinstance(node, ast.Call):
+            continue
+        if not isinstance(node.func, ast.Attribute) or node.func.attr != "dataframe":
+            continue
+        kw = {k.arg: k.value for k in node.keywords}
+        if isinstance(kw.get("key"), ast.Constant) and kw["key"].value == "shipments_overview_grid":
+            return kw["height"]
+    raise AssertionError("Missing explicit row-aware shipment summary height")
+
+
+@pytest.mark.parametrize("rows", range(121))
+def test_actual_shipment_table_height_keeps_rows_visible(rows):
+    expression = compile(ast.Expression(_shipment_grid_height_ast()), "<shipment-height>", "eval")
+    height = eval(expression, {"min": min, "max": max, "len": len}, {"summary": [{}] * rows})
+    assert 178 <= height <= 440
+    assert height >= min(440, 43 + 36 * rows)
+    assert height == 178 if rows == 0 else height >= 178
+
+
+def test_shipments_offer_compact_summary_and_complete_detail():
+    start = APP.index("def render_shipments(customs=False):")
+    end = APP.index("def render_qc():", start)
+    code = APP[start:end]
+    for item in ("Mã kiện / Bill", "PO khách", "Khách",
+                 "Ngày gửi", "Dự kiến nhận", "Tiến độ"):
+        assert item in code
+    assert "shipments_complete_grid" in code
+    assert "shipments_overview_grid" in code
+    assert "height=min(520, max(190, 44 + len(detail) * 36))" in code
+    assert "column_order=" in code
+    assert "shipment_save(" in code  # existing receiving workflow still present
+
+
+def test_priority_cards_are_auto_height_equal_column_siblings():
+    for token in (
+        ".st-key-v4_priority",
+        '[data-testid="stHorizontalBlock"]:has([class*="st-key-v4_kanban_"])',
+        "align-items:stretch !important",
+        "height:auto !important;max-height:none !important",
+        "overflow-wrap:anywhere !important",
+        "min-height:192px !important",
+    ):
+        assert token in STYLE
+    assert "v4_kb_{i}_{j}" in (ROOT / "erp_v4_home.py").read_text(encoding="utf-8")
+
+
+def test_no_business_schema_or_form_writes_in_new_ui_controls():
+    section = ast.get_source_segment(APP, next(n for n in TREE.body
+        if isinstance(n, ast.FunctionDef) and n.name == "_erp_section_fold"))
+    for operation in ("db_update(", "db_insert(", "db_delete(", ".rpc(", ".upsert("):
+        assert operation not in section
+    assert 'with t5_ship:' in APP

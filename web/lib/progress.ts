@@ -8,10 +8,10 @@ const sb = writeDb;
 export const TABLE = { tracking: "crm_tracking", payment: "crm_payments" } as const;
 export type Kind = keyof typeof TABLE;
 
-export function actionsFor(kind: Kind, row: Row): Record<string, string> {
-  const a: Record<string, string> = kind === "payment" ? { paid: "Đã nhận thanh toán" }
-    : row.order_type === "NCC" ? { ordered: "Đã đặt hàng NCC", received: "Đã nhận đủ hàng" } : { delivered: "Đã giao hàng cho khách" };
-  return { ...a, reschedule: "Hẹn lại / cập nhật hạn mới" };
+export function actionsFor(_kind: Kind, _row: Row): Record<string, string> {
+  // Keep web + Streamlit aligned: no bypass of delivery proof, QC, quantities or invoicing.
+  // Finalize these transactions only through the owning workflow screens.
+  return { reschedule: "Hẹn lại / cập nhật hạn mới" };
 }
 
 export async function loadTarget(kind: Kind, id: number) {
@@ -30,12 +30,9 @@ export async function updateProgress(u: User, kind: Kind, id: number, action: st
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Chọn ngày thực tế.");
   const row = await loadTarget(kind, id);
   if (!row) throw new Error("Dòng đã bị xóa hoặc thay đổi.");
-  if (!(action in actionsFor(kind, row))) throw new Error("Hành động không hợp lệ.");
-  if (kind === "tracking" && row.order_type === "NCC" && action === "received") {   // shipment_order_managed
-    const ids = new Set((await fetchAll("db_supplier_orders")).filter((r) => String(r.po_number ?? "").toUpperCase() === String(row.po_no ?? "").toUpperCase()).map((r) => r.id));
-    if ((await fetchAll("crm_shipment_lines").catch(() => [])).some((r) => ids.has(r.supplier_order_id)))
-      throw new Error("PO đã chia kiện: nhận từng item tại Kiện hàng / Invoice(HQ) ở app hiện tại.");
-  }
+  if (action !== "reschedule") throw new Error("Hành động này phải thực hiện tại giao hàng, nhận hàng hoặc hóa đơn chính để đảm bảo kiểm tra liên động.");
+  // Receiving, delivery and payment transitions are intentionally unavailable here.
+  // Use the owning workflow, which validates QC, documents and line quantities.
   if (MOCK) return;
   let proof = "";
   if (files.length) { const { upload, safeName, driveReady } = await import("./drive"); if (!driveReady()) throw new Error("Chưa nối Google Drive – bỏ file hoặc thêm GOOGLE_* trên Vercel.");

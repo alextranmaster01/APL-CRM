@@ -1,0 +1,3 @@
+      1 101 failed, 3522 passed, 1226 subtests passed in 15.34s
+    100 FAILED tests-erp/test_sti_reference_visual_100.py::test_100_role_safe_reference_ui_regressions
+      1 FAILED tests-erp/test_v4_concept_fidelity.py::test_approved_responsive_header_keeps_core_actions

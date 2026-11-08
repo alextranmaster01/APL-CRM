@@ -1,0 +1,107 @@
+name: Streamlit Staging Python CI
+on:
+  push:
+    branches: [staging]
+    paths:
+      - "streamlit_app.py"
+      - "streamlit_glass_theme.py"
+      - ".streamlit/config.toml"
+      - "erp_*.py"
+      - "po_search_ui.py"
+      - "tests-erp/**"
+      - ".github/workflows/streamlit-staging-ci.yml"
+  workflow_dispatch:
+jobs:
+  validate-streamlit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout staging source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Use Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Syntax-check all Streamlit ERP modules
+        run: python -m py_compile streamlit_app.py streamlit_glass_theme.py erp_workflow.py erp_po_hub.py erp_guardrails.py erp_control_center.py erp_alert_ui.py po_search_ui.py
+      - name: Install test runner
+        run: python -m pip install --disable-pip-version-check pytest
+      - name: Check ERP and financial-invariant tests
+        run: python -m pytest tests-erp -q
+
+      # A syntax pass alone does not execute Streamlit imports. Reproduce the
+      # Cloud startup path without injecting production or staging secrets.
+      - name: Install Streamlit runtime dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Check tests that need pandas (Excel export)
+        run: python -m pytest tests-audit/test_period_report_xlsx.py -q -p no:cacheprovider
+      - name: Execute Streamlit startup without credentials
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          at = AppTest.from_file("streamlit_app.py", default_timeout=60).run()
+          errors = [str(x.message) for x in at.exception]
+          if errors:
+              raise RuntimeError("Streamlit startup exception: " + " | ".join(errors))
+          # Guard screenshot regression: a CSS-only visual layer must NOT appear as
+          # an st.markdown content block at the top of the application.
+          leaked = [
+              str(getattr(md, "value", ""))[:140]
+              for md in at.markdown
+              if "sti-zip-vercel-glass-20261101" in str(getattr(md, "value", ""))
+          ]
+          if leaked:
+              raise RuntimeError("Theme CSS rendered as Markdown instead of invisible style: " + repr(leaked))
+          print("STI_THEME_NO_VISIBLE_CSS_LEAK_PASSED")
+          print("STREAMLIT_APPTEST_STARTUP_PASSED (secrets intentionally absent)")
+          PY
+
+      - name: Validate THEME-R1 direct owner navigation through Streamlit AppTest
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+
+          def start():
+              at = AppTest.from_file("tests-erp/v4_streamlit_smoke.py", default_timeout=60).run()
+              assert not at.exception, [str(x.message) for x in at.exception]
+              return at
+
+          def state(at, key):
+              try:
+                  return at.session_state[key]
+              except KeyError:
+                  return None
+
+          def click(at, key):
+              at = at.button(key=key).click().run()
+              assert not at.exception, [str(x.message) for x in at.exception]
+              assert not state(at, "_v4_drill"), "Home opened inline source details"
+              assert not state(at, "_v4_dossier"), "Home opened inline PO dossier"
+              assert not state(at, "_v4_full_alerts"), "Home expanded old work center"
+              return at
+
+          at = start()
+          keys = {b.key for b in at.button}
+          assert "v4_kpi_go_0" in keys, "Missing Sales KPI"
+          assert "v4_kb_1_0" in keys, "Missing today job"
+          assert "v4_track_group_0" in keys, "Missing Tracking overview"
+
+          x = click(start(), "v4_kpi_go_0")
+          assert x.session_state["_pending_nav"] == "Quản lý PO", "Sales KPI wrong owner"
+          x = click(start(), "v4_kb_1_0")
+          assert x.session_state["_pending_nav"] == "Tracking", "Today job wrong owner"
+          assert x.session_state["_workflow_focus"]["po"] == "V4-TEST-PO-001"
+          assert x.session_state["_workflow_focus"]["customer"] == "V4-TEST-CUSTOMER"
+          x = click(start(), "v4_flow_go_0")
+          assert x.session_state["_pending_nav"] == "Báo giá", "Quote workflow wrong owner"
+          x = click(start(), "v4_track_group_0")
+          assert x.session_state["_pending_nav"] == "Tracking", "Tracking status wrong owner"
+          x = click(start(), "v4_recent_po_open_0")
+          assert x.session_state["_pending_unified_po"] == ("V4-TEST-CUSTOMER", "V4-TEST-PO-001")
+          assert x.session_state["_pending_nav"] == "Kho hàng", "PO dossier wrong owner"
+          print("R1_OVERVIEW_DIRECT_NAVIGATION_PASSED")
+          PY
