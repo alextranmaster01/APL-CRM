@@ -156,7 +156,7 @@ def paid(cpo):
 
 
 if __name__ == "__main__":
-    chain = json.load(open("/tmp/claude-0/s100/chain.json"))
+    chain = json.load(open(os.environ.get("CHAIN_JSON", "/tmp/claude-0/s100/chain.json")))
     rng = random.Random(11); plan = []
     for c in chain:
         lvl = rng.choices([0, 1, 2, 3, 4, 5, 6, 7], [12, 12, 12, 12, 12, 12, 14, 14])[0]; plan.append((c, lvl))
@@ -170,7 +170,7 @@ if __name__ == "__main__":
         if lvl >= 5: delivered(c["po"], c["cust"], qf)
         if lvl >= 6: invoice(c["po"], c["cust"], rng)
         if lvl >= 7: paid(c["po"])
-    json.dump({"plan": [(c["po"], l) for c, l in plan], "log": LOG}, open("/tmp/claude-0/s100/advance.json", "w"), ensure_ascii=False, indent=1)
+    json.dump({"plan": [(c["po"], l) for c, l in plan], "log": LOG}, open(os.environ.get("CHAIN_JSON", "/tmp/claude-0/s100/chain.json").replace(".json", "_adv.json"), "w"), ensure_ascii=False, indent=1)
     bad = [x for x in LOG if not x[2]]
     print("XONG", len(LOG), "kiểm tra, lỗi", len(bad))
     for b in bad: print(" ", b)
