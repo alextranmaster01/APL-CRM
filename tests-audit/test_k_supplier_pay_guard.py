@@ -76,7 +76,7 @@ def test_KC03_existing_rules_unchanged(A):
 
 
 def test_KC04_typo_not_guessed(A):
-    assert _who(A, "Haesung") == ["HAESUNG"] and _who(A, "Cong ty  ABC") == ["CONG TY ABC"]
+    assert _who(A, "Haesong") == ["HAESONG"] and _who(A, "Cong ty  ABC") == ["CONG TY ABC"]
 
 
 def test_KC05_case_and_dash_variants_one_customer(A):
@@ -84,6 +84,17 @@ def test_KC05_case_and_dash_variants_one_customer(A):
     got = {(e, tuple(n for n, _ in w)) for e, w in (A.kho_sales_customers({"customer": c}, CUST) for c in ["CSG COSMO", "CSG-Cosmo", "CSG-COSMO", "csg  cosmo"])}
     assert got == {("CSG", ("COSMO",))}
     assert _who(A, "COSMO") == _who(A, "Cosmo") == _who(A, " cosmo ") == ["COSMO"]
+
+
+def test_KC06_confirmed_aliases(A):
+    """Anh Alex xác nhận 08/11: cặp 1-5 là cùng khách."""
+    cust = CUST + [{"short_name": n} for n in ("UNIGEN", "COASIA", "HANA", "IMARKET")]
+    w = lambda raw: [n for n, _ in A.kho_sales_customers({"customer": raw}, cust)[1]]
+    for raw in ("Haesung", "HEASUNG", "Haessung", "HAENGSUG", "Haesung Mr Toàn", "CSG-HAESUNG"):
+        assert w(raw) == ["HAENGSUNG"], raw
+    assert w("UINIGEN") == ["UNIGEN"] and w("Cosia") == ["COASIA"] and w("HANNA") == ["HANA"]
+    assert w("IMW-WH") == w("IIM-WH") == w("IMV-WH") == ["IMARKET"]
+    assert w("DVH") == ["DVH"] and w("EMS") == ["EMS"]                       # cặp 6-9 chưa xác nhận: giữ nguyên
 
 
 # ---------- CG: cùng nguyên lý cho PO KHÁCH (học 1 biết 10) ----------
