@@ -4108,6 +4108,129 @@ def stock_reconcile(misa, cust_orders, sup_orders, tracking, alias_idx):
                      "Cần giao": need.get(k, 0), "Đang về": come.get(k, 0), "Thiếu": max(0, need.get(k, 0) - ton - come.get(k, 0))})
     return pd.DataFrame(rows, columns=["Mã", "Tên", "Tồn MISA", "Cần giao", "Đang về", "Thiếu"]), pd.DataFrame(missing), nosku
 
+def read_misa_book(data):
+    """Sổ MISA AMIS (bán hàng / mua hàng / tổng hợp công nợ phải thu) -> (kỳ 'dd/mm/yyyy-dd/mm/yyyy', DataFrame cột norm_key).
+    Dòng tiêu đề 2 tầng (Nợ/Có) được ghép: 'sodu cuoi ky' + 'no' -> 'soducuoikyno'."""
+    raw = pd.read_excel(io.BytesIO(data), header=None).values.tolist()
+    per = next((f"{m[1]}-{m[2]}" for r in raw[:6] if (m := re.search(r"(\d{1,2}/\d{1,2}/\d{4})\D+(\d{1,2}/\d{1,2}/\d{4})", " ".join(map(str, r))))), "")
+    hdr = next((i for i, r in enumerate(raw[:15]) if {"mahang", "makhachhang"} & {norm_key(c) for c in r}), None)
+    if hdr is None: return per, pd.DataFrame()
+    top, sub = raw[hdr], raw[hdr + 1]
+    two = {norm_key(c) for c in sub} >= {"no", "co"}
+    cols, last = [], ""
+    for i, c in enumerate(top):
+        last = norm_key(c) if safe_str(c) and safe_str(c) != "nan" else last
+        cols.append(last + (norm_key(sub[i]) if two and safe_str(sub[i]) not in ("", "nan") else ""))
+    rows = [r for r in raw[hdr + (2 if two else 1):] if safe_str(r[0]) not in ("", "nan") and not norm_key(r[0]).startswith("tongcong")]
+    df = pd.DataFrame(rows, columns=cols)
+    return per, df.loc[:, ~df.columns.duplicated()]
+
+def _inv_key(v):
+    s = re.sub(r"\D", "", safe_str(v)); return s.lstrip("0") or s
+
+def misa_reconcile_sales(misa, pays, customers, per=""):
+    """Hoá đơn bán MISA (gộp theo số HĐ) ↔ crm_payments (invoice_no). Khớp nếu tiền CRM ≈ doanh số hoặc tổng thanh toán (±1.000đ)."""
+    code = {safe_str(c.get("short_name")).lower(): safe_str(c.get("misa_code")) for c in customers}
+    lo, hi = (parse_date(x) for x in per.split("-")) if "-" in per else (None, None)
+    m = {}
+    for r in misa.to_dict("records"):
+        k = _inv_key(r.get("sohoadon"))
+        if not k: continue
+        x = m.setdefault(k, {"Số HĐ": safe_str(r.get("sohoadon")), "Ngày": safe_str(parse_date(r.get("ngayhoadon")) or ""), "Mã KH MISA": safe_str(r.get("makhachhang")),
+                             "Khách": safe_str(r.get("tenkhachhang")), "Doanh số MISA": 0.0, "Thanh toán MISA": 0.0})
+        x["Doanh số MISA"] += to_float(r.get("doanhsoban")) - to_float(r.get("chietkhau")) - to_float(r.get("giatritralai")) - to_float(r.get("giatrigiamgia"))
+        x["Thanh toán MISA"] += to_float(r.get("tongthanhtoan"))
+    c = {}
+    for p in pays:
+        k = _inv_key(p.get("invoice_no")); d = parse_date(p.get("invoice_date"))
+        if not k or (lo and d and not (lo <= d <= hi)): continue
+        y = c.setdefault(k, {"Khách CRM": safe_str(p.get("partner")), "PO": safe_str(p.get("po_no")), "Tiền CRM": 0.0, "Mã KH CRM": code.get(safe_str(p.get("partner")).lower(), "")})
+        y["Tiền CRM"] += to_float(p.get("amount"))
+    out = []
+    for k in sorted(set(m) | set(c), key=lambda v: int(v) if v.isdigit() else 0):
+        a, b = m.get(k), c.get(k)
+        if a and b:
+            ok = min(abs(b["Tiền CRM"] - a["Doanh số MISA"]), abs(b["Tiền CRM"] - a["Thanh toán MISA"])) <= 1000
+            kh = not b["Mã KH CRM"] or b["Mã KH CRM"].upper() == a["Mã KH MISA"].upper()
+            st_ = "✅ Khớp" if ok and kh else "⚠️ Lệch tiền" if not ok else "⚠️ Khác khách"
+        else: st_ = "Chỉ có trong MISA" if a else "Chỉ có trong CRM"
+        out.append({"Trạng thái": st_, **(a or {"Số HĐ": k}), **(b or {})})
+    return pd.DataFrame(out)
+
+def misa_reconcile_ar(misa, pays, customers):
+    """Công nợ cuối kỳ MISA (TK131, Nợ - Có) ↔ CRM (HĐ đã xuất chưa thu) theo mã KH MISA."""
+    by_code = {safe_str(c.get("misa_code")).upper(): safe_str(c.get("short_name")) for c in customers if safe_str(c.get("misa_code"))}
+    code = {v.lower(): k for k, v in by_code.items()}
+    crm = {}
+    for p in pays:
+        if is_paid_row(p) or not safe_str(p.get("invoice_no")): continue
+        k = code.get(safe_str(p.get("partner")).lower(), "?" + safe_str(p.get("partner")))
+        crm[k] = crm.get(k, 0.0) + to_float(p.get("amount"))
+    out, seen = [], set()
+    for r in misa.to_dict("records"):
+        k = safe_str(r.get("makhachhang")).upper()
+        if not k: continue
+        seen.add(k); mv = to_float(r.get("soducuoikyno")) - to_float(r.get("soducuoikyco"))
+        cv = crm.get(k, 0.0)
+        if not mv and not cv: continue
+        out.append({"Mã KH MISA": k, "Khách": safe_str(r.get("tenkhachhang")), "Khách CRM": by_code.get(k, ""), "Nợ MISA": mv, "Nợ CRM": cv, "Chênh": mv - cv})
+    for k, v in crm.items():
+        if k not in seen and v: out.append({"Mã KH MISA": "" if k.startswith("?") else k, "Khách": "", "Khách CRM": k.lstrip("?") if k.startswith("?") else by_code.get(k, ""), "Nợ MISA": 0.0, "Nợ CRM": v, "Chênh": -v})
+    return pd.DataFrame(out, columns=["Mã KH MISA", "Khách", "Khách CRM", "Nợ MISA", "Nợ CRM", "Chênh"])
+
+def misa_reconcile_purchases(misa, sup_orders, alias_idx, per=""):
+    """SL mua theo mã hàng: MISA (sổ chi tiết mua hàng) ↔ PO NCC trong CRM (ngày đặt trong kỳ)."""
+    lo, hi = (parse_date(x) for x in per.split("-")) if "-" in per else (None, None)
+    mq, name = {}, {}
+    for r in misa.to_dict("records"):
+        k = safe_str(r.get("mahang")).upper()
+        if not k: continue
+        mq[k] = mq.get(k, 0.0) + to_float(r.get("soluongmua")) - to_float(r.get("soluongtralai")); name.setdefault(k, safe_str(r.get("tenhang")))
+    cq = {}
+    for o in sup_orders:
+        d = parse_date(o.get("order_date"))
+        if lo and d and not (lo <= d <= hi): continue
+        k = lookup_sku(alias_idx, [safe_str(o.get("item_code"))], safe_str(o.get("customer"))) if safe_str(o.get("item_code")) else ""
+        if k: cq[k] = cq.get(k, 0.0) + to_float(o.get("qty")); name.setdefault(k, safe_str(o.get("item_name")))
+    out = [{"Mã": k, "Tên": name.get(k, ""), "SL mua MISA": mq.get(k, 0.0), "SL đặt CRM": cq.get(k, 0.0), "Chênh": mq.get(k, 0.0) - cq.get(k, 0.0)}
+           for k in sorted(set(mq) | set(cq)) if abs(mq.get(k, 0.0) - cq.get(k, 0.0)) > 1e-9]
+    return pd.DataFrame(out, columns=["Mã", "Tên", "SL mua MISA", "SL đặt CRM", "Chênh"])
+
+def render_misa_reconcile():
+    """Master data › MISA: tải 3 sổ MISA -> bảng lệch hoá đơn bán, công nợ phải thu, mua hàng + file Excel gửi kế toán."""
+    st.markdown("#### 🔁 Đối chiếu CRM ↔ MISA (sổ bán hàng · công nợ phải thu · mua hàng)")
+    c1, c2, c3 = st.columns(3)
+    f_bh = c1.file_uploader("Sổ chi tiết bán hàng", type=["xlsx"], key="misa_bh")
+    f_cn = c2.file_uploader("Tổng hợp công nợ phải thu", type=["xlsx"], key="misa_cn")
+    f_mh = c3.file_uploader("Sổ chi tiết mua hàng", type=["xlsx"], key="misa_mh")
+    if not (f_bh or f_cn or f_mh): return
+    pays, custs, sheets = fetch_all_rows("crm_payments"), fetch_all_rows("crm_customers"), {}
+    def show(title, df, bad):
+        sheets[title] = df
+        st.write(f"**{title}**: {len(df)} dòng · lệch **{len(bad)}**")
+        if len(bad): st.dataframe(bad, hide_index=True, width="stretch")
+        elif len(df): st.success("Khớp hết.")
+    if f_bh:
+        per, d = read_misa_book(f_bh.getvalue())
+        if d.empty or "sohoadon" not in d: st.error("File bán hàng không đúng mẫu (cần cột 'Số hóa đơn').")
+        else:
+            r = misa_reconcile_sales(d, pays, custs, per); show(f"Hoá đơn bán {per}", r, r[r["Trạng thái"] != "✅ Khớp"])
+    if f_cn:
+        per, d = read_misa_book(f_cn.getvalue())
+        if d.empty or "makhachhang" not in d: st.error("File công nợ không đúng mẫu (cần cột 'Mã khách hàng').")
+        else:
+            r = misa_reconcile_ar(d, pays, custs); show(f"Công nợ phải thu {per}", r, r[r["Chênh"].abs() > 1000])
+    if f_mh:
+        per, d = read_misa_book(f_mh.getvalue())
+        if d.empty or "mahang" not in d: st.error("File mua hàng không đúng mẫu (cần cột 'Mã hàng').")
+        else:
+            r = misa_reconcile_purchases(d, fetch_all_rows("db_supplier_orders"), build_alias_index(), per); show(f"Mua hàng {per}", r, r)
+    if sheets:
+        out = io.BytesIO()
+        with pd.ExcelWriter(out) as xw:
+            for k, v in sheets.items(): v.to_excel(xw, sheet_name=re.sub(r"[^\w ]", " ", k)[:31], index=False)
+        st.download_button("📥 Tải file đối chiếu CRM ↔ MISA", out.getvalue(), f"DOI_CHIEU_MISA_{vn_now():%Y%m%d}.xlsx", key="dl_misa_rec")
+
 def build_alias_index():
     """norm(mã bí danh) -> [(sku, partner, code_type)] từ crm_item_aliases + chính mã SKU."""
     idx = {}
@@ -12497,9 +12620,11 @@ if t2:
             st.session_state.import_step = None   # uncertain RPC result: never retry blindly
             if final_list:
                 try:
-                    if (safe_str(st.secrets.get("environment", "")).lower() != "staging"
-                            or urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co"):
-                        raise ValueError("Import chỉ được phép trong Supabase APL-CRM-STAGING.")
+                    # 08/11 chuẩn bị lên main: Import chạy được cả main (hàm SQL crm_import_kho_safe đã có trên main).
+                    # Chỉ chặn khi cấu hình lệch: secrets ghi 'staging' nhưng lại trỏ Supabase khác (tránh nhập nhầm DB thật).
+                    if (safe_str(st.secrets.get("environment", "")).lower() == "staging"
+                            and urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co"):
+                        raise ValueError("Cấu hình lệch: secrets ghi môi trường staging nhưng Supabase không phải APL-CRM-STAGING – không import.")
                     if len(set(planned_dup_ids)) != len(planned_dup_ids):
                         raise ValueError("ID dòng trùng lặp trong kế hoạch import.")
                     current_rows = fetch_all_rows("crm_purchases")
@@ -17260,6 +17385,7 @@ if t6:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_misa", "số tồn kho MISA đã import", [("crm_misa_stock", None)])
         render_misa_import()
+        st.divider(); render_misa_reconcile()   # PR #162 (chỉ có trên main) – đưa vào staging 08/11 trước khi lên main
 
     # --- TEMPLATE ---
     with tt:
