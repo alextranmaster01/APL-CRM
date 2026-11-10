@@ -1179,34 +1179,26 @@ def panel_cb(name, value=None, **extra):
         st.session_state.update(extra)
     return _f
 
-def reset_box(key, label, plan, button="⚠️ Reset tab này"):
-    """Nút nhỏ 'Reset' (Giám đốc/Admin): xóa sạch dữ liệu của 1 tab để import lại từ đầu – phải nhập MẬT KHẨU, có tải sao lưu trước.
-    plan = [(bảng, hàm lọc dòng hoặc None = cả bảng), ...]. Không đụng sổ đăng ký mã kín."""
-    if not can("danger") or st.secrets.get("enable_legacy_bulk_reset", False) is not True:
-        return
-    if safe_str(st.secrets.get("environment", "production")).lower() != "staging":
-        return  # Never allow destructive multi-table resets on production.
-    with st.popover(button, help=f"Chỉ môi trường staging: xóa dữ liệu {label} (cần mật khẩu)"):
-        data = {}
-        for t, f in plan:
-            try: rs = fetch_all_rows(t)
-            except Exception: rs = []
-            data[t] = [r for r in rs if f is None or f(r)]
-        total = sum(len(v) for v in data.values())
-        st.markdown(f"**Xóa toàn bộ {label}: {total:,} dòng.** Không hoàn tác được.")
-        if total:
-            st.download_button("⬇️ Tải sao lưu trước khi xóa", lambda d=data: xlsx_bytes({t: pd.DataFrame(v) for t, v in d.items() if v}),
-                               f"SAO_LUU_{key.upper()}_{datetime.now():%Y%m%d_%H%M}.xlsx", key=f"dl_rst_{key}")
-        pw = st.text_input("Mật khẩu của bạn", type="password", key=f"pw_rst_{key}")
-        if st.button(f"Xóa toàn bộ {total:,} dòng", key=f"btn_rst_{key}", type="primary", disabled=not total):
-            if not verify_password(pw): st.error("Sai mật khẩu – chưa xóa."); return
-            for t, f in plan:
-                if f is None: supabase.table(t).delete().neq("id", 0).execute()
-                else:
-                    ids = [r.get("id") for r in data[t] if r.get("id") is not None]
-                    for i in range(0, len(ids), 300): supabase.table(t).delete().in_("id", ids[i:i + 300]).execute()
-            audit("reset", ",".join(t for t, _ in plan), f"{label}: xóa {total} dòng")
-            st.toast(f"Đã xóa {total:,} dòng – {label}", icon="🗑️"); st.rerun()
+def recovery_invalidate():
+    from crm_recovery import TABLES
+    for table in TABLES + ("crm_data_backups",):
+        _bump(table)
+    _RUN_CACHE.clear()
+    st.cache_data.clear()
+    # Prevent a stale editor in this session from saving deleted rows back.
+    keep={"auth_user", "_auth_checked_at", "main_nav", "_crm_initialized", "recovery_last_id"}
+    for key in list(st.session_state):
+        if key not in keep:
+            del st.session_state[key]
+
+
+def reset_box(key, label, plan=None, button="⚠️ Reset tab này"):
+    if not can("danger"): return
+    from crm_recovery_ui import render_box
+    scope={"md_all":"master"}.get(key,key)
+    render_box(st,_raw_supabase,CURRENT_USER["username"],verify_password,recovery_invalidate,
+               "reset_"+key,scope,label,button=button)
+
 
 def total_box(label, value, tone=""):
     """Ô tổng tiền cuối bảng (thay các hộp chữ xanh lá cũ)."""
@@ -1247,6 +1239,8 @@ try:
         except Exception:
             return create_client(url, key)   # thư viện supabase cũ chưa có tùy chọn httpx_client
     _raw_supabase: Client = _make_supabase(SUPABASE_URL, SUPABASE_KEY)
+    from crm_recovery_transport import RecoveryClient
+    _raw_supabase = RecoveryClient(_raw_supabase,lambda: st.session_state.get("_recovery_generation"))
 
     OAUTH_INFO = st.secrets["google_oauth"]
     ROOT_FOLDER_ID = OAUTH_INFO.get("root_folder_id", "1R25mnCtDNzeLTBa2uSBruD0XXf1Zqn9M")
@@ -2949,8 +2943,21 @@ def doc_save(files, meta, existing):
     if saved: audit("thêm chứng từ", DOC_TABLE, ", ".join(r["file_name"] for r in saved))
     return saved, dups, errs
 
+def recovery_locked_doc_ids():
+    result=_raw_supabase.rpc("crm_recovery_locked_documents",{}).execute().data
+    if not isinstance(result,list): raise ValueError("Không xác minh được bảo vệ chứng từ. Chưa thao tác file.")
+    return {str(value) for value in result}
+
+
+def protect_recovery_documents(rows):
+    locked=recovery_locked_doc_ids()
+    if any(str(row.get("id")) in locked for row in rows):
+        raise ValueError("Chứng từ thuộc bản chụp xoá PO/Reset. Hãy khôi phục cả bản chụp; không khôi phục hoặc xoá hẳn riêng lẻ.")
+
+
 def doc_trash(rows, restore=False):
     """Cho vào / lấy ra khỏi 🗑 Thùng rác (KHÔNG xoá thật – DB cũng chặn lệnh xoá)."""
+    protect_recovery_documents(rows)
     who = (st.session_state.get("auth_user") or {}).get("username", "?")
     pay = {"deleted": False, "deleted_by": "", "deleted_at": ""} if restore else \
           {"deleted": True, "deleted_by": who, "deleted_at": vn_now().strftime("%Y-%m-%d %H:%M")}
@@ -2960,6 +2967,7 @@ def doc_trash(rows, restore=False):
 def doc_purge(rows, zip_name):
     """XOÁ HẲN (chỉ Giám đốc, SAU KHI đã tải ZIP sao lưu): file Drive vào thùng rác Drive (30 ngày), dòng DB giữ lại làm lịch sử (purged)
     – DB chặn DELETE. Bản trên Mega vẫn còn (đồng bộ 1 chiều không xoá)."""
+    protect_recovery_documents(rows)
     who = (st.session_state.get("auth_user") or {}).get("username", "?")
     trash_drive_files([r["file_id"] for r in rows if safe_str(r.get("file_id"))])
     for r in rows:
@@ -11476,19 +11484,8 @@ def render_po_manager():
     selected = numbers if all_po else selected
     if len(selected)==1 and st.button("📥 Mở PO để sửa toàn bộ",key="po_manage_edit"):
         po_open_saved(customer, selected[0])
-    st.warning("Lưu trữ PO sẽ ảnh hưởng NCC, Tracking và công nợ. Đối chiếu chứng từ và sao lưu trước khi thao tác.")
-    pw=st.text_input("Mật khẩu để lưu trữ / khôi phục",type="password",key="po_manage_pw")
-    confirm=st.checkbox("Tôi hiểu PO và dữ liệu liên quan sẽ bị rút khỏi bảng hoạt động, đồng thời lưu bản chụp để khôi phục",key="po_manage_confirm")
-    if st.button("🗂 Đưa PO đã chọn vào lưu trữ",key="po_manage_delete",disabled=not selected):
-        try:
-            if not confirm or not verify_password(pw): raise ValueError("Cần xác nhận và mật khẩu đúng.")
-            _sel = {safe_str(n).upper() for n in selected}
-            _perr, _ = supplier_po_pay_guard([r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("customer")).lower() == safe_str(customer).lower()
-                                              and safe_str(r.get("customer_po")).upper() in _sel], None, supplier_pay_rows() or [])
-            if _perr: raise ValueError("; ".join(_perr))
-            _raw_supabase.rpc("crm_archive_po",dict(p_customer=customer,p_numbers=selected,p_actor=CURRENT_USER["username"])).execute()
-            po_invalidate_all(); reset_po_workspace(); st.toast("Đã đưa PO vào lưu trữ. Dữ liệu hoạt động đã bị rút; có thể khôi phục từ bản lưu."); st.rerun()
-        except Exception as e: st.error(f"Chưa xóa PO: {e}")
+    st.info("Xoá PO và dữ liệu liên quan: dùng mục Xoá PO khách / PO NCC phía trên. Bên dưới chỉ khôi phục các bản lưu trữ cũ.")
+    pw=st.text_input("Mật khẩu để khôi phục bản lưu trữ cũ",type="password",key="po_manage_pw")
     archived=[r for r in fetch_all_rows("crm_po_archive") if not r.get("restored_at")]
     if archived:
         aid=po_pick_one("Tìm PO đã lưu trữ",[r["id"] for r in archived],key="po_archive_pick",
@@ -11649,6 +11646,29 @@ t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Bá
 t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
 t_docs = _nav == "Hóa đơn & Chứng từ"
+# Reject stale editors from other sessions after a deletion or restore.
+try:
+    _recovery_generation=_raw_supabase.rpc("crm_recovery_generation",{}).execute().data
+    if not isinstance(_recovery_generation,str): raise ValueError("Thiếu phiên bản dữ liệu")
+except Exception:
+    st.error("Không xác minh được phiên dữ liệu. Hãy tải lại trước khi tiếp tục chỉnh sửa.")
+    st.stop()
+if "_recovery_generation" in st.session_state and st.session_state["_recovery_generation"]!=_recovery_generation:
+    recovery_invalidate()
+    st.session_state["_recovery_generation"]=_recovery_generation
+    st.rerun()
+st.session_state["_recovery_generation"]=_recovery_generation
+# Shared recoverable operations: the same planner/RPC is used by every tab.
+_recovery_scopes={"Kho hàng":"warehouse", "Báo giá":"quotes", "Quản lý PO":"po",
+                  "Tracking":"tracking", "Hóa đơn & Chứng từ":"documents",
+                  "Dự án":"projects", "Giao nhận & sửa chữa":"delivery"}
+if can("danger") and _nav in _recovery_scopes:
+    with st.container(horizontal=True,horizontal_alignment="right"):
+        reset_box(_recovery_scopes[_nav],_nav)
+if can("danger") and _nav in ("Quản lý PO","Tracking"):
+    from crm_recovery_ui import render_po_delete
+    render_po_delete(st,_raw_supabase,CURRENT_USER["username"],verify_password,recovery_invalidate,
+                     "po_delete_"+("manager" if _nav=="Quản lý PO" else "tracking"),fetch_all_rows)
 render_progress_update()
 _role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
 if _nav == "Trung tâm công việc":
@@ -12585,13 +12605,7 @@ if t2:
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                         st.session_state["_inv_msg"] = f"Đã xoá mã nội bộ ở {len(ids):,} dòng."; st.rerun()
             if _inv_panel == "reset":
-                st.warning(f"Xóa TOÀN BỘ {len(_inv_rows):,} dòng giá mua. Nên tải bản sao lưu trước (menu ⋯ › Xuất kho ra Excel).")
-                adm_pass = st.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key="adm_inv")
-                if st.button("Xóa sạch kho", key="btn_inv_reset", type="primary"):
-                    if verify_password(adm_pass):
-                        supabase.table("crm_purchases").delete().neq("id", 0).execute()
-                        st.session_state.pop("_panel_inv", None); st.toast("Đã xóa sạch kho", icon="🗑️"); st.rerun()
-                    else: st.error("Sai mật khẩu – chưa xóa.")
+                st.info("Dùng Reset tab này ở đầu trang để lưu bản chụp và xoá an toàn; có thể khôi phục một nút.")
     if _inv_panel == "import":
       with _pb:
         st.caption("Form mới: " + " · ".join(h for _, h in KHO_FORM) + ". Đọc THEO TÊN CỘT (file PROFIT CALCULATION: Ngày mua / Khách hàng / "
@@ -13333,17 +13347,7 @@ if t3:
           # Xóa hết: mật khẩu CÁ NHÂN của người bấm (quyền danger) + ghi nhật ký – giống mọi nút xóa khác (user 30/10)
           if not can("danger"): st.caption("Chỉ Giám đốc / Admin được xóa toàn bộ lịch sử báo giá.")
           else:
-              st.warning("⚠️ Xóa vĩnh viễn TOÀN BỘ lịch sử báo giá của mọi khách. Không hoàn tác được.")
-              if pw_button("🔴 XÓA HẾT LỊCH SỬ", "btn_clear_hist_tab3"):
-                  try:
-                      # Chỉ xóa lịch sử BÁO GIÁ. (Bản cũ xóa luôn crm_shared_history = chi phí/lợi nhuận PO -> mất số liệu Dashboard)
-                      supabase.table("crm_quotations_log").delete().neq("history_id", "0").execute()
-                      audit("xóa toàn bộ lịch sử báo giá", "crm_quotations_log", "tất cả")
-                      clear_deleted_quote_cache()
-                      st.toast("✅ Đã xóa sạch lịch sử báo giá và cache!", icon="🗑️")
-                      time.sleep(1)
-                      st.rerun()
-                  except Exception as e: st.error(f"Lỗi xóa DB: {e}")
+              st.info("Dùng Reset tab này ở đầu trang để xoá lịch sử kèm bản chụp và khôi phục an toàn.")
 
       with h_search:
           c_src1, c_src2 = st.columns(2)
@@ -18055,7 +18059,14 @@ if t_docs:
                 drive_health.clear(); st.rerun()
     if st.session_state.get("_doc_msg"): st.success(st.session_state.pop("_doc_msg"))
     _live = [r for r in _docs if not is_true(r.get("deleted"))]
-    _bin = [r for r in _docs if is_true(r.get("deleted")) and not is_true(r.get("purged"))]
+    try:
+        _recovery_locked_docs=recovery_locked_doc_ids()
+    except Exception:
+        st.error("Không xác minh được bảo vệ bản chụp chứng từ. Chưa mở chức năng khôi phục/xoá hẳn.")
+        st.stop()
+    _bin = [r for r in _docs if is_true(r.get("deleted")) and not is_true(r.get("purged")) and str(r.get("id")) not in _recovery_locked_docs]
+    if _recovery_locked_docs:
+        st.caption("Chứng từ thuộc bản chụp xoá PO/Reset được giữ riêng. Dùng Khôi phục từ backup để khôi phục toàn bộ; không khôi phục hay xoá hẳn riêng lẻ.")
     _docs_kept = [r for r in _docs if not is_true(r.get("purged"))]
     _pays = fetch_all_rows("crm_payments")
     _inv_by_po = {po_key(p.get("po_no")): p for p in _pays if safe_str(p.get("po_no"))}
@@ -18559,3 +18570,4 @@ if t_users:
                     df_b.to_excel(xw, sheet_name=t[:31], index=False); n_rows += len(df_b)
             audit("sao lưu dữ liệu", "", f"{n_rows} dòng")
             st.download_button(f"⬇️ Tải bản sao lưu ({n_rows:,} dòng)", out.getvalue(), f"CRM_BACKUP_{datetime.now():%Y%m%d_%H%M}.xlsx", key="dl_backup")
+
