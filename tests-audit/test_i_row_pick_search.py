@@ -64,6 +64,9 @@ def test_TZ01_process_runs_in_vn_time():
     head = SRC.split("import streamlit as st", 1)[0]
     assert 'environ["TZ"] = "ICT-7"' in head and "tzset()" in head
     import os, time, subprocess
+    if not hasattr(time, "tzset"):
+        import pytest
+        pytest.skip("Runtime TZ assertion requires POSIX tzset; static timezone wiring checked above")
     out = subprocess.run([sys.executable, "-c", 'import os,time;os.environ["TZ"]="ICT-7";time.tzset();'
                           'from datetime import datetime as d;print(round((d.now()-d.utcnow()).total_seconds()/3600))'],
                          env={**os.environ, "TZ": "UTC"}, capture_output=True, text=True)
@@ -126,3 +129,5 @@ def test_KD01_customer_po_due_is_earliest_open_line():
     for anchor in ('trk = trk_line_due(fetch_all_rows("crm_tracking"))', 'for r in trk_line_due(data.get("tracking", []), data.get("follow", []))',
                    'df_track = pd.DataFrame(trk_line_due(', 'trk_line_due(_r))(_v4_rows("crm_tracking"))'):
         assert anchor in SRC, anchor
+
+

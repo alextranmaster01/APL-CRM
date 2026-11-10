@@ -7,7 +7,11 @@ import _load
 
 @pytest.fixture(scope="session")
 def A():
-    return _load.app()
+    # Keep audit loading offline even when local test configuration exists.
+    from unittest.mock import patch
+    import _ramdb
+    with patch("supabase.create_client", _ramdb.create_client):
+        return _load.app()
 
 
 class FakeTable:
@@ -58,3 +62,5 @@ def fakedb(A, monkeypatch):
         monkeypatch.setitem(ns, f, lambda *a, **k: None)
     monkeypatch.setitem(ns, "CURRENT_USER", {"username": "audit"})
     return db
+
+

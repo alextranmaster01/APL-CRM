@@ -1,6 +1,6 @@
 """Nạp streamlit_app.py KHÔNG chạy giao diện: exec từng câu lệnh top-level (def/class/hằng số),
 bỏ qua câu lệnh lỗi (UI/DB). Hàm thật được gọi trực tiếp; không sao chép công thức."""
-import ast, sys, types, logging, pathlib
+import ast, sys, types, logging, pathlib, os
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 logging.getLogger("streamlit").setLevel(logging.ERROR)
@@ -9,7 +9,7 @@ SKIPPED = []
 def app():
     global _NS
     if _NS is not None: return _NS
-    src = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+    src = (ROOT / os.environ.get("AUDIT_SOURCE", "streamlit_app.py")).read_text(encoding="utf-8")
     tree = ast.parse(src)
     ns = {"__name__": "streamlit_app_audit", "__file__": str(ROOT / "streamlit_app.py")}
     for node in tree.body:
@@ -21,8 +21,11 @@ def app():
         except BaseException as e:   # st.stop / thiếu secrets / UI
             SKIPPED.append((node.lineno, type(e).__name__))
     ns.setdefault("supabase", None)
+    ns.setdefault("CURRENT_USER", None)  # no authenticated UI is executed by this loader
     class _App(types.SimpleNamespace):
         def __repr__(self): return "<streamlit_app>"
     _NS = _App(**{k: v for k, v in ns.items() if not k.startswith("__")})
     _NS._ns = ns
     return _NS
+
+
