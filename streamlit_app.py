@@ -385,7 +385,8 @@ def grid_identity_columns(columns):
     groups = [
         {"select", "chọn", "pick", "✅", "✓", "🗑", "chọn nhận"},
         {"no", "stt"},
-        {"itemcode", "partnumber", "partnumbercode", "hevcode", "mãhàng"},
+        {"itemcode", "partnumber", "partnumbercode", "mãhàng"},
+        {"hevcode"},
         {"itemname", "name", "tênhàng", "tênhạngmục", "tênhànghạngmục", "hàngbáogiá", "hàngtrongkho"},
         {"specs", "specspartnumber", "quycách"},
     ]
@@ -3624,18 +3625,24 @@ def price_history_records(sheets, cust_map, existing_logs, batch_id):
                          "config_data": json.dumps({"source": "import", "sheet": sh["sheet"]}, ensure_ascii=False)})
     return recs, n_dup, n_nocust
 
-def po_read_quote_history():
-    """Read a fresh, deterministically paged snapshot for an explicit PO load.
-
-    Do not reuse the shared cache: another server/session may have saved or deleted quotes.
-    Let read failures stop the load instead of silently treating all items as unquoted.
-    """
-    rows, start, size = [], 0, 1000
+def po_read_matching_rows(table):
+    """Fresh ordered snapshot on explicit PO load; fail closed on read errors."""
+    fields={"crm_quotations_log": ("history_id","item_code","specs","id","winrate_row_id"),
+            "crm_purchases": ("id",)}
+    if table not in fields: raise ValueError("Bảng matching PO không hợp lệ")
+    rows,start,size=[],0,1000
     while True:
-        batch = supabase.table("crm_quotations_log").select("*").order("history_id").order("item_code").order("specs").order("id").range(start, start + size - 1).execute().data or []
+        query=supabase.table(table).select("*")
+        for field in fields[table]: query=query.order(field)
+        batch=query.range(start,start+size-1).execute().data
+        if batch is None: raise ValueError("Không đọc được dữ liệu matching PO: "+table)
         rows.extend(batch)
-        if len(batch) < size: return rows
-        start += size
+        if len(batch)<size:return rows
+        start+=size
+
+
+def po_read_quote_history():
+    return po_read_matching_rows("crm_quotations_log")
 
 
 def po_customer_quote_history(rows, customer, preferred_quote=""):
@@ -4768,7 +4775,7 @@ def follow_drop_removed(po_no, customer, keep_keys, rows):
 LEADTIME_DEFAULT = "2-4WKS"   # leadtime mặc định mọi dòng báo giá – sửa tay từng dòng khi cần (user 25/10)
 MISA_CODE_MAX = 25        # độ dài tối đa mã hàng (định danh item) theo MISA
 KHO_FORM = [("no", "No."), ("po_date", "PO date"), ("customer", "Customer"), ("po_no", "PO No"), ("supplier_name", "Supplier"),
-            ("item_name", "Name"), ("specs", "Specs"), ("hev_code", "HEV CODE"), ("qty", "Q'ty"), ("imv_code", "IMV CODE"),
+            ("item_name", "Name"), ("specs", "Specs"), ("hev_code", "Item Code"), ("qty", "Q'ty"), ("imv_code", "IMV CODE"),
             ("po_unit_price_vnd", "PO Unit Price (VND)"), ("po_total_price_vnd", "PO Total Price (VND)"),
             ("buying_price_rmb", "Buying Unit Price (RMB)"), ("exchange_rate", "Exchange"), ("nuoc", "New/Used"), ("sku", "SKU(Misa)"),
             ("image_path", "Image")]
@@ -4776,7 +4783,7 @@ KHO_HEAD = {"no": ["no", "stt"], "po_date": ["podate", "ngaymua", "ngaypo", "ord
             "customer": ["customer", "khachhang", "tenkhachhang", "customername"], "po_no": ["pono", "pokh", "sopo", "ponumber"],
             "supplier_name": ["supplier", "nhacungcap", "ncc", "suppliername", "supp"],
             # 'P/N' trong file PROFIT thực chất là TÊN hàng (user đổi tên cột thành Name) -> đồng nghĩa của Name
-            "item_code": ["partno", "partnumber", "itemcode", "code", "mahang"], "item_name": ["name", "itemname", "tenhang", "partname", "pn"],
+            "item_code": ["partno", "partnumber", "itemcode", "code", "mahang", "codenoibo", "manoibo"], "item_name": ["name", "itemname", "tenhang", "partname", "pn"],
             "specs": ["specs", "spec", "quycach", "specification"], "hev_code": ["hevcode"], "qty": ["qty", "quantity", "soluong"],
             "imv_code": ["imvcode"], "po_unit_price_vnd": ["pounitpricevnd", "pounitprice"], "po_total_price_vnd": ["pototalpricevnd", "pototalprice"],
             "buying_price_rmb": ["buyingunitpricermb", "buyingunitprice", "buyrmb", "buyingpricermb"],
@@ -4792,7 +4799,14 @@ KHO_NUM = ("qty", "buying_price_rmb", "total_buying_price_rmb", "exchange_rate",
 def _kho_map(cells):
     norm = [{norm_key(s), norm_key(re.sub(r"\(.*?\)", "", s))} - {""} for s in map(safe_str, cells)]
     m, used = {}, set()
+    # New export distinguishes internal Code from customer Item Code.
+    internal = next((i for i, hs in enumerate(norm) if hs & {"codenoibo", "manoibo"}), None)
+    if internal is not None:
+        m["item_code"] = internal; used.add(internal)
+        customer = next((i for i, hs in enumerate(norm) if "itemcode" in hs), None)
+        if customer is not None: m["hev_code"] = customer; used.add(customer)
     for f, keys in KHO_HEAD.items():
+        if f in m: continue
         for k in keys:
             i = next((i for i, hs in enumerate(norm) if k in hs and i not in used), None)
             if i is not None: m[f] = i; used.add(i); break
@@ -4898,7 +4912,7 @@ def code_import_plan(rows, data):
     raw = pd.read_excel(io.BytesIO(data), dtype=str).fillna("")
     col = {norm_key(c).replace(" ", ""): c for c in raw.columns}
     pick = lambda *ks: next((col[k] for k in ks if k in col), None)
-    c_code, c_id, c_hev = pick("code", "itemcode", "manoibo", "codenoibo", "mahang"), pick("id"), pick("hevcode")
+    c_code, c_id, c_hev = pick("codenoibo", "manoibo", "code", "itemcode", "mahang"), pick("id"), pick("hevcode", "itemcode")
     c_name, c_specs = pick("name", "itemname", "tenhang"), pick("specs", "spec", "quycach")
     if not c_code: return {}, ["File thiếu cột Code"]
     item = lambda r: (norm_key(r.get("item_name")), norm_key(r.get("specs")))
@@ -8188,7 +8202,7 @@ LP_FKEY = {"end": "END", "buy": "BUYER", "mgmt": "MGMT", "pay": "PAY", "trans": 
 # One working table, ordered like PROFIT FORMULAR.xlsx. Storage keys remain stable
 # for old quotations, PO, reporting and exports; only presentation labels change.
 QUOTE_SHEET_LABELS = {
-    "No": "No", "Mã khách hàng": "Mã khách hàng", "Item code": "Part number/ code",
+    "No": "No", "Mã khách hàng": "Mã khách hàng", "Item code": "Item code",
     "Item name": "Tên hạng mục", "Specs": "Specs", "Loại hàng": "Loại hàng", "Q'ty": "Q'ty", "ĐVT": "ĐVT",
     "Exchange rate": "Exchange rate", "Buying price(RMB)": "Buying price (RMB)",
     "Total buying price(rmb)": "Total buying price (RMB)", "Buying price(VND)": "Buying price (VND)",
@@ -9929,6 +9943,13 @@ def po_stock_match(rows, code, name, specs, aliases=None, customer=""):
     candidates = [r for r in rows if (sku and safe_str(r.get("sku")).upper()==sku.upper()) or
                   (key and key in {norm_key(r.get(f)) for f in ("item_code","hev_code","imv_code","specs")}) or
                   (norm_key(name) and norm_key(name)==norm_key(r.get("item_name")) and norm_key(specs)==norm_key(r.get("specs")))]
+    if not candidates or safe_str(code).strip().endswith(("-","/")):
+        # Imports may contain a description in Item code; OCR may put the full
+        # model in Item name while the narrow code cell is visibly truncated.
+        # Use the same conservative identity rules as quotation matching.
+        ordered=sorted(candidates or rows,key=lambda r:(safe_str(r.get("po_date")),safe_str(r.get("created_at")),to_float(r.get("id"))),reverse=True)
+        matched,status=match_stock_line(ordered,code,name,specs)
+        return matched if status=="matched" else None
     return max(candidates,key=lambda r:(safe_str(r.get("po_date")),safe_str(r.get("created_at")),to_float(r.get("id")))) if candidates else None
 
 def store_supplier_po_file(supplier_po, supplier, customer_po, customer, filename, data):
@@ -12493,7 +12514,7 @@ if t2:
                 for f, _ in KHO_FORM:
                     if f not in _xd.columns: _xd[f] = ""
                 _extra = [c for c in ("item_code", "buying_price_vnd", "leadtime", "type", "note") if c in _xd.columns]
-                _xd = _xd[[f for f, _ in KHO_FORM] + _extra].rename(columns=dict(KHO_FORM) | {"item_code": "Item code",
+                _xd = _xd[[f for f, _ in KHO_FORM] + _extra].rename(columns=dict(KHO_FORM) | {"item_code": "Code (nội bộ)",
                       "buying_price_vnd": "Buying price (VND)", "leadtime": "Leadtime", "type": "Type", "note": "Ghi chú"})
                 st.download_button("⬇️ Xuất kho ra Excel", lambda d=_xd: xlsx_bytes({"Sheet1": d}), f"KHO_HANG_{datetime.now():%Y%m%d}.xlsx", key="dl_inv", width="stretch")
             if can("danger"):
@@ -12887,11 +12908,11 @@ if t2:
             # user 25/10: bỏ cột type (đã có ở báo giá); Nguồn ảnh dời ra cuối bên phải
             extra_cols = ["total_buying_price_rmb", "buying_price_vnd", "total_buying_price_vnd", "leadtime", "note", "image_auto"]
             _main = [f for f, _ in KHO_FORM]
-            _main.insert(_main.index("sku") + 1, "item_code")          # mã nội bộ luôn hiện cạnh SKU(Misa) (user 25/10)
+            _main.insert(_main.index("hev_code"), "item_code")          # mã nội bộ luôn hiện cạnh SKU(Misa) (user 25/10)
             col_order = ["Select", "_gop"] + _main + (extra_cols if full_cols else []) + ["image_source"]
             if fit_cols:      # user 24/10: ưu tiên xem hết trong 1 màn hình -> cột chính (điện thoại càng gọn hơn)
-                col_order = (["Select", "_gop", "item_name", "specs", "customer", "qty", "po_unit_price_vnd", "image_path"] if IS_MOBILE else
-                             ["Select", "_gop", "po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "qty",
+                col_order = (["Select", "_gop", "item_code", "hev_code", "item_name", "specs", "customer", "qty", "po_unit_price_vnd", "image_path"] if IS_MOBILE else
+                             ["Select", "_gop", "item_code", "hev_code", "po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "qty",
                               "po_unit_price_vnd", "buying_price_rmb", "image_path"])
             col_order = [c for c in col_order if c in df_pur.columns]
 
@@ -14931,7 +14952,7 @@ def local_fmt_rmb(value):
         return "{:,.2f}".format(val)
     except:
         return "0.00"
-from po_quote_identity import match_quote_line
+from po_quote_identity import match_quote_line, match_stock_line
 
 # =============================================================================
 # --- TAB 4: QUẢN LÝ PO (FULL VERSION - ĐÃ THÊM UPLOAD PDF/IMG CHO KHÁCH) ---
@@ -15226,8 +15247,9 @@ if t4:
                     df_po = pd.DataFrame(_fq["lines"]); uploaded_files = []
                 # One fresh quote snapshot for OCR and matching; no stale/deleted history.
                 po_quote_rows = po_read_quote_history()
+                po_stock_rows = po_read_matching_rows("crm_purchases")
                 # Mã hàng đã biết (Kho + Lịch sử báo giá) -> giúp OCR sửa mã đọc sai
-                known_codes = [(r.get("item_code"), None) for r in fetch_all_rows("crm_purchases")] + \
+                known_codes = [(r.get("item_code"), None) for r in po_stock_rows] + \
                               [(r.get("item_code"), to_float(r.get("unit_price")) or None) for r in po_quote_rows]
                 prio = lambda f: 0 if f.name.lower().endswith(('.xlsx', '.xls', '.csv')) else (1 if f.name.lower().endswith('.pdf') else 2)
                 for f in sorted(uploaded_files or [], key=prio):   # Excel trước, rồi PDF, cuối cùng ảnh chụp (OCR)
@@ -15256,7 +15278,7 @@ if t4:
                     if _source_quote_no:
                         # Explicitly opened history: never silently restore a different revision.
                         hist_recs = [h for h in hist_recs if safe_str(h.get("quote_no")) == _source_quote_no]
-                    master_recs = load_data("crm_purchases").to_dict('records')
+                    master_recs = po_stock_rows
                     ordered_recs = fetch_all_rows("db_customer_orders")
                     alias_idx = build_alias_index()
                     has_price = lambda h: any(to_float(h.get(k)) > 0 for k in ("unit_price", "ap_price_vnd", "buying_price_vnd", "buying_price_rmb"))

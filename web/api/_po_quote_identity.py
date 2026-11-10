@@ -28,6 +28,7 @@ def _key(value):
 def _description(name, specs):
     def clean(s):
         s = _ascii(s)
+        s = re.sub(r'[ø⌀φ](?=\s*\d)', ' ', s)
         # Cosmetic purchase-document prefixes, not actual identifying attributes.
         s = re.sub(r"^\s*(?:(?:copy\s+part|copy\s+parts)\b\s*)+", "", s)
         s = re.sub(r"\b(\d+(?:[.,]\d+)?)\s+(mm|cm|kg|pcs)\b", r"\1\2", s)
@@ -51,16 +52,48 @@ def _model_tokens(code, name, specs):
     return out
 
 
+def _part_key(value):
+    """Old imports sometimes put the entire description in Item code.
+
+    Only extract a single unambiguous part number; do not turn dimensions or
+    similar names into product identity. A visibly truncated code needs the
+    complete model in the description to corroborate it later.
+    """
+    text = _ascii(value).strip()
+    if text.endswith(('-', '/')):
+        return ''
+    if re.fullmatch(r'[a-z0-9]+(?:[._/-][a-z0-9]+)*', text):
+        return _key(text)
+    models = _model_tokens(value, '', '')
+    return next(iter(models)) if len(models) == 1 else _key(value)
+
+
+def _resolved_part_key(code, name, specs):
+    if _text(code).endswith(('-', '/')):
+        prefix = _key(code)
+        models = {m for m in _model_tokens('', name, specs) if m.startswith(prefix) and len(m) > len(prefix)}
+        return next(iter(models)) if len(models) == 1 else None
+    return _part_key(code)
+
+
+def _identity_numbers(code, name, specs, part):
+    tokens = _description(name, specs)
+    if _part_key(code) and _part_key(code) != _key(code):
+        tokens += _description(code, '')
+    return {x for x in tokens if any(z.isdigit() for z in x) and x != part}
+
+
 def _rank(code, name, specs, record, code_f, name_f, specs_f):
     rc, rn, rs = (_text(record.get(f)) for f in (code_f, name_f, specs_f))
-    c, hc = _key(code), _key(rc)
+    c, hc = _resolved_part_key(code, name, specs), _resolved_part_key(rc, rn, rs)
+    if c is None or hc is None: return 0
     if c and hc and c != hc:
         return 0  # Two different, explicitly recorded part numbers: never text-match.
     a, b = _description(name, specs), _description(rn, rs)
     if c and hc and c == hc:
         # Equal P/N must not mask conflicting measurable specifications.
-        da = {x for x in a if any(z.isdigit() for z in x) and x != c}
-        db = {x for x in b if any(z.isdigit() for z in x) and x != hc}
+        da = _identity_numbers(code, name, specs, c)
+        db = _identity_numbers(rc, rn, rs, hc)
         if da and db and da != db: return 0
         return 100 if a and a == b else 90  # Exact P/N also works for code-only PO rows.
     if not a or not b: return 0
@@ -108,3 +141,5 @@ def match_quote_line(records, code, name, specs, *, code_field="item_code", name
     if len(same_snapshot) > 1:
         return None, "ambiguous"
     return chosen, "matched"
+
+
