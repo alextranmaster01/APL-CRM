@@ -1461,6 +1461,9 @@ class _QueryProxy:
 class _ClientProxy:
     def __init__(self, inner): self._inner = inner
     def table(self, name): return _QueryProxy(self._inner.table(name), table=name)
+    def rpc(self, name, params=None, **kwargs):
+        # Keep the underlying recovery/session transport for atomic expense RPCs.
+        return self._inner.rpc(name, params or {}, **kwargs)
 
 supabase = _ClientProxy(_raw_supabase)
 
@@ -9300,7 +9303,7 @@ def render_exec_panel():
     cards = [("💰 Tiền kẹt công nợ", ty(x["ar"]), f"quá hạn {ty(x['ar_late'])}", "bad" if x["ar_late"] else "ok"),
              ("🏦 Phải trả NCC", ty(x["ap"]) if can("pay_supplier") else "–", f"quá hạn {ty(x['ap_late'])}" if can("pay_supplier") else "không có quyền", "bad" if x["ap_late"] else "ok"),
              ("⏰ Đơn trễ", f"{x['late_n']}", "giao trễ · NCC trễ · chưa đặt", "bad" if x["late_n"] else "ok"),
-             ("📈 Margin tháng này", f"{x['m_pct']:.1f}%", f"doanh số {ty(x['m_rev'])}", "ok"),
+             ("📈 Margin PO tháng (dự toán)", f"{x['m_pct']:.1f}%", f"doanh số {ty(x['m_rev'])}", "ok"),
              ("⚠️ Rủi ro tuần này", f"{len(x['risks'])}", "PO có cảnh báo đỏ", "bad" if x["risks"] else "ok")]
     col = {"bad": "#F45D67", "ok": "#26D991"}
     st.markdown('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:6px 0 10px">' + "".join(
@@ -9494,12 +9497,12 @@ def render_today():
         try: render_po_profile(cached_po_groups())
         except Exception as e: st.caption(f"Chưa dựng được hồ sơ PO: {str(e)[:160]}")
 
-ALL_PAGES = ["Trung tâm công việc", "Việc hôm nay", "Báo cáo quản trị", "Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng"]
-NAV_GROUPS = {"Trung tâm công việc": "Tổng quan", "Việc hôm nay": "Tổng quan", "Báo cáo quản trị": "Tổng quan", "Dashboard": "Tổng quan", "Báo giá": "Bán hàng", "Quản lý PO": "Bán hàng", "Dự án": "Bán hàng",
+ALL_PAGES = ["Trung tâm công việc", "Việc hôm nay", "Báo cáo quản trị", "Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data", "Người dùng", "Chi phí"]
+NAV_GROUPS = {"Chi phí": "Tài chính", "Trung tâm công việc": "Tổng quan", "Việc hôm nay": "Tổng quan", "Báo cáo quản trị": "Tổng quan", "Dashboard": "Tổng quan", "Báo giá": "Bán hàng", "Quản lý PO": "Bán hàng", "Dự án": "Bán hàng",
               "Tracking": "Hàng về & giao", "Invoice(HQ)": "Hàng về & giao", "Giao nhận & sửa chữa": "Hàng về & giao",
               "Hóa đơn & Chứng từ": "Tài chính", "Kho hàng": "Dữ liệu", "Master data": "Dữ liệu", "Issue": "Quản trị", "Người dùng": "Quản trị"}
 # Icon 3D (Microsoft Fluent Emoji, MIT) ở static/3d/*.png – cần [server] enableStaticServing = true trong .streamlit/config.toml
-NAV_ICONS = {"Trung tâm công việc": "target", "Việc hôm nay": "sun", "Báo cáo quản trị": "chart_up", "Dashboard": "chart", "Báo giá": "memo", "Quản lý PO": "cart", "Dự án": "target", "Tracking": "truck", "Invoice(HQ)": "passport",
+NAV_ICONS = {"Chi phí": "card", "Trung tâm công việc": "target", "Việc hôm nay": "sun", "Báo cáo quản trị": "chart_up", "Dashboard": "chart", "Báo giá": "memo", "Quản lý PO": "cart", "Dự án": "target", "Tracking": "truck", "Invoice(HQ)": "passport",
              "Giao nhận & sửa chữa": "wrench", "Hóa đơn & Chứng từ": "card", "Kho hàng": "package", "Master data": "dividers", "Issue": "bug", "Người dùng": "people"}
 
 def ico3d(name): return f"url(app/static/3d/{name}.png)"
@@ -9544,11 +9547,11 @@ def workflow_focus_selection(kind, options, widget_key, key_fn=lambda x: x):
 # 31/10 v2: Kiện hàng + Invoice HQ về 1 tab ở Tracking; Issue thành tab của Việc hôm nay (Admin không có Việc hôm nay -> vẫn có trang Issue)
 NAV_MERGED = {"Báo cáo quản trị": "Dashboard", "Invoice(HQ)": "Tracking", "Issue": "Việc hôm nay"}
 NAV_ORDER = ["Trung tâm công việc", "Việc hôm nay", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Giao nhận & sửa chữa",
-             "Hóa đơn & Chứng từ", "Kho hàng", "Master data", "Issue", "Người dùng"]
+             "Hóa đơn & Chứng từ", "Chi phí", "Kho hàng", "Master data", "Issue", "Người dùng"]
 ROLE_PAGES = {
     "Giám đốc": ALL_PAGES,
     "Sales": ["Trung tâm công việc", "Việc hôm nay", "Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Dự án", "Issue", "Master data"],
-    "Kế toán": ["Trung tâm công việc", "Việc hôm nay", "Dashboard", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Issue", "Master data"],
+    "Kế toán": ["Chi phí", "Trung tâm công việc", "Việc hôm nay", "Dashboard", "Giao nhận & sửa chữa", "Tracking", "Invoice(HQ)", "Hóa đơn & Chứng từ", "Issue", "Master data"],
     "Admin": ["Trung tâm công việc", "Kho hàng", "Giao nhận & sửa chữa", "Issue", "Master data", "Người dùng"],
 }
 PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đốc", "Sales", "Kế toán"},
@@ -10668,7 +10671,7 @@ def decl_costs(decls, decl_lines=()):
         if linked: rest.append((linked, t, f, v))
     return by_ref, rest
 
-def item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines=(), epe=False):
+def item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines=(), epe=False, expenses=()):
     """GIÁ VỐN THỰC TẾ từng item của 1 PO khách, tính thẳng từ dữ liệu gốc (không lưu bản sao):
     giá mua = sổ trả NCC (đã trả: VND thực; chưa trả: dự kiến) chia theo trị giá dòng trong PO NCC, PO NCC chưa có lịch trả -> trị giá dòng PO NCC;
     thuế NK / cước / VAT = dòng tờ khai nối với dòng này + phần chưa nối của tờ khai chia theo trị giá; VAT nhập chỉ cộng cho DN chế xuất."""
@@ -10686,7 +10689,7 @@ def item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines=(), e
     by_ref, rest = decl_costs(decls, decl_lines)
     out = []
     for ref, o in refs.items():
-        if safe_str(o.get("customer_po")).strip().upper() != key or (customer and not customer_match(customer, o.get("customer"))): continue
+        if safe_str(o.get("customer_po")).strip().upper() != key or (customer and safe_str(o.get("customer")).strip() and not customer_match(customer, o.get("customer"))): continue
         k = ref.split("|")[0].upper()
         buy = paid[k][0] * w(k, o) if k in paid else to_float(o.get("total_vnd"))
         t, f, v = by_ref.get(_ref_norm(*ref.split("|")), [0.0, 0.0, 0.0])
@@ -10702,9 +10705,10 @@ def item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines=(), e
         out.append({"PO NCC": ref.split("|")[0], "Mã hàng": safe_str(o.get("item_code")), "Tên hàng": safe_str(o.get("item_name")), "SL": qty,
                     "Giá mua": buy, "Thuế NK": t, "Cước": f, "VAT nhập": v, "Giá vốn": landed, "Giá vốn / 1": landed / qty if qty else 0.0,
                     "_ref": ref, "_paid": k in paid, "_paid_all": paid.get(k, [0, False])[1], "_decl": has_decl, "_by_line": from_lines})
-    return out
+    from erp_expenses import actual_shipping, allocate_shipping
+    return allocate_shipping(out, actual_shipping(expenses, customer, po))
 
-def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False, decl_lines=()):
+def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False, decl_lines=(), expenses=()):
     """Lãi 1 PO khách: dự kiến (bảng chi phí PO) và THỰC = dự kiến + (dự kiến − thực) của giá mua, thuế NK, cước, VAT (chỉ DN chế xuất).
     Số thực lấy từ item_landed_cost (một nguồn: giá vốn từng item = tổng lãi PO). Chỉ thay khi đã có dữ liệu: giá mua khi có sổ trả NCC,
     thuế/cước/VAT khi có tờ khai gắn PO NCC (theo dòng nếu đã nối dòng, còn lại chia theo trị giá)."""
@@ -10717,7 +10721,7 @@ def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False,
         except Exception: pass
     est = {k: sum(to_float(r.get(c)) for r in full) for k, c in (("buy", "Total buying price(VND)"), ("tax", "Import tax(%)"),
                                                                 ("ship", "Transportation"), ("vat", "VAT"))}
-    items = item_landed_cost(po, "", sup_orders, sup_pays, decls, decl_lines, epe)
+    items = item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines, epe, expenses=expenses)
     act, src = dict(est), []
     if any(i["_paid"] for i in items):
         act["buy"] = sum(i["Giá mua"] for i in items)
@@ -10726,6 +10730,11 @@ def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False,
         act.update(tax=sum(i["Thuế NK"] for i in items), ship=sum(i["Cước"] for i in items),
                    vat=sum(i["VAT nhập"] for i in items) if epe else est["vat"])
         src.append("tờ khai" + (" theo dòng" if any(i["_by_line"] for i in items) else ""))
+    from erp_expenses import actual_shipping
+    _actual_ship = actual_shipping(expenses, customer, po)
+    if _actual_ship is not None:
+        act["ship"] = float(_actual_ship)
+        src.append("vận chuyển thực tế từ sổ Chi phí (thay tạm tính/cước tờ khai)")
     real = exp + sum(est[k] - act[k] for k in est)
     return {"exp": exp, "real": real, "src": ", ".join(src) or "chưa có dữ liệu thực", "has_cost": bool(full), "items": items}
 
@@ -10744,12 +10753,14 @@ def report_data(a, b, today=None):
     got = [p for p in pays if is_paid_row(p) and inr(p.get("payment_date"))]
     due = [p for p in pays if not is_paid_row(p) and safe_str(p.get("invoice_no")) and parse_date(p.get("eta_payment"))]
     hist, sups = fetch_all_rows("crm_shared_history"), fetch_all_rows("db_supplier_orders")
+    from erp_expenses import read_rows as read_company_expenses
+    _report_expenses = read_company_expenses(supabase)
     prof = []
     for (cus, po), rs in sorted(pos.items(), key=lambda x: x[0][1]):
-        p = po_profit_actual(po, cus, hist, sups, sp, dc, is_epe_customer(cus), dl)
+        p = po_profit_actual(po, cus, hist, sups, sp, dc, is_epe_customer(cus), dl, expenses=_report_expenses)
         prof.append({"PO": po, "Khách": cus, "Doanh số": sum(to_float(r.get("total_price")) for r in rs),
                      "Lãi dự kiến": p["exp"], "Lãi thực": p["real"], "Chênh": p["real"] - p["exp"], "Nguồn số thực": p["src"]})
-    return {"n_quote": len({safe_str(q.get("quote_no")) for q in ql} - {""}), "n_quote_cust": len({norm_key(q.get("customer")) for q in ql} - {""}),
+    return {"company_expenses": _report_expenses, "n_quote": len({safe_str(q.get("quote_no")) for q in ql} - {""}), "n_quote_cust": len({norm_key(q.get("customer")) for q in ql} - {""}),
             "quote_value": sum(to_float(q.get("total_price_vnd")) for q in ql), "n_po": len(pos), "n_po_cust": len({c for c, _ in pos}),
             "revenue": sum(to_float(o.get("total_price")) for o in orders), "paid_sup": sum(to_float(p.get("amount_vnd_paid")) for p in paid_sup),
             "import_tax": sum(to_float(d.get("import_tax")) for d in imp), "vat_in": sum(to_float(d.get("vat")) for d in imp),
@@ -10880,7 +10891,7 @@ def render_report():
             st.dataframe(pd.DataFrame(d["profit_rows"]), hide_index=True, width="stretch",
                          column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Doanh số", "Lãi dự kiến", "Lãi thực", "Chênh")})
             st.caption("Lãi thực = lãi dự kiến + (dự kiến − thực) của giá mua (sổ trả NCC, tỷ giá thực), thuế NK + cước (tờ khai), VAT nhập (chỉ khách DN chế xuất). "
-                       "Chưa có số thực thì giữ số dự kiến.")
+                       "Vận chuyển đã chốt tại Chi phí thay số tạm tính/cước tờ khai. Chưa có số thực thì giữ số dự kiến.")
         else: st.info("Không có PO khách trong kỳ.")
     with t2:
         cw = pd.DataFrame(cash_weeks(d["cash_in"], d["cash_out"], today))
@@ -10903,9 +10914,9 @@ def render_report():
         if pick:
             r = d["profit_rows"][opts.index(pick)]
             items = item_landed_cost(r["PO"], r["Khách"], fetch_all_rows("db_supplier_orders"), supplier_pay_rows() or [], decl_rows() or [],
-                                     decl_line_rows(), is_epe_customer(r["Khách"]))
+                                     decl_line_rows(), is_epe_customer(r["Khách"]), expenses=d.get("company_expenses",[]))
             if items:
-                df = pd.DataFrame([{k: v for k, v in i.items() if not k.startswith("_")} | {"Nguồn thuế/cước": "theo dòng tờ khai" if i["_by_line"]
+                df = pd.DataFrame([{k: v for k, v in i.items() if not k.startswith("_")} | {"Nguồn thuế/cước": "cước thực từ Chi phí; thuế theo tờ khai" if i.get("_expense_ship") else "theo dòng tờ khai" if i["_by_line"]
                                     else ("chia theo trị giá" if i["_decl"] else "chưa có tờ khai"), "Nguồn giá mua": ("đã trả NCC" if i["_paid_all"] else "sổ trả NCC (1 phần)")
                                     if i["_paid"] else "giá PO NCC"} for i in items])
                 st.dataframe(df, hide_index=True, width="stretch", column_config=num(df))
@@ -11665,6 +11676,11 @@ with st.sidebar:
 # Staging-only taskbar: render after navigation and before page content.
 # UX A: bỏ taskbar (trùng menu bên trái)
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
+if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
+    from erp_expenses import render as render_company_expenses
+    render_company_expenses(st, pd, supabase, db_insert, clear_data_cache,
+        safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date())
+
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
@@ -11946,6 +11962,7 @@ if t1:
                 _go_page("Người dùng")
                 st.rerun()
 
+    st.caption("Báo cáo quản trị và lãi theo PO phản ánh phạm vi từng PO. KPI lợi nhuận sau phí bên dưới trừ thêm chi phí công ty cùng kỳ; khoản chưa đối soát chưa chốt vào lãi.")
     if can("see_price"): render_exec_panel()   # 5 chỉ số điều hành + Top rủi ro (06/11)
     if can("see_price") or can("see_cost") or can("pay_supplier"):
         with st.container(border=True, key="pt_box"): render_period_trade()
@@ -11998,7 +12015,13 @@ if t1:
     profit_base = _prep(_valid_hist, "date", "total_price_vnd", "customer")
 
     rev_all = rev.copy()      # doanh số theo PO mọi năm (cho phần mục tiêu doanh số)
-    years = sorted((y for y in set(rev["Year"]) | set(cost["Year"]) | set(prof["Year"]) if y.isdigit() and len(y) == 4), reverse=True)
+    from erp_expenses import read_rows as read_company_expenses
+    _company_expense_rows, _company_expense_error = [], False
+    if can("see_cost") and can("see_price"):
+        try: _company_expense_rows = read_company_expenses(supabase)
+        except Exception: _company_expense_error = True
+    _expense_years = {str(r["expense_date"])[:4] for r in _company_expense_rows}
+    years = sorted((y for y in _expense_years | set(rev["Year"]) | set(cost["Year"]) | set(prof["Year"]) if y.isdigit() and len(y) == 4), reverse=True)
     _yc = st.columns([1, 6], vertical_alignment="bottom")
     sel_year = _yc[0].selectbox("Năm", ["Tất cả"] + years, key="dash_year")
     _yc[1].checkbox("Tính cả doanh số từ Kho hàng", value=True, key="dash_kho",
@@ -12016,6 +12039,24 @@ if t1:
     revenue_total = rev["Amount"].sum()
     cost_total = cost["Amount"].sum()
     profit_total = prof["Amount"].sum() if not prof.empty else None
+    # Profit already includes PO fees: only approved additional expenses reduce it.
+    from erp_expenses import read_rows as read_company_expenses, summarize as summarize_expenses, profit_adjustment, ADDITIONAL, PENDING
+    _expense_totals = None
+    if can("see_cost") and can("see_price"):
+        try:
+            if _company_expense_error: raise RuntimeError("Expense ledger unavailable")
+            _expense_totals, _ = summarize_expenses(_company_expense_rows, None if sel_year == "Tất cả" else sel_year)
+            if profit_total is not None:
+                _company_po_cost = profit_base["Amount"].sum() - profit_total
+                _expense_delta = float(profit_adjustment(_company_expense_rows, db_hist.to_dict("records"), None if sel_year == "Tất cả" else sel_year))
+                profit_total += _expense_delta
+                st.metric("Tổng chi phí trên các dòng đã có giá vốn + chi bổ sung", fmt_num(_company_po_cost - _expense_delta) + " VND")
+            st.caption(f"Chi bổ sung đã trừ: {float(_expense_totals[ADDITIONAL]):,.0f} VND · Chờ đối soát: {float(_expense_totals[PENDING]):,.0f} VND. Vận chuyển thực tế đã chốt PO thay khoản tạm tính; khoản đã trong giá vốn không trừ lần hai.")
+            if _expense_totals[PENDING]: st.warning("Còn chi phí chờ đối soát; lợi nhuận sau phí chưa chốt.")
+        except Exception:
+            profit_total = None
+            st.warning("Chưa đọc được hoặc chưa đối chiếu được chi phí với PO: tạm ẩn lợi nhuận sau phí để tránh báo lãi sai.")
+
     margin_base = profit_base["Amount"].sum()
     margin_pct = (profit_total / margin_base * 100) if profit_total is not None and margin_base > 0 else None
 
@@ -12032,7 +12073,7 @@ if t1:
     kpi(c2, "Chi phí mua hàng (PO NCC)", fmt_short(cost_total) if SEE_COST else LOCK, f"VND · {len(cost)} dòng hàng" if SEE_COST else "Không có quyền xem giá vốn")
     if SEE_COST and SEE_PRICE:
         kpi(c3, "Lợi nhuận sau phí", fmt_short(profit_total) if profit_total is not None else "—",
-            f"Ước tính · {len(prof)} dòng đủ doanh số và chi phí" if profit_total is not None else "Chưa đủ dữ liệu chi phí",
+            f"Ước tính sau chi bổ sung · {len(prof)} dòng có giá vốn" if profit_total is not None else "Chưa đủ dữ liệu chi phí",
             "good" if profit_total is not None and profit_total > 0 else "bad" if profit_total is not None and profit_total < 0 else "")
         kpi(c4, "Biên lợi nhuận", f"{margin_pct:.1f}%" if margin_pct is not None else "—",
             f"Trên {fmt_num(margin_base)} VND từ bảng chi phí" if margin_pct is not None else "Chưa có doanh số và lợi nhuận cùng nguồn",
