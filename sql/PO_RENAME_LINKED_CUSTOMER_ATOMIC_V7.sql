@@ -1,19 +1,20 @@
--- Unicode folding for the Python norm_key used by crm_po_follow.follow_key.
--- The SHA1 identity must be reproduced before and after a PO rename.
+-- V7: V6 plus destination-only collision protection and complete preflight.
+-- Install this self-contained revision; V6 is retained only as the audited baseline.
+-- Immutable quote snapshots stay unchanged; indexed quote_no follows the PO.
+BEGIN;
 CREATE OR REPLACE FUNCTION public.crm_po_fold_key(p_text text)
-RETURNS text LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog
-AS $fold$ SELECT regexp_replace(translate(lower(replace(coalesce(p_text,''),'đ','d')),
- 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿāăąćĉċčďđēĕėęěĝğġģĥĩīĭįĵķĺļľńņňōŏőŕŗřśŝşšţťũūŭůűųŵŷźżžơưǎǐǒǔǖǘǚǜǟǡǧǩǫǭǰǵǹǻȁȃȅȇȉȋȍȏȑȓȕȗșțȟȧȩȫȭȯȱȳạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ','aaaaaaceeeeiiiinooooouuuuyyaaaccccddeeeeegggghiiiijklllnnnooorrrssssttuuuuuuwyzzzouaiouuuuuaagkoojgnaaaeeiioorruusthaeooooyaaaaaaaaaaaaeeeeeeeeiioooooooooooouuuuuuuyyyy'),'[^a-z0-9]','','g') $fold$;
+ RETURNS text
+ LANGUAGE sql SECURITY INVOKER
+ IMMUTABLE
+ SET search_path TO 'pg_catalog'
+AS $function$ SELECT regexp_replace(normalize(replace(lower(coalesce(p_text,'')),'đ','d'), NFD),'[^a-z0-9]','','g') $function$
+;
 REVOKE ALL ON FUNCTION public.crm_po_fold_key(text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.crm_po_fold_key(text) TO service_role;
-
--- APL-CRM | linked Customer PO atomic rename, staging migration 2026-11-12
--- Review on staging first. All DML in a single PostgreSQL function transaction.
--- No financial amounts, quantities or supplier PO numbers are changed.
--- SECURITY INVOKER: service_role ONLY; no anon/authenticated access.
-CREATE OR REPLACE FUNCTION public.crm_rename_linked_customer_po(
- p_customer text, p_old text, p_new text, p_actor text, p_dry_run boolean DEFAULT true)
-RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp
+CREATE OR REPLACE FUNCTION public.crm_rename_linked_customer_po(p_customer text, p_old text, p_new text, p_actor text, p_dry_run boolean DEFAULT true)
+ RETURNS jsonb
+ LANGUAGE plpgsql SECURITY INVOKER
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE
  c text := upper(btrim(coalesce(p_customer,'')));
@@ -24,11 +25,12 @@ DECLARE
  table_name text; customer_col text; po_col text;
  affected int; total_rows int := 0; source_rows int := 0;
  result jsonb := '{}'::jsonb;
- mappings jsonb := '[["db_customer_orders", "customer", "po_number"], ["db_supplier_orders", "customer", "customer_po"], ["crm_purchases", "customer", "po_no"], ["crm_po_follow", "customer", "po_no"], ["crm_payments", "partner", "po_no"], ["crm_tracking", "partner", "po_no"], ["crm_documents", "customer", "po_no"], ["crm_po_files", "customer", "customer_po"], ["crm_supplier_payments", "customer", "customer_po"], ["crm_quote_outcomes", "customer", "po_no"], ["crm_company_expenses", "customer", "customer_po"], ["crm_customs_valuation_lines", "customer", "customer_po"], ["crm_paid_history", "customer", "po_no"], ["crm_payment_tracking", "customer", "po_no"], ["crm_po_tracking", "customer", "po_no"], ["crm_sales_history", "customer", "po_number"], ["crm_delivery_logs", "customer_name", "po_number"], ["crm_order_tracking", "partner", "po_no"], ["crm_orders", "partner_name", "po_number"], ["crm_po_list", "Customer", "PO_no"]]'::jsonb;
+ mappings jsonb := '[["db_customer_orders", "customer", "po_number"], ["crm_shared_history", "customer", "quote_no"], ["db_supplier_orders", "customer", "customer_po"], ["crm_purchases", "customer", "po_no"], ["crm_po_follow", "customer", "po_no"], ["crm_payments", "partner", "po_no"], ["crm_tracking", "partner", "po_no"], ["crm_documents", "customer", "po_no"], ["crm_po_files", "customer", "customer_po"], ["crm_supplier_payments", "customer", "customer_po"], ["crm_quote_outcomes", "customer", "po_no"], ["crm_company_expenses", "customer", "customer_po"], ["crm_customs_valuation_lines", "customer", "customer_po"], ["crm_paid_history", "customer", "po_no"], ["crm_payment_tracking", "customer", "po_no"], ["crm_po_tracking", "customer", "po_no"], ["crm_sales_history", "customer", "po_number"], ["crm_delivery_logs", "customer_name", "po_number"], ["crm_order_tracking", "partner", "po_no"], ["crm_orders", "partner_name", "po_number"], ["crm_po_list", "Customer", "PO_no"]]'::jsonb;
  candidates jsonb := '[["crm_bill_inbox", "po_no"], ["crm_customs_valuation_batches", "customer_po"], ["crm_project_costs", "ref_po"]]'::jsonb;
  item jsonb; discovered record;
  matched int; follow_row record; follow_n integer; follow_old_key text; follow_new_key text; matched_key boolean;
 BEGIN
+ IF p_dry_run IS NULL THEN RAISE EXCEPTION 'Thiếu chế độ xem trước/lưu'; END IF;
  IF c='' OR o='' OR n='' OR btrim(coalesce(p_actor,''))='' THEN
    RAISE EXCEPTION 'Thiếu khách, PO cũ/mới hoặc người thao tác'; END IF;
  IF o=n OR length(n)>100 OR length(c)>200 THEN
@@ -39,10 +41,6 @@ BEGIN
  -- from racing our before/after snapshot (fail fast rather than hang indefinitely).
  PERFORM set_config('lock_timeout','5000ms',true);
  PERFORM pg_advisory_xact_lock(hashtext('crm-po-rename:'||c));
- -- Forbid reusing historical aliases even across multiple generations of renames.
- IF EXISTS(SELECT 1 FROM public.crm_po_aliases WHERE customer_key=c AND alias_po=n)
- OR EXISTS(SELECT 1 FROM public.crm_po_registry WHERE customer_key=c AND current_po=n)
- THEN RAISE EXCEPTION 'PO mới đã tồn tại hoặc từng được sử dụng'; END IF;
  -- Unknown PO-like columns must be reviewed before any data change. This guard
  -- ensures newly added tables do not silently leave old references behind.
  FOR discovered IN
@@ -67,13 +65,17 @@ BEGIN
    SELECT z->>0 AS x FROM jsonb_array_elements(mappings) z
    UNION ALL SELECT z->>0 FROM jsonb_array_elements(candidates) z
    UNION ALL SELECT unnest(ARRAY['crm_po_registry','crm_po_aliases','crm_po_change_log',
-       'crm_customs_decl','crm_projects','crm_po_archive','crm_quotations_log'])
+       'crm_customs_decl','crm_projects','crm_po_archive','crm_quotations_log','crm_progress_events'])
  ) v ORDER BY x
  LOOP
    IF to_regclass(format('public.%I',table_name)) IS NULL THEN
        RAISE EXCEPTION 'Thiếu bảng bắt buộc: %', table_name; END IF;
    EXECUTE format('LOCK TABLE public.%I IN SHARE ROW EXCLUSIVE MODE',table_name);
  END LOOP;
+ -- Forbid reusing historical aliases even across multiple generations of renames.
+ IF EXISTS(SELECT 1 FROM public.crm_po_aliases WHERE customer_key=c AND alias_po=n)
+ OR EXISTS(SELECT 1 FROM public.crm_po_registry WHERE customer_key=c AND current_po=n)
+ THEN RAISE EXCEPTION 'PO mới đã tồn tại hoặc từng được sử dụng'; END IF;
  -- Track only customer-owned records; never rename supplier PO tracking accidentally.
  IF EXISTS(SELECT 1 FROM public.crm_tracking
    WHERE upper(btrim(coalesce(partner,'')))=c AND upper(btrim(coalesce(po_no,'')))=o
@@ -82,8 +84,18 @@ BEGIN
    WHERE upper(btrim(coalesce(partner,'')))=c AND upper(btrim(coalesce(po_no,'')))=o
      AND upper(btrim(coalesce(order_type,''))) <> 'KH')
  THEN RAISE EXCEPTION 'PO có tracking loại NCC hoặc chưa phân loại: chặn đổi'; END IF;
+ -- Preserve the existing served-follow immutability contract. Preview must
+ -- refuse the same operation that the delivery guard would reject at commit.
+ IF EXISTS(SELECT 1 FROM public.crm_po_follow f
+   WHERE upper(btrim(coalesce(f.customer,'')))=c AND upper(btrim(coalesce(f.po_no,'')))=o
+    AND (lower(btrim(coalesce(f.status,''))) IN ('delivered','partial','partially_delivered')
+      OR nullif(btrim(f.delivered_date),'') IS NOT NULL
+      OR coalesce(nullif(to_jsonb(f)->>'delivered_qty','')::numeric,0)>0))
+ THEN RAISE EXCEPTION 'PO đã giao/đã giao một phần: cần quy trình đổi mã được phê duyệt, không bỏ khóa bảo vệ'; END IF;
  -- Follow keys derive from PO+customer+date+item+duplicate index. They will
  -- be recomputed atomically below, using the original SHA1 and inferred n.
+ -- crm_shared_history.config_data stores immutable quote snapshots (often cross-PO);
+ -- keep its original JSON unchanged while updating only the indexed quote_no identity.
  -- Multi-value and embedded string fields cannot be rewritten without proving
  -- token boundaries; fail closed when they appear to mention old PO.
  IF EXISTS(SELECT 1 FROM public.crm_customs_decl
@@ -93,9 +105,6 @@ BEGIN
  OR EXISTS(SELECT 1 FROM public.crm_po_archive WHERE o=ANY(
        SELECT upper(btrim(v)) FROM unnest(coalesce(po_numbers,ARRAY[]::text[])) v))
  OR EXISTS(SELECT 1 FROM public.crm_quotations_log
-       WHERE upper(btrim(coalesce(customer,'')))=c
-         AND position(o in upper(coalesce(config_data::text,'')))>0)
- OR EXISTS(SELECT 1 FROM public.crm_shared_history
        WHERE upper(btrim(coalesce(customer,'')))=c
          AND position(o in upper(coalesce(config_data::text,'')))>0)
  OR EXISTS(SELECT 1 FROM public.crm_progress_events
@@ -118,12 +127,11 @@ BEGIN
    table_name:=item->>0; customer_col:=item->>1; po_col:=item->>2;
    EXECUTE format('SELECT count(*) FROM public.%I WHERE upper(btrim(coalesce(%I::text,'''')))= $1 AND upper(btrim(coalesce(%I::text,'''')))= $2',table_name,customer_col,po_col)
      INTO matched USING c,o;
-   IF matched>0 THEN
-     -- New number under same customer already exists in any destination table.
+   -- Check every destination, including tables with no old-number rows.
+   -- New number under same customer already exists in any destination table.
      EXECUTE format('SELECT count(*) FROM public.%I WHERE upper(btrim(coalesce(%I::text,'''')))= $1 AND upper(btrim(coalesce(%I::text,'''')))= $2',table_name,customer_col,po_col)
        INTO affected USING c,n;
-     IF affected>0 THEN RAISE EXCEPTION 'PO mới đã có dữ liệu tại %',table_name; END IF;
-   END IF;
+   IF affected>0 THEN RAISE EXCEPTION 'PO mới đã có dữ liệu tại %',table_name; END IF;
    -- Prevent silently leaving a customer PO embedded in comma-separated or
    -- free-form PO fields (e.g. a document referencing two customer POs).
    EXECUTE format('SELECT count(*) FROM public.%I WHERE upper(btrim(coalesce(%I::text,'''')))=$1 AND position($2 in upper(coalesce(%I::text,'''')))>0 AND upper(btrim(coalesce(%I::text,'''')))<>$2',
@@ -156,11 +164,7 @@ BEGIN
       INSERT INTO public.crm_po_aliases(customer_key,alias_po,po_uid) VALUES(c,o,k);
     END IF;
  END IF;
- IF p_dry_run THEN
-   RETURN jsonb_build_object('dry_run',true,'customer',c,'old',o,'new',display_new,
-     'rows',total_rows,'source_lines',source_rows,'tables',result,'po_uid',k);
- END IF;
- -- Recompute derived follow_key inside this same transaction, before changing po_no.
+ -- Recompute crm_po_follow.follow_key inside this same transaction, before changing po_no.
  -- Verify the old key against the exact original hash; never guess n or a row.
  FOR follow_row IN SELECT id,po_no,customer,po_date,item_code,item_name,follow_key
    FROM public.crm_po_follow WHERE upper(btrim(coalesce(customer,'')))=c
@@ -184,7 +188,9 @@ BEGIN
           public.crm_po_fold_key(follow_row.item_code)||'|'||
           public.crm_po_fold_key(follow_row.item_name)||'|'||follow_n::text,
           'UTF8'),'sha1'),'hex'),20);
-         UPDATE public.crm_po_follow SET follow_key=follow_new_key WHERE id=follow_row.id;
+         IF NOT p_dry_run THEN
+           UPDATE public.crm_po_follow SET follow_key=follow_new_key WHERE id=follow_row.id;
+         END IF;
          matched_key:=true;
          EXIT;
       END IF;
@@ -193,6 +199,10 @@ BEGIN
      RAISE EXCEPTION 'Không tái tạo được follow_key của dòng %: không đổi PO',follow_row.id;
    END IF;
  END LOOP;
+ IF p_dry_run THEN
+   RETURN jsonb_build_object('dry_run',true,'customer',c,'old',o,'new',display_new,
+     'rows',total_rows,'source_lines',source_rows,'tables',result,'po_uid',k);
+ END IF;
  -- Database function call is one transaction. Exception from any UPDATE, UNIQUE,
  -- change log, or postcondition aborts all changes (nothing partially persists).
  FOR item IN SELECT value FROM jsonb_array_elements(mappings)
@@ -220,6 +230,9 @@ BEGIN
  RETURN jsonb_build_object('dry_run',false,'customer',c,'old',o,'new',display_new,
        'rows',total_rows,'source_lines',source_rows,'tables',result,'po_uid',k);
 END;
-$function$;
+$function$
+;
 REVOKE ALL ON FUNCTION public.crm_rename_linked_customer_po(text,text,text,text,boolean) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.crm_rename_linked_customer_po(text,text,text,text,boolean) TO service_role;
+NOTIFY pgrst, 'reload schema';
+COMMIT;

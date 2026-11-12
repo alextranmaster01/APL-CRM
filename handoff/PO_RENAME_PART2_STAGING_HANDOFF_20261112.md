@@ -1,41 +1,83 @@
-# APL-CRM — Customer PO linked rename, Part 2 (2026-11-12)
+# Linked customer PO release gate — 12 November 2026
 
-## Status / environment
+## Decision: NO GO
 
-- Source: user's APL-CRM-main.zip plus prior Part 2 safety patch; see `streamlit_app.py`, `sql/PO_UNIFIED_DOSSIER_V4.sql`.
-- Updated: `streamlit_app.py`, new atomic RPC `sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V4.sql`, tests.
-- Supabase **APL-CRM-STAGING** project `qxmmqwrnbfibhvdimusl`: final RPC migration installed and tested. **MAIN/production not modified by this handoff**.
-- Staging migrations (applied during debugging): `apl_customer_po_rename_atomic_guarded_v1`, `apl_customer_po_rename_follow_rekey_v2`, `apl_customer_po_rename_json_cast_v3`, `apl_customer_po_rename_multiref_guard_v4`. Final source of truth is `PO_RENAME_LINKED_CUSTOMER_ATOMIC_V4.sql`, not earlier revisions.
+PR #217 remains draft. MAIN and production database have not been changed.
+The user prefers deleting/recreating an incorrectly entered PO if rename risks
+existing software behavior. This is not authorization to delete a specific PO.
+No PO was deleted, recreated, or permanently renamed during this session.
 
-## Functional change
+## Actual revisions
 
-- Customer PO manager uses `preview_rename_customer_po` and `rename_customer_po` with `crm_rename_linked_customer_po(..., p_dry_run=...)`.
-- Stock-only rename keeps legacy RPC intentionally, not the customer PO linked RPC.
-- RPC accepts exact `(customer, old PO)`, validates new PO collisions/aliases, locks and writes the permitted customer-owned PO refs, rewrites derived `crm_po_follow.follow_key` from the exact SHA1 formula, and records a durable registry/alias/change log in one database transaction.
-- No price, tax, quantity, payment value, invoice total, or supplier PO is changed.
-- Dangerous cases are explicitly rejected, NOT silently rewritten: multiple POs embedded in one cell, customerless PO references, historical quotation/customs/projects strings, ambiguous supplier tracking, or unexpected schema references.
-- Extra UI audit/cache errors after a confirmed DB commit are best-effort so the UI does not incorrectly report a rollback.
+- PR originally contained SQL V5 and a stale V4 handoff.
+- Recovered V6 from staging, including indexed `crm_shared_history.quote_no`
+  updates while preserving immutable `config_data` snapshots.
+- Reproduced a V6 bug: destination-only rows were not checked for new-number
+  collisions. The minimal rollback probe accepted an existing history identity.
+- V7 rejects collisions in every mapped destination, checks aliases under table
+  locks, also locks progress events, and validates derived follow keys in preview.
+- V7 uses PostgreSQL NFD normalization for the Python follow-key normalization.
+- Existing served-follow immutability prevents identity changes after delivery.
+  V7 now rejects these in preview. That protection was not disabled or weakened.
+- Only `sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V7.sql` is the release candidate.
+  The SQL assumes the existing registry, aliases, audit and mapped-table schema;
+  it is not a bootstrap migration for an empty database.
 
-## Verified
+## Fresh evidence
 
-- `python -m py_compile streamlit_app.py` PASS.
-- `pytest -q tests/test_po_rename_atomic_contract.py tests-erp/test_erp_po_hub.py tests-erp/test_erp_guardrails.py tests/test_company_expenses_ledger.py`: 42 passed, 11 subtests passed.
-- Staging RPC dry-run 30 sample POs: 29 PASS, 1 blocked for ambiguous history on prior version; final V4 tests below supersede.
-- Staging final migration: 40 sample linked POs executed inside exception-controlled subtransactions to verify exact customer lines and follow rows, then deliberately rolled back: **36 successful updates with verified postconditions and rollback, 4 correctly blocked** (3 multi-PO documents, 1 ambiguous history).
-- Post-test residue: 0 customer orders, 0 PO-follow records, 0 registry rows, 0 audit rows from E2E suffix/actor.
-- RPC grants: anon=false; authenticated=false; service_role=true; helper anon=false.
+Staging project: `qxmmqwrnbfibhvdimusl`.
+V7 migrations: `apl_customer_po_rename_destination_collision_v7` and
+`apl_customer_po_rename_v7_served_preflight`.
 
-## Hard limits: NOT production acceptance
+- 40 current sample PO rollback cases: 18 PASS, 22 BLOCKED, 0 unexpected failures.
+  All 22 blocked samples have delivered/partially delivered follow rows. Earlier
+  references to 36 PASS / 4 BLOCKED do not describe the current protected schema.
+- For each successful case, all 21 mapped tables were compared: no old refs,
+  unchanged non-reference fields including money/quantity/date and history JSON,
+  unchanged unrelated rows, and durable change log present inside the transaction.
+- Full snapshots of all 21 mapped tables plus registry/aliases/change log matched
+  after every deliberate rollback. No surviving fixture rows.
+- Five targeted database guard tests PASS: collision in preview and commit,
+  served-row protection in preview and commit, invalid follow key in preview.
+- RPC/helper privileges: anon=false, authenticated=false, service_role=true.
+- Focused Python suite: 68 PASS, 15 subtests PASS (includes workflow and expense tests).
+- Broader first offline run: 3,988 PASS, 1 SKIP, 1,214 subtests PASS; three failures.
+  One missing local `origin/main` history; one initially absent `web/lib/progress.ts`
+  (restored); one stale staging-environment string assertion (replaced with four
+  actual evaluations of the existing staging/database mismatch guard).
+- Historical visual suite cannot collect locally without historical Git objects.
+  The CI checkout retains full history; these checks must not be skipped to merge.
 
-- No browser-based, deployed Streamlit UI walkthrough yet. Code QA + Supabase SQL E2E are not evidence of UI deployment.
-- MAIN has not been updated by this package. Do not assume production status.
-- 4/40 sampled POs were **intentionally not renamed**. A custom reconciliation workflow is needed for their multi-PO/ambiguous history cases; bypassing guards would risk silent data corruption.
-- Security advisors reported existing broader staging RLS/no-policy informational notices; they were not altered as part of this scoped fix.
-- If deploying elsewhere, apply only the **V4** migration on a schema-matched staging database, then run the 40-case rollback suite before promoting.
+## Real Streamlit verification
 
-## Usage
+URL: https://apl-crm-test.streamlit.app/ (session token deliberately omitted).
+User authenticated an Admin/Director session. Current staging source is
+`1e93ed58412b12f89fe39eb035f397df741bb8eb` and already contains the same linked
+RPC/preflight UI as PR #217; the earlier statement that deployed UI was stock-only
+is stale. Browser navigation reached PO management, rename search, explicit result
+selection and the final-number form. Preview for TEST-R-PO140 returned 33 refs.
+An unauthenticated commit was not attempted. No successful browser save/rename or
+post-commit cross-tab UI acceptance has been claimed.
 
-1. Install the V4 SQL in staging (already installed in staging named above).
-2. Deploy this source on a staging Streamlit branch and authenticate an authorized user. Verify customer PO preview and password confirmation for an allow-listed test PO.
-3. Check Tracking, supplier order, cost, financial ledgers, document rows, quote links, and `crm_po_change_log` against the exact customer + PO identity.
-4. Promote to MAIN only after interactive UI acceptance and production backup.
+## Remaining mandatory gates
+
+1. CI must pass on the exact updated PR SHA, including full historical checks,
+   app startup and navigation smoke. The previous SHA had no Python Actions runs.
+2. Product decision needed for served POs: retain current identity lock, or design
+   and independently verify a narrowly authorized identity correction transaction.
+   Never disable served/financial protection to force a rename.
+3. Complete browser save and cross-tab verification on disposable staging data
+   only if the rename release is still wanted. Read-only preview is not acceptance.
+4. Production: verify recoverable backup, full schema/trigger compatibility,
+   migration and role checks before deployment. Production currently lacks both
+   linked RPC and fold helper; it was inspected read-only, not migrated.
+5. Deleting/recreating a linked PO is not an alternative safe migration. Existing
+   `crm_recovery.plan_delete` closes over supplier orders, delivery, payments,
+   quote/history and other children; documents are soft-deleted. Recreating only
+   the customer PO cannot recreate those business records automatically.
+
+## Repeatable staging checks
+
+- `sql/TEST_PO_LINKED_RENAME_ROLLBACK.sql` — 40 rollback cases, all-field invariants.
+- `sql/TEST_PO_LINKED_RENAME_GUARDS.sql` — minimal guard regression fixtures.
+- Never run these write/rollback suites on production as an acceptance shortcut.

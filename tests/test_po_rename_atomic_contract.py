@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import Mock
 
 ROOT=Path(__file__).resolve().parents[1]
-SQL=(ROOT/'sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V5.sql').read_text()
-SRC=(ROOT/'streamlit_app.py').read_text()
+SQL=(ROOT/'sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V7.sql').read_text(encoding='utf-8')
+SRC=(ROOT/'streamlit_app.py').read_text(encoding='utf-8')
 
 class RenameTests(unittest.TestCase):
     @classmethod
@@ -69,9 +69,19 @@ class RenameTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'xem trước'):
             self.funcs['preview_rename_customer_po']('TEST','OLD','NEW')
 
-    def test_fail_closed_on_history_and_progress_events(self):
-        self.assertIn('FROM public.crm_shared_history',SQL)
+    def test_history_identity_and_snapshot_contract(self):
+        self.assertIn('["crm_shared_history", "customer", "quote_no"]',SQL)
+        self.assertNotIn('UPDATE public.crm_shared_history SET config_data',SQL)
         self.assertIn('FROM public.crm_progress_events',SQL)
+
+    def test_preview_validates_follow_keys_before_returning(self):
+        self.assertLess(SQL.index('IF NOT matched_key THEN'), SQL.index("'dry_run',true"))
+        self.assertIn("PO đã giao/đã giao một phần", SQL)
+
+    def test_collision_check_is_not_conditional_on_old_rows(self):
+        checks = SQL.split('-- Exact old/customer matching only.', 1)[1].split('-- Prevent silently', 1)[0]
+        self.assertNotIn('IF matched>0 THEN', checks)
+        self.assertIn('INTO affected USING c,n;', checks)
 
     def test_contract_rpc_transactions_and_security(self):
         self.assertIn('SECURITY INVOKER',SQL)
