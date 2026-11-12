@@ -19,7 +19,7 @@ begin
   if upper(o)=upper(n) then raise exception 'Số PO mới không khác số cũ'; end if;
   perform pg_advisory_xact_lock(hashtext('crm-customer-po-rename:'||upper(c)));
 
-  select count(*) into total from db_customer_orders where customer=c and po_number=o;
+  select count(*) into total from db_customer_orders where customer=c and upper(btrim(po_number))=upper(o);
   if total=0 then raise exception 'Không tìm thấy PO khách đã lưu (không dùng luồng PO Kho)'; end if;
   if exists(select 1 from db_customer_orders where customer=c and upper(btrim(po_number))=upper(n))
    or exists(select 1 from crm_po_registry where customer_key=upper(c) and current_po=upper(n))
@@ -42,29 +42,29 @@ begin
    then raise exception 'PO có tham chiếu Hải quan/Dự án/cấu hình chưa được đối soát; dừng an toàn'; end if;
 
   uid := crm_po_ensure_id(upper(c),upper(o),actor);
-  update db_customer_orders set po_number=n where customer=c and po_number=o;
+  update db_customer_orders set po_number=n where customer=c and upper(btrim(po_number))=upper(o);
   get diagnostics affected=row_count;
   if affected<>total then raise exception 'Số dòng PO khách bị thay đổi đồng thời'; end if;
   counts := counts || jsonb_build_object('customer_orders',affected);
-  update db_supplier_orders set customer_po=n where customer=c and customer_po=o;
+  update db_supplier_orders set customer_po=n where customer=c and upper(btrim(customer_po))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('supplier_orders',affected);
-  update crm_tracking set po_no=n where order_type='KH' and partner=c and po_no=o;
+  update crm_tracking set po_no=n where order_type='KH' and partner=c and upper(btrim(po_no))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('tracking',affected);
-  update crm_po_follow set po_no=n where customer=c and po_no=o;
+  update crm_po_follow set po_no=n where customer=c and upper(btrim(po_no))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('delivery_follow',affected);
-  update crm_payments set po_no=n where partner=c and po_no=o;
+  update crm_payments set po_no=n where partner=c and upper(btrim(po_no))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('payments',affected);
-  update crm_shared_history set quote_no=n where customer=c and quote_no=o;
+  update crm_shared_history set quote_no=n where customer=c and upper(btrim(quote_no))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('shared_history',affected);
-  update crm_quote_outcomes set po_no=n where customer=c and po_no=o;
+  update crm_quote_outcomes set po_no=n where customer=c and upper(btrim(po_no))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('quote_outcomes',affected);
-  update crm_purchases set po_no=n where customer=c and po_no=o;
+  update crm_purchases set po_no=n where customer=c and upper(btrim(po_no))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('stock',affected);
-  update crm_documents set po_no=n where customer=c and po_no=o;
+  update crm_documents set po_no=n where customer=c and upper(btrim(po_no))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('documents',affected);
-  update crm_po_files set customer_po=n where customer=c and customer_po=o;
+  update crm_po_files set customer_po=n where customer=c and upper(btrim(customer_po))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('files',affected);
-  update crm_supplier_payments set customer_po=n where customer=c and customer_po=o;
+  update crm_supplier_payments set customer_po=n where customer=c and upper(btrim(customer_po))=upper(o);
   get diagnostics affected=row_count; counts := counts || jsonb_build_object('supplier_payments',affected);
 
   update crm_po_registry set current_po=upper(n) where po_uid=uid;
