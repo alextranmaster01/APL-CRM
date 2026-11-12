@@ -7720,15 +7720,41 @@ ORDER_WAIT = "Chờ đặt hàng"
 ORDER_CONFIRM_HOURS = 24
 ORDER_SOON_HOURS = 4          # còn ≤ 4h tới hạn xác nhận -> cảnh báo sớm (chip cam)
 
-def upsert_tracking(po_no, partner, order_type, status, eta):
-    """Tạo dòng tracking nếu chưa có; nếu đã có thì chỉ cập nhật ETA (giữ nguyên trạng thái đang theo dõi)."""
-    exists = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("po_no")).upper() == safe_str(po_no).upper()]
+def upsert_tracking(po_no,partner,order_type,status,eta):
+    import unicodedata
+    def owner_key(value):
+        return ' '.join(unicodedata.normalize('NFKC', safe_str(value)).strip().casefold().split())
+    def same_owner(a, b):
+        return bool(owner_key(a)) and owner_key(a) == owner_key(b)
+    if not safe_str(po_no).strip() or not safe_str(partner).strip() or order_type not in ("KH", "NCC"):
+        raise ValueError("Tracking requires PO, partner and KH/NCC order type")
+    rows = fetch_all_rows("crm_tracking")
+    if _RUN_CACHE.get("_err_crm_tracking"):
+        raise RuntimeError("Tracking source unavailable; reload before saving")
+    related = [r for r in rows if po_key(r.get("po_no"))==po_key(po_no)
+               and safe_str(r.get("order_type"))==order_type]
+    if any(not safe_str(r.get("partner")).strip() for r in related):
+        raise ValueError("Reconcile Tracking rows with missing partner before saving")
+    exists=[r for r in related if po_key(r.get("po_no"))==po_key(po_no)
+        and same_owner(partner,r.get("partner")) and safe_str(r.get("order_type"))==order_type]
+    if len(exists)>1: raise ValueError("Tracking trùng khóa khách/NCC + PO; cần đối soát trước khi cập nhật.")
+    if exists and exists[0].get("id") is None: raise ValueError("Tracking row has no stable ID")
     if exists:
-        db_update("crm_tracking", {"eta": eta, "partner": partner}, "po_no", exists[0]["po_no"])
-    else:
-        db_insert("crm_tracking", [{"po_no": po_no, "partner": partner, "status": status, "order_type": order_type,
-                                    "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": eta,
-                                    "created_ts": datetime.utcnow().isoformat(timespec="seconds")}])
+        original = exists[0]
+        result = (supabase.table("crm_tracking").update({"eta":eta})
+                  .eq("id",original["id"]).eq("po_no",original["po_no"])
+                  .eq("partner",original["partner"]).eq("order_type",original["order_type"]).execute())
+    else: result = db_insert("crm_tracking",[{"po_no":po_no,"partner":partner,"status":status,"order_type":order_type,
+        "last_update":vn_now().strftime("%d/%m/%Y"),"eta":eta,"created_ts":datetime.utcnow().isoformat(timespec="seconds")}])
+    written = getattr(result, "data", None)
+    if (not isinstance(written,list) or len(written)!=1 or not isinstance(written[0],dict)
+        or written[0].get("id") is None or (exists and written[0]["id"]!=exists[0]["id"])
+        or po_key(written[0].get("po_no"))!=po_key(po_no)
+        or not same_owner(written[0].get("partner"),partner)
+        or written[0].get("order_type")!=order_type or written[0].get("eta")!=eta):
+        raise RuntimeError("Tracking write not confirmed; reload and reconcile before retry")
+    return written[0]
+
 
 def _focus_orphans(customer_po_key):
     """PO NCC của việc đang làm mà người dùng đã chọn PO khách gốc = customer_po (qua ncc_open_parent)."""
@@ -7747,17 +7773,14 @@ def ncc_orphan_box(po):
     if _q and not _hits: st.caption("Không có PO khách nào khớp số này.")
 
 def close_ncc_placeholders(customer_po, new_pos):
-    """Đặt NCC xong: gỡ dòng tracking 'Chờ đặt hàng' tạm dạng '<PO khách>-…' (chưa có item) để 1 việc không thành 2. Có audit."""
-    k, new = po_key(customer_po), {po_key(p) for p in new_pos}
-    if not k or not new: return []
-    items = {po_key(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders")}
-    old = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and safe_str(r.get("status")) in ("", "Waiting", ORDER_WAIT)
-           and po_key(r.get("po_no")) not in new | items
-           and (po_key(r.get("po_no")).startswith(k + "-") or po_key(r.get("po_no")) in _focus_orphans(k))]
-    for r in old:
-        _raw_supabase.table("crm_tracking").delete().eq("po_no", r["po_no"]).execute(); _bump("crm_tracking"); _RUN_CACHE.clear()   # raw: 1 dòng audit có lý do, không ghi trùng
-        audit("delete", "crm_tracking", f"{r['po_no']} → gộp vào {', '.join(sorted(new_pos))}", before=r)
-    return [r["po_no"] for r in old]
+    """Keep legacy placeholders until an explicit parent/owner link is reconciled.
+
+    Prefix matching and UI focus do not prove parent ownership. In particular,
+    deleting by po_no can remove another supplier's completed Tracking record.
+    No automatic deletion is permitted from this unscoped legacy API.
+    """
+    return []
+
 
 def order_pending(trk, now_utc=None):
     """PO NCC còn 'Chờ đặt hàng': [(dòng, số giờ đã chờ)]. Mốc = created_ts (app ghi) hoặc created_at (Supabase tự ghi)."""
@@ -18638,4 +18661,5 @@ if t_users:
                     df_b.to_excel(xw, sheet_name=t[:31], index=False); n_rows += len(df_b)
             audit("sao lưu dữ liệu", "", f"{n_rows} dòng")
             st.download_button(f"⬇️ Tải bản sao lưu ({n_rows:,} dòng)", out.getvalue(), f"CRM_BACKUP_{datetime.now():%Y%m%d_%H%M}.xlsx", key="dl_backup")
+
 
