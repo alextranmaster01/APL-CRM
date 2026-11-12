@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 ROOT=Path(__file__).resolve().parents[1]
-SQL=(ROOT/'sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V4.sql').read_text()
+SQL=(ROOT/'sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V5.sql').read_text()
 SRC=(ROOT/'streamlit_app.py').read_text()
 
 class RenameTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class RenameTests(unittest.TestCase):
         self.rpc.execute.return_value.data={'dry_run':False,'rows':3,'tables':{'db_customer_orders':1}}
         self.client=Mock(); self.client.rpc.return_value=self.rpc
         self.funcs.update({'_raw_supabase':self.client, 'CURRENT_USER':{'username':'test-staging'},
-            'safe_str':str,'_bump':Mock(),'_RUN_CACHE':{},'audit':Mock()})
+            'safe_str':str,'_bump':Mock(),'_RUN_CACHE':{},'audit':Mock(), 'can': lambda x: True})
 
     def test_linked_rename_uses_atomic_rpc_once(self):
         out=self.funcs['rename_customer_po'](' TEST ',' OLD ',' NEW ')
@@ -51,6 +51,27 @@ class RenameTests(unittest.TestCase):
         self.rpc.execute.return_value.data={'dry_run':True}
         with self.assertRaises(RuntimeError):self.funcs['rename_customer_po']('TEST','OLD','NEW')
         self.funcs['audit'].assert_not_called()
+
+    def test_linked_rename_role_guard(self):
+        self.funcs['can'] = lambda perm: False
+        for name in ('rename_customer_po', 'preview_rename_customer_po'):
+            with self.assertRaisesRegex(PermissionError, 'Admin/Giám đốc'):
+                self.funcs[name]('TEST', 'OLD', 'NEW')
+        self.client.rpc.assert_not_called()
+
+    def test_stock_only_keeps_existing_permission_route(self):
+        self.funcs['can'] = lambda perm: False
+        self.funcs['rename_customer_po']('TEST','OLD','NEW',stock_only=True)
+        self.client.rpc.assert_called_once()
+
+    def test_preview_requires_dry_run_confirmation(self):
+        self.rpc.execute.return_value.data = {'dry_run':False}
+        with self.assertRaisesRegex(RuntimeError, 'xem trước'):
+            self.funcs['preview_rename_customer_po']('TEST','OLD','NEW')
+
+    def test_fail_closed_on_history_and_progress_events(self):
+        self.assertIn('FROM public.crm_shared_history',SQL)
+        self.assertIn('FROM public.crm_progress_events',SQL)
 
     def test_contract_rpc_transactions_and_security(self):
         self.assertIn('SECURITY INVOKER',SQL)
