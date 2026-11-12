@@ -10925,7 +10925,7 @@ def render_report():
             st.dataframe(df, hide_index=True, width="stretch")
         else: st.success("Không có dữ liệu mồ côi giữa PO khách, PO NCC, sổ trả NCC, công nợ, tờ khai, đếm ngược giao hàng, tracking.")
 
-def rename_customer_po(customer, old, new):
+def rename_unlinked_stock_po(customer, old, new):
     customer, old, new = (safe_str(v).strip() for v in (customer,old,new))
     if not customer or not old or not new: raise ValueError("Điền đủ khách hàng, số PO cũ và số PO final.")
     if new == old: return {"changed":0}
@@ -10935,6 +10935,32 @@ def rename_customer_po(customer, old, new):
     for table in ("db_customer_orders","db_supplier_orders","crm_tracking","crm_payments","crm_po_follow","crm_shared_history","crm_quote_outcomes","crm_purchases","crm_documents","crm_po_files","crm_projects"):
         _bump(table)
     _RUN_CACHE.clear(); audit("đổi số PO khách","db_customer_orders",f"{customer}: {old} -> {new}")
+    return result
+
+
+def rename_saved_customer_po(customer, old, new, password, confirmed):
+    """Rename an already saved customer PO atomically; never use stock-only RPC."""
+    from erp_customer_po_rename import RenameRequest, rename_customer_po as _rename
+    user = st.session_state.get("auth_user") or {}
+    request = RenameRequest(customer, old, new, safe_str(user.get("username")), norm_role(user.get("role", "")))
+    def _verify(username, pw):
+        return username == safe_str(user.get("username")) and verify_password(pw)
+    def _rpc(name, payload):
+        return _raw_supabase.rpc(name, payload).execute().data
+    result = _rename(request, password=password, confirmed=confirmed,
+                     verify_current_password=_verify, rpc=_rpc)
+    # DB committed: noncritical cache/audit errors must not suggest retry.
+    try:
+        po_invalidate_all()
+        for tbl in ("crm_po_registry", "crm_po_aliases", "crm_po_change_log", "crm_supplier_payments"):
+            _bump(tbl)
+    except Exception:
+        _RUN_CACHE.clear()
+    try:
+        audit("đổi số PO khách có liên kết", "db_customer_orders",
+              f"{customer}: {old} -> {new}; affected={result.get('counts', {}) if isinstance(result, dict) else result}")
+    except Exception:
+        pass  # SQL RPC writes crm_po_change_log atomically.
     return result
 
 
@@ -11146,12 +11172,11 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         customer, old = ren_pair
         new = st.text_input("Số PO final",key="po_final_number")
         pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
-        confirmed = st.checkbox("Chỉ đổi PO chưa phát sinh liên kết; đã liên kết phải xử lý theo quy trình điều chỉnh",key="po_rename_confirm")
-        st.caption("Chỉ đổi PO có dòng kho nhưng CHƯA liên kết PO khách, NCC, chi phí, Tracking hoặc chứng từ. Hệ thống kiểm tra và khóa giao dịch có liên kết.")
+        confirmed = st.checkbox("Tôi xác nhận đổi số PO khách đã lưu và đồng bộ liên kết trong một giao dịch",key="po_rename_confirm")
+        st.caption("Đổi PO khách đã lưu (khác PO Kho). Chỉ cập nhật khi không trùng PO và các liên kết đều đối soát được; các tham chiếu Hải quan/Dự án chưa chắc chắn sẽ bị chặn.")
         if st.button("Lưu số PO final",key="po_rename_save",type="primary"):
             try:
-                if not confirmed or not verify_password(pw): raise ValueError("Cần xác nhận và mật khẩu đúng.")
-                rename_customer_po(customer,old,new)
+                rename_saved_customer_po(customer,old,new,pw,confirmed)
                 if st.session_state.get("_po_edit_identity")== (customer,old): st.session_state["_po_edit_identity"]=(customer,new.strip())
                 if safe_str(st.session_state.get("po_no_input")) == old: st.session_state["_pending_po_no"]=new.strip()
                 st.session_state["_po_action_panel"]=""; st.toast("Đã cập nhật số PO và các liên kết."); st.rerun()
@@ -12487,7 +12512,7 @@ if t2:
                 if st.button("Đổi PO kho an toàn",key="inv_po_save",disabled=not inv_pair):
                     try:
                         if not confirm or not verify_password(pw): raise ValueError("Cần mật khẩu và xác nhận.")
-                        rename_customer_po(customer,old,new); st.toast("Đã đổi PO kho và lưu lịch sử."); st.rerun()
+                        rename_unlinked_stock_po(customer,old,new); st.toast("Đã đổi PO kho và lưu lịch sử."); st.rerun()
                     except Exception as e: st.error(f"Chưa đổi số PO: {e}")
             else: st.caption("Chưa có PO khách liên kết với kho.")
         search = search_box("search_pur", "Tìm theo tên, mã, quy cách…", width=300)
