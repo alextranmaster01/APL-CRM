@@ -38,7 +38,7 @@ begin
         or position(upper(o) in upper(coalesce(supplier_pos,'')))>0)
    or exists(select 1 from crm_projects where customer_name=c and position(upper(o) in upper(coalesce(po_refs,'')))>0)
    or exists(select 1 from crm_project_costs where upper(btrim(coalesce(ref_po,'')))=upper(o))
-   or exists(select 1 from crm_quotations_log where customer=c and position(upper(o) in upper(coalesce(config_data,'')))>0)
+   or exists(select 1 from crm_quotations_log where customer=c and position(upper(o) in upper(coalesce(config_data::text,'')))>0)
    then raise exception 'PO có tham chiếu Hải quan/Dự án/cấu hình chưa được đối soát; dừng an toàn'; end if;
 
   uid := crm_po_ensure_id(upper(c),upper(o),actor);
