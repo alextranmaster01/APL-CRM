@@ -10932,20 +10932,28 @@ def render_report():
         else: st.success("Không có dữ liệu mồ côi giữa PO khách, PO NCC, sổ trả NCC, công nợ, tờ khai, đếm ngược giao hàng, tracking.")
 
 
+
 def preview_rename_customer_po(customer, old, new):
     """Read-only preflight on staging/production through the same atomic RPC guards."""
     customer, old, new = (safe_str(v).strip() for v in (customer, old, new))
     if not all((customer, old, new)) or old.upper() == new.upper():
         raise ValueError("Cần PO cũ/mới khác nhau và mã khách hàng hợp lệ.")
-    return _raw_supabase.rpc("crm_rename_linked_customer_po", dict(
+    if not can("danger"):
+        raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
+    result = _raw_supabase.rpc("crm_rename_linked_customer_po", dict(
         p_customer=customer, p_old=old, p_new=new,
         p_actor=CURRENT_USER["username"], p_dry_run=True)).execute().data
+    if not isinstance(result, dict) or result.get("dry_run") is not True:
+        raise RuntimeError("RPC không trả xác nhận xem trước; dừng để đối soát dữ liệu.")
+    return result
 
 
 def rename_customer_po(customer, old, new, *, stock_only=False):
     customer, old, new = (safe_str(v).strip() for v in (customer, old, new))
     if not all((customer, old, new)) or old.upper() == new.upper():
         raise ValueError("Điền đủ khách hàng, PO cũ/mới khác nhau.")
+    if not stock_only and not can("danger"):
+        raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
     rpc_name = "crm_rename_unlinked_stock_po" if stock_only else "crm_rename_linked_customer_po"
     args = dict(p_customer=customer, p_old=old, p_new=new,
                 p_actor=CURRENT_USER["username"])
@@ -11183,6 +11191,9 @@ def render_po_workflow_actions(context=None, supplier_po=""):
             display=lambda p:f"{p[0]} · {p[1]}", index=_rename_search)
         if ren_pair is None: return
         customer, old = ren_pair
+        if not can("danger"):
+            st.error("Chức năng đổi PO khách đã liên kết chỉ dành cho Admin/Giám đốc.")
+            return
         new = st.text_input("Số PO final",key="po_final_number")
         pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
         confirmed = st.checkbox("Xác nhận đổi số PO khách và đồng bộ toàn bộ liên kết xác định được",key="po_rename_confirm")
