@@ -39,6 +39,16 @@ begin
    or exists(select 1 from crm_projects where customer_name=c and position(upper(o) in upper(coalesce(po_refs,'')))>0)
    or exists(select 1 from crm_project_costs where upper(btrim(coalesce(ref_po,'')))=upper(o))
    or exists(select 1 from crm_quotations_log where customer=c and position(upper(o) in upper(coalesce(config_data::text,'')))>0)
+   or exists(select 1 from crm_company_expenses where upper(btrim(coalesce(customer,'')))=upper(c) and upper(btrim(coalesce(customer_po,'')))=upper(o))
+   or exists(select 1 from crm_delivery_logs where upper(btrim(coalesce(customer_name,'')))=upper(c) and upper(btrim(coalesce(po_number,'')))=upper(o))
+   or exists(select 1 from crm_customs_valuation_lines where upper(btrim(coalesce(customer,'')))=upper(c) and upper(btrim(coalesce(customer_po,'')))=upper(o))
+   or exists(select 1 from crm_customs_valuation_batches where upper(btrim(coalesce(customer_po,'')))=upper(o))
+   or exists(select 1 from crm_order_tracking where upper(btrim(coalesce(partner,'')))=upper(c) and upper(btrim(coalesce(po_no,'')))=upper(o))
+   or exists(select 1 from crm_paid_history where upper(btrim(coalesce(customer,'')))=upper(c) and upper(btrim(coalesce(po_no,'')))=upper(o))
+   or exists(select 1 from crm_po_tracking where upper(btrim(coalesce(customer,'')))=upper(c) and upper(btrim(coalesce(po_no,'')))=upper(o))
+   or exists(select 1 from crm_progress_events where upper(btrim(coalesce(partner,'')))=upper(c) and upper(btrim(coalesce(po_no,'')))=upper(o))
+   or exists(select 1 from crm_sales_history where upper(btrim(coalesce(customer,'')))=upper(c) and upper(btrim(coalesce(po_number,'')))=upper(o))
+   or exists(select 1 from crm_bill_inbox where upper(btrim(coalesce(po_no,'')))=upper(o))
    then raise exception 'PO có tham chiếu Hải quan/Dự án/cấu hình chưa được đối soát; dừng an toàn'; end if;
 
   uid := crm_po_ensure_id(upper(c),upper(o),actor);
