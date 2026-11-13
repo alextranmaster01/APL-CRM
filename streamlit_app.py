@@ -18255,6 +18255,23 @@ if t7:
                     if dels: supabase.table("crm_project_costs").delete().in_("id", dels).execute()
                     if n_bud != bud: db_update("crm_projects", {"budget_vnd": n_bud}, "project_code", sel)
                     st.session_state["_prj_msg"] = "Đã lưu chi phí."; st.rerun()
+                # T11: Ngân sách vs thực tế (PO NCC + chi phí công ty gắn PO khách của dự án)
+                from erp_project_budget import budget_vs_actual, pct_text
+                try:
+                    from erp_expenses import read_rows as _rd_exp
+                    _exp_rows = _rd_exp(supabase)
+                except Exception: _exp_rows = []
+                _bva = budget_vs_actual(P, fetch_all_rows("db_supplier_orders"), _exp_rows)
+                st.markdown("**Ngân sách vs thực tế** <small>(PO NCC + chi phí công ty theo PO khách của dự án)</small>", unsafe_allow_html=True)
+                b1, b2, b3, b4 = st.columns(4)
+                b1.metric("Ngân sách", fmt_num(float(_bva["budget"]))); b2.metric("Thực tế", fmt_num(float(_bva["actual"])))
+                b3.metric("Chênh lệch", fmt_num(float(_bva["diff"]))); b4.metric("% sử dụng", pct_text(_bva["pct"]))
+                if _bva["level"] == "bad": st.error(f"Vượt ngân sách: đã dùng {pct_text(_bva['pct'])}.")
+                elif _bva["level"] == "warn": st.warning(f"Sắp hết ngân sách: đã dùng {pct_text(_bva['pct'])}.")
+                if _bva["sources"]:
+                    with st.expander(f"Nguồn thực tế ({len(_bva['sources'])} dòng)"):
+                        st.dataframe(pd.DataFrame([{"Nguồn": a, "Chứng từ": b, "Số tiền (VND)": float(c)} for a, b, c in _bva["sources"]]),
+                                     hide_index=True, width="stretch")
 
 
 # =============================================================================
