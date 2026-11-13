@@ -5,6 +5,8 @@ nên các file **CHƯA CHẠY** anh mở Supabase staging › SQL Editor, dán n
 
 | File | Trạng thái staging | Ghi chú |
 |---|---|---|
+| `20261113_ton_kho_am_kiem_ke.sql` | **CHƯA CHẠY** | T10: crm_settings (stock_negative=warn), crm_stock_counts, crm_stock_moves. Chưa chạy: app chỉ cảnh báo, ẩn kiểm kê. |
+| `20261113_khoa_ky.sql` | **CHƯA CHẠY** | T06 khóa kỳ: crm_settings.period_locked_until (mặc định rỗng = không khóa) + trigger chặn sửa/xóa chứng từ kỳ đã khóa. Chưa chạy: app không khóa. |
 | `20261106_mot_du_lieu_goc.sql` | **CHƯA CHẠY** | line_key PO, nối dòng tờ khai ↔ dòng PO NCC, nhật ký trước/sau. App vẫn chạy khi chưa có (tự nhận). |
 | `20261106_crm_projects_docs.sql` | Đã có cột | Chỉ cần cho DB khác (main). |
 | `20261101_kho_assign_missing_customer.sql` | Đã có | RPC crm_assign_kho_po_customer |

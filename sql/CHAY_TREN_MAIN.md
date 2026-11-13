@@ -13,6 +13,8 @@ Chạy theo đúng thứ tự (Supabase main › SQL Editor › dán nội dung 
 | 3 | `20261106_mot_du_lieu_goc.sql` | cột `line_key` (PO khách / PO NCC), `supplier_po` + `supplier_line_key` (dòng tờ khai), `before_data` + `after_data` (nhật ký) |
 | 4 | `20261108_customs_valuation.sql` | 3 bảng `crm_customs_valuation_*` (trước đây chỉ tạo tay trên staging) |
 | 5 | `20261108_khoa_luu.sql` | bảng `crm_save_locks` (khóa lưu nhiều máy chủ); thu quyền anon ở hàm `rls_auto_enable` |
+| 6 | `20261113_tra_lai_hang.sql` | bảng `crm_returns` (T08 trả hàng / giảm giá). Tùy chọn: chưa chạy thì app ẩn phần Trả hàng |
+| 7 | `20261113_khoa_ky.sql` | T06 khóa kỳ: `crm_settings.period_locked_until` + trigger `trg_period_lock` trên 7 bảng chứng từ. Tùy chọn: chưa chạy thì app không khóa (như cũ) |
 
 Sau khi chạy: dọn dữ liệu test TEST-* chỉ có trên staging, KHÔNG chạy script seed trên main.
 Main đã có sẵn (không cần chạy lại): `20261101_*`, `CRM_DOCUMENTS.sql`, `CRM_LIFECYCLE_RPC.sql`, `CUSTOMS_DECL.sql`, `QC.sql`, `SUPPLIER_PAYMENTS.sql`…

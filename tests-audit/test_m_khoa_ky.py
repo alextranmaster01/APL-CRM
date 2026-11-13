@@ -190,3 +190,7 @@ def test_sql_trigger(pg):
     q("update crm_settings set value='' where key='period_locked_until'")
     assert q("update db_customer_orders set qty=2 where po_number='K1'")[0] == 0
     assert q("delete from crm_customs_lines where decl_no='T1'")[0] == 0
+
+
+def test_t09_reads_t06_lock(A):
+    assert A.period_lock_until is A.period_lock
