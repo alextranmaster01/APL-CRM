@@ -59,6 +59,9 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
+    # 13/11 T13: quỹ ngoại tệ, tỷ giá xuất quỹ bình quân (hàm mới); test tests-audit/test_m_fx_fund.py.
+    "fx_cur", "fx_sort_key", "fx_ledger_replay", "fx_ledger_errors", "fx_out_updates", "fx_rate_diff",
+    "fx_ledger_rows", "fx_out_method", "fx_sync", "render_fx_fund",
     # 13/11 T02: thêm SL/trị giá/tự nhập, giữ KG; test_c_customs_allocation.py kiểm công thức và parity web.
     "allocate_freight",
     # 13/11 T07: chống trùng khách / mã hàng (hàm mới, chỉ đọc); tests-audit/test_m_dup_check.py
