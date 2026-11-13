@@ -8149,6 +8149,7 @@ def render_progress_update():
         a,b=st.columns(2)
         if a.button("↻ Tải lại tiến độ",key=prefix+"_reload"):st.session_state.pop("_progress_base",None);st.rerun()
         if b.button("Đóng cập nhật",key=prefix+"_close"):st.session_state.pop("_progress_target",None);st.rerun()
+        po_items_peek(po, prefix+"_items")   # anh Alex 13/11: bấm việc phải thấy PO gồm item gì
         if kind=="tracking" and safe_str(row.get("order_type"))=="NCC" and not safe_str(row.get("ordered_at")):
             st.error(f"🛒 PO NCC **{_esc(po)}** · {_esc(who)} CHƯA ĐẶT HÀNG với NCC. Đặt hàng tại Quản lý PO › 🏭 PO NCC (kiểm item → gửi file PO cho NCC → xác nhận).")
             if "Quản lý PO" in NAV_PAGES and st.button("➡️ Mở màn đặt hàng NCC của PO này",key=prefix+"_order",type="primary"):
@@ -9082,6 +9083,32 @@ def flags_html(fl):
     col = {"bad": "#F45D67", "warn": "#FFB547", "info": "#58D5FF"}
     return "".join(f'<span style="display:inline-block;margin:2px 6px 2px 0;padding:1px 10px;border-radius:99px;border:1px solid {col[l]};color:{col[l]};font-size:12.5px">{_esc(t)}</span>' for t, l in fl)
 
+def po_items_table(rows, price, ncc=False):
+    """Bảng item dùng chung (hồ sơ PO, Việc của tôi, thanh 🎯): PO khách = giá bán; PO NCC = giá mua (quyền see_cost)."""
+    if not rows: st.caption("Chưa có dòng hàng."); return
+    pr = (lambda r: {"Giá mua": to_float(r.get("buying_price_vnd")), "Thành tiền": to_float(r.get("total_vnd"))}) if ncc else \
+         (lambda r: {"Đơn giá": to_float(r.get("unit_price")), "Thành tiền": to_float(r.get("total_price"))})
+    it = pd.DataFrame([{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Specs": safe_str(r.get("specs")), "SL": to_float(r.get("qty")),
+                        **({"NCC": safe_str(r.get("supplier"))} if ncc else {}), **(pr(r) if price else {})} for r in rows])
+    st.dataframe(it, hide_index=True, width="stretch", height=min(36 * len(it) + 40, 320),
+                 column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Đơn giá", "Giá mua", "Thành tiền")})
+
+def po_items_peek(q, key="peek"):
+    """Bấm 1 việc ở bất kỳ đâu -> thấy ngay PO đó gồm item gì (PO NCC: đúng dòng của PO NCC đó)."""
+    q = safe_str(q)
+    if not q: return
+    try: g = next((h for h in global_search(q) if po_key(h["number"]) == po_key(q)), None) or \
+             next((h for h in global_search(q) if any(po_key(r.get("po_number")) == po_key(q) for r in h["suppliers"])), None)
+    except Exception: g = None
+    if not g: return
+    sup = [r for r in g["suppliers"] if po_key(r.get("po_number")) == po_key(q)]
+    ncc = bool(sup) and po_key(g["number"]) != po_key(q)
+    rows = sup if ncc else (g.get("rows") or g["suppliers"])
+    head = f"📦 Item của PO NCC {q} · {safe_str(sup[0].get('supplier'))} (PO khách {g['number']})" if ncc else f"📦 Item của PO {g['number']} · {g['customer']}"
+    with st.container(border=True):    # container (không expander): đặt được cả trong khung Cập nhật tiến độ
+        st.markdown(f"**{_esc(head)}** · {len(rows)} dòng")
+        po_items_table(rows, can("see_cost") if ncc else can("see_price"), ncc)
+
 def po_dossier(g, key="dz"):
     """Hồ sơ 1 PO: khách · trạng thái tổng + sub-status · VIỆC TIẾP THEO (1 nút) · item · lịch sử ngắn · chi tiết 8 bước."""
     try: outcomes = fetch_all_rows("crm_quote_outcomes")
@@ -9101,14 +9128,7 @@ def po_dossier(g, key="dz"):
     if "Kho hàng" in NAV_PAGES and st.button("🔗 Mở Hồ sơ PO thống nhất (xem/sửa đủ dữ liệu)", key=f"{key}_hub"):   # nối hub V4 (khách + PO)
         st.session_state["_pending_unified_po"] = (g["customer"], g["number"]); st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
     t_it, t_st, t_hi = st.tabs(["📦 Item", "🧭 Các bước", "🕘 Lịch sử"])   # UX A: chi tiết chia tab, không dồn 1 trang
-    rows = g.get("rows") or g.get("suppliers") or []
-    with t_it:
-        if rows:
-            it = pd.DataFrame([{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Specs": safe_str(r.get("specs")), "SL": to_float(r.get("qty")),
-                                **({"Đơn giá": to_float(r.get("unit_price")), "Thành tiền": to_float(r.get("total_price"))} if price else {})} for r in rows])
-            st.dataframe(it, hide_index=True, width="stretch", height=min(36 * len(it) + 40, 320),
-                         column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Đơn giá", "Thành tiền")})
-        else: st.caption("Chưa có dòng hàng.")
+    with t_it: po_items_table(g.get("rows") or g.get("suppliers") or [], price)
     with t_st:
         ic = {"done": "✅", "doing": "🟠", "todo": "⚪", "na": "–"}
         st.markdown("\n".join(f"{ic[l]} **{_esc(n)}**: {_esc(t)}" for n, t, l, _ in steps))
@@ -9217,6 +9237,8 @@ def render_focus_bar():
             if c2.button("✅ Xong, việc kế" if nxt else "✅ Xong", key="focus_done", help="Chuyển ngay sang việc tiếp theo cùng loại"): _go_next()
         if c3.button("✖", key="focus_close", help="Ẩn thanh này"):
             st.session_state.pop("_workflow_focus", None); st.session_state.pop("_focus_bar", None); st.rerun()
+        if f.get("po") and not done and f.get("kind") != "quote_follow":   # PO đang xử lý gồm item gì (màn PO NCC đã có bảng item -> thu gọn)
+            with st.expander("📦 Item của PO này", expanded=f.get("kind") not in ("ncc_order", "po_ncc")): po_items_peek(f["po"], "focus_items")
 
 
 @st.dialog("🗂 Hồ sơ PO", width="large")

@@ -97,6 +97,7 @@ def _next_id(rows):
 class RPC:
     def __init__(self, name, args): self.name, self.args = name, args
     def execute(self):
+        if self.name == "crm_recovery_generation": return Res("ram-0")   # RPC chỉ đọc (kiểm phiên dữ liệu khi mở app)
         WRITES.append(("rpc", self.name, 0))
         raise Exception(f"rpc {self.name} không chạy trong bản giả (chỉ đọc)")
 
