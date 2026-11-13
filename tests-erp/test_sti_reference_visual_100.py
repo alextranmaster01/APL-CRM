@@ -117,12 +117,17 @@ DATA_CHANGES_20261106 = {
     # 13/11 xong việc tự ẩn (đổi số PO, thu tiền, trả NCC, xuất HĐ lô) – e2e trình duyệt tests-audit/e2e_tu_an_sau_xong_viec/
     "close_done", "po_editor_sig", "po_editor_dirty", "po_close_done", "rename_customer_po", "clear_po_outputs",
     "render_payments", "render_supplier_payments", "render_unified_po_hub",
+    # 13/11 T05 duyệt báo giá lãi thấp (tests-audit/test_m_quote_approval.py)
+    "qa_cfg", "qa_approvals", "qa_block_msg", "qa_decide", "render_quote_approvals", "render_my_work",
     # 13/11 T10 tồn kho âm + kiểm kê (công thức erp_stock.py, test tests-audit/test_t_stock_negative.py)
     "_stock_table_ok", "stock_setting_mode", "stock_key_fn", "stock_now", "stock_issue_guard", "render_stock_count", "render_po_follow",
     # 13/11 T12 thẻ KPI Dashboard (logic ở erp_dashboard_kpi.py, test tests-audit/test_t_dashboard_kpi.py)
     "render_kpi_cards",
     # 13/11 T09 tính lại giá vốn khi sửa chứng từ cũ (tests-audit/test_m_cost_recalc.py)
     "cost_lock_until", "_cost_snapshot", "cost_recalc_watch", "show_cost_recalc_msg", "cost_change_warnings", "render_customs_decl", "render_report",
+    # 13/11 T04 phiếu thu một phần / cấn trừ / trả trước (tests-audit/test_m_receipts.py)
+    "customer_po_pay_guard", "render_today", "render_receipts", "receipt_rows", "receipt_plan", "receipt_delete_plan", "receipt_open",
+    "receipt_fifo", "receipt_live", "receipt_sums", "prepay_balance", "payment_left", "pays_net", "_receipt_last_date", "_pid", "_pk",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
