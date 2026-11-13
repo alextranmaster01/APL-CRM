@@ -1,7 +1,9 @@
-name: Streamlit Staging Python CI
+name: Streamlit Python Release CI
 on:
+  pull_request:
+    branches: [main, staging]
   push:
-    branches: [staging]
+    branches: [staging, fix/po-linked-rename-pdca-20261112]
     paths:
       - "streamlit_app.py"
       - "streamlit_glass_theme.py"
@@ -9,6 +11,9 @@ on:
       - "erp_*.py"
       - "po_search_ui.py"
       - "tests-erp/**"
+      - "tests/**"
+      - "tests-audit/**"
+      - "sql/**"
       - ".github/workflows/streamlit-staging-ci.yml"
   workflow_dispatch:
 jobs:
@@ -18,7 +23,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout staging source
+      - name: Checkout release source
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -29,14 +34,14 @@ jobs:
       - name: Syntax-check all Streamlit ERP modules
         run: python -m py_compile streamlit_app.py streamlit_glass_theme.py erp_workflow.py erp_po_hub.py erp_guardrails.py erp_control_center.py erp_alert_ui.py po_search_ui.py
       - name: Install test runner
-        run: python -m pip install --disable-pip-version-check pytest
-      - name: Check ERP and financial-invariant tests
-        run: python -m pytest tests-erp -q
-
+        run: python -m pip install --disable-pip-version-check pytest pytest-subtests hypothesis
       # A syntax pass alone does not execute Streamlit imports. Reproduce the
       # Cloud startup path without injecting production or staging secrets.
       - name: Install Streamlit runtime dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Check ERP and financial-invariant tests
+        run: python -m pytest tests-erp tests tests-audit -q
+
       - name: Check tests that need pandas (Excel export)
         run: python -m pytest tests-audit/test_period_report_xlsx.py -q -p no:cacheprovider
       - name: Execute Streamlit startup without credentials
