@@ -5,6 +5,7 @@ nên các file **CHƯA CHẠY** anh mở Supabase staging › SQL Editor, dán n
 
 | File | Trạng thái staging | Ghi chú |
 |---|---|---|
+| `20261113_phieu_thu.sql` | **CHƯA CHẠY** | T04 bảng `crm_receipts` (phiếu thu). App vẫn chạy khi chưa có. |
 | `20261106_mot_du_lieu_goc.sql` | **CHƯA CHẠY** | line_key PO, nối dòng tờ khai ↔ dòng PO NCC, nhật ký trước/sau. App vẫn chạy khi chưa có (tự nhận). |
 | `20261106_crm_projects_docs.sql` | Đã có cột | Chỉ cần cho DB khác (main). |
 | `20261101_kho_assign_missing_customer.sql` | Đã có | RPC crm_assign_kho_po_customer |
