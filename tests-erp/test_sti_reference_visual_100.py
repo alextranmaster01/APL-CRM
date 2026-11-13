@@ -104,7 +104,7 @@ DATA_CHANGES_20261106 = {
     # #214 sổ chi phí (Dashboard/Báo cáo); #218 Tracking tách chủ sở hữu, chặn placeholder không phạm vi
     "render_exec_panel", "upsert_tracking", "close_ncc_placeholders",
     # 13/11 Việc của tôi: bấm việc thấy ngay item của PO (tests-audit/apptest_my_work_items.py)
-    "po_items_table", "po_items_peek", "po_dossier", "render_progress_update", "render_focus_bar",
+    "po_items_table", "po_items_peek", "stage_bar_html", "open_work_item", "po_dossier", "render_progress_update", "render_focus_bar",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

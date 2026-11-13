@@ -27,3 +27,8 @@
 
 ## Lưu ý
 - Backup: branch `backup/main-8254eb6-truoc-xem-item-viec-cua-toi`.
+
+## Bổ sung 13/11 (PR sau #228): thanh tiến độ workflow
+- Anh Alex: trước bấm PO thấy giai đoạn (đã đặt hàng, đợi giao…), giờ không thấy. Nguyên nhân: không PR nào xoá; việc mở form tại chỗ / trang đích không mở hồ sơ PO nên không có `stage_bar_html`.
+- `po_items_peek` thêm "Tiến độ: <giai đoạn>" + thanh 8 bước + cờ cảnh báo (`po_master_of`, cùng hàm với hồ sơ PO). Test apptest 18/18 kiểm cả thanh tiến độ; pytest 4065 đạt.
+- Thêm: bước có việc cần xử lý viền đỏ ⚠ + cờ "Việc cần làm: …" (`ISSUE_STAGE` Làm → bước; `open_work_item` lưu `_mw_issue`). Trả NCC không thuộc bước khách → chỉ hiện cờ. Test 18/18 kiểm đúng bước + tên việc.
