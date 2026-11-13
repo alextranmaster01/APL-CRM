@@ -10550,21 +10550,66 @@ def parse_ecus_declaration(data):
     h["n_lines"] = len(lines)
     return h, lines
 
-def allocate_freight(lines, total_cost, gross_kg=0.0):
-    """Chia cước + phí lô xuống từng dòng theo KG ước tính (est_kg); dòng chưa có kg -> ước theo tỷ trọng trị giá × tổng kg (anh Alex 30/10)."""
-    val = sum(to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value")) for l in lines) or 1.0
-    for l in lines:
-        if not to_float(l.get("est_kg")):
-            l["est_kg"] = round((gross_kg or 1.0) * (to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value"))) / val, 4)
-    kg = sum(to_float(l["est_kg"]) for l in lines) or 1.0
-    # Chia nguyên đồng theo phần dư lớn nhất: tổng các dòng = ĐÚNG tổng cước (trước: làm tròn từng dòng -> lệch vài đồng)
+def allocate_freight(lines, total_cost, gross_kg=0.0, method="kg", manual_values=None, manual_unit="amount"):
+    """Chia cước theo KG (mặc định), SL, trị giá VND hoặc tự nhập %/VND; kiểm tra trước khi sửa dòng."""
     import math
-    total = int(round(to_float(total_cost)))
-    raw = [total * to_float(l["est_kg"]) / kg for l in lines]
+    from decimal import Decimal, InvalidOperation
+    def number(v):
+        try: n = Decimal(str(v if v is not None else 0))
+        except (InvalidOperation, ValueError): raise ValueError("Giá trị phân bổ phải là số hữu hạn.")
+        if not n.is_finite(): raise ValueError("Giá trị phân bổ phải là số hữu hạn.")
+        return n
+    cost = number(total_cost)
+    if cost < 0: raise ValueError("Tổng chi phí không được âm.")
+    total = int(round(cost))
+    if method not in ("kg", "qty", "value", "manual"): raise ValueError("Cách phân bổ không hợp lệ.")
+    if not lines:
+        if method == "kg": return lines  # giữ lời gọi cũ khi chưa có dòng
+        raise ValueError("Không có dòng hàng để phân bổ.")
+    kgs = None
+    if total == 0 and method != "kg":
+        # Không có cước/phí: mọi dòng 0, không chặn lưu tờ khai (giống bản cũ).
+        for l in lines: l["freight_vnd"] = 0
+        return lines
+    if method == "manual":
+        if manual_unit not in ("amount", "percent"): raise ValueError("Đơn vị tự nhập không hợp lệ.")
+        if not isinstance(manual_values, (list, tuple)) or len(manual_values) != len(lines):
+            raise ValueError("Nhập phân bổ cho đủ từng dòng hàng.")
+        weights = [number(v) for v in manual_values]
+        if any(v < 0 for v in weights): raise ValueError("Phân bổ từng dòng không được âm.")
+        target = Decimal(100) if manual_unit == "percent" else Decimal(total)
+        delta = sum(weights) - target
+        if delta:
+            raise ValueError(f"Tổng tự nhập lệch {delta:+f} {'%' if manual_unit == 'percent' else 'VND'} (yêu cầu {target:g}).")
+        raw = [float(Decimal(total) * v / 100) if manual_unit == "percent" else float(v) for v in weights]
+    else:
+        if method == "kg":
+            vals = [max(0.0, to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value"))) for l in lines]
+            val = sum(vals) or 1.0
+            kgs = [to_float(l.get("est_kg")) or round((gross_kg or 1.0) * v / val, 4) for l, v in zip(lines, vals)]
+            weights = [max(0.0, v) for v in kgs]
+        else:
+            # Trị giá dùng VND đã quy đổi, không trộn trị giá nguyên tệ.
+            key = "qty" if method == "qty" else "customs_value_vnd"
+            weights = [max(0.0, float(number(l.get(key) or 0))) for l in lines]
+        denom = sum(weights)
+        if not math.isfinite(denom): raise ValueError("Tổng cơ sở phân bổ hợp lệ phải lớn hơn 0.")
+        if denom <= 0:
+            if total == 0: denom = 1.0  # KG + không có cước: tất cả 0 như bản cũ
+            else: raise ValueError("Tổng cơ sở phân bổ hợp lệ phải lớn hơn 0.")
+        raw = [total * float(v) / denom for v in weights]
+    # Chia nguyên đồng theo phần dư lớn nhất: tổng các dòng = ĐÚNG tổng cước (trước: làm tròn từng dòng -> lệch vài đồng)
     base = [math.floor(x) for x in raw]
     left = total - sum(base)
-    for i in sorted(range(len(lines)), key=lambda i: (-(raw[i] - base[i]), -raw[i]))[:max(left, 0)]: base[i] += 1
-    for l, v in zip(lines, base): l["freight_vnd"] = v
+    if method == "kg":
+        # Giữ kết quả KG đã kiểm toán của bản cũ.
+        for i in sorted(range(len(lines)), key=lambda i: (-(raw[i] - base[i]), -raw[i]))[:max(left, 0)]: base[i] += 1
+    else:
+        # Dồn phần lẻ vào dòng có phần chi phí lớn nhất; dòng cơ sở 0 giữ nguyên 0.
+        base[max(range(len(lines)), key=lambda i: raw[i])] += left
+    for i, (l, v) in enumerate(zip(lines, base)):
+        if kgs is not None: l["est_kg"] = kgs[i]
+        l["freight_vnd"] = v
     return lines
 
 def supplier_lines_ref(sup_orders, pos=None):
@@ -10691,7 +10736,16 @@ def render_customs_decl():
             index=lambda p:" ".join(decl_search.get(p, [])))
         st.caption("Thuế và cước thực chỉ phân bổ cho các PO đã chọn; kiểm tra lại trước khi lưu.")
         freight = st.number_input("Tổng cước + phí lô hàng (VND): cước quốc tế, phí khai HQ, nội địa…", min_value=0.0, step=100000.0, key="decl_freight")
-        allocate_freight(lines, freight, h["gross_kg"])
+        methods = {"kg": "Theo KG", "qty": "Theo số lượng", "value": "Theo giá trị", "manual": "Tự nhập"}
+        method = st.selectbox("Cách phân bổ cước/phí", list(methods), format_func=methods.get, key="decl_method")
+        manual_unit = st.selectbox("Đơn vị tự nhập", ["amount", "percent"], format_func=lambda v: "VND" if v == "amount" else "%", key="decl_manual_unit") if method == "manual" else "amount"
+        manual_col = "Tự nhập (%)" if manual_unit == "percent" else "Tự nhập (VND)"
+        allocation_error = ""
+        try:
+            if method != "manual": allocate_freight(lines, freight, h["gross_kg"], method)
+        except ValueError as e: allocation_error = str(e)
+        for l in lines:
+            l.setdefault("est_kg", 0); l.setdefault("freight_vnd", 0)
         link_ok = imp and table_has_col(DECL_LINE_TABLE, "supplier_line_key")
         labels = suggest_decl_links(lines, src, pos) if link_ok and pos else {}
         if imp and pos and not link_ok:
@@ -10699,12 +10753,13 @@ def render_customs_decl():
         df = pd.DataFrame([{"#": l["line_no"], "Mã HS": l.get("hs_code", ""), "Mô tả": safe_str(l.get("description"))[:60], "SL": l.get("qty"), "ĐVT": l.get("uom"),
                             "Trị giá tính thuế": l.get("customs_value_vnd", 0.0), "NK %": l["import_tax_rate"], "Thuế NK": l["import_tax"],
                             "VAT %": l["vat_rate"], "VAT": l["vat"], "Kg ước tính": l["est_kg"], "Cước phân bổ": l["freight_vnd"],
-                            **({"Dòng PO NCC": labels.get(l.get("supplier_ref"), "")} if labels else {})} for l in lines])
+                            **({"Dòng PO NCC": labels.get(l.get("supplier_ref"), "")} if labels else {}),
+                            **({manual_col: 0.0} if method == "manual" else {})} for l in lines])
         _cfg = {c: st.column_config.NumberColumn(format="localized") for c in ("Trị giá tính thuế", "Thuế NK", "VAT", "Cước phân bổ")}
         if labels: _cfg["Dòng PO NCC"] = st.column_config.SelectboxColumn("Dòng PO NCC", options=[""] + list(labels.values()), width="large",
                                                                           help="Dòng hàng PO NCC tương ứng: thuế NK, VAT, cước của dòng này tính vào giá vốn item đó")
-        ed = st.data_editor(df, hide_index=True, width="stretch", key=f"decl_ed_{safe_str(h.get('decl_no'))}_{'-'.join(pos)}",
-                            disabled=[c for c in df.columns if c not in ("Kg ước tính", "Dòng PO NCC")], column_config=_cfg)
+        ed = st.data_editor(df, hide_index=True, width="stretch", key=f"decl_ed_{safe_str(h.get('decl_no'))}_{'-'.join(pos)}_{method}_{manual_unit}_{hash(f.getvalue())}",
+                            disabled=[c for c in df.columns if c not in ("Kg ước tính", "Dòng PO NCC", manual_col)], column_config=_cfg)
         _ref_of = {v: k for k, v in labels.items()}
         for l, e in zip(lines, ed.to_dict("records")):
             l["est_kg"] = to_float(e.get("Kg ước tính"))
@@ -10714,11 +10769,19 @@ def render_customs_decl():
             _miss = sum(not l.get("supplier_ref") for l in lines)
             if _dup: st.warning(f"{len(_dup)} dòng PO NCC được chọn cho nhiều dòng tờ khai – kiểm tra lại (có thể đúng nếu 1 item tách 2 dòng HQ).")
             if _miss: st.caption(f"{_miss}/{len(lines)} dòng tờ khai chưa nối dòng PO NCC → phần thuế/cước của các dòng này chia theo trị giá PO.")
-        allocate_freight(lines, freight, h["gross_kg"])
+        try:
+            allocate_freight(lines, freight, h["gross_kg"], method,
+                             ed[manual_col].tolist() if method == "manual" else None, manual_unit)
+            allocation_error = ""
+        except ValueError as e: allocation_error = str(e)
+        if allocation_error: st.error(allocation_error)
+        elif method != "kg":
+            st.dataframe(pd.DataFrame([{"#": l["line_no"], "Cước phân bổ": l["freight_vnd"]} for l in lines]), hide_index=True)
         st.caption("Sửa **Kg ước tính** từng dòng nếu cần – cước chia theo kg (dòng nặng chịu cước nhiều). Bỏ trống = ước theo trị giá.")
-        if st.button("💾 Lưu tờ khai", key="decl_save", type="primary", disabled=not h.get("decl_no")):
+        if st.button("💾 Lưu tờ khai", key="decl_save", type="primary", disabled=not h.get("decl_no") or bool(allocation_error)):
             try:
-                ok, err = save_declaration(h, lines, pos, freight, f)
+                ok, err = save_declaration(h, lines, pos, round(freight), f)
+                audit("phân bổ cước/phí", DECL_LINE_TABLE, f"{h['decl_no']} · {method} · {manual_unit} · {round(freight)} VND")
                 st.session_state["_msg_decl"] = f"Đã lưu tờ khai {h['decl_no']} ({len(lines)} dòng" + (f", gắn {', '.join(pos)}" if pos else "") + ")." + \
                     ("" if ok else f" ⚠️ File chưa vào kho chứng từ: {err}")
                 st.session_state.pop("decl_file", None); st.rerun()

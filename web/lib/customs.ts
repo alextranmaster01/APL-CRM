@@ -22,8 +22,11 @@ export async function urgentRelease() {
   return ready.length;
 }
 
-export async function saveDecl(u: User, file: { name: string; data: Buffer; type: string }, pos: string[], freight: number) {
-  const { h, lines } = await (await pyPost("ecus", { file: file.data.toString("base64"), freight })).json() as { h: Row; lines: Row[] };
+export async function saveDecl(u: User, file: { name: string; data: Buffer; type: string }, pos: string[], freight: number,
+  method = "kg", manualValues?: unknown[], manualUnit = "amount") {
+  const { h, lines } = await (await pyPost("ecus", { file: file.data.toString("base64"), freight, method, manual_values: manualValues, manual_unit: manualUnit })).json() as { h: Row; lines: Row[] };
+  // Dùng tổng nguyên đồng do hàm Python tính, tránh lệch làm tròn giữa hai ngôn ngữ.
+  freight = lines.reduce((a, l) => a + Number(l.freight_vnd), 0);
   const no = s(h.decl_no); if (!no) throw new Error("File chưa có số tờ khai (bản nháp / bản xác nhận). Lấy file tờ khai đã đăng ký trong ECUS.");
   const imp = h.kind === "IMP";
   const head: Row = Object.fromEntries(["decl_no", "kind", "type_code", "reg_date", "release_date", "importer", "exporter", "invoice_no", "invoice_date", "currency", "invoice_value", "customs_value_vnd", "fx_rate", "import_tax", "vat", "gross_kg", "bill_no"].map((k) => [k, h[k] ?? null]));
@@ -35,7 +38,7 @@ export async function saveDecl(u: User, file: { name: string; data: Buffer; type
   chkE(await db.from("crm_customs_lines").delete().eq("decl_no", no)); chkE(await db.from("crm_customs_decl").delete().eq("decl_no", no));
   chkE(await db.from("crm_customs_decl").insert(head));
   chkE(await db.from("crm_customs_lines").insert(lines.map((l) => ({ decl_no: no, ...Object.fromEntries(["line_no", "hs_code", "description", "qty", "uom", "invoice_value", "unit_price", "customs_value_vnd", "import_tax_rate", "import_tax", "vat_rate", "vat", "est_kg", "freight_vnd"].map((k) => [k, l[k] ?? null])) }))));
-  await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "lưu tờ khai HQ (web)", tbl: "crm_customs_decl", detail: `${no} · ${pos.join(", ")}` });
+  await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: "lưu tờ khai HQ (web)", tbl: "crm_customs_decl", detail: `${no} · ${pos.join(", ")} · ${method} · ${manualUnit} · ${freight} VND` });
   let extra = "";
   if (imp && pos.length) { const n = await urgentRelease().catch(() => 0); if (n) extra += ` · mở xuất HĐ ${n} PO giao gấp`; }
   if (imp) try {   // tự học vào IMPORT DATA
