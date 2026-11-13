@@ -14674,6 +14674,8 @@ if t3:
                 st.markdown(f"❓ **{len(pn_rows)} mặt hàng khớp kho theo MÃ CHÍNH** (không khớp tuyệt đối). Kiểm tra mã chính, mã phụ (loại hàng), "
                             "ảnh kho / ảnh trên mạng rồi **tick 1 dòng đúng** cho mỗi mặt hàng và bấm OK (lấy giá mua + giá đã bán). "
                             "Không tick dòng nào = **hàng mới** chưa bán bao giờ.")
+                history_orders = fetch_all_rows("db_customer_orders") + load_data("crm_purchases").to_dict("records")   # đọc 1 lần, không lặp theo từng dòng
+                history_aliases = fetch_all_rows("crm_item_aliases")
                 lines = []
                 for i, lk, r, c in pn_rows:
                     for j, o in enumerate(c["opts"]):
@@ -14685,7 +14687,7 @@ if t3:
                             "Mã chính": o["pn"] + {"exact": "", "specs": " (cùng quy cách)"}.get(o["kind"], " (gần giống)"), "Mã phụ": sub,
                             "Ảnh kho": drive_img_url(k.get("image_path")) or None,
                             "Ảnh trên mạng": "https://www.google.com/search?tbm=isch&q=" + __import__("urllib.parse").parse.quote(f"{o['pn']} {' '.join(sorted(text_types(*c['texts'])))}".strip()),
-                            "Khách đã mua": quote_sales_history_text(dict(r,__stock_ref=quote_stock_reference(r,k)),fetch_all_rows("db_customer_orders")+load_data("crm_purchases").to_dict("records"),fetch_all_rows("crm_item_aliases")),
+                            "Khách đã mua": quote_sales_history_text(dict(r,__stock_ref=quote_stock_reference(r,k)),history_orders,history_aliases),
                             "Giá đã bán (VND)": f"{local_fmt_vnd(sd[0])} ({fmt_dmy(sd[1])} · {sd[2]})" if sd else "chưa có",
                             "Giá mua (VND)": local_fmt_vnd(kho_buy_vnd(k)) if kho_buy_vnd(k) > 0 else "chưa có (kho chỉ có giá bán)"}))
                 df_pn = pd.DataFrame([x[5] for x in lines])
@@ -14758,11 +14760,13 @@ if t3:
                 def _buy(x):
                     rmb, rate = to_float(x.get("buying_price_rmb")), to_float(x.get("exchange_rate"))
                     return rmb * rate if rmb > 0 and rate > 0 else to_float(x.get("buying_price_vnd"))
+                history_orders = fetch_all_rows("db_customer_orders") + load_data("crm_purchases").to_dict("records")   # đọc 1 lần, không lặp theo từng dòng
+                history_aliases = fetch_all_rows("crm_item_aliases")
                 df_sim = pd.DataFrame([{"Đúng item này": False, "No": safe_str(r.get("No")), "Hàng báo giá": _desc(r, "Item code", "Item name", "Specs"),
                                         "Hàng trong kho": _desc(c["row"], "item_code", "item_name", "specs"), "Giống": f"{c['score'] * 100:.1f}%",
                                         "Ngày giá kho": fmt_dmy(c["date"].isoformat()) if c["date"] else "", "Cách đây": _age(c),
                                         "NCC": safe_str(c["row"].get("supplier_name")),
-                                        "Lịch sử khách hàng / PO":quote_sales_history_text(dict(r,__stock_ref=quote_stock_reference(r,c["row"])),fetch_all_rows("db_customer_orders")+load_data("crm_purchases").to_dict("records"),fetch_all_rows("crm_item_aliases")),
+                                        "Lịch sử khách hàng / PO":quote_sales_history_text(dict(r,__stock_ref=quote_stock_reference(r,c["row"])),history_orders,history_aliases),
                                         "Giá mua (VND)": local_fmt_vnd(_buy(c["row"])) if _buy(c["row"]) > 0 else "chưa có giá"} for i, _, c, r in sim_offers])
                 ed_sim = st.data_editor(df_sim, hide_index=True, width="stretch", disabled=[c for c in df_sim.columns if c != "Đúng item này"],
                                         key=f"simkho_ed_{st.session_state.get('editor_ver', 0)}")
@@ -17146,8 +17150,10 @@ if t5:
     with t5_3:
         st.markdown('<span class="crm-eyebrow">ĐƠN HÀNG ĐÃ HOÀN TẤT</span>', unsafe_allow_html=True)
         if not df_track_history.empty:
+            # Dựng bảng PO NCC con 1 lần (trước: mỗi dòng lịch sử đọc + dựng lại cả crm_tracking / db_supplier_orders)
+            _kids_h = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders"))) if "status" in df_track_history.columns else None
             st.dataframe(df_track_history.drop(columns=[c for c in ["id", "created_at"] if c in df_track_history.columns])
-                         .assign(**({"status": [po_state_vi(n, t, v) for n, v, t in zip(df_track_history["po_no"], df_track_history["status"], df_track_history.get("order_type", [""] * len(df_track_history)))]}
+                         .assign(**({"status": [po_state_vi(n, t, v, _kids_h) for n, v, t in zip(df_track_history["po_no"], df_track_history["status"], df_track_history.get("order_type", [""] * len(df_track_history)))]}
                                     if "status" in df_track_history.columns else {}))
                          .assign(**({"proof_image": df_track_history["proof_image"].apply(drive_img_url)} if "proof_image" in df_track_history.columns else {})),
                          column_config={"proof_image": st.column_config.ImageColumn("Proof")}, width="stretch", hide_index=True)
@@ -18361,6 +18367,23 @@ if t7:
                     if dels: supabase.table("crm_project_costs").delete().in_("id", dels).execute()
                     if n_bud != bud: db_update("crm_projects", {"budget_vnd": n_bud}, "project_code", sel)
                     st.session_state["_prj_msg"] = "Đã lưu chi phí."; st.rerun()
+                # T11: Ngân sách vs thực tế (PO NCC + chi phí công ty gắn PO khách của dự án)
+                from erp_project_budget import budget_vs_actual, pct_text
+                try:
+                    from erp_expenses import read_rows as _rd_exp
+                    _exp_rows = _rd_exp(supabase)
+                except Exception: _exp_rows = []
+                _bva = budget_vs_actual(P, fetch_all_rows("db_supplier_orders"), _exp_rows)
+                st.markdown("**Ngân sách vs thực tế** <small>(PO NCC + chi phí công ty theo PO khách của dự án)</small>", unsafe_allow_html=True)
+                b1, b2, b3, b4 = st.columns(4)
+                b1.metric("Ngân sách", fmt_num(float(_bva["budget"]))); b2.metric("Thực tế", fmt_num(float(_bva["actual"])))
+                b3.metric("Chênh lệch", fmt_num(float(_bva["diff"]))); b4.metric("% sử dụng", pct_text(_bva["pct"]))
+                if _bva["level"] == "bad": st.error(f"Vượt ngân sách: đã dùng {pct_text(_bva['pct'])}.")
+                elif _bva["level"] == "warn": st.warning(f"Sắp hết ngân sách: đã dùng {pct_text(_bva['pct'])}.")
+                if _bva["sources"]:
+                    with st.expander(f"Nguồn thực tế ({len(_bva['sources'])} dòng)"):
+                        st.dataframe(pd.DataFrame([{"Nguồn": a, "Chứng từ": b, "Số tiền (VND)": float(c)} for a, b, c in _bva["sources"]]),
+                                     hide_index=True, width="stretch")
 
 
 # =============================================================================
