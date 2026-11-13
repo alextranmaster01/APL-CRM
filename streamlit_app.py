@@ -11640,7 +11640,7 @@ with st.container(key="crm_header"):
     with _h_brand:
         st.markdown(f'<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>Xin chào, {_esc(_short)}</small></span></div>', unsafe_allow_html=True)
     with _h_search:
-        if "Việc hôm nay" in NAV_PAGES:
+        if "Việc hôm nay" in NAV_PAGES and _nav != "Chi phí":   # Chi phí chỉ lọc theo khách + khoản chi (anh Alex 13/11)
             st.text_input("Tìm", key="gsearch", placeholder="🔍 Tìm PO, PO NCC, số hóa đơn, mã hàng, khách… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
@@ -11701,8 +11701,10 @@ with st.sidebar:
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
 if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
     from erp_expenses import render as render_company_expenses
+    _exp_profit = can("see_cost") and can("see_price")   # Kế toán: chỉ sổ chi phí, không giá vốn/lãi
     render_company_expenses(st, pd, supabase, db_insert, clear_data_cache,
-        safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date())
+        safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date(),
+        hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit)
 
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
