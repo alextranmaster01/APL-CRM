@@ -10303,6 +10303,7 @@ def render_supplier_payments(one=False):
         st.caption(f"Quá hạn {vnd(late):,.0f} VND · Đến hạn {vnd(near):,.0f} VND · Đã trả tháng {vnd(month_paid):,.0f} VND")
         render_payable_aging(rows)
     if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
+    show_cost_recalc_msg()   # T09
     if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
 
     # Put paid history ABOVE the pending list; never require browser zoom.
@@ -10344,8 +10345,9 @@ def render_supplier_payments(one=False):
                             st.error("Sai mật khẩu; chưa sửa.")
                         else:
                             fc = to_float(original.get("amount_fc"))
-                            db_update(SUP_PAY_TABLE, {"amount_vnd_paid": val, "paid_date": day.strftime("%d/%m/%Y"),
-                                "rate_paid": round(val / fc, 2) if fc else 0.0, "ref_no": ref}, "id", original["id"])
+                            with cost_recalc_watch(f"sửa VND thực trả PO NCC {safe_str(original.get('supplier_po'))}", sup_pos=[original.get("supplier_po")]):
+                                db_update(SUP_PAY_TABLE, {"amount_vnd_paid": val, "paid_date": day.strftime("%d/%m/%Y"),
+                                    "rate_paid": round(val / fc, 2) if fc else 0.0, "ref_no": ref}, "id", original["id"])
                             audit("điều chỉnh VND thực trả NCC", SUP_PAY_TABLE,
                                 f"ID {original['id']} · {safe_str(original.get('supplier_po'))} · {to_float(original.get('amount_vnd_paid')):,.0f} → {val:,.0f}")
                             st.session_state["_msg_suppay"] = "Đã điều chỉnh và lưu nhật ký."
@@ -10449,7 +10451,8 @@ def render_supplier_payments(one=False):
         if not payload:
             st.info("Không có thay đổi.")
             return
-        db_update(SUP_PAY_TABLE, payload, "id", rid)
+        with cost_recalc_watch(f"trả NCC PO {safe_str(selected.get('supplier_po'))} (tỷ giá thực)", sup_pos=[selected.get("supplier_po")]):
+            db_update(SUP_PAY_TABLE, payload, "id", rid)
         audit("ghi trả NCC" if pay_clicked else "dời hạn trả NCC", SUP_PAY_TABLE,
               f"ID {rid} · {safe_str(selected.get('supplier_po'))} · {safe_str(selected.get('stage'))}"
               + (f" · {actual:,.0f} VND" if pay_clicked else ""))
@@ -10708,6 +10711,7 @@ def render_customs_decl():
     rows = decl_rows()
     if rows is None: st.error(f"Chưa có bảng {DECL_TABLE} – chạy sql/CUSTOMS_DECL.sql trên Supabase (SQL Editor) rồi tải lại trang."); return
     if st.session_state.get("_msg_decl"): st.success(st.session_state.pop("_msg_decl"))
+    show_cost_recalc_msg()   # T09
     today = vn_now().date()
     mo = [r for r in rows if r.get("kind") == "IMP" and (d := parse_date(r.get("reg_date"))) and (d.year, d.month) == (today.year, today.month)]
     m1, m2, m3 = st.columns(3)
@@ -10781,7 +10785,10 @@ def render_customs_decl():
         st.caption("Sửa **Kg ước tính** từng dòng nếu cần – cước chia theo kg (dòng nặng chịu cước nhiều). Bỏ trống = ước theo trị giá.")
         if st.button("💾 Lưu tờ khai", key="decl_save", type="primary", disabled=not h.get("decl_no") or bool(allocation_error)):
             try:
-                ok, err = save_declaration(h, lines, pos, round(freight), f)
+                _old_sp = [x for d in (decl_rows() or []) if safe_str(d.get("decl_no")).strip() == safe_str(h.get("decl_no")).strip()
+                           for x in safe_str(d.get("supplier_pos")).split(",")]   # T09: gỡ PO NCC khỏi tờ khai cũng tính lại
+                with cost_recalc_watch(f"sửa tờ khai HQ {h['decl_no']} / phân bổ cước", sup_pos=list(pos) + _old_sp):
+                    ok, err = save_declaration(h, lines, pos, round(freight), f)
                 audit("phân bổ cước/phí", DECL_LINE_TABLE, f"{h['decl_no']} · {method} · {manual_unit} · {round(freight)} VND")
                 st.session_state["_msg_decl"] = f"Đã lưu tờ khai {h['decl_no']} ({len(lines)} dòng" + (f", gắn {', '.join(pos)}" if pos else "") + ")." + \
                     ("" if ok else f" ⚠️ File chưa vào kho chứng từ: {err}")
@@ -10896,6 +10903,63 @@ def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False,
         src.append("vận chuyển thực tế từ sổ Chi phí (thay tạm tính/cước tờ khai)")
     real = exp + sum(est[k] - act[k] for k in est)
     return {"exp": exp, "real": real, "src": ", ".join(src) or "chưa có dữ liệu thực", "has_cost": bool(full), "items": items}
+
+# ---- T09 (MISA M07-05): sửa chứng từ trước -> tính lại giá vốn / lãi PO khách phía sau + lịch sử + cảnh báo ----
+def cost_lock_until():
+    """Ngày khóa kỳ: hàm period_lock_until() của T06 nếu có, không thì secrets 'period_lock_until'. Chưa cấu hình -> None."""
+    from erp_cost_recalc import parse_lock
+    try: f = globals().get("period_lock_until"); return parse_lock(f() if callable(f) else st.secrets.get("period_lock_until", ""))
+    except Exception: return None
+
+def _cost_snapshot(keys):
+    """Giá vốn (tổng item_landed_cost), lãi thực (po_profit_actual), doanh số, ngày PO của từng (khách, PO khách) – công thức có sẵn."""
+    from erp_cost_recalc import snapshot
+    from erp_expenses import read_rows as read_company_expenses
+    if not keys: return {}
+    sups, sp, dc = fetch_all_rows("db_supplier_orders"), supplier_pay_rows() or [], decl_rows() or []
+    dl, hist, orders, ex = decl_line_rows() if dc else [], fetch_all_rows("crm_shared_history"), fetch_all_rows("db_customer_orders"), read_company_expenses(supabase)
+    def calc(cus, po):
+        p = po_profit_actual(po, cus, hist, sups, sp, dc, is_epe_customer(cus), dl, expenses=ex)
+        os_ = [o for o in orders if po_key(o.get("po_number")) == po_key(po) and customer_match(cus, o.get("customer"))]
+        return {"cost": sum(i["Giá vốn"] for i in p["items"]), "profit": p["real"], "n": len(p["items"]),
+                "revenue": sum(to_float(o.get("total_price")) for o in os_), "date": min([d for o in os_ if (d := parse_date(o.get("order_date")))] or [None])}
+    return snapshot(keys, calc)
+
+@contextlib.contextmanager
+def cost_recalc_watch(source, sup_pos=(), cus_pos=()):
+    """Bọc 1 lần lưu chứng từ: chụp giá vốn PO khách bị ảnh hưởng trước/sau, PO nào đổi -> ghi crm_audit (cũ → mới, ai, lúc nào).
+    Lỗi khi so -> bỏ qua, không chặn lưu. Lưu lỗi -> không ghi gì. Kỳ đã khóa: chỉ ghi + báo cảnh báo."""
+    from erp_cost_recalc import affected_customer_pos, diff, log_detail, ACTION
+    try: keys = affected_customer_pos(fetch_all_rows("db_supplier_orders"), sup_pos, cus_pos); before = _cost_snapshot(keys)
+    except Exception: before = None
+    yield
+    if not before: return
+    try:
+        after = _cost_snapshot(keys | affected_customer_pos(fetch_all_rows("db_supplier_orders"), sup_pos, cus_pos))
+        chs = diff(before, after, cost_lock_until())
+        for ch in chs: audit(ACTION, "db_customer_orders", log_detail(ch, source), before=ch["old"], after=ch["new"])
+        if chs:
+            audit_flush()
+            st.session_state["_cost_recalc_msg"] = [log_detail(ch, source) for ch in chs]
+            if any(ch["locked"] for ch in chs):
+                notify("Sửa chứng từ ảnh hưởng PO kỳ đã khóa: " + "; ".join(f"{c['po']} · {c['customer']}" for c in chs if c["locked"])[:400], level="warn")
+    except Exception: pass
+
+def show_cost_recalc_msg():
+    """Sau khi lưu: liệt kê PO khách vừa tính lại giá vốn / lãi (chỉ người xem được giá vốn)."""
+    msgs = [m if can("see_price") else m.split(" | Lãi")[0] for m in st.session_state.pop("_cost_recalc_msg", None) or []]   # Admin: không thấy lãi
+    if msgs and can("see_cost"):
+        st.info("🔁 Đã tính lại giá vốn, lãi các PO khách bị ảnh hưởng:\n\n" + "\n".join(f"- {m}" for m in msgs))
+
+def cost_change_warnings(customer, po):
+    """Cảnh báo 'Giá vốn đổi từ X → Y do sửa … ngày …' của 1 PO khách (từ crm_audit, 500 dòng tính lại gần nhất)."""
+    from erp_cost_recalc import warnings_for, ACTION
+    if not safe_str(po): return []
+    try:
+        rows = cached_query("cost_recalc500", ("crm_audit",), lambda: _raw_supabase.table("crm_audit").select("id,ts,username,action,detail")
+                            .eq("action", ACTION).order("id", desc=True).limit(500).execute().data or [])
+    except Exception: return []
+    return [w if can("see_price") else w.split(" · Lãi")[0] for w in warnings_for(rows, customer, po)]   # Admin: không thấy lãi
 
 def report_data(a, b, today=None):
     """Số liệu quản trị trong [a, b]: báo giá, PO, tiền ra NCC, thuế, tiền vào, sắp thu, lãi."""
@@ -11082,6 +11146,8 @@ def render_report():
             r = d["profit_rows"][opts.index(pick)]
             items = item_landed_cost(r["PO"], r["Khách"], fetch_all_rows("db_supplier_orders"), supplier_pay_rows() or [], decl_rows() or [],
                                      decl_line_rows(), is_epe_customer(r["Khách"]), expenses=d.get("company_expenses",[]))
+            if can("see_cost"):
+                for _w in cost_change_warnings(r["Khách"], r["PO"]): st.warning("⚠️ " + _w)   # T09
             if items:
                 df = pd.DataFrame([{k: v for k, v in i.items() if not k.startswith("_")} | {"Nguồn thuế/cước": "cước thực từ Chi phí; thuế theo tờ khai" if i.get("_expense_ship") else "theo dòng tờ khai" if i["_by_line"]
                                     else ("chia theo trị giá" if i["_decl"] else "chưa có tờ khai"), "Nguồn giá mua": ("đã trả NCC" if i["_paid_all"] else "sổ trả NCC (1 phần)")
@@ -16125,7 +16191,13 @@ if t4:
             errs, _ = supplier_po_pay_guard(olds, df.to_dict("records"), supplier_pay_rows() or [])
             if errs: raise ValueError("⛔ Chưa lưu gì: " + "; ".join(errs) + ".")
 
-        def create_supplier_pos():
+        def create_supplier_pos():   # T09: PO NCC đổi giá/SL -> tính lại giá vốn, lãi các PO khách dùng PO NCC đó
+            curr_po = st.session_state["po_no_input"]
+            _sp = sorted({safe_str(r.get("po_number")) for r in _read_table("db_supplier_orders") if po_key(r.get("customer_po")) == po_key(curr_po)} - {""})
+            with cost_recalc_watch("sửa PO NCC " + (", ".join(_sp) or curr_po), sup_pos=_sp, cus_pos=[curr_po]):
+                out = _create_supplier_pos(); save_cost(); return out   # lưu chi phí PO (lãi dự kiến) trong cùng lần so
+
+        def _create_supplier_pos():
             curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
             missing = po_missing_suppliers(df)
             if missing: raise ValueError("Thiếu nhà cung cấp tại dòng " + ", ".join(missing) + ". Điền cột Supplier trước khi đặt hàng.")
@@ -16255,7 +16327,7 @@ if t4:
                         help="Lưu PO khách + tách PO NCC + chi phí + tracking"):
             if check_ready(need_supplier=True) and not _blocked():
                 try:
-                    with _po_save_lock(): ncc_pay_check(); lnk, _ = save_customer_po(); supps = create_supplier_pos(); save_cost()
+                    with _po_save_lock(): ncc_pay_check(); lnk, _ = save_customer_po(); supps = create_supplier_pos()
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!")
                     if lnk: st.markdown(f"📂 [Link File Drive]({lnk}) – form PO chuẩn + file PO gốc của khách")
@@ -16282,12 +16354,15 @@ if t4:
                         help="Chỉ tách & đặt PO cho từng NCC + lưu chi phí (Dashboard). Không lưu PO khách vào doanh số."):
             if check_ready(need_supplier=True):
                 try:
-                    with _po_save_lock(): supps = create_supplier_pos(); save_cost()
+                    with _po_save_lock(): supps = create_supplier_pos()
                     st.success(f"✅ Đã đặt {len(supps)} PO NCC ({', '.join(supps)}) + lưu chi phí.")
                 except Exception as e: st.error(f"Lỗi đặt NCC: {e}")
         # File PO NCC vừa tạo: link Drive + tải về máy để gửi NCC
         if st.session_state.pop("_ncc_renum", None): st.warning("🔢 Số nhà cung cấp của PO đã đổi → số PO NCC được đánh lại thứ tự. Gửi lại file PO mới cho NCC.")
         for _w in st.session_state.pop("_ncc_pay_warn", None) or []: st.warning("⚠️ " + _w)
+        show_cost_recalc_msg()
+        if can("see_cost"):   # T09: giá vốn PO khách đổi do sửa chứng từ trước
+            for _w in cost_change_warnings(cust_name, st.session_state.get("po_no_input")): st.warning("⚠️ " + _w)
         if st.session_state.get("_ncc_form_err"): st.warning(f"⚠️ Không điền được form QUOTE-APL ({st.session_state.pop('_ncc_form_err')}) – đã xuất bảng đơn giản.")
         for _o in st.session_state.get("_ncc_out", []):
             if (_o.get("customer_po"),_o.get("customer")) != (st.session_state.get("po_no_input"),cust_name): continue
