@@ -54,7 +54,9 @@ def period_trade_report(sales_rows, sup_orders, sup_pays, kho_by_id, d0, d1, *, 
         else:
             cands = [x for x in sup_by_cpo.get(up(po), []) if id(x) not in used and (not s(x.get("customer")) or cmatch(row["Khách hàng"], x.get("customer")))]
             lk, code = s(o.get("line_key")), up(o.get("item_code"))
-            hit = [x for x in cands if lk and s(x.get("line_key")) == lk] or [x for x in cands if code and up(x.get("item_code")) == code]
+            # line_key là liên kết chính; dòng NCC đã gắn line_key của dòng khác thì không lấy theo mã hàng (tránh 1 dòng ôm giá mua của dòng khác)
+            hit = [x for x in cands if lk and s(x.get("line_key")) == lk] or [x for x in cands if code and up(x.get("item_code")) == code
+                                                                            and not (lk and s(x.get("line_key")) and s(x.get("line_key")) != lk)]
             if hit:
                 for x in hit: used.add(id(x))
                 buy = sum(num(x.get("total_vnd")) for x in hit); q = sum(num(x.get("qty")) for x in hit)
@@ -63,12 +65,14 @@ def period_trade_report(sales_rows, sup_orders, sup_pays, kho_by_id, d0, d1, *, 
                             "Giá mua / 1": buy / q if q else 0.0, "Thành tiền mua": buy})
         items.append(row)
     # dòng PO NCC thuộc PO khách trong kỳ nhưng không khớp item nào -> vẫn tính vào giá mua của PO
-    in_pos = {(up(r["PO khách"])) for r in items if r["Nguồn"] == "PO trong app"}
-    for cpo in in_pos:
+    # 2 khách có thể trùng số PO: xét từng cặp (PO, khách), không chỉ dòng đầu tiên của số PO đó
+    in_pos = {}
+    for r in items:
+        if r["Nguồn"] == "PO trong app": in_pos.setdefault((up(r["PO khách"]), r["Khách hàng"].lower()), r)
+    for (cpo, _), c in in_pos.items():
         for x in sup_by_cpo.get(cpo, []):
             if id(x) in used: continue
-            c = next((r for r in items if up(r["PO khách"]) == cpo), {})
-            if s(x.get("customer")) and c and not cmatch(c["Khách hàng"], x.get("customer")): continue
+            if s(x.get("customer")) and not cmatch(c["Khách hàng"], x.get("customer")): continue
             used.add(id(x))
             items.append({"Ngày PO": c.get("Ngày PO"), "Khách hàng": c.get("Khách hàng", s(x.get("customer"))), "PO khách": c.get("PO khách", s(x.get("customer_po"))),
                           "Mã hàng": s(x.get("item_code")), "Tên hàng": s(x.get("item_name")), "Specs": s(x.get("specs")), "SL": num(x.get("qty")),
