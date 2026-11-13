@@ -10567,6 +10567,10 @@ def allocate_freight(lines, total_cost, gross_kg=0.0, method="kg", manual_values
         if method == "kg": return lines  # giữ lời gọi cũ khi chưa có dòng
         raise ValueError("Không có dòng hàng để phân bổ.")
     kgs = None
+    if total == 0 and method != "kg":
+        # Không có cước/phí: mọi dòng 0, không chặn lưu tờ khai (giống bản cũ).
+        for l in lines: l["freight_vnd"] = 0
+        return lines
     if method == "manual":
         if manual_unit not in ("amount", "percent"): raise ValueError("Đơn vị tự nhập không hợp lệ.")
         if not isinstance(manual_values, (list, tuple)) or len(manual_values) != len(lines):
@@ -10589,7 +10593,10 @@ def allocate_freight(lines, total_cost, gross_kg=0.0, method="kg", manual_values
             key = "qty" if method == "qty" else "customs_value_vnd"
             weights = [max(0.0, float(number(l.get(key) or 0))) for l in lines]
         denom = sum(weights)
-        if not math.isfinite(denom) or denom <= 0: raise ValueError("Tổng cơ sở phân bổ hợp lệ phải lớn hơn 0.")
+        if not math.isfinite(denom): raise ValueError("Tổng cơ sở phân bổ hợp lệ phải lớn hơn 0.")
+        if denom <= 0:
+            if total == 0: denom = 1.0  # KG + không có cước: tất cả 0 như bản cũ
+            else: raise ValueError("Tổng cơ sở phân bổ hợp lệ phải lớn hơn 0.")
         raw = [total * float(v) / denom for v in weights]
     # Chia nguyên đồng theo phần dư lớn nhất: tổng các dòng = ĐÚNG tổng cước (trước: làm tròn từng dòng -> lệch vài đồng)
     base = [math.floor(x) for x in raw]

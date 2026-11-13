@@ -205,3 +205,18 @@ def test_PP004_shared_supplier_po_cost_split(A):
 def test_PP005_other_customer_history_ignored(A):
     r = A.po_profit_actual("POA", "ACME", [hist("POA", "OTHER", 1, 1, 1, 1, 999)], [], [], [])
     assert r["exp"] == 0
+
+
+# Review T02: tổng cước = 0 không được chặn lưu tờ khai (bản cũ cho lưu, mọi dòng 0).
+@pytest.mark.parametrize("method", ["kg", "qty", "value"])
+def test_zero_freight_never_blocks(method):
+    import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web" / "api"))
+    from _ecus import allocate_freight as web_alloc
+    lines = [{"qty": 0, "customs_value_vnd": 0}, {"qty": 0}]
+    assert [l["freight_vnd"] for l in web_alloc(lines, 0, 0, method)] == [0, 0]
+
+
+def test_zero_freight_manual_never_blocks():
+    import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web" / "api"))
+    from _ecus import allocate_freight as web_alloc
+    assert [l["freight_vnd"] for l in web_alloc([{}, {}], 0, 0, "manual", [0, 0], "percent")] == [0, 0]
