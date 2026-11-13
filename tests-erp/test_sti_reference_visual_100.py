@@ -103,7 +103,7 @@ DATA_CHANGES_20261106 = {
     # 12/11 chỉ staging: đổi số PO khách đã liên kết qua router + preview/mật khẩu/vai trò (#215/#216, 42186ea;
     # test riêng tests-erp/test_po_rename_router.py, tests/test_po_rename_atomic_contract.py)
     "preview_rename_customer_po", "rename_customer_po",
-    "is_customer_po", "render_unified_po_hub",   # 13/11: mọi nút đổi số PO đi chung 1 đường (PO khách -> RPC liên kết V7), test_po_rename_atomic_contract
+    "is_customer_po", "rename_err", "render_unified_po_hub",   # 13/11: mọi nút đổi số PO đi chung 1 đường (PO khách -> RPC liên kết V7), test_po_rename_atomic_contract
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
