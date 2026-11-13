@@ -11044,13 +11044,20 @@ def render_report():
     x1.metric("🔴 Khách nợ quá hạn", m(d["overdue"]), "đến hôm nay", delta_color="off", border=True)
     x2.metric("🟠 Sắp thu ≤ 30 ngày", m(d["due_30"]), "theo hạn trên hóa đơn", delta_color="off", border=True)
     t1, t2, t3, t4, t5 = st.tabs(["📊 Lãi theo PO", "💸 Dòng tiền 8 tuần", "🧾 Đối soát công nợ PO", "🔩 Giá vốn từng item", "🔗 Kiểm tra liên kết"])
+    import erp_returns as _ret   # T08: bảng crm_returns chưa tạo -> None, giữ nguyên báo cáo cũ
+    _rets = _ret.read_returns(supabase) if can("see_price") or can("see_cost") else None
     with t1:
         if d["profit_rows"]:
-            st.dataframe(pd.DataFrame(d["profit_rows"]), hide_index=True, width="stretch",
-                         column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Doanh số", "Lãi dự kiến", "Lãi thực", "Chênh")})
+            st.dataframe(pd.DataFrame(_ret.add_profit_cols(d["profit_rows"], _rets or [])), hide_index=True, width="stretch",
+                         column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Doanh số", "Lãi dự kiến", "Lãi thực", "Chênh",
+                                                                                                         "Trả/giảm bán", "Trả/giảm mua", "Lãi sau trả hàng")})
             st.caption("Lãi thực = lãi dự kiến + (dự kiến − thực) của giá mua (sổ trả NCC, tỷ giá thực), thuế NK + cước (tờ khai), VAT nhập (chỉ khách DN chế xuất). "
                        "Vận chuyển đã chốt tại Chi phí thay số tạm tính/cước tờ khai. Chưa có số thực thì giữ số dự kiến.")
         else: st.info("Không có PO khách trong kỳ.")
+        if _rets is not None:
+            _ret.render(st, pd, supabase, safe_str((st.session_state.get("auth_user") or {}).get("username")), _rets,
+                        fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"),
+                        can("see_price"), can("see_cost"), clear_data_cache)
     with t2:
         cw = pd.DataFrame(cash_weeks(d["cash_in"], d["cash_out"], today))
         st.dataframe(cw, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in cw.columns if c != "Tuần"})
@@ -11060,6 +11067,7 @@ def render_report():
         pos_in = {(po_key(r["PO"]), norm_key(r["Khách"])) for r in d["profit_rows"]}
         rec = [r for r in po_reconcile(fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_payments"), fetch_all_rows("db_supplier_orders"),
                                        supplier_pay_rows() or []) if (po_key(r["PO"]), norm_key(r["Khách"])) in pos_in]
+        rec = _ret.add_debt_cols(rec, _rets or [])
         if rec:
             df = pd.DataFrame(rec); bad = int((df["Cảnh báo"] != "").sum())
             (st.warning if bad else st.success)(f"{bad} / {len(df)} PO có điểm lệch cần kiểm tra." if bad else "Không có PO lệch trong kỳ.")
