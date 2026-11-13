@@ -61,6 +61,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 DATA_CHANGES_20261106 = {
     # 13/11 T02: thêm SL/trị giá/tự nhập, giữ KG; test_c_customs_allocation.py kiểm công thức và parity web.
     "allocate_freight",
+    # 13/11 T07: chống trùng khách / mã hàng (hàm mới, chỉ đọc); tests-audit/test_m_dup_check.py
+    "dup_tax_key", "dup_name_core", "_dup_names", "find_partner_dups", "find_item_dups", "scan_partner_dups", "scan_item_dups",
     # 13/11 T03: tuổi nợ phải trả NCC (render_supplier_payments đã đăng ký); test tests-audit/test_t03_payable_aging.py
     "aging_bucket", "payable_aging", "render_payable_aging",
     # 12/11: intentional PO customer rename-only change; separately guarded by test_po_rename_atomic_contract.py.
@@ -112,6 +114,8 @@ DATA_CHANGES_20261106 = {
     # 13/11 xong việc tự ẩn (đổi số PO, thu tiền, trả NCC, xuất HĐ lô) – e2e trình duyệt tests-audit/e2e_tu_an_sau_xong_viec/
     "close_done", "po_editor_sig", "po_editor_dirty", "po_close_done", "rename_customer_po", "clear_po_outputs",
     "render_payments", "render_supplier_payments", "render_unified_po_hub",
+    # 13/11 T10 tồn kho âm + kiểm kê (công thức erp_stock.py, test tests-audit/test_t_stock_negative.py)
+    "_stock_table_ok", "stock_setting_mode", "stock_key_fn", "stock_now", "stock_issue_guard", "render_stock_count", "render_po_follow",
     # 13/11 T12 thẻ KPI Dashboard (logic ở erp_dashboard_kpi.py, test tests-audit/test_t_dashboard_kpi.py)
     "render_kpi_cards",
     # 13/11 T09 tính lại giá vốn khi sửa chứng từ cũ (tests-audit/test_m_cost_recalc.py)
