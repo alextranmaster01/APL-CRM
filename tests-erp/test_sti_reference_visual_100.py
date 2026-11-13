@@ -61,6 +61,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 DATA_CHANGES_20261106 = {
     # 13/11 T02: thêm SL/trị giá/tự nhập, giữ KG; test_c_customs_allocation.py kiểm công thức và parity web.
     "allocate_freight",
+    # 13/11 T03: tuổi nợ phải trả NCC (render_supplier_payments đã đăng ký); test tests-audit/test_t03_payable_aging.py
+    "aging_bucket", "payable_aging", "render_payable_aging",
     # 12/11: intentional PO customer rename-only change; separately guarded by test_po_rename_atomic_contract.py.
     "preview_rename_customer_po", "rename_customer_po",
     "is_customer_po", "rename_err", "is_director", "render_unified_po_hub",   # 13/11: mọi nút đổi số PO đi chung 1 đường (PO khách -> RPC liên kết V7), test_po_rename_atomic_contract
@@ -112,6 +114,8 @@ DATA_CHANGES_20261106 = {
     "render_payments", "render_supplier_payments", "render_unified_po_hub",
     # 13/11 T05 duyệt báo giá lãi thấp (tests-audit/test_m_quote_approval.py)
     "qa_cfg", "qa_approvals", "qa_block_msg", "qa_decide", "render_quote_approvals", "render_my_work",
+    # 13/11 T12 thẻ KPI Dashboard (logic ở erp_dashboard_kpi.py, test tests-audit/test_t_dashboard_kpi.py)
+    "render_kpi_cards",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
