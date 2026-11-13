@@ -34,7 +34,7 @@ jobs:
       - name: Syntax-check all Streamlit ERP modules
         run: python -m py_compile streamlit_app.py streamlit_glass_theme.py erp_workflow.py erp_po_hub.py erp_guardrails.py erp_control_center.py erp_alert_ui.py po_search_ui.py
       - name: Install test runner
-        run: python -m pip install --disable-pip-version-check pytest pytest-subtests
+        run: python -m pip install --disable-pip-version-check pytest pytest-subtests hypothesis
       # A syntax pass alone does not execute Streamlit imports. Reproduce the
       # Cloud startup path without injecting production or staging secrets.
       - name: Install Streamlit runtime dependencies
