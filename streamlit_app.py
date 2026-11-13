@@ -1430,6 +1430,52 @@ def _money_before(table, op, args, raw):
         return rows
     except Exception: return None
 
+# T06 KHÓA KỲ (13/11/2026): chặn ghi chứng từ có ngày <= crm_settings.period_locked_until (luật trong erp_period_lock.py).
+# Chưa chạy sql/20261113_khoa_ky.sql / chưa đặt ngày -> không khóa (như cũ). Database cũng chặn bằng trigger.
+import erp_period_lock as _PL
+
+@st.cache_data(show_spinner=False, ttl=30)
+def period_lock():
+    """Ngày khóa kỳ hiện tại (date) hoặc None."""
+    try: return _PL.lock_date(_raw_supabase.table(_PL.SETTINGS_TABLE).select("key,value").eq("key", _PL.SETTING_KEY).execute().data or [])
+    except Exception: return None
+
+def set_period_lock(day):
+    """Giám đốc đặt (day = date) / mở khóa (day = None). Ghi audit."""
+    if not can("lock_period"): raise ValueError("Chỉ Giám đốc được khóa / mở khóa kỳ.")
+    old = period_lock()
+    val = day.strftime("%Y-%m-%d") if day else ""
+    _raw_supabase.table(_PL.SETTINGS_TABLE).upsert({"key": _PL.SETTING_KEY, "value": val, "updated_by": CURRENT_USER.get("username", ""),
+                                                    "updated_at": datetime.now().isoformat()}, on_conflict="key").execute()
+    period_lock.clear()
+    audit("khóa kỳ" if day else "mở khóa kỳ", _PL.SETTINGS_TABLE, f"{old:%d/%m/%Y}" if old else "(không khóa)", before={"value": f"{old}" if old else ""}, after={"value": val})
+
+def _decl_reg_date(no):
+    try: return ((_raw_supabase.table("crm_customs_decl").select("reg_date").eq("decl_no", safe_str(no).strip()).limit(1).execute().data or [{}])[0]).get("reg_date")
+    except Exception: return None
+
+def period_guard(table, op, args=(), raw=(), ids=None):
+    """Gọi TRƯỚC lệnh ghi. Kỳ khóa -> báo lỗi + raise PeriodLocked (không ghi gì)."""
+    if table not in _PL.RULES: return
+    lock = period_lock()
+    if not lock: return
+    payload = args[0] if args else None
+    old = []
+    if op in ("update", "delete") or ids:
+        q = _raw_supabase.table(table).select("*")
+        if ids: q = q.in_("id", list(ids))
+        elif raw:
+            for c, f, v in raw: q = getattr(q, f)(c, v)
+        else: q = None
+        old = (q.execute().data or []) if q is not None else []
+    elif op == "upsert":
+        _ids = [r.get("id") for r in (payload if isinstance(payload, list) else [payload]) if isinstance(r, dict) and r.get("id") is not None]
+        old = (_raw_supabase.table(table).select("*").in_("id", _ids).execute().data or []) if _ids else []
+    try: _PL.check(table, "delete" if ids else op, lock, old, payload, _decl_reg_date)
+    except _PL.PeriodLocked as e:
+        st.error(f"🔒 {e}")
+        raise
+
 class _QueryProxy:
     def __init__(self, inner, is_write=False, table="", op="", desc_args=(), filters=None, raw=None):
         self._inner, self._is_write, self._table, self._op = inner, is_write, table, op
@@ -1439,7 +1485,8 @@ class _QueryProxy:
         if not callable(attr): return attr
         def _call(*a, **k):
             if name == "execute":
-                before = _money_before(self._table, self._op, self._args, self._raw) if self._is_write else None
+                if self._is_write: period_guard(self._table, self._op, self._args, self._raw)
+                before =_money_before(self._table, self._op, self._args, self._raw) if self._is_write else None
                 res = _execute_with_retry(attr, self._is_write, a, k)
                 if self._is_write:
                     _RUN_CACHE.clear(); _bump(self._table)
@@ -1519,6 +1566,7 @@ def db_replace_rows(table, old_ids, new_rows):
     """Thay bộ dòng cũ bằng bộ mới KHÔNG mất dữ liệu (kiểm toán 06/11): GHI MỚI trước, ghi xong mới XÓA cũ.
     Ghi mới lỗi -> bản cũ giữ nguyên (trước đây xóa trước -> lỗi giữa chừng là mất PO / tờ khai)."""
     old_ids = [i for i in old_ids if i is not None]
+    if old_ids: period_guard(table, "delete", ids=old_ids)   # T06: kiểm khóa kỳ TRƯỚC khi ghi mới (tránh ghi mới xong mới bị chặn xóa -> trùng)
     res = db_insert(table, new_rows) if new_rows else None
     if old_ids: supabase.table(table).delete().in_("id", old_ids).execute()
     return res
@@ -9650,6 +9698,7 @@ ROLE_PAGES = {
 }
 PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đốc", "Sales", "Kế toán"},
          "manage_users": {"Giám đốc", "Admin"}, "danger": {"Giám đốc", "Admin"}, "pay_supplier": {"Giám đốc", "Kế toán"}}
+PERMS["lock_period"] = {"Giám đốc"}   # T06 khóa kỳ: chỉ Giám đốc đặt / mở khóa (thêm riêng, không đổi khối PERMS cũ)
 SESSION_HOURS = 12
 
 def norm_role(r):
@@ -18870,6 +18919,21 @@ if t_users:
                                     "Quản lý người dùng": "✓" if can("manage_users", r) else "—", "Xóa / reset dữ liệu": "✓" if can("danger", r) else "—"}
                                    for r in ROLES]), hide_index=True, width="stretch")
         st.caption("Lãi / biên lãi / GAP suy ra được giá vốn và giá bán → ẩn cùng: Kế toán không thấy lãi, Admin không thấy doanh số, lãi, GAP.")
+        # T06 KHÓA KỲ: chỉ Giám đốc đặt / mở. Chặn tạo / sửa / xóa PO khách, PO NCC, HĐ & thu, trả NCC đã trả, chi phí, tờ khai HQ
+        _lk = period_lock()
+        with st.expander(f"🔒 Khóa kỳ chứng từ · {'đến ' + _lk.strftime('%d/%m/%Y') if _lk else 'đang mở'}", expanded=False):
+            st.caption("Chứng từ có ngày ≤ ngày khóa không tạo / sửa / xóa được: PO khách & PO NCC (ngày PO), hóa đơn (ngày HĐ), "
+                       "thu tiền (ngày thu), trả NCC đã trả (ngày trả), chi phí công ty (ngày chi), tờ khai HQ (ngày tờ khai).")
+            if can("lock_period"):
+                _c1, _c2, _c3 = st.columns([2, 1, 1])
+                _nd = _c1.date_input("Khóa đến hết ngày", value=_lk or vn_now().date().replace(day=1) - timedelta(days=1), format="DD/MM/YYYY", key="lock_day")
+                if _c2.button("Khóa kỳ", key="btn_lock_period", type="primary"):
+                    try: set_period_lock(_nd); st.success(f"Đã khóa kỳ đến {_nd:%d/%m/%Y}."); st.rerun()
+                    except Exception as e: st.error(f"Chưa khóa được: {str(e)[:200]} (đã chạy sql/20261113_khoa_ky.sql chưa?)")
+                if _lk and _c3.button("Mở khóa", key="btn_unlock_period"):
+                    try: set_period_lock(None); st.success("Đã mở khóa kỳ."); st.rerun()
+                    except Exception as e: st.error(f"Chưa mở được: {str(e)[:200]}")
+            else: st.caption("Chỉ Giám đốc đặt / mở khóa.")
     with tab_a:
         audit_flush()
         try: logs = cached_query("audit2000", ("crm_audit",), lambda: supabase.table("crm_audit").select("*").order("id", desc=True).limit(2000).execute().data or [])
