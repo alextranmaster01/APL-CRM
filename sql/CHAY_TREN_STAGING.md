@@ -6,6 +6,7 @@ nên các file **CHƯA CHẠY** anh mở Supabase staging › SQL Editor, dán n
 | File | Trạng thái staging | Ghi chú |
 |---|---|---|
 | `20261113_phieu_thu.sql` | **CHƯA CHẠY** | T04 bảng `crm_receipts` (phiếu thu). App vẫn chạy khi chưa có. |
+| `20261113_quy_ngoai_te.sql` | **CHƯA CHẠY** | T13: crm_fx_ledger, crm_settings (fx_out_method=instant). Chưa chạy: app như cũ, mục Quỹ ngoại tệ chỉ hiện hướng dẫn. |
 | `20261113_ton_kho_am_kiem_ke.sql` | **CHƯA CHẠY** | T10: crm_settings (stock_negative=warn), crm_stock_counts, crm_stock_moves. Chưa chạy: app chỉ cảnh báo, ẩn kiểm kê. |
 | `20261106_mot_du_lieu_goc.sql` | **CHƯA CHẠY** | line_key PO, nối dòng tờ khai ↔ dòng PO NCC, nhật ký trước/sau. App vẫn chạy khi chưa có (tự nhận). |
 | `20261106_crm_projects_docs.sql` | Đã có cột | Chỉ cần cho DB khác (main). |
