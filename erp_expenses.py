@@ -28,6 +28,19 @@ def number(value):
         raise ValueError('Không nhận số âm, NaN hoặc vô cực')
     return n
 
+def scope_rule(category, scope, customer_po, customer):
+    """Quy tắc chung khi NHẬP, ĐỔI HẠCH TOÁN và ĐỔI PHÂN LOẠI: vận chuyển gắn PO không được trừ thêm lần 2 (đã có tạm tính trong lãi PO)."""
+    if scope == ACTUAL_SHIP and (category != 'Vận chuyển' or not customer_po or not customer or customer == 'Toàn công ty'):
+        raise ValueError('Vận chuyển thực tế cần đúng khách hàng, PO khách và loại Vận chuyển')
+    if category == 'Vận chuyển' and customer_po and scope == ADDITIONAL:
+        raise ValueError('Vận chuyển gắn PO phải thay số tạm tính: chọn Vận chuyển thực tế đã chốt PO khi đủ bill, hoặc Chờ đối soát')
+
+def check_saved(rows, category=None, scope=None):
+    """Kiểm dòng ĐÃ LƯU trước khi đổi phân loại/hạch toán hàng loạt (cùng quy tắc lúc nhập)."""
+    for r in rows:
+        try: scope_rule(category or r['category'], scope or r['scope'], str(r.get('customer_po') or '').strip(), str(r.get('customer') or '').strip())
+        except ValueError as exc: raise ValueError(f"{r.get('detail', '')} ({r.get('amount', '')} VND): {exc}") from None
+
 def normalize(rows):
     out = []
     for i, r in enumerate(rows, 1):
@@ -48,10 +61,7 @@ def normalize(rows):
             clean = lambda k: '' if str(r.get(k, '')).strip().lower() in ('nan', 'none', 'nat') else str(r.get(k, '')).strip()
             if len((clean('Tên khách hàng')+detail+ref).encode('utf-8'))>1800:
                 raise ValueError('Tên khách/nội dung/tham chiếu quá dài; vui lòng rút gọn nội dung')
-            if scope == ACTUAL_SHIP and (category != 'Vận chuyển' or not clean('PO khách') or not clean('Tên khách hàng')):
-                raise ValueError('Vận chuyển thực tế cần đúng khách hàng, PO khách và loại Vận chuyển')
-            if category == 'Vận chuyển' and clean('PO khách') and scope == ADDITIONAL:
-                raise ValueError('Vận chuyển gắn PO phải thay số tạm tính: chọn Vận chuyển thực tế đã chốt PO khi đủ bill, hoặc Chờ đối soát')
+            scope_rule(category, scope, clean('PO khách'), clean('Tên khách hàng'))
             out.append(dict(expense_date=day.isoformat(), customer=clean('Tên khách hàng') or 'Toàn công ty',
                             cost_group=clean('Nhóm khoản chi') or category, category=category, detail=detail,
                             quantity=str(qty), unit_amount=str(price), scope=scope, reference=ref, customer_po=clean('PO khách'),
@@ -384,8 +394,10 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
             if not targets: st.info('Chưa chọn dòng')
             else:
                 try:
+                    check_saved(targets, category=saved_category)
                     client.rpc('crm_classify_company_expenses', {'p_rows': [{'id': r['id'], 'category': r['category']} for r in targets], 'p_category': saved_category, 'p_actor': user}).execute()
                     refresh(); st.rerun()
+                except ValueError as exc: st.error(str(exc))
                 except Exception: st.error('Không cập nhật được phân loại; làm mới để kiểm tra dữ liệu mới nhất.')
         new_scope = st.selectbox('Hạch toán sau đối soát', SCOPES)
         if st.button('Ghi nhận đối soát'):
@@ -394,6 +406,7 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
             elif new_scope == INCLUDED and any(not r['reference'] for r in targets): st.error('Thiếu tham chiếu PO/bill')
             else:
                 try:
+                    check_saved(targets, scope=new_scope)
                     validate_actual_shipping(client, [{**r,'scope':new_scope} for r in targets])
                     client.rpc('crm_reconcile_company_expenses', {'p_rows': [{'id': r['id'], 'scope': r['scope']} for r in targets], 'p_scope': new_scope, 'p_actor': user}).execute()
                     refresh(); st.rerun()
