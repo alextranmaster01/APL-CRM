@@ -1,0 +1,168 @@
+"""Offline interaction contract against the *actual* Streamlit PO rename branch.
+
+The test extracts that branch rather than reimplementing UI decision logic.
+It deliberately does not claim to test the deployed Streamlit browser.
+"""
+from pathlib import Path
+import textwrap
+import unittest
+
+SOURCE = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+START = '    elif mode == "rename":\n'
+END = '    elif mode == "manage":'
+assert SOURCE.count(START) == 1 and SOURCE.count(END) >= 1
+part = SOURCE.split(START, 1)[1].split(END, 1)[0]
+render_source = "def render_po_rename():\n" + textwrap.indent(textwrap.dedent(part), "    ")
+compile(render_source, "<po-rename-streamlit-branch>", "exec")
+
+
+class FakeStreamlit:
+    def __init__(self):
+        self.session_state = {}
+        self.inputs = {"po_final_number": "NEW", "po_rename_password": "correct"}
+        self.clicks = set()
+        self.confirm = True
+        self.errors, self.infos, self.successes = [], [], []
+        self.reruns = 0
+
+    def text_input(self, label, **kwargs):
+        return self.inputs.get(kwargs.get("key"), "")
+
+    def checkbox(self, label, **kwargs):
+        return self.confirm
+
+    def button(self, label, **kwargs):
+        return kwargs.get("key") in self.clicks
+
+    def caption(self, *args, **kwargs):
+        return None
+
+    def info(self, value, **kwargs):
+        self.infos.append(value)
+
+    def error(self, value, **kwargs):
+        self.errors.append(value)
+
+    def toast(self, value, **kwargs):
+        self.successes.append(value)
+
+    def json(self, *args, **kwargs):
+        return None
+
+    def expander(self, *args, **kwargs):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def rerun(self):
+        self.reruns += 1
+
+
+class PORenameUiFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.st = FakeStreamlit()
+        self.preview_calls = []
+        self.commit_calls = []
+        self.preview_error = None
+        self.allow_danger = True
+
+        def preview(c, o, n):
+            self.preview_calls.append((c, o, n))
+            if self.preview_error is not None:
+                raise ValueError(self.preview_error)
+            return {"dry_run": True, "rows": 3, "tables": {"db_customer_orders": 1, "crm_po_follow": 2}}
+
+        def commit(c, o, n):
+            self.commit_calls.append((c, o, n))
+            return {"dry_run": False, "rows": 3}
+
+        env = {
+            "st": self.st,
+            "fetch_all_rows": lambda table: [{"customer": "4P HP", "po_number": "OLD"}],
+            "safe_str": str,
+            "po_pick_one": lambda *args, **kwargs: ("4P HP", "OLD"),
+            "po_related_index": lambda pairs, fetch: {},
+            "preview_rename_customer_po": preview,
+            "rename_customer_po": commit,
+            "verify_password": lambda value: value == "correct",
+            "can": lambda perm: perm == "danger" and self.allow_danger,
+        }
+        exec(render_source, env)
+        self.render = env["render_po_rename"]
+
+    def _preview(self):
+        self.st.clicks = {"po_rename_preview"}
+        self.render()
+        self.st.clicks = set()
+
+    def test_preview_is_read_only(self):
+        self._preview()
+        self.assertEqual(self.preview_calls, [("4P HP", "OLD", "NEW")])
+        self.assertEqual(self.commit_calls, [])
+        self.assertEqual(self.st.session_state["_po_rename_review"][3]["rows"], 3)
+
+    def test_save_without_preflight_is_blocked(self):
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [])
+        self.assertTrue(any("Cần chạy kiểm tra" in x for x in self.st.errors))
+
+    def test_invalid_password_does_not_commit(self):
+        self._preview()
+        self.st.inputs["po_rename_password"] = "wrong"
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [])
+        self.assertTrue(self.st.errors)
+
+    def test_unchecked_confirmation_does_not_commit(self):
+        self._preview()
+        self.st.confirm = False
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [])
+
+    def test_new_number_after_preview_requires_new_preflight(self):
+        self._preview()
+        self.st.inputs["po_final_number"] = "ANOTHER"
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [])
+        self.assertTrue(self.st.errors)
+
+    def test_preview_failure_erases_previous_preview(self):
+        self._preview()
+        self.preview_error = "Ambiguous references"
+        self.st.clicks = {"po_rename_preview"}
+        self.render()
+        self.assertNotIn("_po_rename_review", self.st.session_state)
+        self.assertTrue(any("Ambiguous" in x for x in self.st.errors))
+
+    def test_unauthorized_user_blocked_before_preview(self):
+        self.allow_danger = False
+        self.st.clicks = {"po_rename_preview", "po_rename_save"}
+        self.render()
+        self.assertEqual(self.preview_calls, [])
+        self.assertEqual(self.commit_calls, [])
+        self.assertTrue(any("Admin/Giám đốc" in x for x in self.st.errors))
+
+    def test_successful_preflight_and_save_refresh_state(self):
+        self._preview()
+        self.st.session_state["_po_edit_identity"] = ("4P HP", "OLD")
+        self.st.session_state["po_no_input"] = "OLD"
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [("4P HP", "OLD", "NEW")])
+        self.assertEqual(self.st.session_state["_po_edit_identity"], ("4P HP", "NEW"))
+        self.assertEqual(self.st.session_state["_pending_po_no"], "NEW")
+        self.assertNotIn("_po_rename_review", self.st.session_state)
+        self.assertEqual(self.st.reruns, 1)
+        self.assertEqual(self.st.errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
