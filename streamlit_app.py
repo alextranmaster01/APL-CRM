@@ -9718,6 +9718,7 @@ def open_work_item(r):
 
 def render_my_work():
     st.markdown(f"## Việc của tôi <span style='font-size:14px;opacity:.6'>· {vn_now():%d/%m}</span>", unsafe_allow_html=True)
+    render_quote_approvals()
     qn = st.radio("Hàng đợi", list(WORK_QUEUES), index=list(WORK_QUEUES).index(default_queue()), key="today_queue", horizontal=True, label_visibility="collapsed")
     items = my_work_items(WORK_QUEUES[qn])
     if not items: st.success("✅ Không có việc cần xử lý. Gõ ô tìm phía trên để mở bất kỳ PO nào."); return
@@ -9787,7 +9788,7 @@ def render_today():
     if "Hóa đơn & Chứng từ" in NAV_PAGES:      # nhắc thu tiền 1 lần/ngày (cùng key -> không gửi lặp)
         try:
             _sh, _day = _shared(), f"{vn_now():%Y%m%d}"
-            if _sh.get("aging_day") != _day and (_dg := aging_digest(receivable_aging(fetch_all_rows("crm_payments")))):
+            if _sh.get("aging_day") != _day and (_dg := aging_digest(receivable_aging(pays_net(fetch_all_rows("crm_payments"), receipt_rows())))):
                 _sh["aging_day"] = _day; tg_event(f"aging:{_day}", _dg, "po")
             if _sh.get("docmiss_day") != _day and (_dm := docs_missing_digest(fetch_all_rows("crm_payments"), docs_by_po())):
                 _sh["docmiss_day"] = _day; tg_event(f"docmiss:{_day}", _dm, "po")
@@ -9866,6 +9867,7 @@ ROLE_PAGES = {
 PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đốc", "Sales", "Kế toán"},
          "manage_users": {"Giám đốc", "Admin"}, "danger": {"Giám đốc", "Admin"}, "pay_supplier": {"Giám đốc", "Kế toán"}}
 PERMS["lock_period"] = {"Giám đốc"}   # T06 khóa kỳ: chỉ Giám đốc đặt / mở khóa (thêm riêng, không đổi khối PERMS cũ)
+PERMS["approve_quote"] = {"Giám đốc"}   # T05 duyệt báo giá lãi thấp
 SESSION_HOURS = 12
 
 def norm_role(r):
@@ -9875,6 +9877,52 @@ def norm_role(r):
 def can(perm, role=None):
     role = role or (st.session_state.get("auth_user") or {}).get("role", "")
     return role in PERMS.get(perm, set())
+
+# T05 duyệt báo giá lãi thấp: logic ở quote_approval.py. Chưa chạy sql/20261113_duyet_bao_gia.sql -> TẮT, app như cũ.
+import quote_approval as QA
+QA.APPROVE_ROLES = PERMS["approve_quote"]
+
+def qa_cfg():
+    try:
+        if not table_has_col(QA.SETTINGS_TABLE, "key") or not table_has_col(QA.APPROVAL_TABLE, "sig"): return QA.config([])
+        return QA.config(read_table_cached(QA.SETTINGS_TABLE))
+    except Exception: return QA.config([])
+
+def qa_approvals():
+    try: return read_table_cached(QA.APPROVAL_TABLE)
+    except Exception: return []
+
+def qa_block_msg(rows, cfg):
+    pct = QA.low_pct(rows, cfg)
+    return (f"🔒 Báo giá lãi {pct:.2f}% < ngưỡng {cfg['min_pct']:g}% ({'dòng thấp nhất' if cfg['scope'] == 'line' else 'tổng'}) – "
+            "CHỜ GIÁM ĐỐC DUYỆT (Việc hôm nay) trước khi xuất file / gửi khách / chuyển PO. Lưu lịch sử để gửi duyệt.")
+
+def qa_decide(customer, quote_no, rows, approve, reason=""):
+    u = st.session_state.get("auth_user") or {}
+    rec = QA.make_decision(customer, quote_no, rows, approve, reason, u.get("username", "?"), u.get("role", ""), vn_now().strftime("%Y-%m-%d %H:%M:%S"))
+    db_insert(QA.APPROVAL_TABLE, [rec])
+    audit("Duyệt báo giá" if approve else "Từ chối báo giá", QA.APPROVAL_TABLE,
+          f"{customer} · {quote_no} · lãi {rec['pct']}%" + (f" · lý do: {rec['reason']}" if rec["reason"] else ""))
+    return rec
+
+def render_quote_approvals():
+    """Việc hôm nay của Giám đốc: báo giá Chờ duyệt -> Duyệt / Từ chối (bắt buộc lý do)."""
+    cfg = qa_cfg()
+    if not (cfg["enabled"] and can("approve_quote")): return
+    pend = QA.pending_quotes(read_table_cached("crm_quotations_log"), cfg, qa_approvals())
+    if not pend: return
+    with st.expander(f"🟡 Báo giá chờ duyệt (lãi < {cfg['min_pct']:g}%) · {len(pend)}", expanded=True):
+        for i, q in enumerate(pend[:30]):
+            c1, c2, c3 = st.columns([5, 1, 2], vertical_alignment="center")
+            c1.markdown(f"**{q['quote_no']}** · {q['customer']} · {q['date']} · {q['created_by']} · "
+                        f"tổng {q['total']:,.0f} đ · lãi **{q['pct']:.2f}%**")
+            if c2.button("✅ Duyệt", key=f"qa_ok_{i}_{q['quote_no']}"):
+                qa_decide(q["customer"], q["quote_no"], q["rows"], True); st.toast(f"Đã duyệt {q['quote_no']}"); st.rerun()
+            with c3.popover("❌ Từ chối"):
+                why = st.text_input("Lý do (bắt buộc)", key=f"qa_why_{i}_{q['quote_no']}")
+                if st.button("Xác nhận từ chối", key=f"qa_no_{i}_{q['quote_no']}", disabled=not why.strip()):
+                    qa_decide(q["customer"], q["quote_no"], q["rows"], False, why); st.toast(f"Đã từ chối {q['quote_no']}"); st.rerun()
+        if len(pend) > 30: st.caption(f"… còn {len(pend) - 30} báo giá cũ hơn.")
 
 def hash_pw(pw, salt=None, it=200_000):
     import hashlib, secrets as _sec
@@ -10469,15 +10517,173 @@ def supplier_po_pay_guard(olds, new_lines, pays):
             warns.append(f"PO NCC {o['po']} ({o['sup']}) đổi giá trị {o[cur]:,.0f} -> {n[cur]:,.0f} {unit}: lịch trả cũ tính theo giá trị cũ – vào Trả NCC chỉnh các đợt chưa trả")
     return errs, warns
 
-def customer_po_pay_guard(customer, po_no, new_total, payments, tol=1000.0):
-    """Cùng nguyên lý supplier_po_pay_guard cho PO KHÁCH: không lưu lại PO với tổng tiền < số đã xuất HĐ / đã thu (crm_payments)."""
+def customer_po_pay_guard(customer, po_no, new_total, payments, tol=1000.0, receipts=None):
+    """Cùng nguyên lý supplier_po_pay_guard cho PO KHÁCH: không lưu lại PO với tổng tiền < số đã xuất HĐ / đã thu (crm_payments).
+    T04: đã thu tính cả phiếu thu một phần (crm_receipts) của dòng chưa PAID."""
     rs = [p for p in (payments or []) if po_key(p.get("po_no")) == po_key(po_no) and customer_match(customer, p.get("partner"))]
     inv = sum(to_float(p.get("amount")) for p in rs if safe_str(p.get("invoice_no")))
-    got = sum(to_float(p.get("amount")) for p in rs if is_paid_row(p))
+    _rs = receipt_sums(receipts)
+    got = sum(to_float(p.get("amount")) if is_paid_row(p) else _rs.get(_pk(p.get("id")), 0) for p in rs)
     top, what = max((inv, "đã xuất hóa đơn"), (got, "đã thu"))
     if top > to_float(new_total) * 1.005 + tol:
         return [f"PO {safe_str(po_no)} {what} {top:,.0f} đ > tổng mới {to_float(new_total):,.0f} đ – sửa hóa đơn / phiếu thu trước, không giảm PO dưới số này"]
     return []
+
+# ===== T04 PHIẾU THU (MISA M09-02): thu nhiều lần / 1 phiếu cấn trừ nhiều HĐ cùng khách / thu vượt -> trả trước =====
+# Còn phải thu = crm_payments.amount − Σ amount_vnd phiếu thu chưa xóa. Chưa có phiếu thu -> giữ nguyên như cũ.
+RECEIPT_TABLE = "crm_receipts"
+RECEIPT_OVERPAY = "prepay"            # anh Alex chốt 13/11: thu vượt -> ghi trả trước của khách ("block" = chặn)
+RECEIPT_PREPAY_USE = "Cấn trừ trả trước"
+RECEIPT_METHODS = ["Chuyển khoản", "Tiền mặt", "Cấn trừ"]
+RECEIPT_REOPEN = "Đợi thanh toán"
+
+def _pid(v):
+    """id dòng crm_payments chuẩn (pandas có thể đưa 5.0) -> int nếu là số nguyên."""
+    try: f = float(v); return int(f) if f == int(f) else v
+    except (TypeError, ValueError): return v
+
+def _pk(v): return safe_str(_pid(v))
+
+def receipt_live(receipts):
+    return [r for r in receipts or [] if not is_true(r.get("deleted"))]
+
+def receipt_sums(receipts):
+    """{payment_id: Σ amount_vnd đã thu} (phiếu chưa xóa; dòng trả trước không gắn HĐ bỏ qua)."""
+    out = {}
+    for r in receipt_live(receipts):
+        if (k := _pk(r.get("payment_id"))): out[k] = out.get(k, 0) + round(to_float(r.get("amount_vnd")))
+    return out
+
+def prepay_balance(receipts, customer):
+    """Số dư trả trước của khách = Σ dòng không gắn HĐ (thu vượt +, đã dùng cấn trừ −)."""
+    return sum(round(to_float(r.get("amount_vnd"))) for r in receipt_live(receipts)
+               if not _pk(r.get("payment_id")) and customer_match(customer, r.get("partner")))
+
+def payment_left(p, sums):
+    """Còn phải thu của 1 dòng crm_payments; None nếu chưa có phiếu thu."""
+    k = _pk(p.get("id"))
+    return round(to_float(p.get("amount"))) - sums[k] if k in sums else None
+
+def _receipt_last_date(receipts, pid):
+    ds = [d for r in receipt_live(receipts) if _pk(r.get("payment_id")) == _pk(pid) and (d := parse_date(r.get("receipt_date")))]
+    return max(ds) if ds else None
+
+def pays_net(pays, receipts):
+    """crm_payments với amount = số CÒN LẠI cho dòng đã có phiếu thu (dùng cho tuổi nợ / nhắc nợ)."""
+    sums = receipt_sums(receipts)
+    if not sums: return list(pays)
+    out = []
+    for p in pays:
+        left = payment_left(p, sums)
+        if left is None or is_paid_row(p): out.append(p); continue
+        q = dict(p, amount=max(left, 0))
+        if left <= 0 and (d := _receipt_last_date(receipts, p.get("id"))): q.update(payment_status=PAID_STATUS, payment_date=f"{d:%d/%m/%Y}")
+        out.append(q)
+    return out
+
+def receipt_open(pays, receipts, customer):
+    """HĐ đã xuất, chưa thu đủ của khách, hạn sớm trước."""
+    sums, out = receipt_sums(receipts), []
+    for p in pays:
+        if is_paid_row(p) or not safe_str(p.get("invoice_no")) or not customer_match(customer, p.get("partner")) or p.get("id") is None: continue
+        amt = round(to_float(p.get("amount"))); got = sums.get(_pk(p.get("id")), 0)
+        if amt - got > 0:
+            out.append({"id": _pid(p.get("id")), "po_no": safe_str(p.get("po_no")), "invoice_no": safe_str(p.get("invoice_no")),
+                        "eta_payment": safe_str(p.get("eta_payment")), "amount": amt, "got": got, "left": amt - got})
+    far = parse_date("31/12/9999")
+    return sorted(out, key=lambda o: (parse_date(o["eta_payment"]) or far, o["invoice_no"], safe_str(o["id"])))
+
+def receipt_fifo(total, opens):
+    """Tự chia số thu vào HĐ hạn sớm trước: {id: VND}."""
+    out, rest = {}, round(to_float(total))
+    for o in opens:
+        if rest <= 0: break
+        a = min(rest, o["left"]); out[_pk(o["id"])] = a; rest -= a
+    return out
+
+def receipt_plan(pays, receipts, customer, amount, currency="VND", rate=1, alloc=None, use_prepay=0, receipt_date=None,
+                 method="", note="", user="", receipt_no="", today=None, overpay=None):
+    """Lập 1 phiếu thu (chưa ghi DB) -> (lỗi, dòng crm_receipts, {payment_id: cập nhật crm_payments}).
+    Tiền thu VND = round(số ngoại tệ × tỷ giá). Tiền thu + trả trước dùng lại chia vào HĐ của CÙNG khách (alloc tay {id: VND},
+    None = tự chia hạn sớm trước); Σ phân bổ + phần vượt = số thu, đúng tới đồng. HĐ hết nợ -> PAID, ngày TT = ngày thu cuối.
+    Phần vượt: overpay 'prepay' -> dòng trả trước không gắn HĐ; 'block' -> chặn."""
+    overpay, today, errs = overpay or RECEIPT_OVERPAY, today or vn_now().date(), []
+    cur = safe_str(currency).upper() or "VND"; fc = to_float(amount); rate = 1.0 if cur == "VND" else to_float(rate)
+    d = parse_date(receipt_date)
+    if fc < 0: errs.append("Số tiền thu không được âm")
+    if rate <= 0: errs.append(f"Nhập tỷ giá {cur} > 0")
+    if d is None: errs.append("Thiếu ngày thu")
+    elif d > today: errs.append(f"Ngày thu {d:%d/%m/%Y} ở tương lai")
+    bal, use = prepay_balance(receipts, customer), round(to_float(use_prepay))
+    if use < 0: errs.append("Số trả trước dùng không được âm")
+    elif use > bal: errs.append(f"Trả trước của khách chỉ còn {bal:,.0f} đ, không dùng được {use:,.0f} đ")
+    if errs: return errs, [], {}
+    cash = round(fc * rate)
+    if cash + use <= 0: return ["Chưa có số tiền thu"], [], {}
+    opens = {_pk(o["id"]): o for o in receipt_open(pays, receipts, customer)}
+    alloc = receipt_fifo(cash + use, list(opens.values())) if alloc is None else alloc
+    al = {}
+    for k, v in alloc.items():
+        a, o = round(to_float(v)), opens.get(_pk(k))
+        if not a: continue
+        if a < 0: errs.append("Số phân bổ không được âm")
+        elif o is None: errs.append(f"Dòng công nợ {k} không phải HĐ đang nợ của {customer}")
+        elif a > o["left"]: errs.append(f"HĐ {o['invoice_no']} (PO {o['po_no']}) còn {o['left']:,.0f} đ, phân bổ {a:,.0f} đ – vượt {a - o['left']:,.0f} đ")
+        else: al[_pk(k)] = a
+    tot, avail = sum(al.values()), cash + use
+    extra = avail - tot
+    if errs: pass
+    elif extra < 0: errs.append(f"Tổng phân bổ {tot:,.0f} đ > số thu {avail:,.0f} đ (lệch {-extra:,.0f} đ)")
+    elif use > tot: errs.append(f"Dùng trả trước {use:,.0f} đ > số phân bổ vào HĐ {tot:,.0f} đ")
+    elif extra > 0 and overpay != "prepay": errs.append(f"Thu vượt {extra:,.0f} đ – Σ phân bổ phải bằng số thu")
+    if errs: return errs, [], {}
+    base = {"receipt_no": safe_str(receipt_no), "partner": safe_str(customer), "receipt_date": d.isoformat(), "method": safe_str(method),
+            "note": safe_str(note), "created_by": safe_str(user), "deleted": False}
+    rows, cash_rows, left_pp = [], [], use
+    for k in [k for k in opens if k in al]:        # theo thứ tự hạn sớm trước; trả trước dùng trước, tiền mới sau
+        o, a = opens[k], al[k]; u = min(left_pp, a); left_pp -= u
+        if u: rows += [dict(base, payment_id=o["id"], po_no=o["po_no"], amount=u, currency="VND", rate=1, amount_vnd=u, method=RECEIPT_PREPAY_USE),
+                       dict(base, payment_id=None, po_no="", amount=-u, currency="VND", rate=1, amount_vnd=-u, method=RECEIPT_PREPAY_USE,
+                            note=f"Dùng trả trước cho HĐ {o['invoice_no']}")]
+        if a - u: cash_rows.append(dict(base, payment_id=o["id"], po_no=o["po_no"], amount_vnd=a - u))
+    if extra: cash_rows.append(dict(base, payment_id=None, po_no="", amount_vnd=extra, note=" · ".join(x for x in (safe_str(note), "Trả trước (thu vượt)") if x)))
+    nd = 0 if cur == "VND" else 2; acc = 0.0
+    for i, r in enumerate(cash_rows):             # chia số ngoại tệ theo tỷ lệ VND, dòng cuối nhận phần lẻ
+        r["amount"] = round(fc - acc, nd) if i == len(cash_rows) - 1 else round(fc * r["amount_vnd"] / cash, nd)
+        acc += r["amount"]; r.update(currency=cur, rate=rate)
+    rows += cash_rows
+    ups = {}
+    for k, a in al.items():
+        if a == opens[k]["left"]:
+            last = max(x for x in (_receipt_last_date(receipts, k), d) if x)
+            ups[opens[k]["id"]] = {"payment_status": PAID_STATUS, "payment_date": f"{last:%d/%m/%Y}"}
+    return [], rows, ups
+
+def receipt_delete_plan(pays, receipts, receipt_no):
+    """Xóa (đánh dấu deleted) 1 phiếu thu -> (lỗi, id dòng cần xóa, {payment_id: cập nhật}). HĐ còn nợ lại -> mở lại công nợ."""
+    no = safe_str(receipt_no)
+    rows = [r for r in receipt_live(receipts) if safe_str(r.get("receipt_no")) == no]
+    if not no or not rows: return [f"Không thấy phiếu thu {no}"], [], {}
+    gone = {id(r) for r in rows}; after = [r for r in receipt_live(receipts) if id(r) not in gone]
+    for c in {safe_str(r.get("partner")) for r in rows}:
+        if prepay_balance(after, c) < 0:
+            return [f"Trả trước của phiếu {no} đã cấn trừ vào HĐ khác – xóa phiếu cấn trừ đó trước"], [], {}
+    sums, ups = receipt_sums(after), {}
+    for pid in {_pk(r.get("payment_id")) for r in rows} - {""}:
+        p = next((x for x in pays if _pk(x.get("id")) == pid), None)
+        if p is None or not is_paid_row(p): continue
+        left = round(to_float(p.get("amount"))) - sums.get(pid, 0)
+        if left > 0: ups[_pid(p.get("id"))] = {"payment_status": RECEIPT_REOPEN, "payment_date": ""}
+        elif (d := _receipt_last_date(after, pid)) and f"{d:%d/%m/%Y}" != safe_str(p.get("payment_date")):
+            ups[_pid(p.get("id"))] = {"payment_date": f"{d:%d/%m/%Y}"}
+    return [], [r.get("id") for r in rows], ups
+
+def receipt_rows():
+    """Phiếu thu; None khi DB chưa có bảng (chưa chạy sql/20261113_phieu_thu.sql) -> app chạy như cũ."""
+    if not st.session_state.get("_receipt_ok"):
+        try: supabase.table(RECEIPT_TABLE).select("id").limit(1).execute(); st.session_state["_receipt_ok"] = True
+        except Exception: return None
+    return fetch_all_rows(RECEIPT_TABLE)
 
 def supplier_pay_status(sup_pos, pays):
     """Chữ trạng thái trả NCC cho các PO NCC của 1 PO khách -> (chữ, mức)."""
@@ -14230,13 +14436,20 @@ if t3:
                       _pc1, _pc2 = st.columns([1, 2], vertical_alignment="bottom")
                       _po_no_q = _pc1.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
                       _pb = _history_actions
+                      _qa = qa_cfg(); _qa_st = QA.status(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]))
+                      _qa_lock = bool(_qa_st) and not QA.can_send(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), CURRENT_USER.get("role", ""))
+                      if _qa_st == QA.REJECTED:
+                          _qa_d = QA.decision(qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), QA.content_sig(full_data)) or {}
+                          st.error(f"❌ Giám đốc TỪ CHỐI báo giá này ({safe_str(_qa_d.get('decided_by'))}): {safe_str(_qa_d.get('reason'))} – sửa giá rồi lưu lại để gửi duyệt.")
+                      elif _qa_st == QA.PENDING: st.warning(qa_block_msg(full_data, _qa))
+                      elif _qa_st == QA.APPROVED: st.caption("✅ Báo giá lãi thấp đã được Giám đốc duyệt.")
                       _go_po = _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary",
-                                          disabled=not _sel_lines, help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
+                                          disabled=not _sel_lines or _qa_lock, help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
                                                                         "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
                       _go_ncc = _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", disabled=not _sel_lines,
                                            help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
                       # Ghi TRÚNG ngay theo số PO khách, không cần tạo đơn (PR #45)
-                      if _pb.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not (_sel_lines and _po_no_q.strip()),
+                      if _pb.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not (_sel_lines and _po_no_q.strip()) or _qa_lock,
                                     help="Nhập Số PO khách rồi bấm: item đã chọn -> trạng thái TRÚNG"):
                           _wd = pd.DataFrame([{"_quote_no": safe_str(hist_row["quote_no"]), "Item code": safe_str(full_data[i].get("Item code")),
                                                "Item name": safe_str(full_data[i].get("Item name")), "SPECS": safe_str(full_data[i].get("Specs")),
@@ -15342,8 +15555,10 @@ if t3:
         if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))):
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
+            _qa_rows = st.session_state.quote_df.to_dict("records"); _qa = qa_cfg()
             if not cust_name: st.error("Chưa chọn khách hàng!")
             elif not quote_no.strip(): st.error("Nhập Số Báo Giá trước khi xuất file!")
+            elif not QA.can_send(_qa_rows, _qa, qa_approvals(), cust_name, role=CURRENT_USER.get("role", "")): st.error(qa_block_msg(_qa_rows, _qa))
             else:
                 try:
                     wb, how = build_quote_workbook(st.session_state.quote_df)
@@ -15540,6 +15755,10 @@ if t3:
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = True
                     st.session_state["_quote_saved_msg"] = f"Đã lưu báo giá {save_no}."
+                    _qa = qa_cfg()
+                    if QA.needs_approval(_q_rows, _qa):
+                        st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
+                        audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
                     st.rerun()
                 except _QuoteUnchanged as e:
                     st.session_state["_quote_saved_msg"]=f"Không có thay đổi so với bản {e}; kiểm tra giá mua mới cần lưu."
@@ -16398,7 +16617,7 @@ if t4:
             PO khách: tổng mới không thấp hơn số đã xuất HĐ / đã thu; PO NCC: theo supplier_po_pay_guard."""
             curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
             errs = customer_po_pay_guard(cust_name, curr_po, df["Total price(VND)"].apply(to_float).sum() if "Total price(VND)" in df.columns else 0,
-                                         fetch_all_rows("crm_payments"))
+                                         fetch_all_rows("crm_payments"), receipts=receipt_rows())
             if errs: raise ValueError("⛔ Chưa lưu gì: " + "; ".join(errs) + ".")
             if not ncc: return
             df["Supplier"] = df["Supplier"].apply(lambda s: safe_str(s).strip().upper())
@@ -16694,6 +16913,72 @@ def render_urgent_wait():
                 if safe_str(p.get("po_no")) in rel: db_update("crm_payments", {"source": URGENT_DONE}, "id", p.get("id"))
             audit("mở xuất HĐ giao gấp", "crm_payments", ", ".join(rel)); st.rerun()
 
+def render_receipts(pays, receipts):
+    """💵 Phiếu thu: thu nhiều lần, 1 phiếu cấn trừ nhiều HĐ cùng khách, thu vượt -> trả trước (T04)."""
+    with st.expander("💵 Phiếu thu – thu một phần, cấn trừ nhiều hóa đơn", expanded=False):
+        if receipts is None:
+            st.caption("Chưa bật: chạy sql/20261113_phieu_thu.sql trên Supabase. Cập nhật thanh toán kiểu cũ bên dưới vẫn dùng bình thường."); return
+        live = receipt_live(receipts)
+        custs = sorted(({safe_str(p.get("partner")) for p in pays if safe_str(p.get("invoice_no")) and not is_paid_row(p)} |
+                        {safe_str(r.get("partner")) for r in live}) - {""})
+        cus = st.selectbox("Khách hàng", custs, index=None, key="rcp_cus", placeholder="Chọn khách")
+        if not cus: return
+        opens, bal = receipt_open(pays, receipts, cus), prepay_balance(receipts, cus)
+        st.caption(f"Còn phải thu {sum(o['left'] for o in opens):,.0f} đ · {len(opens)} HĐ" + (f" · trả trước còn {bal:,.0f} đ" if bal else ""))
+        money = st.column_config.NumberColumn(format="localized")
+        df = pd.DataFrame([{"id": safe_str(o["id"]), "PO": o["po_no"], "Số HĐ": o["invoice_no"], "Hạn TT": o["eta_payment"], "Phải thu": o["amount"],
+                            "Đã thu": o["got"], "Còn lại": o["left"], "Thu lần này": None} for o in opens],
+                          columns=["id", "PO", "Số HĐ", "Hạn TT", "Phải thu", "Đã thu", "Còn lại", "Thu lần này"])
+        ed = st.data_editor(df, hide_index=True, width="stretch", key=f"rcp_ed_{norm_key(cus)}",
+                            disabled=["id", "PO", "Số HĐ", "Hạn TT", "Phải thu", "Đã thu", "Còn lại"],
+                            column_config={"id": None, "Phải thu": money, "Đã thu": money, "Còn lại": money,
+                                           "Thu lần này": st.column_config.NumberColumn("Thu lần này (VND)", min_value=0, format="localized")})
+        r1, r2, r3, r4 = st.columns(4, vertical_alignment="bottom")
+        d = r1.date_input("Ngày thu", value=vn_now().date(), max_value=vn_now().date(), format="DD/MM/YYYY", key="rcp_date")
+        cur = r2.selectbox("Tiền tệ", ["VND", "USD", "RMB", "EUR", "JPY"], key="rcp_cur")
+        amt = r3.number_input(f"Số tiền thu ({cur})", min_value=0.0, step=1000.0 if cur == "VND" else 1.0, key="rcp_amt")
+        rate = r4.number_input("Tỷ giá", min_value=0.0, value=1.0 if cur == "VND" else 0.0, disabled=cur == "VND", key=f"rcp_rate_{cur}")
+        m1, m2, m3 = st.columns([1, 1, 2], vertical_alignment="bottom")
+        method = m1.selectbox("Hình thức", RECEIPT_METHODS, key="rcp_method")
+        use = m2.number_input("Dùng trả trước (VND)", min_value=0.0, max_value=float(max(bal, 0)), step=1000.0, key="rcp_use", disabled=bal <= 0)
+        note = m3.text_input("Ghi chú", key="rcp_note")
+        manual = {r["id"]: r["Thu lần này"] for r in ed.to_dict("records") if to_float(r.get("Thu lần này")) > 0}
+        st.caption("Để trống cột 'Thu lần này' -> tự chia vào HĐ hạn sớm trước. Thu vượt số còn nợ -> ghi trả trước của khách, cấn trừ HĐ sau.")
+        if st.button("💾 Ghi phiếu thu", key="btn_rcp_save", type="primary"):
+            no = f"PT{vn_now():%y%m%d%H%M%S}"
+            errs, rows, ups = receipt_plan(pays, receipts, cus, amt, cur, rate, manual or None, use, d, method, note,
+                                           (st.session_state.get("auth_user") or {}).get("username", "?"), no)
+            if errs: st.error("⛔ Chưa ghi: " + "; ".join(errs))
+            else:
+                try:
+                    db_insert(RECEIPT_TABLE, rows)
+                    for pid, up in ups.items(): db_update("crm_payments", up, "id", pid)
+                    _vnd = sum(r["amount_vnd"] for r in rows if r["method"] != RECEIPT_PREPAY_USE)
+                    audit("ghi phiếu thu", RECEIPT_TABLE, f"{no} · {cus} · {_vnd:,.0f} đ · {len(ups)} HĐ thu đủ", after=rows)
+                    st.success(f"Đã ghi phiếu thu {no}" + (f" – {len(ups)} HĐ đã thu đủ." if ups else "."))
+                    close_done("rcp_cus", "rcp_amt", "rcp_use", "rcp_note", f"rcp_ed_{norm_key(cus)}"); time.sleep(0.5); st.rerun()
+                except Exception as e: st.error(f"Lỗi ghi phiếu thu: {str(e)[:300]}")
+        mine = [r for r in live if customer_match(cus, r.get("partner"))]
+        if not mine: return
+        st.dataframe(pd.DataFrame([{"Số phiếu": r.get("receipt_no"), "Ngày thu": safe_str(r.get("receipt_date")), "PO": r.get("po_no") or "Trả trước",
+                                    "Tiền": to_float(r.get("amount")), "Tiền tệ": r.get("currency"), "Tỷ giá": to_float(r.get("rate")),
+                                    "VND": to_float(r.get("amount_vnd")), "Hình thức": r.get("method"), "Ghi chú": r.get("note")}
+                                   for r in sorted(mine, key=lambda r: safe_str(r.get("receipt_date")), reverse=True)]),
+                     hide_index=True, width="stretch", column_config={"Tiền": money, "VND": money})
+        x1, x2 = st.columns([3, 1], vertical_alignment="bottom")
+        dno = x1.selectbox("Xóa phiếu thu (công nợ mở lại)", sorted({safe_str(r.get("receipt_no")) for r in mine} - {""}, reverse=True),
+                           index=None, key="rcp_del")
+        if x2.button("🗑 Xóa phiếu", key="btn_rcp_del", disabled=not dno, width="stretch"):
+            errs, ids, ups = receipt_delete_plan(pays, receipts, dno)
+            if errs: st.error("⛔ " + "; ".join(errs))
+            else:
+                try:
+                    for i in ids: db_update(RECEIPT_TABLE, {"deleted": True}, "id", i)
+                    for pid, up in ups.items(): db_update("crm_payments", up, "id", pid)
+                    audit("xóa phiếu thu", RECEIPT_TABLE, f"{dno} · {cus} · mở lại {len(ups)} HĐ", before=[r for r in mine if safe_str(r.get("receipt_no")) == dno])
+                    close_done("rcp_del"); st.rerun()
+                except Exception as e: st.error(f"Lỗi xóa phiếu thu: {str(e)[:300]}")
+
 def render_payments(one=False):
     """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking). one=True: chỉ form PO đang xử lý."""
     if (_n_rel := urgent_release()): st.toast(f"📦 Hàng NK đã về: {_n_rel} PO giao gấp đã mở xuất HĐ", icon="✅")
@@ -16710,7 +16995,9 @@ def render_payments(one=False):
         if _m.any(): df_pay_active = df_pay_active[_m]
     _docs_po = docs_by_po()
     if not one:
-        render_aging(df_pay.to_dict("records") if not df_pay.empty else [])
+        _rcp = receipt_rows()
+        render_aging(pays_net(df_pay.to_dict("records") if not df_pay.empty else [], _rcp))
+        render_receipts(df_pay.to_dict("records") if not df_pay.empty else [], _rcp)
         render_urgent_wait()
     # --- XUẤT HOÁ ĐƠN CUỐI THÁNG: gom đơn đã giao chờ HĐ theo khách -> 1 số HĐ cho nhiều PO ---
     _wait = {} if one else invoice_waiting(fetch_all_rows("crm_payments"))
@@ -19316,6 +19603,20 @@ if t_users:
                     try: set_period_lock(None); st.success("Đã mở khóa kỳ."); st.rerun()
                     except Exception as e: st.error(f"Chưa mở được: {str(e)[:200]}")
             else: st.caption("Chỉ Giám đốc đặt / mở khóa.")
+        if can("approve_quote") and table_has_col(QA.SETTINGS_TABLE, "key") and table_has_col(QA.APPROVAL_TABLE, "sig"):
+            with st.expander("🟡 Duyệt báo giá lãi thấp (MISA M24-01)", expanded=False):
+                _qc = qa_cfg()
+                _en = st.toggle("Bật: báo giá lãi dưới ngưỡng phải Giám đốc duyệt trước khi xuất file / chuyển PO", value=_qc["enabled"], key="qa_set_en")
+                _mp = st.number_input("Ngưỡng % lãi", value=float(_qc["min_pct"]), step=0.5, key="qa_set_pct")
+                _sc = st.radio("Xét theo", ["total", "line"], index=0 if _qc["scope"] == "total" else 1, horizontal=True, key="qa_set_scope",
+                               format_func=lambda x: "% lãi tổng báo giá" if x == "total" else "Bất kỳ dòng nào")
+                if st.button("💾 Lưu cấu hình duyệt", key="qa_set_save"):
+                    _have = {safe_str(r.get("key")) for r in read_table_cached(QA.SETTINGS_TABLE)}
+                    for _k, _v in (("quote_approval_enabled", "true" if _en else "false"), ("quote_approval_min_pct", f"{_mp:g}"), ("quote_approval_scope", _sc)):
+                        if _k in _have: db_update(QA.SETTINGS_TABLE, {"value": _v}, "key", _k)
+                        else: db_insert(QA.SETTINGS_TABLE, [{"key": _k, "value": _v}])
+                    audit("Cấu hình duyệt báo giá", QA.SETTINGS_TABLE, f"bật={_en} · ngưỡng={_mp:g}% · xét={_sc}")
+                    st.success("Đã lưu cấu hình duyệt báo giá."); st.rerun()
     with tab_a:
         audit_flush()
         try: logs = cached_query("audit2000", ("crm_audit",), lambda: supabase.table("crm_audit").select("*").order("id", desc=True).limit(2000).execute().data or [])
