@@ -16,7 +16,11 @@ Các khoản PO (mua NCC, GAP, EU, Buyer, QL, thuế, VAT, cước tạm tính, 
 - Dashboard (profit_total + profit_adjustment): cùng công thức, staging 56 PO lệch 0 VND; main thật 5 PO đủ cột, công thức khớp 0.
 - Báo cáo quản trị `po_profit_actual`/`item_landed_cost`: không đổi (vẫn dùng actual_shipping/allocate_shipping).
 - Quyền: Kế toán chỉ thấy sổ chi phí (đúng PERMS see_cost).
-- tests-erp: 102 lỗi có sẵn trên main (test_sti_reference_visual_100 ALL_PAGES đã thêm "Chi phí" từ #214, test_erp_workflow chuỗi environment) — trước/sau giống hệt, đã báo coordinator.
+- tests-erp: 102 lỗi có sẵn trên main đã SỬA trong commit riêng (coordinator yêu cầu), không skip/nới test:
+  - test_sti_reference_visual_100: chỉ cho phép đúng trang đã duyệt "Chi phí" (APPROVED_NEW_PAGES) khác mốc; đăng ký các hàm main đổi ở #211–#218 vào danh sách sửa có chủ đích.
+  - test ancestor BACKUP_SHA: không sửa; fail chỉ do clone shallow, fetch đủ lịch sử thì PASS.
+  - test_erp_workflow: #211 bỏ reset hàng loạt chỉ-staging → kiểm chốt chặn hiện tại (environment staging phải trỏ đúng Supabase staging, không còn enable_legacy_bulk_reset).
+  - Kết quả: tests/ + tests-erp/ 3648 PASS, 0 FAIL.
 
 ## Còn dở / lưu ý
 - PR #219 vào staging kéo theo 14 commit main (staging chưa có #214); GitHub báo mergeable, cần anh bấm Merge (tự merge bị chặn quyền).
