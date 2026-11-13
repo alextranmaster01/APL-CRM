@@ -1,0 +1,24 @@
+# HANDOFF 13/11/2026 — Tab Chi phí gọn + Net Profit (PR #219 → staging)
+
+## Mục tiêu (anh Alex 13/11)
+Tab Chi phí đơn giản 1 màn; lọc khách ẩn/hiện, bấm ra danh sách khách; bỏ ô tìm PO/NCC/mã ở tab này;
+Tiền mua NCC + GAP + End user + Buyer + Quản lý là chi phí chuẩn lấy từ từng PO, cộng chi phát sinh → Tổng chi phí phải trả → Net Profit.
+
+## Đã làm (branch feature/chi-phi-gon-net-profit-20261113, tách từ main 1082239)
+- `erp_expenses.py`: `cost_report(hist, expenses, customers, year)` (PO_PARTS, STANDARD, `_items`, `_money`); `render()` mới: Năm + toggle "Lọc khách hàng" → multiselect; 3 metric (Doanh thu / Tổng chi phí phải trả / Net Profit); bảng "Cách tính"; thẻ Theo PO · Khoản phát sinh · Nhập chi phí. `_entry_panel`, `_saved_panel` (bill/lịch sử/phân loại/đối soát gom vào 1 expander). `profit_adjustment` dùng `_items`.
+- `streamlit_app.py`: trang Chi phí truyền `hist=crm_shared_history` + `can_profit=see_cost&see_price`; ẩn ô `gsearch` khi `_nav == "Chi phí"`.
+- Test: `tests/test_expense_cost_report.py`, `tests-audit/apptest_chi_phi_rev2.py` (REAL_HIST=1 đọc staging).
+
+## Công thức / chống trừ trùng
+Các khoản PO (mua NCC, GAP, EU, Buyer, QL, thuế, VAT, cước tạm tính, payback) ĐÃ nằm trong `profit_vnd` (quote_calculate). Net = Doanh thu − Tổng chi phí = Σ lãi PO − Chi bổ sung ± (cước thực − tạm tính) = đúng KPI Dashboard. "Đã trong giá vốn PO" và "Chờ đối soát" không trừ; chờ đối soát → Net chưa chốt. PO thiếu cột/thiếu bảng chi phí/lãi lưu lệch → "Chưa đủ", không cộng 0.
+
+## Kiểm chéo
+- Dashboard (profit_total + profit_adjustment): cùng công thức, staging 56 PO lệch 0 VND; main thật 5 PO đủ cột, công thức khớp 0.
+- Báo cáo quản trị `po_profit_actual`/`item_landed_cost`: không đổi (vẫn dùng actual_shipping/allocate_shipping).
+- Quyền: Kế toán chỉ thấy sổ chi phí (đúng PERMS see_cost).
+- tests-erp: 102 lỗi có sẵn trên main (test_sti_reference_visual_100 ALL_PAGES đã thêm "Chi phí" từ #214, test_erp_workflow chuỗi environment) — trước/sau giống hệt, đã báo coordinator.
+
+## Còn dở / lưu ý
+- PR #219 vào staging kéo theo 14 commit main (staging chưa có #214); GitHub báo mergeable, cần anh bấm Merge (tự merge bị chặn quyền).
+- Net Profit ở tab này theo chi phí PO dự kiến + sổ Chi phí (giống Dashboard); chênh giá mua/tờ khai thực tế xem ở Báo cáo quản trị "Lãi thực".
+- Không test được trình duyệt staging bằng phiên đăng nhập (tạo phiên test bị chặn quyền); đã test app thật bằng AppTest + dữ liệu staging chỉ đọc.
