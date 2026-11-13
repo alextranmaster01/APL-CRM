@@ -28,6 +28,11 @@ class FakeStreamlit:
     def text_input(self, label, **kwargs):
         return self.inputs.get(kwargs.get("key"), "")
 
+    text_area = text_input
+
+    def warning(self, value, **kwargs):
+        self.infos.append(value)
+
     def checkbox(self, label, **kwargs):
         return self.confirm
 
@@ -69,15 +74,17 @@ class PORenameUiFlowTests(unittest.TestCase):
         self.commit_calls = []
         self.preview_error = None
         self.allow_danger = True
+        self.director = True
+        self.served = False
 
         def preview(c, o, n):
             self.preview_calls.append((c, o, n))
             if self.preview_error is not None:
                 raise ValueError(self.preview_error)
-            return {"dry_run": True, "rows": 3, "tables": {"db_customer_orders": 1, "crm_po_follow": 2}}
+            return {"dry_run": True, "rows": 3, "served": self.served, "tables": {"db_customer_orders": 1, "crm_po_follow": 2}}
 
-        def commit(c, o, n):
-            self.commit_calls.append((c, o, n))
+        def commit(c, o, n, reason=None):
+            self.commit_calls.append((c, o, n) if reason is None else (c, o, n, reason))
             return {"dry_run": False, "rows": 3}
 
         env = {
@@ -91,6 +98,7 @@ class PORenameUiFlowTests(unittest.TestCase):
             "rename_err": lambda e: str(getattr(e, "message", None) or e),
             "verify_password": lambda value: value == "correct",
             "can": lambda perm: perm == "danger" and self.allow_danger,
+            "is_director": lambda: self.director,
         }
         exec(render_source, env)
         self.render = env["render_po_rename"]
@@ -163,6 +171,32 @@ class PORenameUiFlowTests(unittest.TestCase):
         self.assertNotIn("_po_rename_review", self.st.session_state)
         self.assertEqual(self.st.reruns, 1)
         self.assertEqual(self.st.errors, [])
+
+
+    def test_served_po_non_director_cannot_save(self):
+        self.served = True; self.director = False
+        self._preview()
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [])
+        self.assertTrue(any("không phải Giám đốc" in x for x in self.st.errors))
+
+    def test_served_po_requires_reason(self):
+        self.served = True
+        self._preview()
+        self.st.inputs["po_rename_reason"] = "ngắn"
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [])
+        self.assertTrue(any("lý do duyệt" in x for x in self.st.errors))
+
+    def test_served_po_director_with_reason_commits(self):
+        self.served = True
+        self._preview()
+        self.st.inputs["po_rename_reason"] = "Khách gửi lại PO đúng số"
+        self.st.clicks = {"po_rename_save"}
+        self.render()
+        self.assertEqual(self.commit_calls, [("4P HP", "OLD", "NEW", "Khách gửi lại PO đúng số")])
 
 
 if __name__ == "__main__":
