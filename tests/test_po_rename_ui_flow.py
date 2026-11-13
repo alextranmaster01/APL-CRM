@@ -88,6 +88,7 @@ class PORenameUiFlowTests(unittest.TestCase):
             "po_related_index": lambda pairs, fetch: {},
             "preview_rename_customer_po": preview,
             "rename_customer_po": commit,
+            "rename_err": lambda e: str(getattr(e, "message", None) or e),
             "verify_password": lambda value: value == "correct",
             "can": lambda perm: perm == "danger" and self.allow_danger,
         }
