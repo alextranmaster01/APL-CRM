@@ -25,8 +25,10 @@ if os.environ.get("REAL_HIST"):
     real = real_create(sec["url"], sec["key"])
     db["crm_shared_history"] = real.table("crm_shared_history").select("*").execute().data
     exp = real.rpc("crm_company_expense_snapshot", {}).execute().data
+CALLS = []
 class RPC(realfake.RPC):
     def execute(self):
+        CALLS.append(self.name)
         if self.name == "crm_company_expense_snapshot": return realfake.Res(exp)
         if self.name == "crm_recovery_generation": return realfake.Res("g-test")
         return super().execute()
@@ -61,6 +63,21 @@ if not os.environ.get("REAL_HIST"):
     at.toggle(key="expense_cus_on").set_value(False).run(timeout=300)
     check("Tắt lọc → về toàn công ty", {x.label: x.value for x in at.metric}.get("Net Profit") == "7,050,000 VND")
     check("Không lỗi sau thao tác", not at.exception, [str(e.message)[:300] for e in at.exception])
+    # 13/11 audit: đổi hạch toán / phân loại dòng ĐÃ LƯU không được làm trừ trùng vận chuyển (cùng quy tắc lúc nhập)
+    def saved_action(button, **pick):
+        at.multiselect(key=next(w.key for w in at.multiselect if w.label == "Chọn dòng cần xử lý")).set_value([2])
+        for label, val in pick.items(): next(w for w in at.selectbox if w.label == label).set_value(val)
+        CALLS.clear(); next(b for b in at.button if b.label == button).click().run(timeout=300)
+        return [str(e.value) for e in at.error]
+    errs = saved_action("Ghi nhận đối soát", **{"Hạch toán sau đối soát": ADDITIONAL})
+    check("Đối soát: vận chuyển gắn PO không đổi sang Chi bổ sung", any("Vận chuyển gắn PO" in e for e in errs)
+          and "crm_reconcile_company_expenses" not in CALLS, (errs, CALLS))
+    errs = saved_action("Lưu phân loại", **{"Phân loại khoản đã lưu": "Taxi"})
+    check("Phân loại: vận chuyển thực tế không đổi sang Taxi", any("Vận chuyển thực tế cần" in e for e in errs)
+          and "crm_classify_company_expenses" not in CALLS, (errs, CALLS))
+    errs = saved_action("Ghi nhận đối soát", **{"Hạch toán sau đối soát": PENDING})
+    check("Đối soát hợp lệ vẫn gọi RPC (DB giả không có RPC này)", "crm_reconcile_company_expenses" in CALLS
+          and not any("Vận chuyển" in e for e in errs), (errs, CALLS))
     kt = open_page("audit_kt")
     check("Kế toán mở không lỗi", not kt.exception, [str(e.message)[:300] for e in kt.exception])
     check("Kế toán không thấy Net Profit", not [x for x in kt.metric if x.label in ("Net Profit", "Tổng chi phí phải trả")])
