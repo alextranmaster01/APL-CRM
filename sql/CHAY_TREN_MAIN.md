@@ -1,5 +1,7 @@
 # SQL BẮT BUỘC chạy trên Supabase MAIN (CRM FOR 100 PEOPLE) TRƯỚC khi đưa code staging lên main
 
+13/11: `20261113_index_tang_toc.sql` là tối ưu **tùy chọn**, chỉ chạy sau khi kiểm trên staging theo `CHAY_TREN_STAGING.md`. Không đổi/xóa dữ liệu; app không phụ thuộc index mới. Bảng có khóa chính/index ID phù hợp thì không tạo thêm.
+
 Kiểm 08/11/2026 bằng so sánh cấu trúc DB thật (main) với staging (chỉ đọc, không ghi gì vào main).
 Thiếu các file này mà đưa code lên main thì: **Import kho báo lỗi** (thiếu hàm crm_import_kho_safe), **đổi số PO / Hồ sơ PO thống nhất lỗi**,
 **tab Trị giá hải quan lỗi**; giá vốn theo dòng tờ khai, nhật ký trước/sau chạy ở chế độ thiếu.

@@ -1,0 +1,3 @@
+Production build + Supabase HTTP giả trong RAM
+User A: HTTP 200; crm_payments đọc 1 lần
+User B: HTTP 200; crm_payments đọc 1 lần; thấy CUS-B, không thấy CUS-A

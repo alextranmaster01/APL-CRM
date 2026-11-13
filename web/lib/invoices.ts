@@ -1,5 +1,5 @@
 import "server-only";
-import { fetchAll, MOCK, Row, writeDb } from "./db";
+import { fetchAll, fetchOne, MOCK, Row, writeDb } from "./db";
 import { toFloat } from "./num";
 import { parseDate, daysLeft } from "./today";
 import type { User } from "./auth";
@@ -35,7 +35,7 @@ export async function invoices() {
 
 /** Ghi đã nhận thanh toán (PO đã có số HĐ). */
 export async function markPaid(u: User, id: number, day: string) {
-  const p = (await fetchAll("crm_payments")).find((r) => Number(r.id) === id); if (!p) throw new Error("Không tìm thấy phiếu.");
+  const p = await fetchOne("crm_payments", id); if (!p) throw new Error("Không tìm thấy phiếu.");
   if (!s(p.invoice_no)) throw new Error("PO chưa có số hoá đơn – xuất HĐ trước (app cũ, cần file HĐ).");
   if (!day) throw new Error("Chọn ngày nhận tiền.");
   if (MOCK) return;
@@ -83,7 +83,7 @@ export async function issueInvoice(u: User, ids: number[], no: string, day: stri
 /** 💾 LƯU & CẬP NHẬT 1 phiếu (port render_payments › CẬP NHẬT THANH TOÁN). */
 export async function savePayment(u: User, id: number, inv: string, invDay: string, st: string, paidDay: string, files: { name: string; data: Buffer; type: string }[]) {
   const OPS = [INVOICE_WAIT, "Đợi thanh toán", PAID];
-  const p = (await fetchAll("crm_payments")).find((r) => Number(r.id) === id); if (!p) throw new Error("Không tìm thấy phiếu.");
+  const p = await fetchOne("crm_payments", id); if (!p) throw new Error("Không tìm thấy phiếu.");
   if (!OPS.includes(st)) throw new Error("Trạng thái không hợp lệ.");
   const no = s(inv), docs = await fetchAll("crm_documents").catch(() => [] as Row[]);
   const hasInv = docs.some((d) => d.doc_type === "Hóa đơn GTGT" && s(d.doc_no) === no && s(d.po_no).toUpperCase().split(/[;,]/).map((x) => x.trim()).includes(s(p.po_no).toUpperCase()));

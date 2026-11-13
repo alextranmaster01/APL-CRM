@@ -1,5 +1,7 @@
 # SQL cần chạy trên Supabase STAGING (kiểm 06/11/2026)
 
+13/11: tùy chọn chạy `20261113_index_tang_toc.sql` trên staging trước. File chỉ thêm index ID nếu chưa có index/khóa chính phù hợp; chạy lại được. Kiểm EXPLAIN với ID có thật và kiểm JSON trước/sau. App vẫn chạy khi chưa chạy SQL. Sau khi kiểm mới chạy trên main theo `CHAY_TREN_MAIN.md`.
+
 Kiểm bằng REST schema của staging (bảng / cột / hàm RPC có hay chưa). Claude không chạy được DDL qua REST,
 nên các file **CHƯA CHẠY** anh mở Supabase staging › SQL Editor, dán nội dung file, bấm Run. File nào cũng chạy lại được, chỉ THÊM, không xóa dữ liệu.
 

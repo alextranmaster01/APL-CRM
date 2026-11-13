@@ -1,5 +1,5 @@
 import "server-only";
-import { fetchAll, MOCK, Row, writeDb } from "./db";
+import { fetchAll, fetchOne, MOCK, Row, writeDb } from "./db";
 import { toFloat } from "./num";
 import { parseDate, daysLeft, SUP_PAY, SUP_PAY_DONE, WARN_DAYS } from "./today";
 import type { User } from "./auth";
@@ -19,7 +19,7 @@ export async function supPay() {
 
 /** Ghi 1 đợt: đã trả (ngày + VND thực + UNC -> tỷ giá thực) hoặc chỉ đổi hạn. */
 export async function savePay(u: User, id: number, d: Row, files: { name: string; data: Buffer; type: string }[] = []) {
-  const o = (await fetchAll(SUP_PAY)).find((r) => Number(r.id) === id); if (!o) throw new Error("Không tìm thấy đợt trả.");
+  const o = await fetchOne(SUP_PAY, id); if (!o) throw new Error("Không tìm thấy đợt trả.");
   const pay: Row = {};
   if (s(d.due) && dmy(s(d.due)) !== s(o.due_date)) pay.due_date = dmy(s(d.due));
   if (s(d.paid)) {

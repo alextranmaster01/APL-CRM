@@ -1,0 +1,32 @@
+{
+  "data": "2505 phiếu; Supabase giả, 3 ms/lượt; trung vị 7 lần; không đo DB thật",
+  "node": "v26.13.1",
+  "page": {
+    "before": {
+      "median_ms": 517.06,
+      "queries": 14,
+      "rows": 7524,
+      "bytes": 2577926
+    },
+    "after": {
+      "median_ms": 441.01,
+      "queries": 8,
+      "rows": 2514,
+      "bytes": 859892
+    }
+  },
+  "lookup": {
+    "before": {
+      "median_ms": 41.11,
+      "queries": 3,
+      "rows": 2505,
+      "bytes": 859017
+    },
+    "after": {
+      "median_ms": 13.39,
+      "queries": 1,
+      "rows": 1,
+      "bytes": 340
+    }
+  }
+}

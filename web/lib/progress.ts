@@ -1,5 +1,5 @@
 import "server-only";
-import { fetchAll, MOCK, Row, writeDb } from "./db";
+import { fetchAll, fetchOne, MOCK, Row, writeDb } from "./db";
 import { canPage } from "./roles";
 import type { User } from "./auth";
 
@@ -15,7 +15,7 @@ export function actionsFor(_kind: Kind, _row: Row): Record<string, string> {
 }
 
 export async function loadTarget(kind: Kind, id: number) {
-  return (await fetchAll(TABLE[kind])).find((r) => Number(r.id) === id) ?? null;
+  return await fetchOne(TABLE[kind], id);
 }
 
 export async function events(kind: Kind, id: number): Promise<Row[]> {
