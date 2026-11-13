@@ -26,3 +26,7 @@ Các khoản PO (mua NCC, GAP, EU, Buyer, QL, thuế, VAT, cước tạm tính, 
 - PR #219 vào staging kéo theo 14 commit main (staging chưa có #214); GitHub báo mergeable, cần anh bấm Merge (tự merge bị chặn quyền).
 - Net Profit ở tab này theo chi phí PO dự kiến + sổ Chi phí (giống Dashboard); chênh giá mua/tờ khai thực tế xem ở Báo cáo quản trị "Lãi thực".
 - Không test được trình duyệt staging bằng phiên đăng nhập (tạo phiên test bị chặn quyền); đã test app thật bằng AppTest + dữ liệu staging chỉ đọc.
+
+## Cập nhật 13/11 (sau merge #219 vào staging)
+- Anh Alex duyệt lên main: PR #220 (chỉ 3 commit #219 trên main 1082239, không kéo đổi số PO/V7). DB main đã đủ bảng + 3 RPC sổ chi phí, không cần SQL. Backup: branch backup/main-1082239-truoc-chi-phi-20261113. Tự merge bị chặn quyền → chờ anh bấm.
+- Staging 396c67e: app thật 13/13 PASS. 100 lỗi test tham chiếu trên staging do 2 hàm đổi số PO chưa đăng ký → PR #221 vào staging (3663 PASS).
