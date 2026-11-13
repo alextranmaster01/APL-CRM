@@ -175,7 +175,11 @@ class WorkflowTests(unittest.TestCase):
         ast.parse(source)
         self.assertIn('"Trung tâm công việc"', source)
         self.assertIn('if _nav == "Trung tâm công việc":', source)
-        self.assertIn('st.secrets.get("environment", "production")', source)
+        # #211 (11/11) bỏ reset hàng loạt chỉ-staging (thay bằng reset có hoàn nguyên); chốt chặn môi trường còn lại:
+        # secrets ghi staging thì bắt buộc trỏ đúng Supabase APL-CRM-STAGING, và không còn cờ reset hàng loạt kiểu cũ.
+        self.assertIn('st.secrets.get("environment", "")).lower() == "staging"', source)
+        self.assertIn('urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co"', source)
+        self.assertNotIn('enable_legacy_bulk_reset', source)
         self.assertNotIn('insecure_auto_login_role', source)
         self.assertNotIn('pw == ADMIN_PASS', source)
         self.assertNotIn('Admin (tạm)', source)
