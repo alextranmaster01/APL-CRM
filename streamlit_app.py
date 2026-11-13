@@ -3395,6 +3395,86 @@ def norm_key(val):
         if len(_NORM_KEY_MEMO) < 200_000: _NORM_KEY_MEMO[raw] = out
     return out
 
+# --- T07 chống trùng khách / mã hàng (MISA M24-03). Mức: "block" = chặn, "warn" = cảnh báo (tick xác nhận mới lưu), "off" = tắt ---
+DUP_RULES = {"tax": "block", "name": "block", "name_near": "warn", "item_code": "block", "item_name": "warn"}
+DUP_NEAR_RATIO = 0.6
+_DUP_NOISE = ["cong ty", "co phan", "trach nhiem huu han", "tnhh", "mtv", "co ltd", "company limited", "company", "limited", "ltd",
+              "corporation", "corp", "inc", "jsc", "joint stock", "vietnam", "viet nam", "vina", "chi nhanh", "branch"]
+
+def dup_tax_key(v):
+    """MST chỉ giữ số ('0101-234 567' == '0101234567')."""
+    return re.sub(r"\D", "", safe_str(v))
+
+def dup_name_core(v):
+    """Tên lõi: bỏ dấu, bỏ CONG TY/TNHH/CO., LTD/VIETNAM/VINA… rồi gom chữ-số ('HANSOL ELECTRONICS VIETNAM CO., LTD' -> 'hansolelectronics')."""
+    import unicodedata
+    s = safe_str(v).lower().replace("đ", "d")
+    s = "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
+    s = " " + re.sub(r"[^a-z0-9]+", " ", s) + " "
+    for w in _DUP_NOISE: s = s.replace(f" {w} ", " ")
+    return re.sub(r"[^a-z0-9]", "", s)
+
+def _dup_names(r):
+    return [x for x in {norm_key(r.get(k)) for k in ("short_name", "eng_name", "vn_name")} if x]
+
+def find_partner_dups(rec, rows, rules=None):
+    """Khách/NCC mới `rec` so với `rows` -> [(mức, lý do, dòng)]; mức 'block' trước 'warn'. Bỏ dòng cùng id, dòng đã xoá."""
+    import difflib
+    rules = {**DUP_RULES, **(rules or {})}; out = []
+    tax = dup_tax_key(rec.get("tax_code")); names = _dup_names(rec)
+    cores = {c for c in (dup_name_core(rec.get(k)) for k in ("short_name", "eng_name", "vn_name")) if len(c) >= 3}
+    for r in rows:
+        if rec.get("id") is not None and r.get("id") == rec.get("id"): continue
+        if is_true(r.get("deleted")): continue
+        if tax and rules["tax"] != "off" and dup_tax_key(r.get("tax_code")) == tax:
+            out.append((rules["tax"], f"trùng MST {safe_str(r.get('tax_code'))}", r)); continue
+        if rules["name"] != "off" and names and set(names) & set(_dup_names(r)):
+            out.append((rules["name"], "trùng tên", r)); continue
+        if rules["name_near"] != "off" and cores:
+            rc = {c for c in (dup_name_core(r.get(k)) for k in ("short_name", "eng_name", "vn_name")) if len(c) >= 3}
+            best = max((1.0 if (a == b or a.startswith(b) or b.startswith(a)) else difflib.SequenceMatcher(None, a, b).ratio()
+                        for a in cores for b in rc), default=0)
+            if best >= DUP_NEAR_RATIO: out.append((rules["name_near"], f"tên gần giống ({best:.0%})", r))
+    return sorted(out, key=lambda x: x[0] != "block")
+
+def find_item_dups(code, name, specs, items, aliases=(), rules=None):
+    """Mã hàng mới -> [(mức, lý do, dòng)]. Mã so sau norm_key ('ABC-123' == 'abc 123'), cả mã bí danh; tên+specs giống hệt = cảnh báo."""
+    rules = {**DUP_RULES, **(rules or {})}; out = []; ck = norm_key(code); nk = norm_key(safe_str(name) + safe_str(specs))
+    for it in items:
+        if is_true(it.get("deleted")): continue
+        if ck and rules["item_code"] != "off" and norm_key(it.get("sku")) == ck:
+            out.append((rules["item_code"], f"trùng mã {safe_str(it.get('sku'))}", it)); continue
+        if nk and rules["item_name"] != "off" and norm_key(safe_str(it.get("item_name")) + safe_str(it.get("specs"))) == nk:
+            out.append((rules["item_name"], "cùng tên + specs", it))
+    if ck and rules["item_code"] != "off":
+        out += [(rules["item_code"], f"trùng mã bí danh {safe_str(a.get('alias_code'))} của {safe_str(a.get('sku'))}", a)
+                for a in aliases if norm_key(a.get("alias_code")) == ck]
+    return sorted(out, key=lambda x: x[0] != "block")
+
+def scan_partner_dups(rows):
+    """Rà trùng (chỉ đọc): nhóm khách/NCC cùng MST hoặc cùng tên lõi -> [(lý do, [short_name…])]. KHÔNG tự gộp."""
+    groups = {}
+    for r in rows:
+        if is_true(r.get("deleted")): continue
+        t = dup_tax_key(r.get("tax_code")); c = dup_name_core(r.get("eng_name")) or dup_name_core(r.get("short_name"))
+        if t: groups.setdefault(("MST " + t), []).append(r)
+        if len(c) >= 3: groups.setdefault(("Tên " + c), []).append(r)
+    seen, out = set(), []
+    for k, v in groups.items():
+        ids = tuple(sorted(str(x.get("id")) for x in v))
+        if len(v) > 1 and ids not in seen: seen.add(ids); out.append((k, [safe_str(x.get("short_name")) for x in v]))
+    return out
+
+def scan_item_dups(items):
+    """Rà trùng mã hàng (chỉ đọc): cùng mã chuẩn hoá hoặc cùng tên+specs -> [(lý do, [sku…])]."""
+    groups = {}
+    for it in items:
+        if is_true(it.get("deleted")): continue
+        groups.setdefault("Mã " + norm_key(it.get("sku")), []).append(it)
+        nk = norm_key(safe_str(it.get("item_name")) + safe_str(it.get("specs")))
+        if nk: groups.setdefault("Tên " + safe_str(it.get("item_name")) + " " + safe_str(it.get("specs")), []).append(it)
+    return [(k.strip(), [safe_str(x.get("sku")) for x in v]) for k, v in groups.items() if len(v) > 1 and k != "Mã "]
+
 def quote_history_search(df, query):
     """Search saved values, returning every line of each matching quotation."""
     import unicodedata
@@ -17506,6 +17586,12 @@ if t6:
                 f"{len(df_edit)} {who}" + (f" · {n_nocode} chưa có mã kín" if n_nocode else ""),
                 help=f"Mã kín dùng trên chứng từ gửi NCC thay cho tên thật, dạng {ex}. Gõ 2 chữ (vd {'HE' if kind == 'KH' else 'KM'}) vào cột Mã kín "
                      f"rồi bấm Lưu – app tự cấp 3 số ngẫu nhiên, không trùng, không cấp lại. Sửa trực tiếp trên bảng; tick ô đầu dòng để sao chép / xóa.")
+        def _add_partner(rec, code):
+            db_insert(table, [rec])
+            if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
+            st.session_state[f"_msg_{key}"] = f"Đã thêm {rec['short_name']}" + (f" (mã kín {code})" if code else "")
+            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
+
         with h_r, toolbar():
             q = search_box(f"q_{key}", f"Tìm {who}…")
             with st.popover("＋ Thêm", help=f"Thêm {who} mới"):
@@ -17522,13 +17608,22 @@ if t6:
                             else:
                                 rec = {"short_name": a_short.strip(), "eng_name": a_eng.strip(), "vn_name": a_vn.strip(), "tax_code": a_tax.strip(),
                                        "address_1": a_addr.strip(), code_col: code}
-                                db_insert(table, [rec])
-                                if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
-                                st.session_state[f"_msg_{key}"] = f"Đã thêm {rec['short_name']}" + (f" (mã kín {code})" if code else "")
-                                st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
+                                dups = find_partner_dups(rec, rows)      # T07: chặn trùng MST/tên, tên gần giống -> chờ xác nhận
+                                if any(lv == "block" for lv, _, _ in dups):
+                                    st.error("⛔ Không thêm – có thể trùng: " + "; ".join(f"**{safe_str(r.get('short_name'))}** ({why})" for lv, why, r in dups if lv == "block"))
+                                elif dups: st.session_state[f"_dup_{key}"] = {"rec": rec, "code": code, "dups": [(why, safe_str(r.get("short_name"))) for _, why, r in dups]}
+                                else: _add_partner(rec, code)
+            if st.session_state.get(f"_dup_{key}"):
+                pend = st.session_state[f"_dup_{key}"]
+                st.warning(f"⚠️ {pend['rec']['short_name']} gần giống: " + "; ".join(f"**{n}** ({why})" for why, n in pend["dups"][:5]))
+                c_ok, c_no = st.columns(2)
+                if c_ok.button("Vẫn là bên KHÁC, thêm", key=f"dup_ok_{key}"): st.session_state.pop(f"_dup_{key}"); audit("dup_override", table, f"{pend['rec']['short_name']} ~ " + ", ".join(n for _, n in pend["dups"][:5])); _add_partner(pend["rec"], pend["code"])
+                if c_no.button("Huỷ", key=f"dup_no_{key}"): st.session_state.pop(f"_dup_{key}"); st.rerun()
             with st.popover("⋯ Công cụ", help="Nhập / xuất hàng loạt"):
                 st.button("🔐 Cấp mã kín từ file Excel", key=f"tool_codes_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "codes"))
                 st.button(f"📥 Import danh sách {who} từ Excel", key=f"tool_imp_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "import"))
+                st.button(f"🔎 Rà trùng {who}", key=f"tool_dups_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "dups"),
+                          help="Liệt kê nhóm nghi trùng (cùng MST / tên lõi) – chỉ xem, không tự gộp")
                 if kind == "KH":
                     st.button("👤 Gán Sales phụ trách", key=f"tool_sales_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "sales"),
                               help="Gán / đổi Sales phụ trách nhiều khách cùng lúc – lưu lịch sử từ ngày nào đến ngày nào")
@@ -17550,10 +17645,14 @@ if t6:
         if panel:
             with st.container(key=f"card_panel_{key}"):
                 p1, p2 = st.columns([6, 1], vertical_alignment="center")
-                p1.markdown(f'<span class="crm-eyebrow">{ {"codes": "CẤP MÃ KÍN TỪ FILE EXCEL", "reset": f"RESET – XÓA TOÀN BỘ {who.upper()}", "sales": "GÁN SALES PHỤ TRÁCH KHÁCH"}.get(panel, "IMPORT DANH SÁCH TỪ EXCEL")}</span>',
+                p1.markdown(f'<span class="crm-eyebrow">{ {"codes": "CẤP MÃ KÍN TỪ FILE EXCEL", "reset": f"RESET – XÓA TOÀN BỘ {who.upper()}", "sales": "GÁN SALES PHỤ TRÁCH KHÁCH", "dups": f"RÀ TRÙNG {who.upper()}"}.get(panel, "IMPORT DANH SÁCH TỪ EXCEL")}</span>',
                             unsafe_allow_html=True)
                 p2.button("✕ Đóng", key=f"close_panel_{key}", on_click=panel_cb(f"_panel_{key}"))
                 if panel == "codes": render_code_file(table, key, kind, rows, code_col)
+                elif panel == "dups":
+                    g = scan_partner_dups(rows)
+                    if g: st.dataframe(pd.DataFrame([{"Nghi trùng theo": k, "Số mục": len(v), "Các mục": ", ".join(v)} for k, v in g]), hide_index=True, width="stretch")
+                    else: st.success("Không thấy nhóm nghi trùng.")
                 elif panel == "sales" and kind == "KH": render_sales_assign(rows)
                 elif panel == "reset" and can("danger"):
                     st.warning(f"Xóa TOÀN BỘ {len(rows):,} {who} để import lại từ đầu. Không hoàn tác được – tải bản sao lưu trước. "
@@ -17803,6 +17902,11 @@ if t6:
                     st.session_state["_msg_sku"] = f"✅ Đã tạo mã {code_preview}. Nhớ xuất file 'Mã mới cho MISA' gửi kế toán."
                     st.rerun()
 
+        with st.expander("🔎 RÀ TRÙNG MÃ HÀNG (chỉ xem, không tự gộp)", expanded=False):
+            g = scan_item_dups(items)
+            if g: st.dataframe(pd.DataFrame([{"Nghi trùng theo": k, "Số mã": len(v), "Các mã": ", ".join(v)} for k, v in g]), hide_index=True, width="stretch")
+            else: st.success("Không thấy mã nghi trùng.")
+
         with st.expander("🔗 MÃ BÍ DANH: mã của khách (HEV CODE, IMV CODE…) / mã NCC cho 1 mã hàng", expanded=False):
             opts = {f"{safe_str(i.get('sku'))} – {safe_str(i.get('item_name'))[:60]}": safe_str(i.get("sku")) for i in items}
             if not opts: st.caption("Chưa có mã hàng – import tồn kho MISA hoặc tạo mã mới trước.")
@@ -17829,6 +17933,8 @@ if t6:
                     for r in rows_new:
                         k = (safe_str(r.get("partner")).lower(), norm_key(r.get("alias_code")))
                         if k in other: clash.append(f"{r.get('partner')} – {r.get('alias_code')} đang thuộc mã {other[k]}")
+                        clash += [f"{r.get('alias_code')} {why}" for lv, why, _ in find_item_dups(r.get("alias_code"), "", "", [i for i in items if safe_str(i.get("sku")).upper() != sku.upper()])
+                                  if lv == "block"]     # T07: mã bí danh trùng mã chuẩn của hàng khác
                     if clash: st.error("❌ Mã bí danh bị trùng với mã hàng khác:\n\n" + "\n".join(f"- {x}" for x in clash))
                     else:
                         if als: supabase.table("crm_item_aliases").delete().in_("id", [a["id"] for a in als]).execute()
