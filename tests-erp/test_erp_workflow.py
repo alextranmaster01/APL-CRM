@@ -175,24 +175,11 @@ class WorkflowTests(unittest.TestCase):
         ast.parse(source)
         self.assertIn('"Trung tâm công việc"', source)
         self.assertIn('if _nav == "Trung tâm công việc":', source)
-        # MAIN now supports import. The guard rejects a staging configuration
-        # aimed at another database; verify behavior rather than the old default.
-        from types import SimpleNamespace
-        from urllib.parse import urlparse
-        guard = next(n.test for n in ast.walk(ast.parse(source))
-                     if isinstance(n, ast.If)
-                     and 'urlparse(SUPABASE_URL).hostname' in ast.unparse(n.test)
-                     and 'qxmmqwrnbfibhvdimusl.supabase.co' in ast.unparse(n.test))
-        condition = compile(ast.Expression(guard), '<staging-database-guard>', 'eval')
-        for environment, host, blocked in (
-            ('staging', 'eqrfcbsiwqyplqrdstub.supabase.co', True),
-            ('STAGING', 'qxmmqwrnbfibhvdimusl.supabase.co', False),
-            ('production', 'eqrfcbsiwqyplqrdstub.supabase.co', False),
-            ('', 'eqrfcbsiwqyplqrdstub.supabase.co', False),
-        ):
-            with self.subTest(environment=environment, host=host):
-                self.assertEqual(eval(condition, {'st': SimpleNamespace(secrets={'environment': environment}),
-                    'safe_str': str, 'urlparse': urlparse, 'SUPABASE_URL': 'https://' + host}), blocked)
+        # #211 (11/11) bỏ reset hàng loạt chỉ-staging (thay bằng reset có hoàn nguyên); chốt chặn môi trường còn lại:
+        # secrets ghi staging thì bắt buộc trỏ đúng Supabase APL-CRM-STAGING, và không còn cờ reset hàng loạt kiểu cũ.
+        self.assertIn('st.secrets.get("environment", "")).lower() == "staging"', source)
+        self.assertIn('urlparse(SUPABASE_URL).hostname != "qxmmqwrnbfibhvdimusl.supabase.co"', source)
+        self.assertNotIn('enable_legacy_bulk_reset', source)
         self.assertNotIn('insecure_auto_login_role', source)
         self.assertNotIn('pw == ADMIN_PASS', source)
         self.assertNotIn('Admin (tạm)', source)

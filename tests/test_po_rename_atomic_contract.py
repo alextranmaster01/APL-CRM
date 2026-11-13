@@ -12,7 +12,7 @@ class RenameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tree=ast.parse(SRC)
-        functions=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('rename_customer_po','preview_rename_customer_po')]
+        functions=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('rename_customer_po','preview_rename_customer_po','is_customer_po')]
         ns={}
         exec(compile(ast.Module(body=functions,type_ignores=[]),'rename_funcs','exec'),ns)
         cls.funcs=ns
@@ -21,6 +21,7 @@ class RenameTests(unittest.TestCase):
         self.rpc=Mock()
         self.rpc.execute.return_value.data={'dry_run':False,'rows':3,'tables':{'db_customer_orders':1}}
         self.client=Mock(); self.client.rpc.return_value=self.rpc
+        self.client.table.return_value.select.return_value.ilike.return_value.execute.return_value.data=[{'customer':' test ','po_number':'old '}]
         self.funcs.update({'_raw_supabase':self.client, 'CURRENT_USER':{'username':'test-staging'},
             'safe_str':str,'_bump':Mock(),'_RUN_CACHE':{},'audit':Mock(), 'can': lambda x: True})
 
@@ -36,6 +37,19 @@ class RenameTests(unittest.TestCase):
         self.client.rpc.assert_called_once_with('crm_rename_linked_customer_po',
              {'p_customer':'TEST','p_old':'OLD','p_new':'NEW','p_actor':'test-staging','p_dry_run':True})
         self.funcs['audit'].assert_not_called()
+
+    def test_auto_route_customer_po_never_uses_stock_rpc(self):
+        # Lỗi cũ: PO khách đã liên kết bị gọi RPC kho -> P0001 sau khi bấm Lưu.
+        self.funcs['rename_customer_po']('TEST','OLD','NEW',stock_only=None)
+        self.assertEqual(self.client.rpc.call_args[0][0],'crm_rename_linked_customer_po')
+
+    def test_auto_route_stock_only_when_no_customer_po(self):
+        self.client.table.return_value.select.return_value.ilike.return_value.execute.return_value.data=[{'customer':'OTHER','po_number':'OLD'}]
+        self.funcs['rename_customer_po']('TEST','OLD','NEW')
+        self.assertEqual(self.client.rpc.call_args[0][0],'crm_rename_unlinked_stock_po')
+
+    def test_ui_has_no_direct_stock_rpc_call(self):
+        self.assertEqual(SRC.count('"crm_rename_unlinked_stock_po"'),1)
 
     def test_stock_only_uses_old_guarded_rpc(self):
         self.funcs['rename_customer_po']('TEST','OLD','NEW',stock_only=True)

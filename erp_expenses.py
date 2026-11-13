@@ -111,11 +111,7 @@ def profit_adjustment(rows, hist, year=None):
             groups.setdefault((key(r['customer']),key(r.get('customer_po'))),[]).append(r)
     for (customer,po), costs in groups.items():
         hs = [h for h in hist if key(h.get('customer')) == customer and key(h.get('quote_no')) == po]
-        full = []
-        for h in hs:
-            config = h.get('config_data') or '{}'
-            if isinstance(config,str): config = json.loads(config)
-            full.extend(config.get('full_data') or [])
+        full = _items(hs)
         if not full or any('Transportation' not in item for item in full):
             raise ValueError(f'Chưa đối chiếu được vận chuyển tạm tính PO {po}; chưa chốt lãi')
         estimate = sum((number(item['Transportation']) for item in full),Decimal(0))
@@ -123,6 +119,85 @@ def profit_adjustment(rows, hist, year=None):
         if not year or first[:4] == str(year): delta += estimate
         delta -= sum((number(r['amount']) for r in costs if not year or str(r['expense_date'])[:4] == str(year)),Decimal(0))
     return delta
+
+# Chi phí chuẩn bắt buộc lấy từ bảng chi phí từng PO (full_data). Các khoản này ĐÃ nằm trong profit_vnd,
+# nên Net Profit = Doanh thu − Tổng chi phí phải trả = Σ lãi PO − chi bổ sung ± (vận chuyển thực tế − tạm tính).
+PO_PARTS = [('Tiền mua NCC', 'Total buying price(VND)'), ('GAP', 'GAP'), ('End user', 'End user(%)'),
+            ('Buyer', 'Buyer(%)'), ('Quản lý', 'Management fee(%)'), ('Thuế NK', 'Import tax(%)'),
+            ('VAT NK', 'VAT'), ('Vận chuyển tạm tính', 'Transportation')]
+STANDARD = [label for label, _ in PO_PARTS[:5]]
+
+def _money(value):
+    """Decimal, or None when the cell is missing/blank/invalid (never silently 0)."""
+    if value is None or str(value).strip().lower() in ('', 'nan', 'none', 'nat'): return None
+    try: n = Decimal(str(value).replace(',', ''))
+    except (InvalidOperation, ValueError): return None
+    return n if n.is_finite() else None
+
+def _items(rows):
+    items = []
+    for h in rows:
+        config = h.get('config_data') or {}
+        try:
+            while isinstance(config, str): config = json.loads(config or '{}')
+        except ValueError: return None
+        items.extend((config or {}).get('full_data') or [])
+    return items
+
+def cost_report(hist, expenses, customers=None, year=None):
+    """Bảng chi phí phải trả + Net Profit cho bộ lọc khách/năm. PO thiếu dữ liệu: 'Chưa đủ', không tính 0."""
+    key = lambda v: str(v or '').strip().casefold()
+    pick = {key(c) for c in customers} if customers else None
+    groups = {}
+    for h in hist:
+        if pick is not None and key(h.get('customer')) not in pick: continue
+        g = groups.setdefault((key(h.get('customer')), key(h.get('quote_no'))),
+                              {'customer': str(h.get('customer') or '').strip(), 'po': str(h.get('quote_no') or '').strip(), 'rows': []})
+        g['rows'].append(h)
+    labels = ['Doanh thu'] + [l for l, _ in PO_PARTS] + ['Hoàn lại (payback)', 'Lãi PO']
+    total = {l: Decimal(0) for l in labels}
+    po_rows, missing = [], []
+    for g in groups.values():
+        dates = sorted(str(h.get('date') or '')[:10] for h in g['rows'] if str(h.get('date') or '').strip())
+        day = dates[0] if dates else ''
+        if year and day[:4] != str(year): continue
+        items, reason, sums = _items(g['rows']), None, {l: Decimal(0) for l in labels}
+        if not day: reason = 'Thiếu ngày PO'
+        elif not items: reason = 'Chưa có bảng chi phí PO'
+        else:
+            for item in items:
+                for label, col in [('Doanh thu', 'Total price(VND)')] + PO_PARTS + [('Lãi PO', 'Profit(VND)')]:
+                    n = _money(item.get(col))
+                    if n is None: reason = f'Thiếu {label}'; break
+                    sums[label] += n
+                if reason: break
+                sums['Hoàn lại (payback)'] += _money(item.get('Payback(%)')) or Decimal(0)
+        if not reason:
+            calc = sums['Doanh thu'] - sum(sums[l] for l, _ in PO_PARTS) + sums['Hoàn lại (payback)']
+            saved = [_money(h.get('profit_vnd')) for h in g['rows']]
+            if sums['Doanh thu'] <= 0: reason = 'Chưa có giá bán'
+            elif abs(calc - sums['Lãi PO']) > 2: reason = 'Công thức chi phí PO lệch'
+            elif None in saved or abs(sum(saved) - sums['Lãi PO']) > 2: reason = 'Lãi đã lưu lệch bảng chi phí'
+        row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ'}
+        if reason: missing.append(row)
+        else:
+            for l in labels: total[l] += sums[l]
+            row.update({l: sums[l] for l in labels})
+        po_rows.append(row)
+    exp = [r for r in expenses if pick is None or key(r.get('customer')) in pick]
+    scopes, by_group = summarize(exp, year)
+    try:
+        ship = profit_adjustment(exp, [h for g in groups.values() for h in g['rows']], year) + scopes[ADDITIONAL]
+        ship_error = None
+    except (ValueError, KeyError, TypeError, InvalidOperation) as exc:
+        ship, ship_error = Decimal(0), str(exc)
+    po_cost = sum(total[l] for l, _ in PO_PARTS) - total['Hoàn lại (payback)']
+    cost = po_cost + scopes[ADDITIONAL] - ship
+    net = total['Doanh thu'] - cost
+    complete = not missing and not ship_error
+    return dict(total=total, po_rows=po_rows, missing=missing, scopes=scopes, groups=by_group, ship_delta=ship,
+                ship_error=ship_error, po_cost=po_cost, cost=cost, net=net, complete=complete,
+                final=complete and not scopes[PENDING], n_po=len(po_rows))
 
 def read_rows(client):
     # One SQL statement provides one MVCC snapshot, without REST's row cap.
@@ -142,26 +217,83 @@ def validate_actual_shipping(client, rows):
             start += 500
     if any(r['scope']==ACTUAL_SHIP for r in rows): profit_adjustment(rows,hist)
 
-def render(st, pd, client, insert, refresh, user, today):
+def _vnd(value):
+    return f'{float(value):,.0f}'
+
+def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False):
+    """Một màn: lọc (năm, khách ẩn/hiện) → tổng chi phí phải trả + Net Profit → 3 thẻ: Theo PO · Khoản phát sinh · Nhập chi phí."""
     import io
     import base64
     st.header('Chi phí')
-    st.caption('Số tiền = đơn giá VND; tổng chi phí = số lượng × số tiền. Vận chuyển trong báo giá là tạm tính. Gắn đúng khách + PO và chọn Vận chuyển thực tế đã chốt PO khi đã nhập đủ bill: số thực sẽ thay số tạm tính, không trừ hai lần. Chưa đủ bill thì để Chờ đối soát.')
-    st.caption('Đã trong giá vốn PO chỉ dùng cho khoản thực tế đã hạch toán ở nguồn khác; không dùng để bỏ qua chi phí tạm tính trong báo giá.')
     try: saved = read_rows(client)
     except Exception:
         st.error('Chưa đọc được sổ chi phí. Vui lòng làm mới và kiểm tra kết nối; lợi nhuận chưa thể chốt khi thiếu sổ chi phí.')
         return
-    customer = st.text_input('Lọc khách hàng (để trống = toàn công ty)')
-    filtered = [r for r in saved if customer.casefold() in r['customer'].casefold()]
-    totals, groups = summarize(filtered)
-    st.metric('Tổng bill trong sổ', f'{sum(totals.values()):,.0f} VND')
-    st.dataframe(pd.DataFrame([dict(zip(['Khách hàng', 'Khoản lớn', 'Phân loại', 'Hạch toán'], k), **{'Tổng chi phí': float(v)}) for k,v in groups.items()]), use_container_width=True)
+    hist = list(hist or []) if can_profit else []
+    names = sorted({str(r.get('customer') or '').strip() for r in list(saved) + hist} - {''}, key=str.casefold)
+    years = sorted({str(r.get('expense_date') or '')[:4] for r in saved} | {str(h.get('date') or '')[:4] for h in hist}
+                   - {''}, reverse=True)
+    c_year, c_tog, c_pick = st.columns([1, 1.2, 4], vertical_alignment='bottom')
+    year = c_year.selectbox('Năm', ['Tất cả'] + [y for y in years if y.isdigit()], key='expense_year')
+    year = None if year == 'Tất cả' else year
+    show = c_tog.toggle('Lọc khách hàng', key='expense_cus_on', help='Bật để chọn khách; tắt = toàn công ty')
+    customers = c_pick.multiselect('Khách hàng', names, key='expense_cus', placeholder='Bấm để chọn hoặc gõ tên khách…',
+                                   label_visibility='collapsed') if show else []
+    key = lambda v: str(v or '').strip().casefold()
+    filtered = [r for r in saved if (not customers or key(r['customer']) in {key(c) for c in customers})
+                and (not year or str(r['expense_date'])[:4] == year)]
+    if can_profit:
+        rep = cost_report(hist, saved, customers or None, year)
+        t = rep['total']
+        m1, m2, m3 = st.columns(3)
+        m1.metric('Doanh thu', f"{_vnd(t['Doanh thu'])} VND", f"{rep['n_po'] - len(rep['missing'])}/{rep['n_po']} PO đủ dữ liệu", delta_color='off')
+        m2.metric('Tổng chi phí phải trả', f"{_vnd(rep['cost'])} VND" if rep['complete'] else 'Chưa đủ',
+                  None if rep['complete'] else f"tạm tính {_vnd(rep['cost'])} VND", delta_color='off')
+        m3.metric('Net Profit', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
+                  None if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off')
+        if rep['missing']:
+            st.warning(f"{len(rep['missing'])} PO chưa đủ dữ liệu chi phí nên chưa cộng vào tổng (không tự tính 0). Xem thẻ Theo PO.")
+        if rep['ship_error']: st.warning(rep['ship_error'])
+        if rep['scopes'][PENDING]:
+            st.info(f"Còn {_vnd(rep['scopes'][PENDING])} VND chờ đối soát: Net Profit chưa chốt.")
+        lines = [(l, t[l], 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
+        lines += [('Điều chỉnh vận chuyển thực tế', -rep['ship_delta'], 'Bill thực thay số tạm tính'),
+                  ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
+                  ('Chi phí phát sinh', rep['scopes'][ADDITIONAL], 'Sổ Chi phí: Chi bổ sung'),
+                  ('TỔNG CHI PHÍ PHẢI TRẢ', rep['cost'], ''), ('NET PROFIT', rep['net'], 'Doanh thu − Tổng chi phí')]
+        with st.expander('Cách tính tổng chi phí → Net Profit', expanded=True):
+            st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT')]),
+                         hide_index=True, width='stretch',
+                         column_config={'Số tiền (VND)': st.column_config.NumberColumn(format='localized')})
+        tab_po, tab_exp, tab_new = st.tabs(['Theo PO', 'Khoản phát sinh', 'Nhập chi phí'])
+        with tab_po:
+            cols = ['Khách hàng', 'PO khách', 'Ngày', 'Tình trạng', 'Doanh thu'] + [l for l, _ in PO_PARTS] + ['Lãi PO']
+            st.dataframe(pd.DataFrame([{c: (float(r[c]) if isinstance(r.get(c), Decimal) else r.get(c)) for c in cols} for r in rep['po_rows']], columns=cols),
+                         hide_index=True, width='stretch')
+    else:
+        st.caption('Vai trò này xem và nhập sổ chi phí; tổng chi phí PO và Net Profit chỉ hiện cho người có quyền xem giá vốn + giá bán.')
+        tab_exp, tab_new = st.tabs(['Khoản phát sinh', 'Nhập chi phí'])
+    with tab_exp:
+        totals, groups = summarize(filtered)
+        st.caption(f"Trong sổ: {_vnd(sum(totals.values()))} VND · Chi bổ sung {_vnd(totals[ADDITIONAL])} · Chờ đối soát {_vnd(totals[PENDING])} · "
+                   f"Đã trong giá vốn PO {_vnd(totals[INCLUDED])} · Vận chuyển thực tế {_vnd(totals[ACTUAL_SHIP])}")
+        if groups:
+            st.dataframe(pd.DataFrame([dict(zip(['Khách hàng', 'Khoản chi', 'Phân loại', 'Hạch toán'], k), **{'Tổng chi phí': float(v)}) for k, v in groups.items()]),
+                         hide_index=True, width='stretch')
+        if filtered: _saved_panel(st, pd, client, refresh, user, filtered, base64)
+        else: st.caption('Chưa có khoản chi trong bộ lọc này.')
+    with tab_new:
+        _entry_panel(st, pd, client, insert, refresh, user, today, io, base64)
+
+def _entry_panel(st, pd, client, insert, refresh, user, today, io, base64):
+    st.caption('Số tiền = đơn giá VND; tổng = số lượng × số tiền. Vận chuyển gắn khách + PO: khi đủ bill chọn "Vận chuyển thực tế đã chốt PO" '
+               '(thay số tạm tính, không trừ hai lần), chưa đủ bill để "Chờ đối soát".')
     template = pd.DataFrame([{k: v for k,v in zip(COLUMNS, [today, '', '', 'Khác', '', 1, 0, PENDING, '', ''])}])
     buf = io.BytesIO()
     template.to_excel(buf, index=False)
-    st.download_button('Tải mẫu Excel', buf.getvalue(), 'MAU_CHI_PHI.xlsx')
-    upload = st.file_uploader('Nhập Excel (.xlsx)', type=['xlsx'], key='expense_excel')
+    c1, c2 = st.columns([1, 3], vertical_alignment='bottom')
+    c1.download_button('Tải mẫu Excel', buf.getvalue(), 'MAU_CHI_PHI.xlsx')
+    upload = c2.file_uploader('Nhập Excel (.xlsx)', type=['xlsx'], key='expense_excel')
     embedded_images = {}
     try:
         source = pd.read_excel(upload) if upload else template
@@ -185,14 +317,15 @@ def render(st, pd, client, insert, refresh, user, today):
     except Exception as exc:
         st.error(str(exc)); return
     digest = hashlib.sha256(upload.getvalue()).hexdigest() if upload else 'manual'
-    category = st.selectbox('Phân loại hàng loạt', CATEGORIES)
-    mode = st.radio('Áp dụng cho', ['Các dòng được chọn', 'Tất cả dòng'], horizontal=True)
     source.insert(0, 'Chọn', False)
     edited = st.data_editor(source, num_rows='dynamic', key='expense_editor_' + digest,
         column_config={'Phân loại': st.column_config.SelectboxColumn(options=CATEGORIES, required=True),
-                       'Hạch toán': st.column_config.SelectboxColumn(options=SCOPES, required=True)}, use_container_width=True)
+                       'Hạch toán': st.column_config.SelectboxColumn(options=SCOPES, required=True)}, width='stretch')
     # Category override is explicit and previewed; the database batch remains atomic.
-    if st.checkbox('Áp dụng phân loại hàng loạt vào bản xem trước'):
+    if st.toggle('Đổi phân loại hàng loạt', key='expense_bulk_on'):
+        b1, b2 = st.columns(2)
+        category = b1.selectbox('Phân loại', CATEGORIES, key='expense_bulk_cat')
+        mode = b2.radio('Áp dụng cho', ['Các dòng được chọn', 'Tất cả dòng'], horizontal=True, key='expense_bulk_mode')
         edited.loc[edited.index if mode == 'Tất cả dòng' else edited['Chọn'].eq(True), 'Phân loại'] = category
     bills = st.file_uploader('Ảnh bill cho đợt nhập (tên file khớp Tham chiếu PO/bill)', type=['png','jpg','jpeg'], accept_multiple_files=True)
     try:
@@ -210,7 +343,7 @@ def render(st, pd, client, insert, refresh, user, today):
         for r in rows:
             r['bill_image'] = images.get(r['reference'])
         if set(images) - {r['reference'] for r in rows}: raise ValueError('Có ảnh chưa gắn với dòng chi phí')
-        st.dataframe(pd.DataFrame(display_rows([{**r, 'bill_image': bool(r['bill_image'])} for r in rows])), use_container_width=True)
+        st.dataframe(pd.DataFrame(display_rows([{**r, 'bill_image': bool(r['bill_image'])} for r in rows])), width='stretch')
         st.metric('Tổng đợt nhập', f"{sum(Decimal(r['amount']) for r in rows):,.0f} VND")
         if st.button('Lưu đợt chi phí', type='primary'):
             key = batch_key(rows)
@@ -223,9 +356,10 @@ def render(st, pd, client, insert, refresh, user, today):
             except Exception:
                 st.error('Không lưu được. Đợt trùng bị chặn; hãy kiểm tra sổ và kết nối trước khi thử lại.')
     except (ValueError, OSError, SyntaxError) as exc: st.info(str(exc))
-    if saved:
-        st.subheader('Chi tiết đã lưu')
-        st.dataframe(pd.DataFrame(display_rows(filtered)), use_container_width=True)
+
+def _saved_panel(st, pd, client, refresh, user, filtered, base64):
+    st.dataframe(pd.DataFrame(display_rows(filtered)), width='stretch')
+    with st.expander('Xem bill · lịch sử · phân loại · đối soát'):
         options = filtered
         if options:
             selected = st.selectbox('Xem bill', range(len(options)), format_func=lambda i: f"{options[i]['expense_date']} · {options[i]['customer']} · {options[i]['detail']}")
@@ -238,7 +372,7 @@ def render(st, pd, client, insert, refresh, user, today):
             if st.button('Xem lịch sử khoản chi'):
                 try:
                     history = client.table('crm_company_expense_audit').select('*').eq('expense_id', options[selected]['id']).order('id').execute().data
-                    st.dataframe(pd.DataFrame(history or []), use_container_width=True)
+                    st.dataframe(pd.DataFrame(history or []), width='stretch')
                 except Exception: st.error('Chưa đọc được lịch sử khoản chi. Vui lòng thử lại.')
         st.caption('Khoản đã lưu được giữ nguyên để truy vết. Đối soát từng dòng hoặc toàn bộ kết quả lọc bên dưới.')
         labels = {r['id']: f"{i}. {r['customer']} · {r['detail']} · {r['amount']} VND" for i,r in enumerate(filtered,1)}

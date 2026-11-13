@@ -33,6 +33,20 @@ def defs(tree: ast.Module):
 SNAPSHOT_NAMES = ("ALL_PAGES", "NAV_ORDER", "NAV_GROUPS", "NAV_MERGED", "ROLE_PAGES", "PERMS")
 ORIGINAL = {key: assignment(BEFORE, key) for key in SNAPSHOT_NAMES}
 CURRENT = {key: assignment(TREE, key) for key in SNAPSHOT_NAMES}
+# Trang mới ĐÃ DUYỆT sau mốc BACKUP_SHA (anh Alex): chỉ đúng các trang này được thêm vào menu/quyền, mọi thứ khác phải y nguyên.
+APPROVED_NEW_PAGES = {"Chi phí"}   # 11/11 PR #214 sổ chi phí (Giám đốc qua ALL_PAGES, Kế toán; nhóm Tài chính)
+
+def _without_approved(node):
+    """Bản sao AST bỏ trang đã duyệt khỏi list/dict để so với mốc cũ."""
+    import copy
+    node = copy.deepcopy(node)
+    is_new = lambda n: isinstance(n, ast.Constant) and n.value in APPROVED_NEW_PAGES
+    for n in ast.walk(node):
+        if isinstance(n, ast.List): n.elts = [e for e in n.elts if not is_new(e)]
+        if isinstance(n, ast.Dict):
+            keep = [(k, v) for k, v in zip(n.keys, n.values) if not is_new(k)]
+            n.keys, n.values = [k for k, _ in keep], [v for _, v in keep]
+    return node
 PAGES = ast.literal_eval(CURRENT["ALL_PAGES"])
 ORDER = ast.literal_eval(CURRENT["NAV_ORDER"])
 _role_ast = CURRENT["ROLE_PAGES"]
@@ -47,6 +61,7 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 DATA_CHANGES_20261106 = {
     # 12/11: intentional PO customer rename-only change; separately guarded by test_po_rename_atomic_contract.py.
     "preview_rename_customer_po", "rename_customer_po",
+    "is_customer_po", "render_unified_po_hub",   # 13/11: mọi nút đổi số PO đi chung 1 đường (PO khách -> RPC liên kết V7), test_po_rename_atomic_contract
     "_audit_has_diff_cols", "_compact", "_money_before", "_ref_norm", "audit", "data_orphans", "decl_costs", "decl_line_rows",
     "follow_drop_removed", "follow_from_crm_po", "follow_stale_rows", "item_landed_cost", "line_keys_of", "order_line_key",
     "pay_term_error", "pay_term_pcts", "po_profit_actual", "po_reconcile", "rename_supplier_po", "render_customs_decl",
@@ -81,6 +96,13 @@ DATA_CHANGES_20261106 = {
     "_ocr_read_digits", "_ocr_wvals", "_ocr_reread_cells", "_ocr_langs", "_ocr_read_stack", "_ocr_fix_lowconf",
     # 08/11 Dashboard: báo cáo giao dịch theo kỳ + xuất Excel (logic ở erp_period_report.py, test tests-erp/test_period_report.py)
     "_period_kho_compute", "_period_kho_snapshot", "render_period_trade",
+    # 10–12/11 các PR đã merge main (đăng ký bổ sung 13/11, mỗi PR có test riêng):
+    # #211 reset tab + xoá PO có hoàn nguyên (tests/test_recovery*)
+    "protect_recovery_documents", "recovery_invalidate", "recovery_locked_doc_ids", "reset_box", "doc_purge", "doc_trash",
+    # #212 khớp PO với báo giá cũ + kho mới; #213 thứ tự cột SKU kho
+    "po_read_matching_rows", "po_read_quote_history", "po_stock_match", "_kho_map", "code_import_plan", "grid_identity_columns",
+    # #214 sổ chi phí (Dashboard/Báo cáo); #218 Tracking tách chủ sở hữu, chặn placeholder không phạm vi
+    "render_exec_panel", "upsert_tracking", "close_ncc_placeholders",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
@@ -101,7 +123,7 @@ def test_100_role_safe_reference_ui_regressions(case):
 
     # All base policy definitions remain AST-identical (not merely same keywords).
     for name in SNAPSHOT_NAMES:
-        assert ast.dump(CURRENT[name], include_attributes=False) == ast.dump(
+        assert ast.dump(_without_approved(CURRENT[name]), include_attributes=False) == ast.dump(
             ORIGINAL[name], include_attributes=False
         ), f"{name}: visual redesign must not modify role/menu policy"
 

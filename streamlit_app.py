@@ -7720,15 +7720,41 @@ ORDER_WAIT = "Chờ đặt hàng"
 ORDER_CONFIRM_HOURS = 24
 ORDER_SOON_HOURS = 4          # còn ≤ 4h tới hạn xác nhận -> cảnh báo sớm (chip cam)
 
-def upsert_tracking(po_no, partner, order_type, status, eta):
-    """Tạo dòng tracking nếu chưa có; nếu đã có thì chỉ cập nhật ETA (giữ nguyên trạng thái đang theo dõi)."""
-    exists = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("po_no")).upper() == safe_str(po_no).upper()]
+def upsert_tracking(po_no,partner,order_type,status,eta):
+    import unicodedata
+    def owner_key(value):
+        return ' '.join(unicodedata.normalize('NFKC', safe_str(value)).strip().casefold().split())
+    def same_owner(a, b):
+        return bool(owner_key(a)) and owner_key(a) == owner_key(b)
+    if not safe_str(po_no).strip() or not safe_str(partner).strip() or order_type not in ("KH", "NCC"):
+        raise ValueError("Tracking requires PO, partner and KH/NCC order type")
+    rows = fetch_all_rows("crm_tracking")
+    if _RUN_CACHE.get("_err_crm_tracking"):
+        raise RuntimeError("Tracking source unavailable; reload before saving")
+    related = [r for r in rows if po_key(r.get("po_no"))==po_key(po_no)
+               and safe_str(r.get("order_type"))==order_type]
+    if any(not safe_str(r.get("partner")).strip() for r in related):
+        raise ValueError("Reconcile Tracking rows with missing partner before saving")
+    exists=[r for r in related if po_key(r.get("po_no"))==po_key(po_no)
+        and same_owner(partner,r.get("partner")) and safe_str(r.get("order_type"))==order_type]
+    if len(exists)>1: raise ValueError("Tracking trùng khóa khách/NCC + PO; cần đối soát trước khi cập nhật.")
+    if exists and exists[0].get("id") is None: raise ValueError("Tracking row has no stable ID")
     if exists:
-        db_update("crm_tracking", {"eta": eta, "partner": partner}, "po_no", exists[0]["po_no"])
-    else:
-        db_insert("crm_tracking", [{"po_no": po_no, "partner": partner, "status": status, "order_type": order_type,
-                                    "last_update": datetime.now().strftime("%d/%m/%Y"), "eta": eta,
-                                    "created_ts": datetime.utcnow().isoformat(timespec="seconds")}])
+        original = exists[0]
+        result = (supabase.table("crm_tracking").update({"eta":eta})
+                  .eq("id",original["id"]).eq("po_no",original["po_no"])
+                  .eq("partner",original["partner"]).eq("order_type",original["order_type"]).execute())
+    else: result = db_insert("crm_tracking",[{"po_no":po_no,"partner":partner,"status":status,"order_type":order_type,
+        "last_update":vn_now().strftime("%d/%m/%Y"),"eta":eta,"created_ts":datetime.utcnow().isoformat(timespec="seconds")}])
+    written = getattr(result, "data", None)
+    if (not isinstance(written,list) or len(written)!=1 or not isinstance(written[0],dict)
+        or written[0].get("id") is None or (exists and written[0]["id"]!=exists[0]["id"])
+        or po_key(written[0].get("po_no"))!=po_key(po_no)
+        or not same_owner(written[0].get("partner"),partner)
+        or written[0].get("order_type")!=order_type or written[0].get("eta")!=eta):
+        raise RuntimeError("Tracking write not confirmed; reload and reconcile before retry")
+    return written[0]
+
 
 def _focus_orphans(customer_po_key):
     """PO NCC của việc đang làm mà người dùng đã chọn PO khách gốc = customer_po (qua ncc_open_parent)."""
@@ -7747,17 +7773,14 @@ def ncc_orphan_box(po):
     if _q and not _hits: st.caption("Không có PO khách nào khớp số này.")
 
 def close_ncc_placeholders(customer_po, new_pos):
-    """Đặt NCC xong: gỡ dòng tracking 'Chờ đặt hàng' tạm dạng '<PO khách>-…' (chưa có item) để 1 việc không thành 2. Có audit."""
-    k, new = po_key(customer_po), {po_key(p) for p in new_pos}
-    if not k or not new: return []
-    items = {po_key(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders")}
-    old = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and safe_str(r.get("status")) in ("", "Waiting", ORDER_WAIT)
-           and po_key(r.get("po_no")) not in new | items
-           and (po_key(r.get("po_no")).startswith(k + "-") or po_key(r.get("po_no")) in _focus_orphans(k))]
-    for r in old:
-        _raw_supabase.table("crm_tracking").delete().eq("po_no", r["po_no"]).execute(); _bump("crm_tracking"); _RUN_CACHE.clear()   # raw: 1 dòng audit có lý do, không ghi trùng
-        audit("delete", "crm_tracking", f"{r['po_no']} → gộp vào {', '.join(sorted(new_pos))}", before=r)
-    return [r["po_no"] for r in old]
+    """Keep legacy placeholders until an explicit parent/owner link is reconciled.
+
+    Prefix matching and UI focus do not prove parent ownership. In particular,
+    deleting by po_no can remove another supplier's completed Tracking record.
+    No automatic deletion is permitted from this unscoped legacy API.
+    """
+    return []
+
 
 def order_pending(trk, now_utc=None):
     """PO NCC còn 'Chờ đặt hàng': [(dòng, số giờ đã chờ)]. Mốc = created_ts (app ghi) hoặc created_at (Supabase tự ghi)."""
@@ -10948,10 +10971,22 @@ def preview_rename_customer_po(customer, old, new):
     return result
 
 
-def rename_customer_po(customer, old, new, *, stock_only=False):
+def is_customer_po(customer, old):
+    """Fresh DB check (no cache): does (customer, old) exist as an official customer PO?"""
+    c, o = safe_str(customer).strip().upper(), safe_str(old).strip().upper()
+    if not c or not o: return False
+    pat = "%" + o.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    rows = _raw_supabase.table("db_customer_orders").select("customer,po_number").ilike("po_number", pat).execute().data or []
+    return any(safe_str(r.get("customer")).strip().upper() == c and safe_str(r.get("po_number")).strip().upper() == o for r in rows)
+
+
+def rename_customer_po(customer, old, new, *, stock_only=None):
+    """One entry for every rename button. stock_only=None → route by DB: PO khách → linked RPC, else Kho RPC."""
     customer, old, new = (safe_str(v).strip() for v in (customer, old, new))
     if not all((customer, old, new)) or old.upper() == new.upper():
         raise ValueError("Điền đủ khách hàng, PO cũ/mới khác nhau.")
+    if stock_only is None:
+        stock_only = not is_customer_po(customer, old)
     if not stock_only and not can("danger"):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
     rpc_name = "crm_rename_unlinked_stock_po" if stock_only else "crm_rename_linked_customer_po"
@@ -11050,7 +11085,7 @@ def render_unified_po_hub(stock_rows=None, default=None):
                 po_customer_identity(customer, fetch_all_rows("crm_customers"))
                 _queue_kho_quote(po_quote_selection(stock_rows, anchor_id=stock[0]["id"]))
             except Exception as exc: st.error(f"Không thể tạo báo giá: {exc}")
-        if c.button("✏️ Đổi PO kho", key="po_hub_rename_toggle", width="stretch", disabled=not stock or not can("danger")):
+        if c.button("✏️ Đổi số PO", key="po_hub_rename_toggle", width="stretch", disabled=not stock or not can("danger")):
             st.session_state["_hub_rename_key"] = (customer, number)
         if st.session_state.get("_hub_show_key") == (customer, number):
             tables = ("db_customer_orders","db_supplier_orders","crm_po_follow","crm_documents",
@@ -11083,21 +11118,19 @@ def render_unified_po_hub(stock_rows=None, default=None):
                     st.markdown("**Báo giá liên kết đã lưu:**")
                     st.dataframe(pd.DataFrame(related)[["quote_no","history_id","created_at"]],hide_index=True,width="stretch")
         if st.session_state.get("_hub_rename_key") == (customer, number):
-            st.markdown("**Đổi số PO cho toàn bộ item kho chưa liên kết**")
-            st.caption("Hệ thống kiểm tra lại các bảng liên quan trong một giao dịch. Nếu đã có chi phí, hóa đơn, PO NCC hoặc hồ sơ không rõ khách, thao tác bị khóa.")
+            st.markdown("**Đổi số PO (nhập sai)**")
+            st.caption("PO khách đã liên kết: đổi đồng bộ PO NCC, Tracking, Follow, thanh toán, chứng từ, chi phí, lịch sử, ECUS trong 1 giao dịch; không đổi tiền/số lượng/số PO NCC. PO đã giao bị khóa.")
             new_po = st.text_input("Số PO mới", key="po_hub_new")
             password = st.text_input("Mật khẩu cá nhân", key="po_hub_pw", type="password")
             agree = st.checkbox("Xác nhận đổi số tất cả item cùng PO và lưu lịch sử",key="po_hub_ack")
             if st.button("Kiểm tra và đổi PO", key="po_hub_commit",type="primary"):
                 try:
                     if not agree or not verify_password(password): raise ValueError("Cần xác nhận và mật khẩu hợp lệ.")
-                    r = _raw_supabase.rpc("crm_rename_unlinked_stock_po",dict(
-                        p_customer=customer,p_old=number,p_new=new_po,p_actor=CURRENT_USER["username"])).execute().data
-                    _bump("crm_purchases"); _RUN_CACHE.clear()
-                    audit("đổi số PO chưa liên kết","crm_purchases",f"{customer}: {number} -> {new_po}, {r}")
+                    r = rename_customer_po(customer, number, new_po, stock_only=None) or {}
+                    new_po = safe_str(new_po).strip()
                     st.session_state["_pending_unified_po"] = (customer,new_po)
                     st.session_state.pop("_hub_rename_key",None)
-                    st.toast(f"Đã đổi số PO cho {r.get('stock_items',0)} item; lưu mã gốc và lịch sử.")
+                    st.toast(f"Đã đổi số PO ({r.get('rows', r.get('stock_items',0))} dòng); lưu mã gốc và lịch sử.")
                     st.rerun()
                 except Exception as exc: st.error(f"Không đổi PO: {exc}")
 
@@ -11677,7 +11710,7 @@ with st.container(key="crm_header"):
     with _h_brand:
         st.markdown(f'<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>Xin chào, {_esc(_short)}</small></span></div>', unsafe_allow_html=True)
     with _h_search:
-        if "Việc hôm nay" in NAV_PAGES:
+        if "Việc hôm nay" in NAV_PAGES and _nav != "Chi phí":   # Chi phí chỉ lọc theo khách + khoản chi (anh Alex 13/11)
             st.text_input("Tìm", key="gsearch", placeholder="🔍 Tìm PO, PO NCC, số hóa đơn, mã hàng, khách… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
@@ -11738,8 +11771,10 @@ with st.sidebar:
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
 if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
     from erp_expenses import render as render_company_expenses
+    _exp_profit = can("see_cost") and can("see_price")   # Kế toán: chỉ sổ chi phí, không giá vốn/lãi
     render_company_expenses(st, pd, supabase, db_insert, clear_data_cache,
-        safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date())
+        safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date(),
+        hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit)
 
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
@@ -12579,7 +12614,7 @@ if t2:
         sec("KHO HÀNG · GIÁ MUA", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",
             help="Sửa trực tiếp trên bảng rồi bấm Lưu. Tick ô đầu dòng để sao chép / xóa (xóa cần mật khẩu). Import / xuất Excel ở menu ⋯ Công cụ.")
     with k_r, toolbar():
-        with st.popover("✏️ Đổi PO kho chưa liên kết",help="Chỉ đổi toàn bộ item kho khi chưa phát sinh giao dịch hoặc chi phí; cần mật khẩu"):
+        with st.popover("✏️ Đổi số PO",help="Đổi số PO nhập sai; PO khách đã liên kết thì đồng bộ mọi tab trong 1 giao dịch. Cần mật khẩu"):
             pairs=sorted({(safe_str(r.get("customer")),safe_str(r.get("po_no"))) for r in _inv_rows if r.get("customer") and r.get("po_no")})
             if pairs:
                 inv_idx=[None]
@@ -12591,11 +12626,11 @@ if t2:
                 customer,old=inv_pair if inv_pair else ("","")
                 new=st.text_input("Số PO mới",key="inv_po_new")
                 pw=st.text_input("Mật khẩu xác nhận",type="password",key="inv_po_pw")
-                confirm=st.checkbox("Chỉ đổi PO chưa liên kết",key="inv_po_confirm")
-                if st.button("Đổi PO kho an toàn",key="inv_po_save",disabled=not inv_pair):
+                confirm=st.checkbox("Xác nhận đổi số PO và đồng bộ liên kết",key="inv_po_confirm")
+                if st.button("Đổi số PO",key="inv_po_save",disabled=not inv_pair):
                     try:
                         if not confirm or not verify_password(pw): raise ValueError("Cần mật khẩu và xác nhận.")
-                        rename_customer_po(customer,old,new); st.toast("Đã đổi PO kho và lưu lịch sử."); st.rerun()
+                        rename_customer_po(customer,old,new,stock_only=None); st.toast("Đã đổi số PO và đồng bộ liên kết."); st.rerun()
                     except Exception as e: st.error(f"Chưa đổi số PO: {e}")
             else: st.caption("Chưa có PO khách liên kết với kho.")
         search = search_box("search_pur", "Tìm theo tên, mã, quy cách…", width=300)
@@ -18698,4 +18733,5 @@ if t_users:
                     df_b.to_excel(xw, sheet_name=t[:31], index=False); n_rows += len(df_b)
             audit("sao lưu dữ liệu", "", f"{n_rows} dòng")
             st.download_button(f"⬇️ Tải bản sao lưu ({n_rows:,} dòng)", out.getvalue(), f"CRM_BACKUP_{datetime.now():%Y%m%d_%H%M}.xlsx", key="dl_backup")
+
 
