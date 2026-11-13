@@ -100,6 +100,9 @@ DATA_CHANGES_20261106 = {
     "po_read_matching_rows", "po_read_quote_history", "po_stock_match", "_kho_map", "code_import_plan", "grid_identity_columns",
     # #214 sổ chi phí (Dashboard/Báo cáo); #218 Tracking tách chủ sở hữu, chặn placeholder không phạm vi
     "render_exec_panel", "upsert_tracking", "close_ncc_placeholders",
+    # 12/11 chỉ staging: đổi số PO khách đã liên kết qua router + preview/mật khẩu/vai trò (#215/#216, 42186ea;
+    # test riêng tests-erp/test_po_rename_router.py, tests/test_po_rename_atomic_contract.py)
+    "preview_rename_customer_po", "rename_customer_po",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
