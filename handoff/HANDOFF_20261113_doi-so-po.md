@@ -32,3 +32,10 @@ PO đã giao/giao một phần: hiện CHẶN (giữ khóa bảo vệ). Phương
 ## Lưu ý
 - Số PO cũ thành alias, không dùng lại được (chặn đổi ngược về số cũ).
 - Dữ liệu test staging: TEST-R-PO102-SUA, TEST-R-PO114-SUA, dòng kho id 4841, user test_rename, bảng bk_20261113_po_rename_v7_catalog (staging).
+
+## Phần 2 (13/11 chiều) – PO đã giao: Giám đốc đổi, có duyệt (anh Alex chọn)
+- SQL V8 `sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V8.sql`: hàm mới `crm_rename_linked_customer_po_v8(..., p_approved_reason)`; hàm V7 thành vỏ gọi V8 (không DROP). PO đã giao: không lý do → chặn; có lý do ≥10 ký tự + actor là Giám đốc (kiểm trong DB) → đổi; chỉ po_no + follow_key dòng đã giao được đổi (trigger staging `crm_pdca_guard_served_follow` thêm ngoại lệ hẹp theo `crm.po_rename_override`, chỉ trong giao dịch đó). `crm_po_change_log` thêm cột reason, served.
+- App: preview trả `served`; nếu đã giao hiện cảnh báo + ô "Lý do duyệt"; không phải Giám đốc (`is_director()`) thì chặn. Nút Kho/PO hub gặp PO đã giao → báo vào Quản lý PO để ghi lý do. Không sửa PERMS (bị khoá bởi test chính sách).
+- Test staging thật: TEST-R-PO154 (đã giao) → TEST-R-PO154-SUA bằng Giám đốc + lý do; trống/ngắn bị chặn; 10 bảng chỉ đổi cột PO, trạng thái giao giữ "delivered"; log có lý do. DB: Admin bị chặn, PO chưa giao kèm lý do bị chặn, override không cho đổi qty, ngoài giao dịch không đổi được po_no dòng đã giao. 12 tab mở không lỗi. Offline main 4.116 / staging 4.128 PASS.
+- Main: chạy `sql/MAIN_20261113_DOI_SO_PO_DA_GIAO_V8_CHAY_TREN_MAIN.sql` (có backup định nghĩa hàm + cách gỡ) TRƯỚC khi merge PR code.
+- Dữ liệu test thêm: TEST-R-PO154-SUA, user test_rename_ad (Admin).

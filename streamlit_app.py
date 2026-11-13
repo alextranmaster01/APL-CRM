@@ -10963,18 +10963,25 @@ def preview_rename_customer_po(customer, old, new):
         raise ValueError("Cần PO cũ/mới khác nhau và mã khách hàng hợp lệ.")
     if not can("danger"):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
-    result = _raw_supabase.rpc("crm_rename_linked_customer_po", dict(
+    result = _raw_supabase.rpc("crm_rename_linked_customer_po_v8", dict(
         p_customer=customer, p_old=old, p_new=new,
-        p_actor=CURRENT_USER["username"], p_dry_run=True)).execute().data
+        p_actor=CURRENT_USER["username"], p_dry_run=True, p_approved_reason=None)).execute().data
     if not isinstance(result, dict) or result.get("dry_run") is not True:
         raise RuntimeError("RPC không trả xác nhận xem trước; dừng để đối soát dữ liệu.")
     return result
 
 
+def is_director():
+    """Chỉ Giám đốc được duyệt đổi số PO đã giao (DB kiểm lại vai trò lần nữa)."""
+    return (st.session_state.get("auth_user") or {}).get("role", "") == "Giám đốc"
+
+
 def rename_err(e):
     """Câu lỗi gọn cho người dùng từ lỗi RPC (bỏ dict code/hint)."""
     m = getattr(e, "message", None) or (e.args[0].get("message") if e.args and isinstance(e.args[0], dict) else None)
-    return safe_str(m or e)
+    m = safe_str(m or e)
+    if "nhập lý do duyệt" in m: m += " → Vào Quản lý PO › Công cụ hồ sơ PO › Đổi số PO để Giám đốc ghi lý do."
+    return m
 
 
 def is_customer_po(customer, old):
@@ -10986,8 +10993,9 @@ def is_customer_po(customer, old):
     return any(safe_str(r.get("customer")).strip().upper() == c and safe_str(r.get("po_number")).strip().upper() == o for r in rows)
 
 
-def rename_customer_po(customer, old, new, *, stock_only=None):
-    """One entry for every rename button. stock_only=None → route by DB: PO khách → linked RPC, else Kho RPC."""
+def rename_customer_po(customer, old, new, *, stock_only=None, reason=None):
+    """One entry for every rename button. stock_only=None → route by DB: PO khách → linked RPC, else Kho RPC.
+    reason: lý do Giám đốc duyệt, chỉ dùng cho PO đã giao/giao một phần (DB kiểm lại vai trò)."""
     customer, old, new = (safe_str(v).strip() for v in (customer, old, new))
     if not all((customer, old, new)) or old.upper() == new.upper():
         raise ValueError("Điền đủ khách hàng, PO cũ/mới khác nhau.")
@@ -10995,11 +11003,14 @@ def rename_customer_po(customer, old, new, *, stock_only=None):
         stock_only = not is_customer_po(customer, old)
     if not stock_only and not can("danger"):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
-    rpc_name = "crm_rename_unlinked_stock_po" if stock_only else "crm_rename_linked_customer_po"
+    reason = (safe_str(reason).strip() if reason else "") or None
+    if reason and not is_director():
+        raise PermissionError("Chỉ Giám đốc được duyệt đổi số PO đã giao.")
+    rpc_name = "crm_rename_unlinked_stock_po" if stock_only else "crm_rename_linked_customer_po_v8"
     args = dict(p_customer=customer, p_old=old, p_new=new,
                 p_actor=CURRENT_USER["username"])
     if not stock_only:
-        args["p_dry_run"] = False
+        args.update(p_dry_run=False, p_approved_reason=reason)
     result = _raw_supabase.rpc(rpc_name, args).execute().data
     if not stock_only and (not isinstance(result, dict) or result.get("dry_run") is not False):
         raise RuntimeError("RPC không xác nhận trạng thái commit; cần đối soát trước khi tiếp tục.")
@@ -11249,13 +11260,22 @@ def render_po_workflow_actions(context=None, supplier_po=""):
             st.info(f"Xác minh {review[3].get('rows',0)} tham chiếu trên các bảng; sẽ kiểm tra lại trong giao dịch khi Lưu.")
             with st.expander("Chi tiết số dòng dự kiến cập nhật"):
                 st.json(review[3].get("tables",{}))
+        served = bool(review and review[:3] == (customer,old,new) and review[3].get("served"))
+        reason = ""
+        if served:
+            st.warning("PO này đã giao/giao một phần. Chỉ Giám đốc được đổi số, phải ghi lý do. "
+                       "Tiền, số lượng, ngày, trạng thái giao giữ nguyên; biên bản/hóa đơn đã in vẫn mang số cũ (lưu trong lịch sử đổi số).")
+            if not is_director():
+                st.error("Tài khoản của bạn không phải Giám đốc: không thể đổi số PO đã giao."); return
+            reason = st.text_area("Lý do duyệt (bắt buộc, tối thiểu 10 ký tự)", key="po_rename_reason")
         if st.button("Lưu số PO final",key="po_rename_save",type="primary"):
             try:
                 if not confirmed or not verify_password(pw): raise ValueError("Cần xác nhận và mật khẩu đúng.")
                 prior = st.session_state.get("_po_rename_review")
                 if not prior or prior[:3] != (customer,old,new):
                     raise ValueError("Cần chạy kiểm tra liên kết cho đúng mã PO trước khi Lưu.")
-                rename_customer_po(customer,old,new)
+                if served and len(reason.strip()) < 10: raise ValueError("PO đã giao: cần ghi lý do duyệt (tối thiểu 10 ký tự).")
+                rename_customer_po(customer,old,new,reason=reason if served else None)
                 if st.session_state.get("_po_edit_identity")== (customer,old): st.session_state["_po_edit_identity"]=(customer,new.strip())
                 if safe_str(st.session_state.get("po_no_input")) == old: st.session_state["_pending_po_no"]=new.strip()
                 st.session_state.pop("_po_rename_review",None)
