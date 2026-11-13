@@ -61,6 +61,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 DATA_CHANGES_20261106 = {
     # 13/11 T02: thêm SL/trị giá/tự nhập, giữ KG; test_c_customs_allocation.py kiểm công thức và parity web.
     "allocate_freight",
+    # 13/11 T07: chống trùng khách / mã hàng (hàm mới, chỉ đọc); tests-audit/test_m_dup_check.py
+    "dup_tax_key", "dup_name_core", "_dup_names", "find_partner_dups", "find_item_dups", "scan_partner_dups", "scan_item_dups",
     # 13/11 T03: tuổi nợ phải trả NCC (render_supplier_payments đã đăng ký); test tests-audit/test_t03_payable_aging.py
     "aging_bucket", "payable_aging", "render_payable_aging",
     # 12/11: intentional PO customer rename-only change; separately guarded by test_po_rename_atomic_contract.py.
