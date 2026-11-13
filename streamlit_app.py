@@ -1367,7 +1367,7 @@ def _audit_worker(client, q):
         except Exception: pass          # chưa chạy SQL / mất mạng: bỏ qua, không ảnh hưởng nghiệp vụ
 
 # Bảng TIỀN: sửa / xóa ghi kèm giá trị TRƯỚC và SAU (truy vết ai đổi số nào, từ bao nhiêu thành bao nhiêu) – anh Alex 06/11
-MONEY_TABLES = {"crm_payments", "crm_supplier_payments", "db_customer_orders", "db_supplier_orders", "crm_customs_decl", "crm_customs_lines"}
+MONEY_TABLES = {"crm_payments", "crm_supplier_payments", "crm_fx_ledger", "db_customer_orders", "db_supplier_orders", "crm_customs_decl", "crm_customs_lines"}
 
 @st.cache_resource(show_spinner=False, ttl=600)
 def _audit_has_diff_cols():
@@ -10896,6 +10896,199 @@ def render_supplier_payments(one=False):
         close_done("suppay_choose_row", "suppay_q")   # xong đợt này → ẩn form, không để chỉ số dòng trượt sang đợt khác
         st.rerun()
 
+# ============================== T13 QUỸ NGOẠI TỆ – TỶ GIÁ XUẤT QUỸ BÌNH QUÂN (MISA M03-03 / M03-04) ==============================
+FX_TABLE, SETTINGS_TABLE = "crm_fx_ledger", "crm_settings"
+FX_METHODS = {"instant": "Bình quân tức thời (mỗi lần chi)", "period": "Bình quân cuối kỳ (tháng)"}
+_FX_EPS = 1e-6
+
+def fx_cur(c):
+    c = safe_str(c).strip().upper()
+    return "RMB" if c in ("CNY", "RMB", "NDT") else c
+
+def fx_sort_key(r):
+    """Thứ tự sổ: ngày chứng từ, cùng ngày theo thứ tự nhập liệu (id) – Alex chốt 13/11."""
+    d = parse_date(r.get("doc_date"))
+    try: i = int(r.get("id"))
+    except (TypeError, ValueError): i = 10**18
+    return (d or datetime.min.date(), i)
+
+def fx_ledger_replay(rows, method="instant"):
+    """Chạy lại toàn bộ sổ quỹ, tách từng loại tiền. Trả (dòng đã tính, tồn {tiền: (SL, VND)}, lỗi).
+    - Nhập: amount_vnd = làm tròn(amount_fc × tỷ giá mua thực tế).
+    - Chi, tức thời (M03-03): tỷ giá = VND (tồn + nhập) / SL (tồn + nhập) tại thời điểm chi.
+    - Chi, cuối kỳ (M03-04): tỷ giá = (VND tồn đầu kỳ + nhập trong kỳ) / (SL tồn đầu kỳ + nhập trong kỳ); kỳ = tháng.
+    - amount_vnd chi = làm tròn(amount_fc × tỷ giá). Tức thời: lần chi làm tồn về 0 nhận phần VND còn lại;
+      cuối kỳ: tồn cuối tháng về 0 -> lần chi cuối tháng nhận phần lẻ. Không lệch đồng nào.
+    - Chi vượt SL tồn (tại thời điểm chi) -> lỗi, dòng đó không trừ quỹ. Dòng deleted bỏ qua."""
+    live = sorted((dict(r) for r in rows if not is_true(r.get("deleted"))), key=fx_sort_key)
+    by_cur = {}
+    for r in live:
+        r["currency"], r["err"] = fx_cur(r.get("currency")), ""
+        by_cur.setdefault(r["currency"], []).append(r)
+    bal, errs = {}, []
+    month = lambda r: (lambda d: (d.year, d.month) if d else (0, 0))(parse_date(r.get("doc_date")))
+    for cur, rs in by_cur.items():
+        f = v = 0.0
+        groups = {}
+        for r in rs: groups.setdefault(month(r) if method == "period" else 0, []).append(r)
+        for _, grp in groups.items():           # dict giữ thứ tự chèn = thứ tự thời gian
+            ok_in = [r for r in grp if safe_str(r.get("direction")) == "in" and to_float(r.get("amount_fc")) > 0 and to_float(r.get("rate")) > 0]
+            pf, pv = f + sum(to_float(r.get("amount_fc")) for r in ok_in), v + sum(round(to_float(r.get("amount_fc")) * to_float(r.get("rate"))) for r in ok_in)
+            last_out = None
+            for r in grp:
+                fc, dirn = to_float(r.get("amount_fc")), safe_str(r.get("direction"))
+                if dirn not in ("in", "out") or fc <= 0: r["err"] = "số ngoại tệ phải > 0"
+                elif dirn == "in":
+                    if to_float(r.get("rate")) <= 0: r["err"] = "tỷ giá mua phải > 0"
+                    else: r["amount_vnd"] = round(fc * to_float(r.get("rate"))); f, v = f + fc, v + r["amount_vnd"]
+                elif fc > f + _FX_EPS: r["err"] = f"chi vượt tồn: chi {fc:,.2f} {cur}, tồn {f:,.2f} {cur}"
+                else:
+                    rt = (pv / pf if pf > _FX_EPS else 0.0) if method == "period" else v / f
+                    vnd = round(fc * rt)
+                    if method != "period" and abs(f - fc) <= _FX_EPS: vnd = round(v)   # chi hết quỹ -> nhận phần còn lại
+                    r["rate"], r["amount_vnd"] = round(rt, 4), vnd
+                    f, v = max(f - fc, 0.0) if abs(f - fc) > _FX_EPS else 0.0, v - vnd
+                    last_out = r
+                if r["err"]: errs.append(f"{safe_str(r.get('doc_date'))} · {cur} · {dirn}: {r['err']}")
+                r["bal_fc"], r["bal_vnd"] = round(f, 6), round(v)
+            if method == "period" and last_out is not None and f <= _FX_EPS and round(v):
+                last_out["amount_vnd"] += round(v); last_out["bal_vnd"] = 0; v = 0.0   # tồn 0 -> dồn phần lẻ vào lần chi cuối tháng
+            if f <= _FX_EPS: f, v = 0.0, 0.0
+        bal[cur] = (f, round(v))
+    return live, bal, errs
+
+def fx_ledger_errors(rows, method="instant"):
+    return fx_ledger_replay(rows, method)[2]
+
+def fx_out_updates(stored, computed):
+    """Các dòng chi có rate / amount_vnd lưu khác số tính lại -> [(id, payload)] (sửa/xóa giao dịch cũ -> tính lại phía sau)."""
+    old = {safe_str(r.get("id")): r for r in stored}
+    ups = []
+    for r in computed:
+        if safe_str(r.get("direction")) != "out" or r.get("err") or "amount_vnd" not in r: continue
+        o = old.get(safe_str(r.get("id"))) or {}
+        if abs(to_float(o.get("rate")) - r["rate"]) > 1e-4 or round(to_float(o.get("amount_vnd"))) != r["amount_vnd"]:
+            ups.append((r.get("id"), {"rate": r["rate"], "amount_vnd": r["amount_vnd"]}))
+    return ups
+
+def fx_rate_diff(computed, sup_pays):
+    """Chênh lệch tỷ giá khi trả NCC từ quỹ = amount_vnd (tỷ giá xuất quỹ) − amount_vnd_est. Không ghi đè amount_vnd_paid (Alex chốt 13/11)."""
+    sp = {safe_str(p.get("id")): p for p in (sup_pays or [])}
+    out = []
+    for r in computed:
+        p = sp.get(safe_str(r.get("ref")))
+        if safe_str(r.get("direction")) != "out" or p is None or r.get("err"): continue
+        est = round(to_float(p.get("amount_vnd_est")))
+        out.append({"id": r.get("id"), "ref": safe_str(r.get("ref")), "supplier_po": safe_str(p.get("supplier_po")),
+                    "stage": safe_str(p.get("stage")), "amount_vnd": r["amount_vnd"], "amount_vnd_est": est, "diff": r["amount_vnd"] - est})
+    return out
+
+def fx_ledger_rows():
+    """Sổ quỹ; None khi DB chưa có bảng (chưa chạy sql/20261113_quy_ngoai_te.sql) – app chạy như cũ."""
+    if not st.session_state.get("_fx_ok"):
+        try: supabase.table(FX_TABLE).select("id").limit(1).execute(); st.session_state["_fx_ok"] = True
+        except Exception: return None
+    return fetch_all_rows(FX_TABLE)
+
+def fx_out_method():
+    """crm_settings.fx_out_method; chưa có bảng / key / giá trị lạ -> 'instant' (mặc định MISA M03-03)."""
+    try:
+        r = supabase.table(SETTINGS_TABLE).select("value").eq("key", "fx_out_method").limit(1).execute().data or []
+        m = safe_str(r[0].get("value")) if r else ""
+    except Exception: m = ""
+    return m if m in FX_METHODS else "instant"
+
+def fx_sync(method):
+    """Sau mọi lần ghi: tính lại cả sổ, cập nhật tỷ giá / VND các lần chi phía sau. Trả số dòng đã cập nhật."""
+    _RUN_CACHE.pop(FX_TABLE, None)
+    stored = fx_ledger_rows() or []
+    ups = fx_out_updates(stored, fx_ledger_replay(stored, method)[0])
+    for rid, pl in ups: db_update(FX_TABLE, pl, "id", rid)
+    if ups: audit("tính lại tỷ giá xuất quỹ", FX_TABLE, f"{len(ups)} lần chi · {method}")
+    return len(ups)
+
+def render_fx_fund():
+    """💱 Quỹ ngoại tệ (Hóa đơn & Chứng từ › Trả NCC, quyền pay_supplier)."""
+    rows = fx_ledger_rows()
+    if rows is None:
+        st.info("Chưa bật Quỹ ngoại tệ: chạy sql/20261113_quy_ngoai_te.sql trên Supabase (staging trước).")
+        return
+    if (m := st.session_state.pop("_msg_fx", "")): st.success(m)
+    method = fx_out_method()
+    c1, c2 = st.columns([3, 2])
+    c1.caption(f"Phương pháp tỷ giá xuất quỹ: **{FX_METHODS[method]}**" + (" · tháng chưa hết là tỷ giá tạm tính" if method == "period" else ""))
+    if (st.session_state.get("auth_user") or {}).get("role") == "Giám đốc":   # chỉ Giám đốc đổi phương pháp (không thêm PERMS)
+        new_m = c2.selectbox("Đổi phương pháp", list(FX_METHODS), index=list(FX_METHODS).index(method), format_func=FX_METHODS.get, key="fx_method_sel")
+        if new_m != method and c2.button("Áp dụng & tính lại", key="fx_method_go"):
+            supabase.table(SETTINGS_TABLE).upsert({"key": "fx_out_method", "value": new_m, "updated_by": CURRENT_USER.get("username", "")}).execute()
+            audit("đổi phương pháp tỷ giá xuất quỹ", SETTINGS_TABLE, f"{method} → {new_m}")
+            st.session_state["_msg_fx"] = f"Đã đổi sang {FX_METHODS[new_m]}, tính lại {fx_sync(new_m)} lần chi."
+            st.rerun()
+    calc, bal, errs = fx_ledger_replay(rows, method)
+    if bal: st.dataframe(pd.DataFrame([{"Tiền": c, "Tồn ngoại tệ": f, "Giá trị VND": v, "Tỷ giá bình quân": round(v / f, 4) if f else None}
+                                        for c, (f, v) in sorted(bal.items())]), hide_index=True, width="stretch",
+                         column_config={"Giá trị VND": st.column_config.NumberColumn(format="localized")})
+    for e in errs: st.warning("⚠️ " + e)
+    sp = supplier_pay_rows() or []
+    with st.form("fx_new", clear_on_submit=True):
+        f1, f2, f3, f4 = st.columns(4, gap="small")
+        dirn = f1.selectbox("Loại", ["in", "out"], format_func={"in": "Nhập (mua ngoại tệ)", "out": "Chi (trả NCC…)"}.get)
+        cur = f2.selectbox("Tiền", ["RMB", "USD"])
+        fc = f3.number_input("Số ngoại tệ *", min_value=0.0, step=100.0, format="%.2f")
+        rate = f4.number_input("Tỷ giá mua thực tế (chỉ khi Nhập)", min_value=0.0, step=1.0, format="%.2f")
+        g1, g2, g3 = st.columns([1, 2, 2], gap="small")
+        day = g1.date_input("Ngày *", value=vn_now().date(), format="DD/MM/YYYY")
+        opts = {"": "—"} | {safe_str(p.get("id")): f"{safe_str(p.get('supplier_po'))} · {safe_str(p.get('stage'))} · {to_float(p.get('amount_fc')):,.2f} {safe_str(p.get('currency'))}"
+                            for p in sp if fx_cur(p.get("currency")) not in ("", "VND")}
+        ref = g2.selectbox("Gắn đợt trả NCC (khi Chi)", list(opts), format_func=opts.get)
+        note = g3.text_input("Ghi chú")
+        go = st.form_submit_button("💾 Ghi sổ quỹ", type="primary")
+    if go:
+        new = {"currency": cur, "direction": dirn, "amount_fc": float(fc), "rate": float(rate) if dirn == "in" else 0.0,
+               "doc_date": day.strftime("%d/%m/%Y"), "ref": ref if dirn == "out" else "", "note": note.strip(),
+               "created_by": CURRENT_USER.get("username", ""), "deleted": False}
+        if dirn == "in": new["amount_vnd"] = round(fc * rate)
+        calc_new, _, e = fx_ledger_replay(rows + [{**new, "id": 10**18}], method)
+        if e: st.error("⛔ Chưa lưu: " + "; ".join(e)); return
+        if dirn == "out": new.update({k: next(r for r in calc_new if r.get("id") == 10**18)[k] for k in ("rate", "amount_vnd")})
+        db_insert(FX_TABLE, [new])
+        audit("ghi quỹ ngoại tệ", FX_TABLE, f"{dirn} {fc:,.2f} {cur} · {new['doc_date']}" + (f" · ref {ref}" if ref else ""))
+        n = fx_sync(method)
+        st.session_state["_msg_fx"] = "Đã ghi sổ quỹ." + (f" Tính lại {n} lần chi." if n else "")
+        st.rerun()
+    if not calc: st.caption("Sổ quỹ trống."); return
+    diff = {d["id"]: d for d in fx_rate_diff(calc, sp)}
+    st.dataframe(pd.DataFrame([{"ID": r.get("id"), "Ngày": safe_str(r.get("doc_date")), "Tiền": r["currency"],
+        "Loại": "Nhập" if safe_str(r.get("direction")) == "in" else "Chi", "Ngoại tệ": to_float(r.get("amount_fc")),
+        "Tỷ giá": to_float(r.get("rate")), "VND": r.get("amount_vnd"), "Tồn NT": r.get("bal_fc"), "Tồn VND": r.get("bal_vnd"),
+        "Đợt NCC": (diff[r.get("id")]["supplier_po"] + " · " + diff[r.get("id")]["stage"]) if r.get("id") in diff else "",
+        "Chênh lệch TG": diff[r.get("id")]["diff"] if r.get("id") in diff else None, "Lỗi": r.get("err") or ""} for r in calc]),
+        hide_index=True, width="stretch",
+        column_config={c: st.column_config.NumberColumn(format="localized") for c in ("VND", "Tồn VND", "Chênh lệch TG")})
+    st.caption("Chênh lệch TG = VND theo tỷ giá xuất quỹ − VND dự kiến của đợt trả NCC (không đổi số VND thực trả đã ghi).")
+    with st.expander("✏️ Sửa / xóa giao dịch (tự tính lại các lần chi phía sau)"):
+        pick = {safe_str(r.get("id")): r for r in calc}
+        rid = st.selectbox("Giao dịch", list(pick), format_func=lambda k: f"#{k} · {pick[k].get('doc_date')} · {pick[k]['currency']} · "
+                           f"{'Nhập' if pick[k].get('direction') == 'in' else 'Chi'} {to_float(pick[k].get('amount_fc')):,.2f}", key="fx_edit_id")
+        r0 = pick[rid]
+        e1, e2, e3 = st.columns(3, gap="small")
+        n_fc = e1.number_input("Số ngoại tệ", min_value=0.0, value=float(to_float(r0.get("amount_fc"))), format="%.2f", key=f"fx_e_fc_{rid}")
+        n_rate = e2.number_input("Tỷ giá mua", min_value=0.0, value=float(to_float(r0.get("rate"))), format="%.2f", key=f"fx_e_rt_{rid}",
+                                 disabled=r0.get("direction") != "in")
+        n_day = e3.date_input("Ngày", value=parse_date(r0.get("doc_date")) or vn_now().date(), format="DD/MM/YYYY", key=f"fx_e_d_{rid}")
+        b1, b2 = st.columns(2)
+        save, dele = b1.button("💾 Lưu sửa", key="fx_e_save"), b2.button("🗑 Xóa giao dịch", key="fx_e_del")
+        if save or dele:
+            pl = {"deleted": True} if dele else {"amount_fc": float(n_fc), "doc_date": n_day.strftime("%d/%m/%Y"),
+                  **({"rate": float(n_rate), "amount_vnd": round(n_fc * n_rate)} if r0.get("direction") == "in" else {})}
+            e = fx_ledger_errors([({**r, **pl} if safe_str(r.get("id")) == rid else r) for r in rows], method)
+            if e: st.error("⛔ Chưa lưu – sau khi sửa sẽ: " + "; ".join(e)); return
+            db_update(FX_TABLE, pl, "id", r0.get("id"))
+            audit("xóa giao dịch quỹ ngoại tệ" if dele else "sửa giao dịch quỹ ngoại tệ", FX_TABLE, f"ID {rid} · {pl}")
+            n = fx_sync(method)
+            st.session_state["_msg_fx"] = ("Đã xóa." if dele else "Đã sửa.") + f" Tính lại {n} lần chi phía sau."
+            st.rerun()
+
 
 # ============================== TỜ KHAI HẢI QUAN ECUS (Đợt B) ==============================
 DECL_TABLE, DECL_LINE_TABLE = "crm_customs_decl", "crm_customs_lines"
@@ -19143,7 +19336,9 @@ if t_docs:
 
     with d_pay: render_payments()
     if d_sup:
-        with d_sup[0]: render_supplier_payments()
+        with d_sup[0]:
+            render_supplier_payments()
+            if st.toggle("💱 Quỹ ngoại tệ (tỷ giá xuất quỹ bình quân)", key="fx_show"): render_fx_fund()
     with d_po:
         st.caption("Luồng PO: hàng về → GIAO (file bằng chứng tự lưu thành 🚚 Biên bản giao hàng) → XUẤT HOÁ ĐƠN ở Hóa đơn & Chứng từ › Thanh toán "
                    "(bắt buộc file HĐ, tự lưu 🧾) → thu tiền. Bảng dưới kiểm từng PO đã đủ chứng từ chưa; thiếu thì thêm ở 📁 Chứng từ › 📤 Thêm.")

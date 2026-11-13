@@ -6,9 +6,9 @@
 
 create table if not exists crm_settings (
   key        text primary key,
-  value      text,
+  value      text not null default '',
   updated_by text,
-  updated_at timestamptz default now()
+  updated_at timestamptz not null default now()
 );
 alter table crm_settings enable row level security;   -- app dùng key server; anon không đọc / ghi được
 insert into crm_settings (key, value) values ('period_locked_until', '') on conflict (key) do nothing;
