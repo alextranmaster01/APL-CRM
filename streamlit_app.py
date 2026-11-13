@@ -10387,6 +10387,7 @@ def render_supplier_payments(one=False):
             b.metric("🟠 Sắp đến hạn", f"{len(near)} đợt", border=True, help=f"Trong {WARN_DAYS} ngày")
             c.metric("✅ Đã trả tháng", f"{len(month_paid)} đợt", border=True)
         st.caption(f"Quá hạn {vnd(late):,.0f} VND · Đến hạn {vnd(near):,.0f} VND · Đã trả tháng {vnd(month_paid):,.0f} VND")
+        render_payable_aging(rows)
     if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
     if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
 
@@ -11130,13 +11131,20 @@ def render_report():
     x1.metric("🔴 Khách nợ quá hạn", m(d["overdue"]), "đến hôm nay", delta_color="off", border=True)
     x2.metric("🟠 Sắp thu ≤ 30 ngày", m(d["due_30"]), "theo hạn trên hóa đơn", delta_color="off", border=True)
     t1, t2, t3, t4, t5 = st.tabs(["📊 Lãi theo PO", "💸 Dòng tiền 8 tuần", "🧾 Đối soát công nợ PO", "🔩 Giá vốn từng item", "🔗 Kiểm tra liên kết"])
+    import erp_returns as _ret   # T08: bảng crm_returns chưa tạo -> None, giữ nguyên báo cáo cũ
+    _rets = _ret.read_returns(supabase) if can("see_price") or can("see_cost") else None
     with t1:
         if d["profit_rows"]:
-            st.dataframe(pd.DataFrame(d["profit_rows"]), hide_index=True, width="stretch",
-                         column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Doanh số", "Lãi dự kiến", "Lãi thực", "Chênh")})
+            st.dataframe(pd.DataFrame(_ret.add_profit_cols(d["profit_rows"], _rets or [])), hide_index=True, width="stretch",
+                         column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Doanh số", "Lãi dự kiến", "Lãi thực", "Chênh",
+                                                                                                         "Trả/giảm bán", "Trả/giảm mua", "Lãi sau trả hàng")})
             st.caption("Lãi thực = lãi dự kiến + (dự kiến − thực) của giá mua (sổ trả NCC, tỷ giá thực), thuế NK + cước (tờ khai), VAT nhập (chỉ khách DN chế xuất). "
                        "Vận chuyển đã chốt tại Chi phí thay số tạm tính/cước tờ khai. Chưa có số thực thì giữ số dự kiến.")
         else: st.info("Không có PO khách trong kỳ.")
+        if _rets is not None:
+            _ret.render(st, pd, supabase, safe_str((st.session_state.get("auth_user") or {}).get("username")), _rets,
+                        fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"),
+                        can("see_price"), can("see_cost"), clear_data_cache)
     with t2:
         cw = pd.DataFrame(cash_weeks(d["cash_in"], d["cash_out"], today))
         st.dataframe(cw, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in cw.columns if c != "Tuần"})
@@ -11146,6 +11154,7 @@ def render_report():
         pos_in = {(po_key(r["PO"]), norm_key(r["Khách"])) for r in d["profit_rows"]}
         rec = [r for r in po_reconcile(fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_payments"), fetch_all_rows("db_supplier_orders"),
                                        supplier_pay_rows() or []) if (po_key(r["PO"]), norm_key(r["Khách"])) in pos_in]
+        rec = _ret.add_debt_cols(rec, _rets or [])
         if rec:
             df = pd.DataFrame(rec); bad = int((df["Cảnh báo"] != "").sum())
             (st.warning if bad else st.success)(f"{bad} / {len(df)} PO có điểm lệch cần kiểm tra." if bad else "Không có PO lệch trong kỳ.")
@@ -12280,6 +12289,53 @@ def render_period_trade():
                "Lãi gộp = bán − giá mua NCC (chưa gồm thuế NK, cước; lãi sau phí xem Báo cáo quản trị). "
                "Trả NCC: đã trả theo ngày trả, chờ trả theo hạn trả.")
 
+# T12 (MISA M22-02/03): thẻ KPI lợi nhuận gộp · dòng tiền · phải thu/trả · tồn kho, dùng chung kỳ của "Giao dịch theo kỳ".
+def render_kpi_cards():
+    import erp_dashboard_kpi as K
+    from erp_period_report import period_range
+    see_price, see_cost, see_pay = can("see_price"), can("see_cost"), can("pay_supplier")
+    ss, today = st.session_state, vn_now().date()
+    m = ss.get("pt_month", "Cả năm")
+    d0, d1, label = period_range(ss.get("pt_kind") or "Tháng này", today, ss.get("pt_year"), None if m == "Cả năm" else m)
+    H = dict(pdate=parse_date, num=to_float, s=safe_str)
+    pays = fetch_all_rows("crm_payments") if see_price else []
+    sp = (supplier_pay_rows() or []) if see_pay or see_cost else []
+    exp, exp_err = [], ""
+    if see_price and see_pay:
+        try:
+            from erp_expenses import read_rows as read_company_expenses
+            exp = read_company_expenses(supabase)
+        except Exception as e: exp_err = str(e)[:120]
+    gp = K.gross_profit(fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_shared_history"), d0, d1, cmatch=customer_match, **H) if see_price and see_cost else None
+    cf = K.cash_flow(pays, sp, exp, d0, d1, is_paid=is_paid_row, done_status=SUP_PAY_DONE, **H) if see_price and see_pay else None
+    ar = K.receivable(receivable_aging(pays), [n for n, *_ in AGING_BUCKETS] + [AGING_NO_DUE]) if see_price else None
+    ap = K.payable(sp, done_status=SUP_PAY_DONE, **H) if see_pay else None
+    sk = K.stock(fetch_all_rows("crm_misa_stock"), **H)
+    ty, lock = fmt_short, "🔒"
+    cards = [("gp", f"Lợi nhuận gộp · {label}", ty(gp["value"]) if gp else lock, f"{gp['missing']} PO chưa có bảng chi phí" if gp and gp["missing"] else None),
+             ("cf", f"Dòng tiền · {label}", ty(cf["value"]) if cf else lock, f"thu {ty(cf['in'])} · trả NCC {ty(cf['out_sup'])} · chi phí {ty(cf['out_exp'])}" if cf else None),
+             ("ar", "Phải thu (hôm nay)", ty(ar["value"]) if ar else lock, f"quá hạn {ty(ar['value'] - ar['buckets']['Chưa đến hạn'] - ar['buckets'][AGING_NO_DUE])}" if ar else None),
+             ("ap", "Phải trả NCC (hôm nay)", ty(ap["value"]) if ap else lock, f"{len(ap['rows'])} đợt chưa trả" if ap else None),
+             ("sk", f"Tồn kho MISA {sk['as_of']}".strip(), f"{sk['n_sku']} mã", f"giá trị {ty(sk['value'])}" if see_cost else "giá trị 🔒")]
+    k = st.columns(len(cards))
+    for c, (key, t, v, sub) in zip(k, cards):
+        c.metric(t, v, sub, delta_color="off", delta_arrow="off")
+        if v != lock and c.button("Chi tiết", key=f"kpi_btn_{key}", width="stretch"): ss["kpi_pick"] = None if ss.get("kpi_pick") == key else key
+    pick = ss.get("kpi_pick")
+    src = {"gp": gp, "cf": cf, "ar": ar, "ap": ap, "sk": sk}.get(pick)
+    if src is not None:
+        d = pd.DataFrame(src["rows"])
+        if pick == "sk" and not see_cost: d = d.drop(columns=["Giá trị tồn"], errors="ignore")
+        if d.empty: st.caption("Không có dữ liệu.")
+        else:
+            money = [c_ for c_ in d.columns if c_ in ("Doanh số", "Lợi nhuận gộp", "Số tiền", "Còn phải trả (VND)", "Giá trị tồn", "Tổng nợ") or c_ in [n for n, *_ in AGING_BUCKETS] + [AGING_NO_DUE]]
+            cfg = {c_: st.column_config.NumberColumn(format="localized") for c_ in money}
+            cfg.update({c_: st.column_config.DateColumn(format="DD/MM/YYYY") for c_ in ("Ngày PO", "Ngày", "Hạn trả") if c_ in d.columns})
+            st.dataframe(d, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(d)), column_config=cfg)
+    if exp_err: st.caption(f"Chưa đọc được sổ chi phí công ty – dòng tiền chưa trừ chi phí: {exp_err}")
+    st.caption("Kỳ theo bộ lọc Giao dịch theo kỳ. Lợi nhuận gộp = Σ lãi bảng chi phí PO (theo ngày PO). Dòng tiền = đã thu khách − đã trả NCC − chi phí công ty (theo ngày thu/trả/chi). "
+               "Phải thu theo tuổi nợ, phải trả NCC: số dư tới hôm nay. Tồn kho: bản import MISA mới nhất.")
+
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -12306,6 +12362,8 @@ if t1:
     if can("see_price"): render_exec_panel()   # 5 chỉ số điều hành + Top rủi ro (06/11)
     if can("see_price") or can("see_cost") or can("pay_supplier"):
         with st.container(border=True, key="pt_box"): render_period_trade()
+        if st.toggle("📊 KPI lợi nhuận · dòng tiền · công nợ · tồn kho", key="kpi_t12_on", value=False):
+            with st.container(border=True, key="kpi_box"): render_kpi_cards()
     # --- 2. LOAD DATA ---
     # Doanh thu = PO khách hàng (tự cập nhật ngay khi lưu PO), Chi phí mua = PO nhà cung cấp,
     # Lợi nhuận = bảng chi phí PO (crm_shared_history, có đủ các loại phí)
@@ -16344,6 +16402,10 @@ if t4:
 AGING_NO_DUE = "Chưa có hạn TT"
 AGING_BUCKETS = [("Chưa đến hạn", None, -1), ("Quá 1–30 ngày", 1, 30), ("Quá 31–60 ngày", 31, 60), ("Quá 61–90 ngày", 61, 90), ("Quá > 90 ngày", 91, None)]
 
+def aging_bucket(due, late):
+    """Tên nhóm tuổi nợ theo AGING_BUCKETS (cùng quy tắc receivable_aging)."""
+    return AGING_NO_DUE if due is None else next(n for n, lo, hi in AGING_BUCKETS if (lo is None and late <= 0) or (lo is not None and late >= lo and (hi is None or late <= hi)))
+
 def receivable_aging(pays, today=None):
     """Công nợ phải thu (đã xuất HĐ, chưa thu) theo khách × nhóm tuổi nợ (số ngày quá hạn so với hạn thanh toán)."""
     today = today or vn_now().date(); out = {}
@@ -16357,6 +16419,32 @@ def receivable_aging(pays, today=None):
         amt = to_float(p.get("amount")); row[b] += amt; row["Tổng nợ"] += amt; row["Số HĐ"] += 1
         row["Quá hạn lâu nhất"] = max(row["Quá hạn lâu nhất"], late)
     return sorted(out.values(), key=lambda r: (-r["Quá hạn lâu nhất"], -r["Tổng nợ"]))
+
+def payable_aging(rows, today=None):
+    """T03 (MISA M10-03): phải trả NCC (đợt chưa trả, có hạn) theo NCC × nhóm tuổi nợ. Tiền = amount_vnd_est; ngoại tệ cộng theo loại tiền."""
+    today = today or vn_now().date(); out = {}
+    for r in rows or []:
+        if safe_str(r.get("status")) == SUP_PAY_DONE: continue
+        due = parse_date(r.get("due_date"))
+        if due is None: continue
+        late = (today - due).days
+        sup = safe_str(r.get("supplier")).strip()
+        row = out.setdefault(sup.upper(), {"NCC": sup, **{n: 0.0 for n, *_ in AGING_BUCKETS}, "Tổng nợ": 0.0, "Ngoại tệ": {}, "Số đợt": 0, "Quá hạn lâu nhất": 0})
+        amt = to_float(r.get("amount_vnd_est")); row[aging_bucket(due, late)] += amt; row["Tổng nợ"] += amt; row["Số đợt"] += 1
+        cur, fc = safe_str(r.get("currency")).strip().upper() or "VND", to_float(r.get("amount_fc"))
+        if fc and cur != "VND": row["Ngoại tệ"][cur] = row["Ngoại tệ"].get(cur, 0.0) + fc
+        row["Quá hạn lâu nhất"] = max(row["Quá hạn lâu nhất"], late)
+    for row in out.values(): row["Ngoại tệ"] = " · ".join(f"{v:,.2f} {k}" for k, v in sorted(row["Ngoại tệ"].items()))
+    return sorted(out.values(), key=lambda r: (-r["Quá hạn lâu nhất"], -r["Tổng nợ"]))
+
+def render_payable_aging(rows):
+    rs = payable_aging(rows)
+    tot = sum(r["Tổng nợ"] for r in rs); late = sum(r["Tổng nợ"] - r["Chưa đến hạn"] for r in rs)
+    with st.expander(f"📊 Tuổi nợ phải trả NCC – {tot:,.0f} VND · quá hạn {late:,.0f}", expanded=False):
+        if not rs: st.caption("Không còn đợt chưa trả có hạn thanh toán."); return
+        st.dataframe(pd.DataFrame(rs), hide_index=True, width="stretch",
+                     column_config={c: st.column_config.NumberColumn(format="localized") for c in [n for n, *_ in AGING_BUCKETS] + ["Tổng nợ"]})
+        st.caption("Số tiền = VND dự kiến của từng đợt; cột Ngoại tệ = số tiền gốc theo loại tiền. Đợt chưa có hạn không tính.")
 
 def aging_digest(rows):
     """Tin nhắc thu tiền hằng ngày (Telegram): khách quá hạn, nặng nhất trước."""
