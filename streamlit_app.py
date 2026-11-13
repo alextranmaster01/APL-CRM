@@ -11005,10 +11005,28 @@ def preview_rename_customer_po(customer, old, new):
     return result
 
 
-def rename_customer_po(customer, old, new, *, stock_only=False):
+def rename_err(e):
+    """Câu lỗi gọn cho người dùng từ lỗi RPC (bỏ dict code/hint)."""
+    m = getattr(e, "message", None) or (e.args[0].get("message") if e.args and isinstance(e.args[0], dict) else None)
+    return safe_str(m or e)
+
+
+def is_customer_po(customer, old):
+    """Fresh DB check (no cache): does (customer, old) exist as an official customer PO?"""
+    c, o = safe_str(customer).strip().upper(), safe_str(old).strip().upper()
+    if not c or not o: return False
+    pat = "%" + o.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    rows = _raw_supabase.table("db_customer_orders").select("customer,po_number").ilike("po_number", pat).execute().data or []
+    return any(safe_str(r.get("customer")).strip().upper() == c and safe_str(r.get("po_number")).strip().upper() == o for r in rows)
+
+
+def rename_customer_po(customer, old, new, *, stock_only=None):
+    """One entry for every rename button. stock_only=None → route by DB: PO khách → linked RPC, else Kho RPC."""
     customer, old, new = (safe_str(v).strip() for v in (customer, old, new))
     if not all((customer, old, new)) or old.upper() == new.upper():
         raise ValueError("Điền đủ khách hàng, PO cũ/mới khác nhau.")
+    if stock_only is None:
+        stock_only = not is_customer_po(customer, old)
     if not stock_only and not can("danger"):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
     rpc_name = "crm_rename_unlinked_stock_po" if stock_only else "crm_rename_linked_customer_po"
@@ -11106,7 +11124,7 @@ def render_unified_po_hub(stock_rows=None, default=None):
                 po_customer_identity(customer, fetch_all_rows("crm_customers"))
                 _queue_kho_quote(po_quote_selection(stock_rows, anchor_id=stock[0]["id"]))
             except Exception as exc: st.error(f"Không thể tạo báo giá: {exc}")
-        if c.button("✏️ Đổi PO kho", key="po_hub_rename_toggle", width="stretch", disabled=not stock or not can("danger")):
+        if c.button("✏️ Đổi số PO", key="po_hub_rename_toggle", width="stretch", disabled=not stock or not can("danger")):
             st.session_state["_hub_rename_key"] = (customer, number)
         if st.session_state.get("_hub_show_key") == (customer, number):
             tables = ("db_customer_orders","db_supplier_orders","crm_po_follow","crm_documents",
@@ -11139,23 +11157,21 @@ def render_unified_po_hub(stock_rows=None, default=None):
                     st.markdown("**Báo giá liên kết đã lưu:**")
                     st.dataframe(pd.DataFrame(related)[["quote_no","history_id","created_at"]],hide_index=True,width="stretch")
         if st.session_state.get("_hub_rename_key") == (customer, number):
-            st.markdown("**Đổi số PO cho toàn bộ item kho chưa liên kết**")
-            st.caption("Hệ thống kiểm tra lại các bảng liên quan trong một giao dịch. Nếu đã có chi phí, hóa đơn, PO NCC hoặc hồ sơ không rõ khách, thao tác bị khóa.")
+            st.markdown("**Đổi số PO (nhập sai)**")
+            st.caption("PO khách đã liên kết: đổi đồng bộ PO NCC, Tracking, Follow, thanh toán, chứng từ, chi phí, lịch sử, ECUS trong 1 giao dịch; không đổi tiền/số lượng/số PO NCC. PO đã giao bị khóa.")
             new_po = st.text_input("Số PO mới", key="po_hub_new")
             password = st.text_input("Mật khẩu cá nhân", key="po_hub_pw", type="password")
             agree = st.checkbox("Xác nhận đổi số tất cả item cùng PO và lưu lịch sử",key="po_hub_ack")
             if st.button("Kiểm tra và đổi PO", key="po_hub_commit",type="primary"):
                 try:
                     if not agree or not verify_password(password): raise ValueError("Cần xác nhận và mật khẩu hợp lệ.")
-                    r = _raw_supabase.rpc("crm_rename_unlinked_stock_po",dict(
-                        p_customer=customer,p_old=number,p_new=new_po,p_actor=CURRENT_USER["username"])).execute().data
-                    _bump("crm_purchases"); _RUN_CACHE.clear()
-                    audit("đổi số PO chưa liên kết","crm_purchases",f"{customer}: {number} -> {new_po}, {r}")
+                    r = rename_customer_po(customer, number, new_po, stock_only=None) or {}
+                    new_po = safe_str(new_po).strip()
                     st.session_state["_pending_unified_po"] = (customer,new_po)
                     st.session_state.pop("_hub_rename_key",None)
-                    st.toast(f"Đã đổi số PO cho {r.get('stock_items',0)} item; lưu mã gốc và lịch sử.")
+                    st.toast(f"Đã đổi số PO ({r.get('rows', r.get('stock_items',0))} dòng); lưu mã gốc và lịch sử.")
                     st.rerun()
-                except Exception as exc: st.error(f"Không đổi PO: {exc}")
+                except Exception as exc: st.error(f"Không đổi PO: {rename_err(exc)}")
 
 
 def render_po_workflow_actions(context=None, supplier_po=""):
@@ -11260,7 +11276,7 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 st.session_state["_po_rename_review"] = (customer,old,new,review)
             except Exception as e:
                 st.session_state.pop("_po_rename_review",None)
-                st.error(f"Kiểm tra thất bại: {e}")
+                st.error(f"Kiểm tra thất bại: {rename_err(e)}")
         review = st.session_state.get("_po_rename_review")
         if review and review[:3] == (customer,old,new):
             st.info(f"Xác minh {review[3].get('rows',0)} tham chiếu trên các bảng; sẽ kiểm tra lại trong giao dịch khi Lưu.")
@@ -11277,7 +11293,7 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 if safe_str(st.session_state.get("po_no_input")) == old: st.session_state["_pending_po_no"]=new.strip()
                 st.session_state.pop("_po_rename_review",None)
                 st.session_state["_po_action_panel"]=""; st.toast("Đã đổi PO khách và đồng bộ liên kết trong giao dịch."); st.rerun()
-            except Exception as e: st.error(f"Chưa đổi số PO: {e}")
+            except Exception as e: st.error(f"Chưa đổi số PO: {rename_err(e)}")
     elif mode == "manage":
         render_po_manager()
 
@@ -12637,7 +12653,7 @@ if t2:
         sec("KHO HÀNG · GIÁ MUA", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",
             help="Sửa trực tiếp trên bảng rồi bấm Lưu. Tick ô đầu dòng để sao chép / xóa (xóa cần mật khẩu). Import / xuất Excel ở menu ⋯ Công cụ.")
     with k_r, toolbar():
-        with st.popover("✏️ Đổi PO kho chưa liên kết",help="Chỉ đổi toàn bộ item kho khi chưa phát sinh giao dịch hoặc chi phí; cần mật khẩu"):
+        with st.popover("✏️ Đổi số PO",help="Đổi số PO nhập sai; PO khách đã liên kết thì đồng bộ mọi tab trong 1 giao dịch. Cần mật khẩu"):
             pairs=sorted({(safe_str(r.get("customer")),safe_str(r.get("po_no"))) for r in _inv_rows if r.get("customer") and r.get("po_no")})
             if pairs:
                 inv_idx=[None]
@@ -12649,12 +12665,12 @@ if t2:
                 customer,old=inv_pair if inv_pair else ("","")
                 new=st.text_input("Số PO mới",key="inv_po_new")
                 pw=st.text_input("Mật khẩu xác nhận",type="password",key="inv_po_pw")
-                confirm=st.checkbox("Chỉ đổi PO chưa liên kết",key="inv_po_confirm")
-                if st.button("Đổi PO kho an toàn",key="inv_po_save",disabled=not inv_pair):
+                confirm=st.checkbox("Xác nhận đổi số PO và đồng bộ liên kết",key="inv_po_confirm")
+                if st.button("Đổi số PO",key="inv_po_save",disabled=not inv_pair):
                     try:
                         if not confirm or not verify_password(pw): raise ValueError("Cần mật khẩu và xác nhận.")
-                        rename_customer_po(customer,old,new,stock_only=True); st.toast("Đã đổi PO kho và lưu lịch sử."); st.rerun()
-                    except Exception as e: st.error(f"Chưa đổi số PO: {e}")
+                        rename_customer_po(customer,old,new,stock_only=None); st.toast("Đã đổi số PO và đồng bộ liên kết."); st.rerun()
+                    except Exception as e: st.error(f"Chưa đổi số PO: {rename_err(e)}")
             else: st.caption("Chưa có PO khách liên kết với kho.")
         search = search_box("search_pur", "Tìm theo tên, mã, quy cách…", width=300)
         with st.popover("⋯ Công cụ", help="Nhập / xuất hàng loạt"):
