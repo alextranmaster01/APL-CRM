@@ -12194,6 +12194,53 @@ def render_period_trade():
                "Lãi gộp = bán − giá mua NCC (chưa gồm thuế NK, cước; lãi sau phí xem Báo cáo quản trị). "
                "Trả NCC: đã trả theo ngày trả, chờ trả theo hạn trả.")
 
+# T12 (MISA M22-02/03): thẻ KPI lợi nhuận gộp · dòng tiền · phải thu/trả · tồn kho, dùng chung kỳ của "Giao dịch theo kỳ".
+def render_kpi_cards():
+    import erp_dashboard_kpi as K
+    from erp_period_report import period_range
+    see_price, see_cost, see_pay = can("see_price"), can("see_cost"), can("pay_supplier")
+    ss, today = st.session_state, vn_now().date()
+    m = ss.get("pt_month", "Cả năm")
+    d0, d1, label = period_range(ss.get("pt_kind") or "Tháng này", today, ss.get("pt_year"), None if m == "Cả năm" else m)
+    H = dict(pdate=parse_date, num=to_float, s=safe_str)
+    pays = fetch_all_rows("crm_payments") if see_price else []
+    sp = (supplier_pay_rows() or []) if see_pay or see_cost else []
+    exp, exp_err = [], ""
+    if see_price and see_pay:
+        try:
+            from erp_expenses import read_rows as read_company_expenses
+            exp = read_company_expenses(supabase)
+        except Exception as e: exp_err = str(e)[:120]
+    gp = K.gross_profit(fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_shared_history"), d0, d1, cmatch=customer_match, **H) if see_price and see_cost else None
+    cf = K.cash_flow(pays, sp, exp, d0, d1, is_paid=is_paid_row, done_status=SUP_PAY_DONE, **H) if see_price and see_pay else None
+    ar = K.receivable(receivable_aging(pays), [n for n, *_ in AGING_BUCKETS] + [AGING_NO_DUE]) if see_price else None
+    ap = K.payable(sp, done_status=SUP_PAY_DONE, **H) if see_pay else None
+    sk = K.stock(fetch_all_rows("crm_misa_stock"), **H)
+    ty, lock = fmt_short, "🔒"
+    cards = [("gp", f"Lợi nhuận gộp · {label}", ty(gp["value"]) if gp else lock, f"{gp['missing']} PO chưa có bảng chi phí" if gp and gp["missing"] else None),
+             ("cf", f"Dòng tiền · {label}", ty(cf["value"]) if cf else lock, f"thu {ty(cf['in'])} · trả NCC {ty(cf['out_sup'])} · chi phí {ty(cf['out_exp'])}" if cf else None),
+             ("ar", "Phải thu (hôm nay)", ty(ar["value"]) if ar else lock, f"quá hạn {ty(ar['value'] - ar['buckets']['Chưa đến hạn'] - ar['buckets'][AGING_NO_DUE])}" if ar else None),
+             ("ap", "Phải trả NCC (hôm nay)", ty(ap["value"]) if ap else lock, f"{len(ap['rows'])} đợt chưa trả" if ap else None),
+             ("sk", f"Tồn kho MISA {sk['as_of']}".strip(), f"{sk['n_sku']} mã", f"giá trị {ty(sk['value'])}" if see_cost else "giá trị 🔒")]
+    k = st.columns(len(cards))
+    for c, (key, t, v, sub) in zip(k, cards):
+        c.metric(t, v, sub, delta_color="off", delta_arrow="off")
+        if v != lock and c.button("Chi tiết", key=f"kpi_btn_{key}", width="stretch"): ss["kpi_pick"] = None if ss.get("kpi_pick") == key else key
+    pick = ss.get("kpi_pick")
+    src = {"gp": gp, "cf": cf, "ar": ar, "ap": ap, "sk": sk}.get(pick)
+    if src is not None:
+        d = pd.DataFrame(src["rows"])
+        if pick == "sk" and not see_cost: d = d.drop(columns=["Giá trị tồn"], errors="ignore")
+        if d.empty: st.caption("Không có dữ liệu.")
+        else:
+            money = [c_ for c_ in d.columns if c_ in ("Doanh số", "Lợi nhuận gộp", "Số tiền", "Còn phải trả (VND)", "Giá trị tồn", "Tổng nợ") or c_ in [n for n, *_ in AGING_BUCKETS] + [AGING_NO_DUE]]
+            cfg = {c_: st.column_config.NumberColumn(format="localized") for c_ in money}
+            cfg.update({c_: st.column_config.DateColumn(format="DD/MM/YYYY") for c_ in ("Ngày PO", "Ngày", "Hạn trả") if c_ in d.columns})
+            st.dataframe(d, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(d)), column_config=cfg)
+    if exp_err: st.caption(f"Chưa đọc được sổ chi phí công ty – dòng tiền chưa trừ chi phí: {exp_err}")
+    st.caption("Kỳ theo bộ lọc Giao dịch theo kỳ. Lợi nhuận gộp = Σ lãi bảng chi phí PO (theo ngày PO). Dòng tiền = đã thu khách − đã trả NCC − chi phí công ty (theo ngày thu/trả/chi). "
+               "Phải thu theo tuổi nợ, phải trả NCC: số dư tới hôm nay. Tồn kho: bản import MISA mới nhất.")
+
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
 if t1:
@@ -12220,6 +12267,8 @@ if t1:
     if can("see_price"): render_exec_panel()   # 5 chỉ số điều hành + Top rủi ro (06/11)
     if can("see_price") or can("see_cost") or can("pay_supplier"):
         with st.container(border=True, key="pt_box"): render_period_trade()
+        if st.toggle("📊 KPI lợi nhuận · dòng tiền · công nợ · tồn kho", key="kpi_t12_on", value=False):
+            with st.container(border=True, key="kpi_box"): render_kpi_cards()
     # --- 2. LOAD DATA ---
     # Doanh thu = PO khách hàng (tự cập nhật ngay khi lưu PO), Chi phí mua = PO nhà cung cấp,
     # Lợi nhuận = bảng chi phí PO (crm_shared_history, có đủ các loại phí)
