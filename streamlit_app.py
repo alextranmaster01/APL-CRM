@@ -4128,6 +4128,92 @@ def stock_reconcile(misa, cust_orders, sup_orders, tracking, alias_idx):
                      "Cần giao": need.get(k, 0), "Đang về": come.get(k, 0), "Thiếu": max(0, need.get(k, 0) - ton - come.get(k, 0))})
     return pd.DataFrame(rows, columns=["Mã", "Tên", "Tồn MISA", "Cần giao", "Đang về", "Thiếu"]), pd.DataFrame(missing), nosku
 
+# ---------- T10: cảnh báo tồn âm + kiểm kê (MISA M07-06, M23-02) – công thức ở erp_stock.py ----------
+def _stock_table_ok(table):
+    """Bảng T10 đã tạo chưa (chưa chạy sql/20261113_ton_kho_am_kiem_ke.sql -> False, app chạy như cũ)."""
+    try: return bool(_table_probe(table))
+    except Exception: return False
+
+def stock_setting_mode():
+    """crm_settings.stock_negative = warn | block. Thiếu bảng / chưa cấu hình -> 'warn'."""
+    import erp_stock
+    if not _stock_table_ok("crm_settings"): return "warn"
+    try:
+        r = supabase.table("crm_settings").select("value").eq("key", "stock_negative").limit(1).execute().data or []
+        return erp_stock.stock_mode(r[0].get("value") if r else "")
+    except Exception: return "warn"
+
+def stock_key_fn(alias_idx=None):
+    """Mã chuẩn hoá cho tồn: SKU qua bí danh (ưu tiên mã của chính đối tác), không có -> chính mã; luôn qua norm_key."""
+    idx = build_alias_index() if alias_idx is None else alias_idx
+    return lambda code, partner="": norm_key(lookup_sku(idx, [safe_str(code)], safe_str(partner)) or code).upper() if safe_str(code) else ""
+
+def stock_now(alias_idx=None):
+    """(tồn theo mã, hàm mã) = Σ nhập NCC − Σ xuất PO khách đã giao + Σ điều chỉnh kiểm kê đã duyệt."""
+    import erp_stock
+    kf = stock_key_fn(alias_idx)
+    moves = fetch_all_rows("crm_stock_moves") if _stock_table_ok("crm_stock_moves") else []
+    return erp_stock.stock_balance(fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders"),
+                                   fetch_all_rows("crm_tracking"), moves, kf, po_key), kf
+
+def stock_issue_guard(pos, show=True):
+    """Trước khi chốt giao PO khách: xuất làm tồn < 0 -> cảnh báo (mặc định) hoặc CHẶN. Trả True = chặn. Lỗi đọc -> không chặn."""
+    import erp_stock
+    try:
+        keys = {po_key(p) for p in pos if safe_str(p)}
+        bal, kf = stock_now()
+        lines = [o for o in fetch_all_rows("db_customer_orders") if po_key(o.get("po_number")) in keys]
+        level, short = erp_stock.issue_check(bal, lines, kf, stock_setting_mode())
+    except Exception: return False
+    if show and short:
+        msg = f"📦 Xuất vượt tồn {len(short)} mã (tồn CRM = nhập NCC − đã giao + kiểm kê):"
+        (st.error if level == "block" else st.warning)(msg + (" – CHẶN giao (cấu hình stock_negative = block)." if level == "block" else ""))
+        st.dataframe(pd.DataFrame(short), hide_index=True, width="stretch")
+    return level == "block"
+
+def render_stock_count():
+    """Master data › IMPORT MISA: báo cáo 'Mã đang âm' + phiếu kiểm kê (Giám đốc duyệt -> dòng điều chỉnh)."""
+    import erp_stock
+    sec("TỒN KHO CRM", "Mã đang âm & kiểm kê", help="Tồn = Σ nhập NCC − Σ xuất PO khách đã giao + điều chỉnh kiểm kê đã duyệt (theo mã đã chuẩn hoá).")
+    if not (_stock_table_ok("crm_stock_counts") and _stock_table_ok("crm_stock_moves")):
+        st.info("Chưa bật: chạy sql/20261113_ton_kho_am_kiem_ke.sql trên Supabase để dùng kiểm kê."); return
+    if st.session_state.get("_msg_stk"): st.success(st.session_state.pop("_msg_stk"))
+    bal, kf = stock_now()
+    neg = erp_stock.negative_report(bal)
+    st.write(f"**Mã đang âm**: {len(neg)} mã · chế độ xuất vượt tồn: **{'CHẶN' if stock_setting_mode() == 'block' else 'Cảnh báo'}**")
+    if neg: st.dataframe(pd.DataFrame(neg), hide_index=True, width="stretch")
+    with st.expander("📝 Lập phiếu kiểm kê"):
+        ed = st.data_editor(pd.DataFrame([{"item_code": "", "actual_qty": None, "reason": ""}]), num_rows="dynamic", hide_index=True,
+                            column_config={"item_code": "Mã hàng", "actual_qty": st.column_config.NumberColumn("SL thực tế"), "reason": "Lý do"},
+                            key="stk_count_ed", width="stretch")
+        if st.button("💾 Lưu phiếu kiểm kê", key="stk_count_save"):
+            cid = "KK-" + vn_now().strftime("%Y%m%d%H%M%S")
+            rows = erp_stock.count_lines(bal, ed.to_dict("records"), kf, cid, CURRENT_USER["username"], vn_now().date().isoformat())
+            if not rows: st.error("Chưa có dòng nào có mã + SL thực tế.")
+            else:
+                db_insert("crm_stock_counts", rows)
+                audit("lập phiếu kiểm kê", "crm_stock_counts", f"{cid} · {len(rows)} mã · lệch {sum(abs(r['diff']) > 1e-9 for r in rows)} mã")
+                st.session_state["_msg_stk"] = f"✅ Đã lưu phiếu {cid} ({len(rows)} mã) – chờ Giám đốc duyệt."; st.rerun()
+    pend = [r for r in fetch_all_rows("crm_stock_counts") if safe_str(r.get("status")) == "pending"]
+    if not pend: return
+    st.write(f"**Phiếu kiểm kê chờ duyệt**: {len({safe_str(r.get('count_id')) for r in pend})} phiếu")
+    st.dataframe(pd.DataFrame(pend)[["count_id", "item_code", "system_qty", "actual_qty", "diff", "reason", "counted_by", "date"]], hide_index=True, width="stretch")
+    if not is_director(): st.caption("🔒 Chỉ Giám đốc duyệt kiểm kê."); return
+    cid = st.selectbox("Phiếu", sorted({safe_str(r.get("count_id")) for r in pend}), key="stk_pick")
+    c1, c2 = st.columns(2)
+    sel = [r for r in pend if safe_str(r.get("count_id")) == cid]
+    if c1.button("✅ Duyệt – sinh dòng điều chỉnh", key="stk_ok"):
+        moves, day, me = erp_stock.approve_moves(sel, CURRENT_USER["username"], vn_now().date().isoformat()), vn_now().isoformat(timespec="seconds"), CURRENT_USER["username"]
+        if moves: db_insert("crm_stock_moves", moves)
+        for r in sel: db_update("crm_stock_counts", {"status": "approved", "approved_by": me, "approved_at": day}, "id", r["id"])
+        audit("duyệt kiểm kê", "crm_stock_moves", f"{cid} · {len(moves)} dòng điều chỉnh · Σ {sum(m['qty'] for m in moves):g}")
+        st.session_state["_msg_stk"] = f"✅ Đã duyệt {cid}: {len(moves)} dòng điều chỉnh."; st.rerun()
+    if c2.button("❌ Không duyệt", key="stk_no"):
+        for r in sel: db_update("crm_stock_counts", {"status": "rejected", "approved_by": CURRENT_USER["username"], "approved_at": vn_now().isoformat(timespec="seconds")}, "id", r["id"])
+        audit("không duyệt kiểm kê", "crm_stock_counts", cid)
+        st.session_state["_msg_stk"] = f"Đã từ chối {cid} – tồn không đổi."; st.rerun()
+
+
 def read_misa_book(data):
     """Sổ MISA AMIS (bán hàng / mua hàng / tổng hợp công nợ phải thu) -> (kỳ 'dd/mm/yyyy-dd/mm/yyyy', DataFrame cột norm_key).
     Dòng tiêu đề 2 tầng (Nợ/Có) được ghép: 'sodu cuoi ky' + 'no' -> 'soducuoikyno'."""
@@ -16812,6 +16898,7 @@ def render_po_follow():
                         targets = sel + [r for r in rows if (safe_str(r.get("po_no")), safe_str(r.get("customer"))) in keys and r not in sel]
                     targets = [r for r in targets if safe_str(r.get("status")) != "delivered"]
                     if not proofs: st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chốt giao."); return
+                    if stock_issue_guard([r.get("po_no") for r in targets]): return   # T10: chế độ CHẶN xuất vượt tồn
                     folder, _img, names = {}, "", []
                     for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets):
                         folder[po], _img, names = upload_proof(po, proofs)
@@ -17069,11 +17156,12 @@ if t5:
 
                         _qc_ok = qc_confirm([sel_po], f"trk_qc_override_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else True
                         _urg = urgent_box([sel_po], f"trk_urgent_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else False
+                        _stk_block = stock_issue_guard([sel_po]) if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else False   # T10
                         _trk_ambiguous = len({safe_str(r.get("partner")).strip().casefold() for r in df_track.to_dict("records")
                                               if po_key(r.get("po_no")) == po_key(sel_po)}) > 1
                         if _trk_ambiguous:
                             st.error("⛔ Trùng số PO giữa nhiều đối tác. Dừng cập nhật và đối chiếu PO trước khi lưu.")
-                        if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok or _trk_ambiguous or curr.get("id") is None):
+                        if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok or _trk_ambiguous or _stk_block or curr.get("id") is None):
                             has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                             if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
                                 st.error("PO đã chia kiện: cập nhật nhận item trong Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ, không chốt toàn PO tại đây.")
@@ -17970,6 +18058,7 @@ if t6:
             reset_box("md_misa", "số tồn kho MISA đã import", [("crm_misa_stock", None)])
         render_misa_import()
         st.divider(); render_misa_reconcile()   # PR #162 (chỉ có trên main) – đưa vào staging 08/11 trước khi lên main
+        st.divider(); render_stock_count()      # T10 tồn âm + kiểm kê
 
     # --- TEMPLATE ---
     with tt:
