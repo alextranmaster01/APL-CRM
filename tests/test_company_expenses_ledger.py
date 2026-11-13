@@ -80,3 +80,31 @@ class ExpenseTests(unittest.TestCase):
             self.assertTrue(all(i['Cước']>=0 for i in allocated))
 
 if __name__ == '__main__': unittest.main()
+
+
+class SavedRowRules(unittest.TestCase):
+    """13/11 audit: đổi hạch toán/phân loại dòng ĐÃ LƯU phải theo đúng quy tắc lúc nhập (chống trừ trùng vận chuyển)."""
+    def saved(self, **kw):
+        return {'id': 1, 'customer': 'ACME', 'customer_po': 'PO1', 'category': 'Vận chuyển', 'scope': PENDING,
+                'detail': 'Cước', 'amount': '100', **kw}
+
+    def test_ship_with_po_cannot_become_additional(self):
+        from erp_expenses import check_saved, ADDITIONAL
+        with self.assertRaises(ValueError): check_saved([self.saved()], scope=ADDITIONAL)
+
+    def test_actual_ship_needs_shipping_category(self):
+        from erp_expenses import check_saved
+        with self.assertRaises(ValueError): check_saved([self.saved(category='Taxi')], scope=ACTUAL_SHIP)
+        with self.assertRaises(ValueError): check_saved([self.saved(scope=ACTUAL_SHIP)], category='Taxi')
+        with self.assertRaises(ValueError): check_saved([self.saved(customer='Toàn công ty')], scope=ACTUAL_SHIP)
+
+    def test_reclassify_additional_with_po_to_shipping_blocked(self):
+        from erp_expenses import check_saved, ADDITIONAL
+        with self.assertRaises(ValueError): check_saved([self.saved(category='Khác', scope=ADDITIONAL)], category='Vận chuyển')
+
+    def test_valid_changes_pass(self):
+        from erp_expenses import check_saved, ADDITIONAL, INCLUDED
+        check_saved([self.saved()], scope=ACTUAL_SHIP)
+        check_saved([self.saved(customer_po='', category='Taxi')], scope=ADDITIONAL)
+        check_saved([self.saved(category='Taxi', scope=ADDITIONAL)], category='Ăn uống')
+        check_saved([self.saved()], scope=INCLUDED)
