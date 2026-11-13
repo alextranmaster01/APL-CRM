@@ -18,6 +18,11 @@ create index if not exists ix_crm_fx_ledger_cur on crm_fx_ledger (upper(currency
 alter table crm_fx_ledger enable row level security;   -- app dùng key server, anon không đọc/ghi
 
 -- 2) Cấu hình chung (key/value). fx_out_method: instant (bình quân tức thời, mặc định) | period (bình quân cuối kỳ = tháng).
-create table if not exists crm_settings (key text primary key, value text, updated_by text, updated_at timestamptz default now());
+create table if not exists crm_settings (   -- cùng định nghĩa với 20261113_ton_kho_am_kiem_ke.sql (T10)
+  key        text primary key,
+  value      text not null default '',
+  updated_by text,
+  updated_at timestamptz not null default now()
+);
 alter table crm_settings enable row level security;
 insert into crm_settings (key, value, updated_by) values ('fx_out_method', 'instant', 'sql') on conflict (key) do nothing;
