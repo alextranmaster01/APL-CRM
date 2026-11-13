@@ -9072,11 +9072,15 @@ def po_master_of(g):
     except Exception: outs = []
     return po_master(g, po_timeline(g, outs, docs_by_po(), supplier_pay_rows() if can("pay_supplier") else None))
 
-def stage_bar_html(i):
-    c = lambda k: (f"background:{UI['accent']};color:#fff;font-weight:700" if k == i else "background:rgba(38,217,145,.18);color:#26D991" if k < i
+ISSUE_STAGE = {"Tạo PO NCC": 2, "Đặt NCC": 2, "Hỏi NCC": 3, "QC": 4, "Giao hàng": 5, "Chuẩn bị giao": 5,
+               "Xuất HĐ": 6, "Bổ sung": 6, "Thu tiền": 7, "Nhắc thu": 7}   # việc cần làm thuộc bước nào của thanh tiến độ
+
+def stage_bar_html(i, issue=None):
+    """issue = chỉ số bước đang có việc cần xử lý -> viền đỏ + ⚠ (13/11 anh Alex: việc ở bước nào thì hiện ở bước đó)."""
+    c = lambda k: (("border:2px solid #F45D67;" if k == issue else "") +f"background:{UI['accent']};color:#fff;font-weight:700" if k == i else "background:rgba(38,217,145,.18);color:#26D991" if k < i
                    else "background:rgba(127,127,127,.12);opacity:.7")
     return ('<div style="display:flex;gap:4px;overflow-x:auto;margin:4px 0">' + "".join(
-        f'<div style="flex:1;min-width:76px;text-align:center;border-radius:6px;padding:5px 4px;font-size:12px;{c(k)}">{"✓ " if k < i else ""}{_esc(n)}</div>'
+        f'<div style="flex:1;min-width:76px;text-align:center;border-radius:6px;padding:5px 4px;font-size:12px;{c(k)}">{"⚠ " if k == issue else "✓ " if k < i else ""}{_esc(n)}</div>'
         for k, n in enumerate(PO_STAGES)) + "</div>")
 
 def flags_html(fl):
@@ -9109,7 +9113,11 @@ def po_items_peek(q, key="peek"):
         try: stage, i, fl, _nx = po_master_of(g)   # thanh tiến độ workflow của PO (giống hồ sơ PO)
         except Exception: stage = None
         st.markdown(f"**{_esc(head)}** · {len(rows)} dòng" + (f" · Tiến độ: **{_esc(stage)}**" if stage else ""))
-        if stage: st.markdown(stage_bar_html(i) + flags_html(fl), unsafe_allow_html=True)
+        iss = st.session_state.get("_mw_issue") or {}
+        iss = iss if po_key(iss.get("po")) == po_key(q) else {}
+        if stage:
+            st.markdown(stage_bar_html(i, ISSUE_STAGE.get(iss.get("lam"))) + flags_html(([(f"⚠ Việc cần làm: {iss['viec']} · {iss['lam']}", "bad")] if iss else []) + fl),
+                        unsafe_allow_html=True)
         po_items_table(rows, can("see_cost") if ncc else can("see_price"), ncc)
 
 def po_dossier(g, key="dz"):
@@ -9442,6 +9450,7 @@ WORK_ACTIONS = {
 def open_work_item(r):
     """Mở đúng 1 chỗ xử lý cho 1 việc. Loại việc lạ / thiếu quyền trang -> hồ sơ PO (không bao giờ dẫn sai nghiệp vụ)."""
     mode, page, kind = WORK_ACTIONS.get(r["Làm"], ("dossier", "", ""))
+    st.session_state["_mw_issue"] = {"po": r["PO"], "lam": r["Làm"], "viec": r["Việc"]}   # thanh tiến độ đánh dấu đúng bước của việc
     t = r.get("_t")
     if mode == "form" and t and t[1] is not None and t[0] in ("tracking", "payment", "follow"):
         st.session_state["_progress_target"] = t; st.session_state.pop("_progress_base", None); return

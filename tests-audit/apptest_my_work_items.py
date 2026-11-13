@@ -40,6 +40,10 @@ for key, df in rows.items():
         m = re.search(r"Item của PO(?: NCC)? " + re.escape(str(r["PO"])) + r"[^*]*\*\* · (\d+) dòng", txt)
         if peek and need_n(r["PO"]) and (not m or int(m.group(1)) != need_n(r["PO"])): peek = False   # sai số dòng item = lỗi
         if peek and need_n(r["PO"]) and "Tiến độ: " not in txt: peek = False   # phải thấy cả thanh tiến độ
+        ISS = {"Tạo PO NCC": "Đang đặt NCC", "Đặt NCC": "Đang đặt NCC", "Hỏi NCC": "Đang về", "QC": "Đã về kho", "Giao hàng": "Đã giao",
+               "Chuẩn bị giao": "Đã giao", "Xuất HĐ": "Đã xuất HĐ", "Bổ sung": "Đã xuất HĐ", "Thu tiền": "Đã thu tiền", "Nhắc thu": "Đã thu tiền"}
+        if peek and need_n(r["PO"]) and (f"Việc cần làm: {r['Việc']}" not in txt.replace("&amp;", "&") or
+                                         (r["Làm"] in ISS and f"⚠ {ISS[r['Làm']]}" not in txt)): peek = False   # đánh dấu đúng bước + tên việc
         need = r["Làm"] != "Gọi hỏi lại" and n_items(r["PO"]) > 0
         okk = not b.exception and (peek or not need)
         res.append(dict(Làm=r["Làm"], PO=r["PO"], trang=b.session_state["main_nav"], thấy_item=peek, cần=need, ok=okk,
