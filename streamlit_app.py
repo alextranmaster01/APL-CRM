@@ -10301,6 +10301,7 @@ def render_supplier_payments(one=False):
             b.metric("🟠 Sắp đến hạn", f"{len(near)} đợt", border=True, help=f"Trong {WARN_DAYS} ngày")
             c.metric("✅ Đã trả tháng", f"{len(month_paid)} đợt", border=True)
         st.caption(f"Quá hạn {vnd(late):,.0f} VND · Đến hạn {vnd(near):,.0f} VND · Đã trả tháng {vnd(month_paid):,.0f} VND")
+        render_payable_aging(rows)
     if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
     if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
 
@@ -16307,6 +16308,10 @@ if t4:
 AGING_NO_DUE = "Chưa có hạn TT"
 AGING_BUCKETS = [("Chưa đến hạn", None, -1), ("Quá 1–30 ngày", 1, 30), ("Quá 31–60 ngày", 31, 60), ("Quá 61–90 ngày", 61, 90), ("Quá > 90 ngày", 91, None)]
 
+def aging_bucket(due, late):
+    """Tên nhóm tuổi nợ theo AGING_BUCKETS (cùng quy tắc receivable_aging)."""
+    return AGING_NO_DUE if due is None else next(n for n, lo, hi in AGING_BUCKETS if (lo is None and late <= 0) or (lo is not None and late >= lo and (hi is None or late <= hi)))
+
 def receivable_aging(pays, today=None):
     """Công nợ phải thu (đã xuất HĐ, chưa thu) theo khách × nhóm tuổi nợ (số ngày quá hạn so với hạn thanh toán)."""
     today = today or vn_now().date(); out = {}
@@ -16320,6 +16325,32 @@ def receivable_aging(pays, today=None):
         amt = to_float(p.get("amount")); row[b] += amt; row["Tổng nợ"] += amt; row["Số HĐ"] += 1
         row["Quá hạn lâu nhất"] = max(row["Quá hạn lâu nhất"], late)
     return sorted(out.values(), key=lambda r: (-r["Quá hạn lâu nhất"], -r["Tổng nợ"]))
+
+def payable_aging(rows, today=None):
+    """T03 (MISA M10-03): phải trả NCC (đợt chưa trả, có hạn) theo NCC × nhóm tuổi nợ. Tiền = amount_vnd_est; ngoại tệ cộng theo loại tiền."""
+    today = today or vn_now().date(); out = {}
+    for r in rows or []:
+        if safe_str(r.get("status")) == SUP_PAY_DONE: continue
+        due = parse_date(r.get("due_date"))
+        if due is None: continue
+        late = (today - due).days
+        sup = safe_str(r.get("supplier")).strip()
+        row = out.setdefault(sup.upper(), {"NCC": sup, **{n: 0.0 for n, *_ in AGING_BUCKETS}, "Tổng nợ": 0.0, "Ngoại tệ": {}, "Số đợt": 0, "Quá hạn lâu nhất": 0})
+        amt = to_float(r.get("amount_vnd_est")); row[aging_bucket(due, late)] += amt; row["Tổng nợ"] += amt; row["Số đợt"] += 1
+        cur, fc = safe_str(r.get("currency")).strip().upper() or "VND", to_float(r.get("amount_fc"))
+        if fc and cur != "VND": row["Ngoại tệ"][cur] = row["Ngoại tệ"].get(cur, 0.0) + fc
+        row["Quá hạn lâu nhất"] = max(row["Quá hạn lâu nhất"], late)
+    for row in out.values(): row["Ngoại tệ"] = " · ".join(f"{v:,.2f} {k}" for k, v in sorted(row["Ngoại tệ"].items()))
+    return sorted(out.values(), key=lambda r: (-r["Quá hạn lâu nhất"], -r["Tổng nợ"]))
+
+def render_payable_aging(rows):
+    rs = payable_aging(rows)
+    tot = sum(r["Tổng nợ"] for r in rs); late = sum(r["Tổng nợ"] - r["Chưa đến hạn"] for r in rs)
+    with st.expander(f"📊 Tuổi nợ phải trả NCC – {tot:,.0f} VND · quá hạn {late:,.0f}", expanded=False):
+        if not rs: st.caption("Không còn đợt chưa trả có hạn thanh toán."); return
+        st.dataframe(pd.DataFrame(rs), hide_index=True, width="stretch",
+                     column_config={c: st.column_config.NumberColumn(format="localized") for c in [n for n, *_ in AGING_BUCKETS] + ["Tổng nợ"]})
+        st.caption("Số tiền = VND dự kiến của từng đợt; cột Ngoại tệ = số tiền gốc theo loại tiền. Đợt chưa có hạn không tính.")
 
 def aging_digest(rows):
     """Tin nhắc thu tiền hằng ngày (Telegram): khách quá hạn, nặng nhất trước."""
