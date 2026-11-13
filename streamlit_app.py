@@ -9669,6 +9669,7 @@ def open_work_item(r):
 
 def render_my_work():
     st.markdown(f"## Việc của tôi <span style='font-size:14px;opacity:.6'>· {vn_now():%d/%m}</span>", unsafe_allow_html=True)
+    render_quote_approvals()
     qn = st.radio("Hàng đợi", list(WORK_QUEUES), index=list(WORK_QUEUES).index(default_queue()), key="today_queue", horizontal=True, label_visibility="collapsed")
     items = my_work_items(WORK_QUEUES[qn])
     if not items: st.success("✅ Không có việc cần xử lý. Gõ ô tìm phía trên để mở bất kỳ PO nào."); return
@@ -9816,6 +9817,7 @@ ROLE_PAGES = {
 }
 PERMS = {"see_cost": {"Giám đốc", "Sales", "Admin"}, "see_price": {"Giám đốc", "Sales", "Kế toán"},
          "manage_users": {"Giám đốc", "Admin"}, "danger": {"Giám đốc", "Admin"}, "pay_supplier": {"Giám đốc", "Kế toán"}}
+PERMS["approve_quote"] = {"Giám đốc"}   # T05 duyệt báo giá lãi thấp
 SESSION_HOURS = 12
 
 def norm_role(r):
@@ -9825,6 +9827,52 @@ def norm_role(r):
 def can(perm, role=None):
     role = role or (st.session_state.get("auth_user") or {}).get("role", "")
     return role in PERMS.get(perm, set())
+
+# T05 duyệt báo giá lãi thấp: logic ở quote_approval.py. Chưa chạy sql/20261113_duyet_bao_gia.sql -> TẮT, app như cũ.
+import quote_approval as QA
+QA.APPROVE_ROLES = PERMS["approve_quote"]
+
+def qa_cfg():
+    try:
+        if not table_has_col(QA.SETTINGS_TABLE, "key") or not table_has_col(QA.APPROVAL_TABLE, "sig"): return QA.config([])
+        return QA.config(read_table_cached(QA.SETTINGS_TABLE))
+    except Exception: return QA.config([])
+
+def qa_approvals():
+    try: return read_table_cached(QA.APPROVAL_TABLE)
+    except Exception: return []
+
+def qa_block_msg(rows, cfg):
+    pct = QA.low_pct(rows, cfg)
+    return (f"🔒 Báo giá lãi {pct:.2f}% < ngưỡng {cfg['min_pct']:g}% ({'dòng thấp nhất' if cfg['scope'] == 'line' else 'tổng'}) – "
+            "CHỜ GIÁM ĐỐC DUYỆT (Việc hôm nay) trước khi xuất file / gửi khách / chuyển PO. Lưu lịch sử để gửi duyệt.")
+
+def qa_decide(customer, quote_no, rows, approve, reason=""):
+    u = st.session_state.get("auth_user") or {}
+    rec = QA.make_decision(customer, quote_no, rows, approve, reason, u.get("username", "?"), u.get("role", ""), vn_now().strftime("%Y-%m-%d %H:%M:%S"))
+    db_insert(QA.APPROVAL_TABLE, [rec])
+    audit("Duyệt báo giá" if approve else "Từ chối báo giá", QA.APPROVAL_TABLE,
+          f"{customer} · {quote_no} · lãi {rec['pct']}%" + (f" · lý do: {rec['reason']}" if rec["reason"] else ""))
+    return rec
+
+def render_quote_approvals():
+    """Việc hôm nay của Giám đốc: báo giá Chờ duyệt -> Duyệt / Từ chối (bắt buộc lý do)."""
+    cfg = qa_cfg()
+    if not (cfg["enabled"] and can("approve_quote")): return
+    pend = QA.pending_quotes(read_table_cached("crm_quotations_log"), cfg, qa_approvals())
+    if not pend: return
+    with st.expander(f"🟡 Báo giá chờ duyệt (lãi < {cfg['min_pct']:g}%) · {len(pend)}", expanded=True):
+        for i, q in enumerate(pend[:30]):
+            c1, c2, c3 = st.columns([5, 1, 2], vertical_alignment="center")
+            c1.markdown(f"**{q['quote_no']}** · {q['customer']} · {q['date']} · {q['created_by']} · "
+                        f"tổng {q['total']:,.0f} đ · lãi **{q['pct']:.2f}%**")
+            if c2.button("✅ Duyệt", key=f"qa_ok_{i}_{q['quote_no']}"):
+                qa_decide(q["customer"], q["quote_no"], q["rows"], True); st.toast(f"Đã duyệt {q['quote_no']}"); st.rerun()
+            with c3.popover("❌ Từ chối"):
+                why = st.text_input("Lý do (bắt buộc)", key=f"qa_why_{i}_{q['quote_no']}")
+                if st.button("Xác nhận từ chối", key=f"qa_no_{i}_{q['quote_no']}", disabled=not why.strip()):
+                    qa_decide(q["customer"], q["quote_no"], q["rows"], False, why); st.toast(f"Đã từ chối {q['quote_no']}"); st.rerun()
+        if len(pend) > 30: st.caption(f"… còn {len(pend) - 30} báo giá cũ hơn.")
 
 def hash_pw(pw, salt=None, it=200_000):
     import hashlib, secrets as _sec
@@ -14338,13 +14386,20 @@ if t3:
                       _pc1, _pc2 = st.columns([1, 2], vertical_alignment="bottom")
                       _po_no_q = _pc1.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
                       _pb = _history_actions
+                      _qa = qa_cfg(); _qa_st = QA.status(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]))
+                      _qa_lock = bool(_qa_st) and not QA.can_send(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), CURRENT_USER.get("role", ""))
+                      if _qa_st == QA.REJECTED:
+                          _qa_d = QA.decision(qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), QA.content_sig(full_data)) or {}
+                          st.error(f"❌ Giám đốc TỪ CHỐI báo giá này ({safe_str(_qa_d.get('decided_by'))}): {safe_str(_qa_d.get('reason'))} – sửa giá rồi lưu lại để gửi duyệt.")
+                      elif _qa_st == QA.PENDING: st.warning(qa_block_msg(full_data, _qa))
+                      elif _qa_st == QA.APPROVED: st.caption("✅ Báo giá lãi thấp đã được Giám đốc duyệt.")
                       _go_po = _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary",
-                                          disabled=not _sel_lines, help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
+                                          disabled=not _sel_lines or _qa_lock, help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
                                                                         "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
                       _go_ncc = _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", disabled=not _sel_lines,
                                            help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
                       # Ghi TRÚNG ngay theo số PO khách, không cần tạo đơn (PR #45)
-                      if _pb.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not (_sel_lines and _po_no_q.strip()),
+                      if _pb.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not (_sel_lines and _po_no_q.strip()) or _qa_lock,
                                     help="Nhập Số PO khách rồi bấm: item đã chọn -> trạng thái TRÚNG"):
                           _wd = pd.DataFrame([{"_quote_no": safe_str(hist_row["quote_no"]), "Item code": safe_str(full_data[i].get("Item code")),
                                                "Item name": safe_str(full_data[i].get("Item name")), "SPECS": safe_str(full_data[i].get("Specs")),
@@ -15450,8 +15505,10 @@ if t3:
         if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))):
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
+            _qa_rows = st.session_state.quote_df.to_dict("records"); _qa = qa_cfg()
             if not cust_name: st.error("Chưa chọn khách hàng!")
             elif not quote_no.strip(): st.error("Nhập Số Báo Giá trước khi xuất file!")
+            elif not QA.can_send(_qa_rows, _qa, qa_approvals(), cust_name, role=CURRENT_USER.get("role", "")): st.error(qa_block_msg(_qa_rows, _qa))
             else:
                 try:
                     wb, how = build_quote_workbook(st.session_state.quote_df)
@@ -15648,6 +15705,10 @@ if t3:
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = True
                     st.session_state["_quote_saved_msg"] = f"Đã lưu báo giá {save_no}."
+                    _qa = qa_cfg()
+                    if QA.needs_approval(_q_rows, _qa):
+                        st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
+                        audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
                     st.rerun()
                 except _QuoteUnchanged as e:
                     st.session_state["_quote_saved_msg"]=f"Không có thay đổi so với bản {e}; kiểm tra giá mua mới cần lưu."
@@ -19477,6 +19538,20 @@ if t_users:
                                     "Quản lý người dùng": "✓" if can("manage_users", r) else "—", "Xóa / reset dữ liệu": "✓" if can("danger", r) else "—"}
                                    for r in ROLES]), hide_index=True, width="stretch")
         st.caption("Lãi / biên lãi / GAP suy ra được giá vốn và giá bán → ẩn cùng: Kế toán không thấy lãi, Admin không thấy doanh số, lãi, GAP.")
+        if can("approve_quote") and table_has_col(QA.SETTINGS_TABLE, "key") and table_has_col(QA.APPROVAL_TABLE, "sig"):
+            with st.expander("🟡 Duyệt báo giá lãi thấp (MISA M24-01)", expanded=False):
+                _qc = qa_cfg()
+                _en = st.toggle("Bật: báo giá lãi dưới ngưỡng phải Giám đốc duyệt trước khi xuất file / chuyển PO", value=_qc["enabled"], key="qa_set_en")
+                _mp = st.number_input("Ngưỡng % lãi", value=float(_qc["min_pct"]), step=0.5, key="qa_set_pct")
+                _sc = st.radio("Xét theo", ["total", "line"], index=0 if _qc["scope"] == "total" else 1, horizontal=True, key="qa_set_scope",
+                               format_func=lambda x: "% lãi tổng báo giá" if x == "total" else "Bất kỳ dòng nào")
+                if st.button("💾 Lưu cấu hình duyệt", key="qa_set_save"):
+                    _have = {safe_str(r.get("key")) for r in read_table_cached(QA.SETTINGS_TABLE)}
+                    for _k, _v in (("quote_approval_enabled", "true" if _en else "false"), ("quote_approval_min_pct", f"{_mp:g}"), ("quote_approval_scope", _sc)):
+                        if _k in _have: db_update(QA.SETTINGS_TABLE, {"value": _v}, "key", _k)
+                        else: db_insert(QA.SETTINGS_TABLE, [{"key": _k, "value": _v}])
+                    audit("Cấu hình duyệt báo giá", QA.SETTINGS_TABLE, f"bật={_en} · ngưỡng={_mp:g}% · xét={_sc}")
+                    st.success("Đã lưu cấu hình duyệt báo giá."); st.rerun()
     with tab_a:
         audit_flush()
         try: logs = cached_query("audit2000", ("crm_audit",), lambda: supabase.table("crm_audit").select("*").order("id", desc=True).limit(2000).execute().data or [])
