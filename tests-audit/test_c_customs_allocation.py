@@ -54,6 +54,118 @@ def test_CA008_property_heavier_line_never_cheaper(A, kgs, cost):
 
 
 # ---------- PP: lãi thực PO khách -------------------------------------------------------------
+@pytest.mark.parametrize("method", ["kg", "qty", "value", "manual"])
+def test_CA009_four_methods_conserve_odd_total(A, method):
+    lines = [{**L(1, 1), "qty": 1} for _ in range(3)]
+    kw = {"manual_values": [333333, 333334, 333334]} if method == "manual" else {}
+    out = A.allocate_freight(lines, 1_000_001, method=method, **kw)
+    assert sum(l["freight_vnd"] for l in out) == 1_000_001
+
+
+@pytest.mark.parametrize("method,key", [("qty", "qty"), ("value", "customs_value_vnd")])
+def test_CA010_positive_basis_only(A, method, key):
+    lines = [{key: v} for v in [0, -1, 1, 3]]
+    out = A.allocate_freight(lines, 100, method=method)
+    assert [l["freight_vnd"] for l in out] == [0, 0, 25, 75]
+    with pytest.raises(ValueError, match="lớn hơn 0"):
+        A.allocate_freight([{key: 0}, {key: -1}], 100, method=method)
+    with pytest.raises(ValueError, match="Không có dòng"):
+        A.allocate_freight([], 100, method=method)
+
+
+@pytest.mark.parametrize("percent", [99, 101])
+def test_CA011_manual_percent_mismatch(A, percent):
+    lines = [L(1), L(1)]
+    with pytest.raises(ValueError, match=r"lệch [+-]1 %"):
+        A.allocate_freight(lines, 1000, method="manual", manual_unit="percent", manual_values=[50, percent - 50])
+    assert all("freight_vnd" not in l for l in lines)
+
+
+def test_CA012_manual_decimal_percent_and_amount(A):
+    out = A.allocate_freight([L(1), L(1), L(1)], 1_000_001, method="manual", manual_unit="percent", manual_values=["33.33", "33.33", "33.34"])
+    assert sum(l["freight_vnd"] for l in out) == 1_000_001
+    assert A.allocate_freight([L(1)], 0, method="manual", manual_values=[0])[0]["freight_vnd"] == 0
+    with pytest.raises(ValueError, match=r"lệch -1 VND"):
+        A.allocate_freight([L(1)], 1000, method="manual", manual_values=[999])
+
+
+@pytest.mark.parametrize("kw", [
+    {"total_cost": -1}, {"total_cost": float("nan")}, {"method": "unknown"},
+    {"method": "manual", "manual_values": []},
+    {"method": "manual", "manual_values": [-1]},
+    {"method": "manual", "manual_values": [float("inf")]},
+    {"method": "manual", "manual_values": [100], "manual_unit": "bad"},
+])
+def test_CA013_invalid_inputs_do_not_mutate(A, kw):
+    lines = [L(1, 1)]
+    args = {"total_cost": 100, **kw}
+    with pytest.raises(ValueError): A.allocate_freight(lines, **args)
+    assert lines == [L(1, 1)]
+
+
+def test_CA014_value_uses_converted_vnd_not_foreign_amount(A):
+    lines = [{"currency": "USD", "invoice_value": 1, "customs_value_vnd": 25000},
+             {"currency": "CNY", "invoice_value": 1, "customs_value_vnd": 3500}]
+    assert [l["freight_vnd"] for l in A.allocate_freight(lines, 285, method="value")] == [250, 35]
+    with pytest.raises(ValueError): A.allocate_freight([{"invoice_value": 100}], 10, method="value")
+
+
+def test_CA015_edit_and_cancel_do_not_keep_stale_allocations(A):
+    lines = [{**L(100, 1), "qty": 1}, {**L(100, 1), "qty": 3}]
+    A.allocate_freight(lines, 100, method="qty")
+    assert [l["freight_vnd"] for l in lines] == [25, 75]
+    A.allocate_freight(lines, 60, method="manual", manual_values=[50, 10])
+    assert [l["freight_vnd"] for l in lines] == [50, 10]
+    A.allocate_freight(lines, 0, method="qty")
+    assert [l["freight_vnd"] for l in lines] == [0, 0]
+
+
+def test_CA016_generated_python_matches_source(A):
+    import importlib.util
+    from pathlib import Path
+    from copy import deepcopy
+    path = Path(__file__).resolve().parents[1] / "web/api/_ecus.py"
+    spec = importlib.util.spec_from_file_location("ecus_parity", path)
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    for method, kw in [("kg", {}), ("qty", {}), ("value", {}), ("manual", {"manual_values": ["33.33", "66.67"], "manual_unit": "percent"})]:
+        lines = [{**L(1, 1), "qty": 1, "reg_date": "2026-11-13"}, {**L(2, 3), "qty": 2, "reg_date": "2026-01-01"}]
+        assert A.allocate_freight(deepcopy(lines), 1000001, method=method, **kw) == module.allocate_freight(deepcopy(lines), 1000001, method=method, **kw)
+
+
+@pytest.mark.parametrize("method", ["qty", "value"])
+def test_CA017_remainder_goes_to_largest_and_blank_basis_is_zero(A, method):
+    key = "qty" if method == "qty" else "customs_value_vnd"
+    out = A.allocate_freight([{key: ""}, {key: 1}, {key: 1}, {key: 1}], 1000001, method=method)
+    assert [l["freight_vnd"] for l in out] == [0, 333335, 333333, 333333]
+
+
+def test_CA018_web_handler_validates_manual_and_preview_is_read_only(A, monkeypatch):
+    import importlib.util, sys, io, json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "web/api"
+    monkeypatch.syspath_prepend(str(path))
+    spec = importlib.util.spec_from_file_location("fn_ecus_test", path / "_fn_ecus.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-only")
+    monkeypatch.setattr(module, "parse_ecus_declaration", lambda _: ({"gross_kg": 0}, [{"qty": 1}, {"qty": 3}]))
+    monkeypatch.setattr(module, "allocate_freight", A.allocate_freight)
+    def request(**args):
+        body = json.dumps({"file": "", **args}).encode()
+        h = object.__new__(module.handler)
+        h.headers = {"x-key": module.KEY, "content-length": str(len(body))}
+        h.rfile, h.wfile = io.BytesIO(body), io.BytesIO()
+        statuses = []
+        h.send_response = statuses.append; h.send_header = lambda *a: None; h.end_headers = lambda: None
+        h.do_POST()
+        return statuses[0], h.wfile.getvalue()
+    code, body = request(preview=True)
+    assert code == 200 and all("freight_vnd" not in l for l in json.loads(body)["lines"])
+    code, body = request(freight=100, method="qty")
+    assert code == 200 and [l["freight_vnd"] for l in json.loads(body)["lines"]] == [25, 75]
+    code, body = request(freight=100, method="manual", manual_unit="percent", manual_values=[50, 49])
+    assert code == 422 and "lệch -1 %" in body.decode()
+
+
 def hist(po, cust, buy, tax, ship, vat, profit):
     import json
     return {"quote_no": po, "customer": cust, "profit_vnd": profit,
@@ -93,3 +205,16 @@ def test_PP004_shared_supplier_po_cost_split(A):
 def test_PP005_other_customer_history_ignored(A):
     r = A.po_profit_actual("POA", "ACME", [hist("POA", "OTHER", 1, 1, 1, 1, 999)], [], [], [])
     assert r["exp"] == 0
+
+
+@pytest.mark.parametrize("method", ["kg", "qty", "value"])
+def test_zero_freight_never_blocks(A, method):
+    assert [l["freight_vnd"] for l in A.allocate_freight([{"qty": 0}, {}], 0, method=method)] == [0, 0]
+
+
+def test_zero_freight_manual_still_checks_percent(A):
+    assert [l["freight_vnd"] for l in A.allocate_freight([{}, {}], 0, method="manual", manual_values=[0, 0])] == [0, 0]
+    assert [l["freight_vnd"] for l in A.allocate_freight([{}, {}], 0, method="manual", manual_values=[50, 50], manual_unit="percent")] == [0, 0]
+    for values in ([0, 0], [50, 49], [50, 51], [-1, 101]):
+        with pytest.raises(ValueError):
+            A.allocate_freight([{}, {}], 0, method="manual", manual_values=values, manual_unit="percent")
