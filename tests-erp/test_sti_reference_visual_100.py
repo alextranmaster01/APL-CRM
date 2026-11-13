@@ -114,6 +114,8 @@ DATA_CHANGES_20261106 = {
     "render_payments", "render_supplier_payments", "render_unified_po_hub",
     # 13/11 T12 thẻ KPI Dashboard (logic ở erp_dashboard_kpi.py, test tests-audit/test_t_dashboard_kpi.py)
     "render_kpi_cards",
+    # 13/11 T09 tính lại giá vốn khi sửa chứng từ cũ (tests-audit/test_m_cost_recalc.py)
+    "cost_lock_until", "_cost_snapshot", "cost_recalc_watch", "show_cost_recalc_msg", "cost_change_warnings", "render_customs_decl", "render_report",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
