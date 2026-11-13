@@ -9106,7 +9106,10 @@ def po_items_peek(q, key="peek"):
     rows = sup if ncc else (g.get("rows") or g["suppliers"])
     head = f"📦 Item của PO NCC {q} · {safe_str(sup[0].get('supplier'))} (PO khách {g['number']})" if ncc else f"📦 Item của PO {g['number']} · {g['customer']}"
     with st.container(border=True):    # container (không expander): đặt được cả trong khung Cập nhật tiến độ
-        st.markdown(f"**{_esc(head)}** · {len(rows)} dòng")
+        try: stage, i, fl, _nx = po_master_of(g)   # thanh tiến độ workflow của PO (giống hồ sơ PO)
+        except Exception: stage = None
+        st.markdown(f"**{_esc(head)}** · {len(rows)} dòng" + (f" · Tiến độ: **{_esc(stage)}**" if stage else ""))
+        if stage: st.markdown(stage_bar_html(i) + flags_html(fl), unsafe_allow_html=True)
         po_items_table(rows, can("see_cost") if ncc else can("see_price"), ncc)
 
 def po_dossier(g, key="dz"):

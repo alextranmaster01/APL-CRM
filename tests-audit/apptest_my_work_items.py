@@ -39,6 +39,7 @@ for key, df in rows.items():
         import re
         m = re.search(r"Item của PO(?: NCC)? " + re.escape(str(r["PO"])) + r"[^*]*\*\* · (\d+) dòng", txt)
         if peek and need_n(r["PO"]) and (not m or int(m.group(1)) != need_n(r["PO"])): peek = False   # sai số dòng item = lỗi
+        if peek and need_n(r["PO"]) and "Tiến độ: " not in txt: peek = False   # phải thấy cả thanh tiến độ
         need = r["Làm"] != "Gọi hỏi lại" and n_items(r["PO"]) > 0
         okk = not b.exception and (peek or not need)
         res.append(dict(Làm=r["Làm"], PO=r["PO"], trang=b.session_state["main_nav"], thấy_item=peek, cần=need, ok=okk,
