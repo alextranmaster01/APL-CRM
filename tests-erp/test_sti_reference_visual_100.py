@@ -61,7 +61,7 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 DATA_CHANGES_20261106 = {
     # 12/11: intentional PO customer rename-only change; separately guarded by test_po_rename_atomic_contract.py.
     "preview_rename_customer_po", "rename_customer_po",
-    "is_customer_po", "rename_err", "render_unified_po_hub",   # 13/11: mọi nút đổi số PO đi chung 1 đường (PO khách -> RPC liên kết V7), test_po_rename_atomic_contract
+    "is_customer_po", "rename_err", "is_director", "render_unified_po_hub",   # 13/11: mọi nút đổi số PO đi chung 1 đường (PO khách -> RPC liên kết V7), test_po_rename_atomic_contract
     "_audit_has_diff_cols", "_compact", "_money_before", "_ref_norm", "audit", "data_orphans", "decl_costs", "decl_line_rows",
     "follow_drop_removed", "follow_from_crm_po", "follow_stale_rows", "item_landed_cost", "line_keys_of", "order_line_key",
     "pay_term_error", "pay_term_pcts", "po_profit_actual", "po_reconcile", "rename_supplier_po", "render_customs_decl",

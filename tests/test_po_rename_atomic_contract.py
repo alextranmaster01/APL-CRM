@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 ROOT=Path(__file__).resolve().parents[1]
-SQL=(ROOT/'sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V7.sql').read_text(encoding='utf-8')
+SQL=(ROOT/'sql/PO_RENAME_LINKED_CUSTOMER_ATOMIC_V8.sql').read_text(encoding='utf-8')
 SRC=(ROOT/'streamlit_app.py').read_text(encoding='utf-8')
 
 class RenameTests(unittest.TestCase):
@@ -23,30 +23,43 @@ class RenameTests(unittest.TestCase):
         self.client=Mock(); self.client.rpc.return_value=self.rpc
         self.client.table.return_value.select.return_value.ilike.return_value.execute.return_value.data=[{'customer':' test ','po_number':'old '}]
         self.funcs.update({'_raw_supabase':self.client, 'CURRENT_USER':{'username':'test-staging'},
-            'safe_str':str,'_bump':Mock(),'_RUN_CACHE':{},'audit':Mock(), 'can': lambda x: True})
+            'safe_str':str,'_bump':Mock(),'_RUN_CACHE':{},'audit':Mock(), 'can': lambda x: True, 'is_director': lambda: True})
 
     def test_linked_rename_uses_atomic_rpc_once(self):
         out=self.funcs['rename_customer_po'](' TEST ',' OLD ',' NEW ')
         self.assertEqual(out['rows'],3)
-        self.client.rpc.assert_called_once_with('crm_rename_linked_customer_po',
-             {'p_customer':'TEST','p_old':'OLD','p_new':'NEW','p_actor':'test-staging','p_dry_run':False})
+        self.client.rpc.assert_called_once_with('crm_rename_linked_customer_po_v8',
+             {'p_customer':'TEST','p_old':'OLD','p_new':'NEW','p_actor':'test-staging','p_dry_run':False,'p_approved_reason':None})
 
     def test_preview_never_mutates(self):
         self.rpc.execute.return_value.data={'dry_run':True,'rows':3}
         self.funcs['preview_rename_customer_po']('TEST','OLD','NEW')
-        self.client.rpc.assert_called_once_with('crm_rename_linked_customer_po',
-             {'p_customer':'TEST','p_old':'OLD','p_new':'NEW','p_actor':'test-staging','p_dry_run':True})
+        self.client.rpc.assert_called_once_with('crm_rename_linked_customer_po_v8',
+             {'p_customer':'TEST','p_old':'OLD','p_new':'NEW','p_actor':'test-staging','p_dry_run':True,'p_approved_reason':None})
         self.funcs['audit'].assert_not_called()
 
     def test_auto_route_customer_po_never_uses_stock_rpc(self):
         # Lỗi cũ: PO khách đã liên kết bị gọi RPC kho -> P0001 sau khi bấm Lưu.
         self.funcs['rename_customer_po']('TEST','OLD','NEW',stock_only=None)
-        self.assertEqual(self.client.rpc.call_args[0][0],'crm_rename_linked_customer_po')
+        self.assertEqual(self.client.rpc.call_args[0][0],'crm_rename_linked_customer_po_v8')
 
     def test_auto_route_stock_only_when_no_customer_po(self):
         self.client.table.return_value.select.return_value.ilike.return_value.execute.return_value.data=[{'customer':'OTHER','po_number':'OLD'}]
         self.funcs['rename_customer_po']('TEST','OLD','NEW')
         self.assertEqual(self.client.rpc.call_args[0][0],'crm_rename_unlinked_stock_po')
+
+    def test_served_reason_passed_and_role_checked(self):
+        self.funcs['rename_customer_po']('TEST','OLD','NEW',reason='Khách gửi lại PO đúng số')
+        self.assertEqual(self.client.rpc.call_args[0][1]['p_approved_reason'],'Khách gửi lại PO đúng số')
+        self.funcs['is_director'] = lambda: False
+        with self.assertRaisesRegex(PermissionError,'Giám đốc'):
+            self.funcs['rename_customer_po']('TEST','OLD','NEW',reason='Khách gửi lại PO đúng số')
+
+    def test_v8_served_contract(self):
+        self.assertIn("u.role='Giám đốc'", SQL)
+        self.assertIn("length(reason) < 10", SQL)
+        self.assertIn("e.key not in (''po_no'',''follow_key'')", SQL)
+        self.assertIn(",reason,served)", SQL)
 
     def test_ui_has_no_direct_stock_rpc_call(self):
         self.assertEqual(SRC.count('"crm_rename_unlinked_stock_po"'),1)
