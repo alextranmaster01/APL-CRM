@@ -28,6 +28,9 @@ def _key(value):
 def _description(name, specs):
     def clean(s):
         s = _ascii(s)
+        # Diameter glyphs must not prevent the boundary in "Ø10 mm" from
+        # normalizing the same way as "ø 10 mm" / "10mm".
+        s = re.sub(r'[ø⌀φ](?=\s*\d)', ' ', s)
         # Cosmetic purchase-document prefixes, not actual identifying attributes.
         s = re.sub(r"^\s*(?:(?:copy\s+part|copy\s+parts)\b\s*)+", "", s)
         s = re.sub(r"\b(\d+(?:[.,]\d+)?)\s+(mm|cm|kg|pcs)\b", r"\1\2", s)
@@ -62,8 +65,39 @@ def _conditions(*texts):
     return [{g[w] for w in set(words) | joined if w in g} for g in _CONDITION]
 
 
+def _part_key(value):
+    """Old imports sometimes put the entire description in Item code.
+
+    Only extract a single unambiguous part number; do not turn dimensions or
+    similar names into product identity. A visibly truncated code needs the
+    complete model in the description to corroborate it later.
+    """
+    text = _ascii(value).strip()
+    if text.endswith(('-', '/')):
+        return ''
+    if re.fullmatch(r'[a-z0-9]+(?:[._/-][a-z0-9]+)*', text):
+        return _key(text)
+    models = _model_tokens(value, '', '')
+    return next(iter(models)) if len(models) == 1 else _key(value)
+
+
 def _condition_conflict(a, b):
     return any(x and y and x != y for x, y in zip(a, b))
+
+
+def _resolved_part_key(code, name, specs):
+    if _text(code).endswith(('-', '/')):
+        prefix = _key(code)
+        models = {m for m in _model_tokens('', name, specs) if m.startswith(prefix) and len(m) > len(prefix)}
+        return next(iter(models)) if len(models) == 1 else None
+    return _part_key(code)
+
+
+def _identity_numbers(code, name, specs, part):
+    tokens = _description(name, specs)
+    if _part_key(code) and _part_key(code) != _key(code):
+        tokens += _description(code, '')
+    return {x for x in tokens if any(z.isdigit() for z in x) and x != part}
 
 
 def _rank(code, name, specs, record, code_f, name_f, specs_f):
@@ -71,14 +105,16 @@ def _rank(code, name, specs, record, code_f, name_f, specs_f):
     # Cùng mã nhưng ghi rõ khác tình trạng (NEW vs USED, ORIGINAL vs COPY) = 2 mặt hàng khác giá: không ghép.
     if _condition_conflict(_conditions(code, name, specs), _conditions(rc, rn, rs)):
         return 0
-    c, hc = _key(code), _key(rc)
+    c, hc = _resolved_part_key(code, name, specs), _resolved_part_key(rc, rn, rs)
+    if c is None or hc is None:
+        return 0  # A truncated cell needs a complete, compatible model in its own description.
     if c and hc and c != hc:
         return 0  # Two different, explicitly recorded part numbers: never text-match.
     a, b = _description(name, specs), _description(rn, rs)
     if c and hc and c == hc:
         # Equal P/N must not mask conflicting measurable specifications.
-        da = {x for x in a if any(z.isdigit() for z in x) and x != c}
-        db = {x for x in b if any(z.isdigit() for z in x) and x != hc}
+        da = _identity_numbers(code, name, specs, c)
+        db = _identity_numbers(rc, rn, rs, hc)
         if da and db and da != db: return 0
         return 100 if a and a == b else 90  # Exact P/N also works for code-only PO rows.
     if not a or not b: return 0
@@ -126,3 +162,23 @@ def match_quote_line(records, code, name, specs, *, code_field="item_code", name
     if len(same_snapshot) > 1:
         return None, "ambiguous"
     return chosen, "matched"
+
+
+def match_stock_line(records, code, name, specs):
+    """Warehouse rows are separate dated purchases, not lines in one quote snapshot."""
+    candidates = [(_rank(code, name, specs, r, 'item_code', 'item_name', 'specs'), r) for r in records]
+    candidates = [(score, r) for score, r in candidates if score]
+    if not candidates: return None, 'missing'
+    highest = max(score for score, _ in candidates)
+    options = [r for score, r in candidates if score == highest]
+    parts = {_resolved_part_key(r.get('item_code'), r.get('item_name'), r.get('specs')) for r in options} - {None, ''}
+    if len(parts) > 1: return None, 'ambiguous'
+    dimensions = [_identity_numbers(r.get('item_code'), r.get('item_name'), r.get('specs'), _part_key(r.get('item_code'))) for r in options]
+    conditions = [_conditions(r.get('item_code'), r.get('item_name'), r.get('specs')) for r in options]
+    for i in range(len(options)):
+        for j in range(i):
+            if (dimensions[i] and dimensions[j] and dimensions[i] != dimensions[j]) or _condition_conflict(conditions[i], conditions[j]):
+                return None, 'ambiguous'
+    return options[0], 'matched'  # caller orders purchases newest-first
+
+
