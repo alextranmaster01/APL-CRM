@@ -11542,6 +11542,8 @@ def render_po_manager():
     if len(selected)==1 and st.button("📥 Mở PO để sửa toàn bộ",key="po_manage_edit"):
         po_open_saved(customer, selected[0])
     st.info("Xoá PO và dữ liệu liên quan: dùng mục Xoá PO khách / PO NCC phía trên. Bên dưới chỉ khôi phục các bản lưu trữ cũ.")
+    if not can("danger"):   # khôi phục ghi lại PO + thanh toán vào sổ: cùng quyền với Xoá PO (Giám đốc / Admin)
+        st.caption("🔒 Khôi phục PO lưu trữ: chỉ Giám đốc / Admin."); return
     pw=st.text_input("Mật khẩu để khôi phục bản lưu trữ cũ",type="password",key="po_manage_pw")
     archived=[r for r in fetch_all_rows("crm_po_archive") if not r.get("restored_at")]
     if archived:
@@ -12357,10 +12359,12 @@ if t1:
             if st.button("💾 Lưu mục tiêu", key="tg_save", type="primary"):
                 if ann_v <= 0 and not fixed: st.error("Chưa nhập mục tiêu.")
                 else:
-                    supabase.table("crm_sales_targets").delete().eq("year", ty).execute()
+                    # ghi mới trước, xoá bản cũ sau: lỗi mạng giữa chừng không làm mất mục tiêu đang có
+                    old_ids = [r["id"] for r in (supabase.table("crm_sales_targets").select("id").eq("year", ty).execute().data or [])]
                     now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                     db_insert("crm_sales_targets", [{"year": ty, "month": 0, "target_vnd": ann_v or sum(plan.values()), "updated_at": now_s}] +
                               [{"year": ty, "month": m, "target_vnd": v, "updated_at": now_s} for m, v in fixed.items()])
+                    if old_ids: supabase.table("crm_sales_targets").delete().in_("id", old_ids).execute()
                     st.session_state["_msg_tg"] = f"✅ Đã lưu mục tiêu doanh số {ty}: {fmt_num(ann_v or sum(plan.values()))} VND."
                     st.rerun()
         if st.session_state.get("_msg_tg"): st.success(st.session_state.pop("_msg_tg"))

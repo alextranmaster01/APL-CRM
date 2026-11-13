@@ -35,4 +35,23 @@ def test_report_numbers():
     assert len(r3["items"])==1
 
 
+
+def test_same_po_two_customers_and_line_key():
+    """Audit main 13/11: 2 khách trùng số PO -> dòng PO NCC lẻ của khách thứ 2 vẫn vào giá mua;
+    dòng NCC mang line_key của dòng khác không bị dòng cùng mã hàng 'ôm' theo mã."""
+    sales=[{"po_number":"P1","customer":"A","order_date":"03/11/2026","item_code":"X","qty":1,"unit_price":100,"total_price":100,"line_key":"a1"},
+           {"po_number":"P1","customer":"B","order_date":"03/11/2026","item_code":"Y","qty":1,"unit_price":100,"total_price":100,"line_key":"b1"},
+           {"po_number":"P2","customer":"A","order_date":"03/11/2026","item_code":"X","qty":1,"unit_price":100,"total_price":100,"line_key":"c1"},
+           {"po_number":"P2","customer":"A","order_date":"03/11/2026","item_code":"X","qty":1,"unit_price":90,"total_price":90,"line_key":"c2"}]
+    sup=[{"po_number":"N1","supplier":"S","customer_po":"P1","customer":"B","item_code":"FREIGHT","qty":1,"total_vnd":7,"order_date":"04/11/2026"},
+         {"po_number":"N2","supplier":"S","customer_po":"P2","customer":"A","item_code":"X","qty":1,"total_vnd":60,"order_date":"04/11/2026","line_key":"c2"},
+         {"po_number":"N2","supplier":"S","customer_po":"P2","customer":"A","item_code":"X","qty":1,"total_vnd":50,"order_date":"04/11/2026","line_key":"c1"}]
+    r=period_trade_report(sales,sup,[],{},date(2026,11,1),date(2026,11,30),pdate=pd_,num=num,s=s,cmatch=cm)
+    S=r["summary"]
+    assert S["Giá mua NCC"]==117 and S["Doanh số"]==390
+    by={(i["PO khách"],i["Khách hàng"],i["Mã hàng"],i["Thành tiền bán"]):i["Thành tiền mua"] for i in r["items"]}
+    assert by[("P1","B","FREIGHT",0.0)]==7 and by[("P2","A","X",100)]==50 and by[("P2","A","X",90)]==60
+    assert S["Lãi gộp"]==(100-50)+(90-60)-7
+
+
 # test_xlsx_export cần pandas -> tests-audit/test_period_report_xlsx.py (bước CI sau khi cài requirements)
