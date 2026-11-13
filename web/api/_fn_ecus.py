@@ -15,7 +15,9 @@ class handler(BaseHTTPRequestHandler):
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
             h, lines = parse_ecus_declaration(base64.b64decode(d["file"]))
-            allocate_freight(lines, float(d.get("freight") or 0), h.get("gross_kg") or 0)
+            if not d.get("preview"):
+                allocate_freight(lines, d.get("freight") or 0, h.get("gross_kg") or 0,
+                                 d.get("method", "kg"), d.get("manual_values"), d.get("manual_unit", "amount"))
             out = json.dumps({"h": h, "lines": lines}, default=iso).encode()
             self.send_response(200); self.send_header("content-type", "application/json"); self.end_headers(); self.wfile.write(out)
         except Exception as e:

@@ -43,7 +43,15 @@ def parse_number(val, default=0.0):
 def to_float(val):
     return parse_number(val, 0.0)
 
-_PARSE_DATE_MEMO = {}
+def _app_memo(name):
+    """Bộ nhớ đệm SỐNG QUA các lần chạy lại: Streamlit chạy lại cả file mỗi lần bấm nên dict khai báo ở module bị tạo mới mỗi lần
+    (memo norm_key / parse_date trước đây mất hết sau mỗi cú bấm). Chỉ dùng cho hàm thuần (cùng đầu vào -> cùng kết quả)."""
+    import sys, types
+    m = sys.modules.get("_apl_crm_memo") or sys.modules.setdefault("_apl_crm_memo", types.ModuleType("_apl_crm_memo"))
+    if not hasattr(m, name): setattr(m, name, {})
+    return getattr(m, name)
+
+_PARSE_DATE_MEMO = _app_memo("parse_date")
 
 def parse_date(val):
     """Đọc ngày dạng dd/mm/YYYY hoặc YYYY-mm-dd (có/không giờ). Trả về date hoặc None."""
@@ -137,13 +145,58 @@ def parse_ecus_declaration(data):
     h["n_lines"] = len(lines)
     return h, lines
 
-def allocate_freight(lines, total_cost, gross_kg=0.0):
-    """Chia cước + phí lô xuống từng dòng theo KG ước tính (est_kg); dòng chưa có kg -> ước theo tỷ trọng trị giá × tổng kg (anh Alex 30/10)."""
-    val = sum(to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value")) for l in lines) or 1.0
-    for l in lines:
-        if not to_float(l.get("est_kg")):
-            l["est_kg"] = round((gross_kg or 1.0) * (to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value"))) / val, 4)
-    kg = sum(to_float(l["est_kg"]) for l in lines) or 1.0
-    for l in lines: l["freight_vnd"] = round(to_float(total_cost) * to_float(l["est_kg"]) / kg)
+def allocate_freight(lines, total_cost, gross_kg=0.0, method="kg", manual_values=None, manual_unit="amount"):
+    """Chia cước theo KG (mặc định), SL, trị giá VND hoặc tự nhập %/VND; kiểm tra trước khi sửa dòng."""
+    import math
+    from decimal import Decimal, InvalidOperation
+    def number(v):
+        try: n = Decimal(str(v if v is not None else 0))
+        except (InvalidOperation, ValueError): raise ValueError("Giá trị phân bổ phải là số hữu hạn.")
+        if not n.is_finite(): raise ValueError("Giá trị phân bổ phải là số hữu hạn.")
+        return n
+    cost = number(total_cost)
+    if cost < 0: raise ValueError("Tổng chi phí không được âm.")
+    total = int(round(cost))
+    if method not in ("kg", "qty", "value", "manual"): raise ValueError("Cách phân bổ không hợp lệ.")
+    if not lines:
+        if method == "kg": return lines  # giữ lời gọi cũ khi chưa có dòng
+        raise ValueError("Không có dòng hàng để phân bổ.")
+    kgs = None
+    if method == "manual":
+        if manual_unit not in ("amount", "percent"): raise ValueError("Đơn vị tự nhập không hợp lệ.")
+        if not isinstance(manual_values, (list, tuple)) or len(manual_values) != len(lines):
+            raise ValueError("Nhập phân bổ cho đủ từng dòng hàng.")
+        weights = [number(v) for v in manual_values]
+        if any(v < 0 for v in weights): raise ValueError("Phân bổ từng dòng không được âm.")
+        target = Decimal(100) if manual_unit == "percent" else Decimal(total)
+        delta = sum(weights) - target
+        if delta:
+            raise ValueError(f"Tổng tự nhập lệch {delta:+f} {'%' if manual_unit == 'percent' else 'VND'} (yêu cầu {target:g}).")
+        raw = [float(Decimal(total) * v / 100) if manual_unit == "percent" else float(v) for v in weights]
+    else:
+        if method == "kg":
+            vals = [max(0.0, to_float(l.get("customs_value_vnd")) or to_float(l.get("invoice_value"))) for l in lines]
+            val = sum(vals) or 1.0
+            kgs = [to_float(l.get("est_kg")) or round((gross_kg or 1.0) * v / val, 4) for l, v in zip(lines, vals)]
+            weights = [max(0.0, v) for v in kgs]
+        else:
+            # Trị giá dùng VND đã quy đổi, không trộn trị giá nguyên tệ.
+            key = "qty" if method == "qty" else "customs_value_vnd"
+            weights = [max(0.0, float(number(l.get(key) or 0))) for l in lines]
+        denom = sum(weights)
+        if not math.isfinite(denom) or denom <= 0: raise ValueError("Tổng cơ sở phân bổ hợp lệ phải lớn hơn 0.")
+        raw = [total * float(v) / denom for v in weights]
+    # Chia nguyên đồng theo phần dư lớn nhất: tổng các dòng = ĐÚNG tổng cước (trước: làm tròn từng dòng -> lệch vài đồng)
+    base = [math.floor(x) for x in raw]
+    left = total - sum(base)
+    if method == "kg":
+        # Giữ kết quả KG đã kiểm toán của bản cũ.
+        for i in sorted(range(len(lines)), key=lambda i: (-(raw[i] - base[i]), -raw[i]))[:max(left, 0)]: base[i] += 1
+    else:
+        # Dồn phần lẻ vào dòng có phần chi phí lớn nhất; dòng cơ sở 0 giữ nguyên 0.
+        base[max(range(len(lines)), key=lambda i: raw[i])] += left
+    for i, (l, v) in enumerate(zip(lines, base)):
+        if kgs is not None: l["est_kg"] = kgs[i]
+        l["freight_vnd"] = v
     return lines
 

@@ -59,6 +59,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
+    # 13/11 T02: thêm SL/trị giá/tự nhập, giữ KG; test_c_customs_allocation.py kiểm công thức và parity web.
+    "allocate_freight",
     # 12/11: intentional PO customer rename-only change; separately guarded by test_po_rename_atomic_contract.py.
     "preview_rename_customer_po", "rename_customer_po",
     "is_customer_po", "rename_err", "is_director", "render_unified_po_hub",   # 13/11: mọi nút đổi số PO đi chung 1 đường (PO khách -> RPC liên kết V7), test_po_rename_atomic_contract
