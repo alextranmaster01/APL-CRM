@@ -110,6 +110,8 @@ DATA_CHANGES_20261106 = {
     # 13/11 xong việc tự ẩn (đổi số PO, thu tiền, trả NCC, xuất HĐ lô) – e2e trình duyệt tests-audit/e2e_tu_an_sau_xong_viec/
     "close_done", "po_editor_sig", "po_editor_dirty", "po_close_done", "rename_customer_po", "clear_po_outputs",
     "render_payments", "render_supplier_payments", "render_unified_po_hub",
+    # 13/11 T10 tồn kho âm + kiểm kê (công thức erp_stock.py, test tests-audit/test_t_stock_negative.py)
+    "_stock_table_ok", "stock_setting_mode", "stock_key_fn", "stock_now", "stock_issue_guard", "render_stock_count", "render_po_follow",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
