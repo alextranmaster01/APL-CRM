@@ -14,6 +14,7 @@ Chạy theo đúng thứ tự (Supabase main › SQL Editor › dán nội dung 
 | 4 | `20261108_customs_valuation.sql` | 3 bảng `crm_customs_valuation_*` (trước đây chỉ tạo tay trên staging) |
 | 5 | `20261108_khoa_luu.sql` | bảng `crm_save_locks` (khóa lưu nhiều máy chủ); thu quyền anon ở hàm `rls_auto_enable` |
 | 6 | `20261113_tra_lai_hang.sql` | bảng `crm_returns` (T08 trả hàng / giảm giá). Tùy chọn: chưa chạy thì app ẩn phần Trả hàng |
+| 7 | `20261113_phieu_thu.sql` | bảng `crm_receipts` (T04 phiếu thu một phần / cấn trừ / trả trước) – chưa chạy thì app chạy như cũ |
 
 Sau khi chạy: dọn dữ liệu test TEST-* chỉ có trên staging, KHÔNG chạy script seed trên main.
 Main đã có sẵn (không cần chạy lại): `20261101_*`, `CRM_DOCUMENTS.sql`, `CRM_LIFECYCLE_RPC.sql`, `CUSTOMS_DECL.sql`, `QC.sql`, `SUPPLIER_PAYMENTS.sql`…
