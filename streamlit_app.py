@@ -9207,6 +9207,43 @@ def reset_stale_selection(focus):
     for k in FOCUS_RESET_KEYS:
         if k not in keep: st.session_state.pop(k, None)
 
+def close_done(*keys):
+    """Xong việc → ẩn hẳn lựa chọn/khung chi tiết vừa dùng (anh Alex 13/11: không để PO/form cũ treo lại gây rối, hiểu nhầm)."""
+    for k in keys:
+        for kk in (k, f"{k}__query"): st.session_state.pop(kk, None)
+
+PO_DONE_KEYS = ("_po_reg_selected", "_po_tools_identity", "po_rename_pick", "_po_rename_review", "po_final_number", "po_rename_password",
+                "po_rename_confirm", "po_rename_reason", "_hub_rename_key", "po_hub_new", "po_hub_pw", "po_hub_ack", "_pending_unified_po",
+                "inv_po_pair", "inv_po_new", "inv_po_pw", "inv_po_confirm", "po_manage_numbers", "po_supplier_pick")
+
+def po_editor_sig(df):
+    """Dấu vân tay bảng PO (bỏ cột tick) để biết đang sửa dở chưa lưu hay không."""
+    import hashlib
+    if df is None or df.empty: return ""
+    return hashlib.md5(df.drop(columns=["✅", "Cảnh báo"], errors="ignore").to_json(default_handler=str).encode()).hexdigest()
+
+def po_editor_dirty():
+    sig = st.session_state.get("_po_clean_sig")
+    return sig is None or sig != po_editor_sig(st.session_state.get("po_main_df"))
+
+def po_close_done(customer, old, new=""):
+    """Đổi số / xoá / lưu trữ PO xong: ẩn bảng chi tiết PO đó + bỏ chọn + xoá form, về danh sách gọn.
+    Bảng đang sửa dở (khác bản đã lưu) thì GIỮ, chỉ đổi sang số mới để không mất dữ liệu nhập dở."""
+    ss, ident = st.session_state, po_register_key(customer, old)
+    ed = ss.get("_po_edit_identity")
+    holds = bool(ed and po_register_key(*ed) == ident) or (po_key(ss.get("po_no_input")) == po_key(old)
+                                                           and po_register_key(ss.get("po_cust_sel"), "")[0] == ident[0])
+    if holds and not po_editor_dirty():
+        reset_po_workspace(); ss["po_editor_ver"] = ss.get("po_editor_ver", 0) + 1
+    elif holds and new:
+        ss["_po_edit_identity"] = (customer, new); ss["_pending_po_no"] = new
+        ss["_po_load_msgs"] = [f"⚠️ Đã đổi số PO {old} → {new}. Bảng bên dưới đang sửa dở chưa lưu nên được giữ lại – lưu hoặc ↺ Làm mới khi xong."]
+    close_done(*PO_DONE_KEYS)
+    ss["_po_action_panel"] = ""
+    ss["_po_reg_version"] = ss.get("_po_reg_version", 0) + 1     # bỏ dòng đang chọn ở bảng danh sách
+    for fk in ("_workflow_focus", "_focus_bar"):
+        if po_key((ss.get(fk) or {}).get("po")) == po_key(old): ss.pop(fk, None)
+
 def render_focus_bar():
     """Cuốn chiếu: 1 việc · 3 bước · tự nhận biết khi xong → mở luôn việc kế tiếp cùng loại (không quay lại danh sách)."""
     import html
@@ -9936,7 +9973,7 @@ def supplier_po_path(supplier, customer_po, today=None):
     return ["PO_NCC",str(today.year),safe_fname(supplier),f"{today.month:02d}",safe_fname(customer_po)]
 
 def clear_po_outputs():
-    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_ncc_renum", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err"):
+    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_ncc_renum", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig"):
         st.session_state.pop(key, None)
 
 def reset_po_workspace():
@@ -10430,6 +10467,7 @@ def render_supplier_payments(one=False):
         st.session_state["_msg_suppay"] = (
             f"Đã ghi {safe_str(selected.get('supplier_po'))} · {safe_str(selected.get('stage'))}: "
             f"{actual:,.0f} VND. Xem lịch sử 'Đã trả' phía trên." if pay_clicked else "Đã đổi hạn trả NCC.")
+        close_done("suppay_choose_row", "suppay_q")   # xong đợt này → ẩn form, không để chỉ số dòng trượt sang đợt khác
         st.rerun()
 
 
@@ -11067,6 +11105,8 @@ def rename_customer_po(customer, old, new, *, stock_only=None, reason=None):
     except Exception:
         # Mandatory durable audit is crm_po_change_log inside the SQL transaction.
         pass
+    try: po_close_done(customer, old, new)
+    except Exception: pass   # đổi số đã commit; dọn màn lỗi cũng không được báo đổi thất bại
     return result
 
 
@@ -11178,9 +11218,6 @@ def render_unified_po_hub(stock_rows=None, default=None):
                 try:
                     if not agree or not verify_password(password): raise ValueError("Cần xác nhận và mật khẩu hợp lệ.")
                     r = rename_customer_po(customer, number, new_po, stock_only=None) or {}
-                    new_po = safe_str(new_po).strip()
-                    st.session_state["_pending_unified_po"] = (customer,new_po)
-                    st.session_state.pop("_hub_rename_key",None)
                     st.toast(f"Đã đổi số PO ({r.get('rows', r.get('stock_items',0))} dòng); lưu mã gốc và lịch sử.")
                     st.rerun()
                 except Exception as exc: st.error(f"Không đổi PO: {rename_err(exc)}")
@@ -11309,11 +11346,8 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 if not prior or prior[:3] != (customer,old,new):
                     raise ValueError("Cần chạy kiểm tra liên kết cho đúng mã PO trước khi Lưu.")
                 if served and len(reason.strip()) < 10: raise ValueError("PO đã giao: cần ghi lý do duyệt (tối thiểu 10 ký tự).")
-                rename_customer_po(customer,old,new,reason=reason if served else None)
-                if st.session_state.get("_po_edit_identity")== (customer,old): st.session_state["_po_edit_identity"]=(customer,new.strip())
-                if safe_str(st.session_state.get("po_no_input")) == old: st.session_state["_pending_po_no"]=new.strip()
-                st.session_state.pop("_po_rename_review",None)
-                st.session_state["_po_action_panel"]=""; st.toast("Đã đổi PO khách và đồng bộ liên kết trong giao dịch."); st.rerun()
+                rename_customer_po(customer,old,new,reason=reason if served else None)   # tự ẩn PO vừa đổi (po_close_done)
+                st.toast("Đã đổi PO khách và đồng bộ liên kết trong giao dịch."); st.rerun()
             except Exception as e: st.error(f"Chưa đổi số PO: {rename_err(e)}")
     elif mode == "manage":
         render_po_manager()
@@ -15719,6 +15753,8 @@ if t4:
             if c not in st.session_state.po_main_df.columns: st.session_state.po_main_df[c] = ""
 
         st.session_state.po_main_df = recalculate_po_logic_final(st.session_state.po_main_df)
+        if "_po_clean_sig" not in st.session_state and st.session_state.get("_po_edit_identity"):   # PO đã lưu vừa mở: mốc "chưa sửa"
+            st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
         df_show = st.session_state.po_main_df[cols_show].copy()
 
         cols_fmt_vnd = ["Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", "Buying price(VND)", "Total buying price(VND)",
@@ -16095,6 +16131,7 @@ if t4:
             if check_ready(need_supplier=True) and not _blocked():
                 try:
                     with _po_save_lock(): ncc_pay_check(); lnk, _ = save_customer_po(); supps = create_supplier_pos(); save_cost()
+                    st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!")
                     if lnk: st.markdown(f"📂 [Link File Drive]({lnk}) – form PO chuẩn + file PO gốc của khách")
                     if st.session_state.get("_po_doc_err"): st.warning(f"⚠️ {st.session_state.pop('_po_doc_err')} – thêm tay ở Hóa đơn & Chứng từ.")
@@ -16110,6 +16147,7 @@ if t4:
                     _df = st.session_state.po_main_df
                     n0 = int((_df["Unit price(VND)"].apply(to_float) <= 0).sum())
                     with _po_save_lock(): ncc_pay_check(ncc=False); lnk, _ = save_customer_po(track=False)
+                    st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     st.success(f"✅ Đã lưu PO {st.session_state['po_no_input']} vào doanh số: {len(_df)} dòng · "
                                f"{_df['Total price(VND)'].apply(to_float).sum():,.0f} VND · ngày {today_s}.")
                     if n0: st.warning(f"⚠️ {n0} dòng giá bán = 0 → chưa có doanh số. Sửa cột Unit price rồi lưu lại (ghi đè).")
@@ -16263,7 +16301,9 @@ def render_payments(one=False):
                 for rid in _pick: db_update("crm_payments", pay, "id", rid)
                 tg_event(f"inv:{_ic}:{_inv_no.strip()}", f"🧾 Đã xuất HĐ <b>{tg_esc(_inv_no.strip())}</b> · {tg_esc(_ic)} · {len(_pick)} PO · "
                          f"hạn TT {tg_esc(pay['eta_payment'])}", "po")
-                st.success(f"Đã ghi hoá đơn {_inv_no.strip()} cho {len(_pick)} PO – hạn thanh toán {pay['eta_payment']}."); time.sleep(0.5); st.rerun()
+                st.success(f"Đã ghi hoá đơn {_inv_no.strip()} cho {len(_pick)} PO – hạn thanh toán {pay['eta_payment']}.")
+                close_done("inv_cus", "inv_no_batch", "inv_file_batch", f"ed_inv_{_ic}")   # xong HĐ → xoá số HĐ/file cũ, tránh ghi nhầm lần sau
+                time.sleep(0.5); st.rerun()
     if not df_pay_active.empty:
         c1, c2 = st.columns([1, 2])
         with c1:
@@ -16327,6 +16367,7 @@ def render_payments(one=False):
                         load_p["payment_date"] = paid_day.strftime("%d/%m/%Y") if new_st_p == PAID_STATUS else ""
                         db_update("crm_payments", load_p, "id", _pay_widget_id)
                         st.success("Đã lưu! (Nếu 'Đã nhận', đơn sẽ chuyển sang Tab Lịch Sử)")
+                        close_done("sel_pay_row")   # xong phiếu này → ẩn form
                         time.sleep(1.0)
                         st.rerun()
 

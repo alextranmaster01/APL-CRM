@@ -105,6 +105,9 @@ DATA_CHANGES_20261106 = {
     "render_exec_panel", "upsert_tracking", "close_ncc_placeholders",
     # 13/11 Việc của tôi: bấm việc thấy ngay item của PO (tests-audit/apptest_my_work_items.py)
     "po_items_table", "po_items_peek", "stage_bar_html", "open_work_item", "po_dossier", "render_progress_update", "render_focus_bar",
+    # 13/11 xong việc tự ẩn (đổi số PO, thu tiền, trả NCC, xuất HĐ lô) – e2e trình duyệt tests-audit/e2e_tu_an_sau_xong_viec/
+    "close_done", "po_editor_sig", "po_editor_dirty", "po_close_done", "rename_customer_po", "clear_po_outputs",
+    "render_payments", "render_supplier_payments", "render_unified_po_hub",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

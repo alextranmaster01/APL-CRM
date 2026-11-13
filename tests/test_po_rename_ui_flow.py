@@ -166,9 +166,7 @@ class PORenameUiFlowTests(unittest.TestCase):
         self.st.clicks = {"po_rename_save"}
         self.render()
         self.assertEqual(self.commit_calls, [("4P HP", "OLD", "NEW")])
-        self.assertEqual(self.st.session_state["_po_edit_identity"], ("4P HP", "NEW"))
-        self.assertEqual(self.st.session_state["_pending_po_no"], "NEW")
-        self.assertNotIn("_po_rename_review", self.st.session_state)
+        # 13/11: đổi xong tự ẩn bảng/form do rename_customer_po → po_close_done lo (e2e: tests-audit/e2e_tu_an_sau_xong_viec/)
         self.assertEqual(self.st.reruns, 1)
         self.assertEqual(self.st.errors, [])
 
