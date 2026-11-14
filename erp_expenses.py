@@ -445,12 +445,16 @@ def _cost_drill(st, pd, po_rows, expenses, year):
     money_cols = ['Trị giá PO', 'Tổng chi phí', 'Lãi'] + DRILL_COST + ['Chi phát sinh']
     order = lambda first: first + money_cols + [c for c in ('PO thiếu dữ liệu',)]
     summary = [{c: r[c] for c in order(['Khách hàng', 'Số PO'])} for r in summary]
-    i = _picked(st, pd, pd.DataFrame(summary), 'expense_cus_tbl', money_cols, 'Bấm 1 khách để xem chi phí từng PO của khách đó.')
-    if i is None: return
-    cus = summary[i]['Khách hàng']; rs = sorted(groups[cus], key=lambda r: r['Ngày'], reverse=True)
+    i = _picked(st, pd, pd.DataFrame(summary), 'expense_cus_tbl', money_cols, 'Tick 1 khách để xem chi phí từng PO của khách đó; bỏ tick là ẩn hết bảng con.')
+    cus = summary[i]['Khách hàng'] if i is not None else None
+    if st.session_state.get('_exp_cus_open') != cus:   # bỏ tick / đổi khách -> bảng PO, item cũ ẩn hết, mở lại bắt đầu từ đầu
+        for k in [k for k in st.session_state if str(k).startswith('expense_po_tbl_')]: del st.session_state[k]
+        st.session_state['_exp_cus_open'] = cus
+    if cus is None: return
+    rs = sorted(groups[cus], key=lambda r: r['Ngày'], reverse=True)
     with st.container(border=True):
         st.markdown(f"**{cus}** · {len(rs)} PO · trị giá {money(summary[i]['Trị giá PO'])} VND · chi phí {money(summary[i]['Tổng chi phí'])} VND")
-        j = _picked(st, pd, pd.DataFrame([po_line(r) for r in rs], columns=['PO khách', 'Ngày'] + money_cols + ['Tình trạng']), f'expense_po_tbl_{key(cus)}', money_cols, 'Bấm 1 PO để xem từng item.')
+        j = _picked(st, pd, pd.DataFrame([po_line(r) for r in rs], columns=['PO khách', 'Ngày'] + money_cols + ['Tình trạng']), f'expense_po_tbl_{key(cus)}', money_cols, 'Tick 1 PO để xem từng item; bỏ tick là ẩn.')
         if j is None: return
         r = rs[j]
         st.markdown(f"**PO {r['PO khách']}** · {r['Ngày']} · {len(r['_items'])} item")

@@ -39,6 +39,12 @@ with sync_playwright() as pw:
     click_row(grids().nth(1), 0)   # VTN00001854 (mới nhất)
     check("Bấm PO → hiện item", grids().count() == 3 and panel.get_by_text("PO VTN00001854").count() > 0, grids().count())
     p.screenshot(path=out + "2b_khach_po_item.png")
+    click_row(grids().nth(0), 0)   # bỏ tick khách
+    check("Bỏ tick khách → ẩn cả bảng PO + item", grids().count() == 1, grids().count())
+    click_row(grids().nth(0), 0)   # tick lại
+    check("Tick lại → chỉ bảng PO (item cũ không tự hiện)", grids().count() == 2, grids().count())
+    click_row(grids().nth(1), 0); click_row(grids().nth(1), 0)
+    check("Bỏ tick PO → ẩn item", grids().count() == 2, grids().count())
     panel.get_by_text("Hiện bảng chi phí theo khách hàng").click(); wait(p)
     check("Tắt toggle → ẩn bảng", grids().count() == 0, grids().count())
     panel.get_by_text("Hiện bảng chi phí theo khách hàng").click(); wait(p)
