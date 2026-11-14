@@ -63,6 +63,8 @@ DATA_CHANGES_20261106 = {
     "company_expenses", "render_kpi_cards",
     # 15/11 module phụ tự nạp bản mới sau deploy (không cần Reboot app)
     "_module_stamps", "reload_changed_modules",
+    # 15/11 bảng tự cao đủ dòng + chỗ thanh cuộn ngang (dòng cuối không bị cắt), >10 dòng cuộn dọc
+    "_wrap_rows",
     # 15/11 chưa tick thì không mở: bỏ tự mở khi tìm ra 1 dòng (Trả NCC, Quản lý PO), danh sách cảnh báo thu gọn mặc định
     "render_today", "render_quote_approvals", "render_supplier_payments", "render_po_register", "render_urgent_wait",
     # 14/11 sửa tab Chi phí: tiền mọi bảng có dấu phân cách + đọc tỉ/triệu/nghìn (tests-audit/e2e_chi_phi, tests/test_expense_entry.py)

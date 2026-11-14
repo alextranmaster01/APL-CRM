@@ -491,6 +491,11 @@ def _wrap_rows(fn):
                 kw["row_height"] = max(68 if rh>36 else 34,image_height,rh)
             if isinstance(kw.get("height"), int) and len(df):      # chiều cao người gọi tính theo 36px/dòng -> nâng theo row_height thật
                 kw["height"] = max(kw["height"], min(720, 76 + kw["row_height"] * min(len(df), 10)))
+            elif kw.get("height") in (None, "auto") and len(df):
+                # 15/11 anh Alex: auto-height của Streamlit không trừ thanh cuộn ngang 14px (CSS ở trên) -> dòng cuối bị cắt chữ.
+                # Đặt cao = tiêu đề + đủ dòng (tối đa 10, nhiều hơn thì cuộn dọc) + chỗ cho thanh cuộn ngang.
+                n = min(len(df) + (kw.get("num_rows") == "dynamic"), 10)
+                kw["height"] = (n + 1) * kw["row_height"] + 3 + 16
             result = fn(data, *a, **kw)
             if changes and isinstance(result,pd.DataFrame) and len(result)==len(df):
                 result=result.astype(object).copy()
