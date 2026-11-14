@@ -518,204 +518,33 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             st.session_state["_v4_full_alerts"] = True
         else:
             st.warning("Không có quyền mở Trung tâm công việc; không thể liên kết cảnh báo này.")
-    sales_scope = {_str(x).casefold() for x in (my_customers or ())}
-    my_actions = ([a for a in actions if _str(a.get("Đối tác")).casefold() in sales_scope]
-                  if _str((user or {}).get("role")) == "Sales"
-                  else actions)
     with st.container(key="v4_command_home"):
         st.markdown(f'<div class="v4-overview-heading"><strong>TỔNG QUAN ĐIỀU HÀNH</strong>'
                     f'<span>APL CRM · {now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
-        # Secondary controls remain available through small, non-expanding popovers.
-        with st.container(key="v4_r1_toolbar"):
-            search_col, notice_col, task_col, source_col, nav_col = st.columns([2, 1, 1, 1, 1], gap="small")
-            with search_col:
-                with st.popover("🔎 Tìm nhanh PO / mã hàng", use_container_width=True):
-                    if "Kho hàng" in pages and see_price:
-                        query = st.text_input("Tìm PO / khách hàng / mã hàng",
-                            key="v4_home_global_search", placeholder="PO, khách, item code, part number…").strip()
-                        if query and not valid_sales:
-                            st.warning("Nguồn PO chưa được xác minh.")
-                        elif query:
-                            from erp_v4_drilldown import identity_for_row
-                            q = query.casefold()
-                            found, seen = [], set()
-                            for row in customer_orders:
-                                who, po = identity_for_row("db_customer_orders", row)
-                                if not who or not po:
-                                    continue
-                                if q not in who.casefold() and q not in po.casefold() and not any(
-                                        q in _str(row.get(k)).casefold() for k in
-                                        ("item_code", "item_name", "part_number")):
-                                    continue
-                                key = (who.casefold(), po.casefold())
-                                if key not in seen:
-                                    seen.add(key); found.append((who, po))
-                                if len(found) >= 20:
-                                    break
-                            st.caption(f"{len(found)} hồ sơ phù hợp · phân biệt khách hàng + PO")
-                            for i, (who, po) in enumerate(found):
-                                if st.button(f"📂 {po} · {who} ↗", key=f"v4_search_po_{i}",
-                                             width="stretch"):
-                                    _dossier(st, who, po, pages)
-                            if not found:
-                                st.info("Không tìm thấy PO hợp lệ trong nguồn đã được cấp quyền.")
-                    else:
-                        st.caption("Không có quyền xem hồ sơ PO.")
-            with notice_col:
-                with st.popover(f"🔔 Thông báo · {len(notices or ())}", use_container_width=True):
-                    for i, n in enumerate(list(notices or ())[:6]):
-                        label = _str(n.get("text") if isinstance(n, dict) else n)
-                        group = _str(n.get("_key") if isinstance(n, dict) else "")
-                        if st.button(label[:100] + " ↗", key=f"v4_notice_{i}", width="stretch"):
-                            if group.startswith("al:"):
-                                st.session_state["_erp_alert_open_group"] = group.removeprefix("al:")
-                            elif group == "mine":
-                                st.session_state["_erp_alert_open_group"] = "mine"
-                            elif group == "drive":
-                                st.session_state["_erp_alert_open_group"] = "drive"
-                            if "Trung tâm công việc" in pages:
-                                _go(st, "Trung tâm công việc", pages)
-                            else:
-                                st.warning("Không có quyền vào Trung tâm công việc.")
-                    if not notices:
-                        st.caption("Chưa có thông báo phiên làm việc.")
-            with task_col:
-                with st.popover(f"☑ Việc của tôi · {len(my_actions)}", use_container_width=True):
-                    for i, a in enumerate(my_actions[:8]):
-                        if st.button(f"{a.get('PO') or 'Chưa rõ PO'} · {a.get('Công việc')} ↗",
-                                     key=f"v4_my_task_{i}", width="stretch"):
-                            _open_detail(st, a, actions)
-                    if not my_actions:
-                        st.caption("Chưa có công việc xác minh được thuộc phạm vi này.")
-            with source_col:
-                num_errors = len(errors) + int(bool(drive_error))
-                with st.popover(f"{'⚠' if num_errors else '🛡'} Nguồn · {num_errors}",
-                                use_container_width=True):
-                    if errors:
-                        st.warning("Không đọc đủ nguồn: " + ", ".join(sorted(errors)))
-                    if drive_error:
-                        st.warning("Google Drive chưa xác thực; không được kết luận đủ chứng từ.")
-                        st.caption(_str(drive_error)[:180])
-                    if not num_errors:
-                        st.caption("Chưa thấy lỗi truy vấn trong phiên hiện tại.")
-                    if num_errors and "Hóa đơn & Chứng từ" in pages:
-                        if st.button("Xử lý nguồn chứng từ ↗", key="v4_r1_source_docs"):
-                            _go(st, "Hóa đơn & Chứng từ", pages)
-        with nav_col:
-            with st.popover("🧭 Lối tắt ↗", use_container_width=True):
-                st.caption("Mở phân hệ hoặc hồ sơ thực tế; không xử lý trên trang tổng quan.")
-                with st.expander("🔗 Luồng xử lý PO", expanded=False):
-                    with st.container(key="v4_workflow"):
-                        st.markdown("### 🔗 Luồng xử lý PO")
-                        st.caption("Mở đúng phân hệ tương ứng với mỗi bước.")
-                        steps = [
-                            ("📝 Báo giá","Báo giá", []),
-                            ("🛒 PO khách","Quản lý PO", []),
-                            ("📦 Đặt NCC","Tracking",["not_ordered","order_soon","late_ncc"]),
-                            ("🚚 Đang về","Tracking",["late_ncc","due_soon"]),
-                            ("🛃 Hải quan","Tracking",[]),
-                            ("✓ Giao hàng","Tracking",["overdue","follow_overdue","follow_today","ready"]),
-                            ("🧾 Hóa đơn","Hóa đơn & Chứng từ",["need_invoice","doc_review"]),
-                            ("💳 Công nợ","Hóa đơn & Chứng từ",[]),
-                        ]
-                        active = [(label, page, kinds) for label,page,kinds in steps if page in pages]
-                        if active:
-                            # Consistent 4-column steps: eight tiny equal-width tiles were unreadable.
-                            for start in range(0, len(active), 2):
-                                subset = active[start:start + 2]
-                                row = st.columns(len(subset), gap="small")
-                                for offset, (label, page, kinds) in enumerate(subset):
-                                    i = start + offset
-                                    count = sum(len((alerts or {}).get(g, [])) for g in kinds) if kinds else None
-                                    with row[offset]:
-                                        with st.container(key=f"v4_flow_step_{i}"):
-                                            text = label + (f"\n{count} cảnh báo" if count is not None else "\nMở phân hệ")
-                                            if st.button(text + " ↗", key=f"v4_flow_go_{i}", width="stretch"):
-                                                if label.startswith("🛃"):
-                                                    st.session_state["_workflow_focus"] = {"kind": "customs", "po": "", "customer": ""}
-                                                    st.session_state["_pending_nav"] = "Tracking"
-                                                    st.rerun()
-                                                _go(st, page, pages)
-                        if valid_sales:
-                            st.caption(f"PO có khách + mã PO trong nguồn bán: {unique_customer_pos(customer_orders)}. "
-                                       "Số cảnh báo không đồng nghĩa số PO hoàn thành.")
-                        if tracking_rows is not None and "Tracking" in pages:
-                            from erp_v4_drilldown import tracking_groups
-                            _v4_flow_track = tracking_groups(tracking_rows, now)
-                            _all = sum(len(x) for x in _v4_flow_track.values())
-                            _delivered = len(_v4_flow_track["Đã giao"])
-                            if _all:
-                                _pct = 100 * _delivered / _all
-                                st.markdown(
-                                    f'<div class="v4-workflow-progress" role="img" aria-label="Đã giao {_delivered} trên {_all} PO">'
-                                    f'<span style="width:{_pct:.2f}%"></span></div>',
-                                    unsafe_allow_html=True)
-                                st.caption(f"Đã giao theo Tracking: {_delivered}/{_all} PO ({_pct:.0f}%). "
-                                           "Không phải tỷ lệ hoàn thành toàn bộ quy trình.")
-                with st.expander("📋 PO gần đây", expanded=False):
-                    with st.container(key="v4_recent_orders"):
-                        head, more = st.columns([4, 1], vertical_alignment="center")
-                        head.markdown("### 📋 Đơn hàng gần đây")
-                        if more.button("PO tháng này ↗", key="v4_recent_orders_all",
-                                       disabled=not (valid_sales and see_price)):
-                            _po_filter(st, year=now.year, month=now.month); _go(st, "Quản lý PO", pages)
-                        if valid_sales and see_price:
-                            from erp_v4_drilldown import identity_for_row
-                            po_latest = {}
-                            for row in customer_orders:
-                                who, po = identity_for_row("db_customer_orders", row)
-                                if not who or not po:
-                                    continue
-                                d = _day(row.get("order_date"))
-                                key = (who.casefold(), po.casefold())
-                                rank = (d.toordinal() if d else -1, po.casefold())
-                                if key not in po_latest or rank > po_latest[key][0]:
-                                    po_latest[key] = (rank, who, po)
-                            recent = sorted(po_latest.values(), key=lambda rec: rec[0], reverse=True)[:3]
-                            if recent:
-                                for index, (_, who, po) in enumerate(recent):
-                                    with st.container(key=f"v4_recent_po_row_{index}"):
-                                        info, open_col = st.columns([5, 1], vertical_alignment="center")
-                                        info.markdown(f"**{escape(po)}** · {escape(who)}")
-                                        if open_col.button("Hồ sơ ↗", key=f"v4_recent_po_open_{index}",
-                                                           width="stretch"):
-                                            _dossier(st, who, po, pages)
-                            else:
-                                st.caption("Chưa có PO với đủ mã khách hàng và mã PO để liên kết an toàn.")
-                        else:
-                            st.caption("Không có quyền xem hoặc nguồn đơn hàng chưa xác minh được.")
-                with st.expander("⚡ Thao tác nhanh", expanded=False):
-                    with st.container(key="v4_shortcuts"):
-                        st.markdown("### ⚡ Thao tác nhanh")
-                        quick=[("📝 Tạo báo giá","Báo giá"),("🛒 Mở hồ sơ PO","Quản lý PO"),
-                               ("📦 Kho hàng","Kho hàng"),("🚚 Giao hàng","Tracking"),
-                               ("🧾 Chứng từ","Hóa đơn & Chứng từ"),("📊 Báo cáo","Dashboard")]
-                        permitted_quick = [(label,page) for label,page in quick if page in pages]
-                        for start in range(0,len(permitted_quick),3):
-                            row = st.columns(3,gap="small")
-                            for j,((label,page),col) in enumerate(zip(permitted_quick[start:start+3],row)):
-                                i=start+j
-                                with col:
-                                    with st.container(key=f"v4_quick_tile_{i}"):
-                                        if st.button(label+" ↗",key=f"v4_quick_{i}",width="stretch"):
-                                            _go(st,page,pages)
-        if errors or drive_error:
-            st.caption(f"⚠ {len(errors)} nguồn bị lỗi" +
-                       (" · Drive chưa xác thực" if drive_error else "") +
-                       " · Xem mục Nguồn để kiểm tra.")
+        # 14/11 anh Alex: bỏ hàng 5 nút (Tìm nhanh/Thông báo/Việc của tôi/Nguồn/Lối tắt) - trùng ô tìm, chuông, menu trái.
+        # Lỗi nguồn chỉ hiện khi CÓ lỗi, kèm nút xử lý.
+        if errors:
+            st.warning("⚠ Không đọc đủ dữ liệu: " + ", ".join(sorted(errors)) + " · số liệu có thể thiếu")
+        if drive_error:
+            # 14/11 anh Alex: 1 chạm - bấm chính dòng cảnh báo là mở cách sửa tại chỗ (bỏ nút "Xử lý" chỉ chuyển tab).
+            with st.container(key="v4_drive_warn"), st.expander("⚠ Google Drive chưa xác thực, chưa kết luận đủ chứng từ · bấm xem cách sửa"):
+                st.caption("Nguyên nhân: " + _str(drive_error)[:180])
+                st.write("**Cách sửa:** Streamlit → Settings → Secrets → kiểm Google OAuth Client ID, Client Secret, Refresh Token "
+                         "cùng 1 ứng dụng OAuth. Cấp lại refresh token bằng đúng Gmail, lưu Secrets rồi bấm Kiểm tra lại.")
+                if st.button("↻ Kiểm tra lại kết nối Drive", key="v4_drive_recheck"):
+                    st.cache_data.clear()
+                    st.rerun()
+        can_profit = see_price and see_cost
         kpis = [
             ("💠", "Doanh số PO T"+str(month), _fmt(monthly[month]) if see_price and valid_sales else "🔒" if not see_price else "—",
              "PO khách đã lưu · VND", "teal", "sales"),
-            ("◈", "Lãi sau phí T"+str(month), _fmt(prof) if see_price and see_cost and valid_hist else "🔒" if not (see_price and see_cost) else "—",
-             f"{covered} dòng đủ dữ liệu", "violet", "profit"),
-            ("↗", "Biên lợi nhuận", f"{margin:.1f}%" if margin is not None and see_price and see_cost and valid_hist else "🔒" if not (see_price and see_cost) else "—",
-             "Trên các dòng đủ chi phí", "green", "profit"),
+            ("◈", "Lãi sau phí T"+str(month), _fmt(prof) if can_profit and valid_hist else "🔒" if not can_profit else "—",
+             (f"Biên {margin:.1f}%" if margin is not None and can_profit and valid_hist else "Biên —") + f" · {covered} dòng đủ phí",
+             "violet", "profit"),
             ("▤", "Phải thu chưa xác nhận", _fmt(ar) if see_price and valid_pay else "🔒" if not see_price else "—",
              "Theo bảng thanh toán · VND", "blue", "ar"),
             ("⬡", "Kế hoạch trả NCC", _fmt(ap) if can_pay_supplier and ap is not None else "🔒" if not can_pay_supplier else "—",
              "Dự tính chưa trả · VND", "purple", "ap"),
-            ("▣", "Tiền mặt", "—", "Chưa có số dư tiền được đối chiếu", "aqua", "gap"),
-            
         ]
         with st.container(key="v4_kpi_row"):
             cols = st.columns(len(kpis), gap="small")
@@ -752,29 +581,27 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                 h1.markdown(f"### 🚨 Công việc ưu tiên ({len(actions)})")
                 if h2.button("Tất cả →", key="v4_priority_all"):
                     _open_all(st) if "Trung tâm công việc" in pages else _open_detail(st, actions[0], actions) if actions else None
-                labels = (("Quá hạn / khẩn","red"), ("Hôm nay","gold"), ("Sắp đến hạn","blue"))
-                columns = st.columns(3, gap="small")
-                for i, ((label, tone), c) in enumerate(zip(labels, columns)):
-                    with c:
-                        with st.container(key=f"v4_kanban_{tone}"):
-                            st.markdown(f"<div class='v4-kanban-title'>{escape(label)} "
-                                        f"<b>{len(groups[label])}</b></div>", unsafe_allow_html=True)
-                            for j, a in enumerate(groups[label][:2]):
+                # 14/11 anh Alex: việc ưu tiên gom theo mức, mỗi mức 1 dòng ▸ thu gọn (bấm mới hiện việc) - đỡ tốn chỗ, đỡ loạn mắt.
+                any_job = False
+                with st.container(key="v4_urgent_list"):
+                    for gi, (ico, g, name) in enumerate((("🔴", "Quá hạn / khẩn", "Quá hạn / khẩn"), ("🟡", "Hôm nay", "Hôm nay"),
+                                                         ("🔵", "Sắp đến hạn", "Sắp đến hạn"), ("📄", "Cần hoàn thiện", "Cần hoàn thiện hồ sơ"))):
+                        rows = groups[g]
+                        if not rows:
+                            continue
+                        any_job = True
+                        with st.expander(f"{ico} {name} · {len(rows)}", expanded=False):
+                            for j, a in enumerate(rows[:5]):
                                 who = _str(a.get("Đối tác")) or "Chưa rõ đối tác"
                                 po = _str(a.get("PO")) or "Chưa rõ PO"
                                 due = _str(a.get("Hạn / tình trạng")) or "Chưa xác minh hạn"
-                                if st.button(f"{po}\n\n{a.get('Công việc')}\n\n{who} · {due} ↗",
-                                             key=f"v4_kb_{i}_{j}", width="stretch"):
+                                if st.button(f"**{po}** · {a.get('Công việc')} · {who} · {due} ↗",
+                                             key=f"v4_kb_{gi}_{j}", width="stretch"):
                                     _open_detail(st, a, actions)
-                            if not groups[label]:
-                                st.caption("Chưa có cảnh báo trong nhóm")
-                            if len(groups[label]) > 2:
-                                if st.button(f"+{len(groups[label])-2} việc →", key=f"v4_kb_more_{i}"):
-                                    _open_all(st) if "Trung tâm công việc" in pages else _open_detail(st, groups[label][2], actions)
-                missing = len(groups["Cần hoàn thiện"])
-                if missing:
-                    if st.button(f"📄 Cần hoàn thiện hồ sơ / thông tin · {missing} việc →", key="v4_missing_details"):
-                        _open_all(st) if "Trung tâm công việc" in pages else _open_detail(st, groups["Cần hoàn thiện"][0], actions)
+                            if len(rows) > 5 and st.button(f"+{len(rows)-5} việc khác →", key=f"v4_kb_more_{gi}"):
+                                _open_all(st) if "Trung tâm công việc" in pages else _open_detail(st, rows[5], actions)
+                    if not any_job:
+                        st.success("✅ Không có việc tồn.")
         with tracking_col:
             with st.container(key="v4_tracking"):
                 st.markdown("### 📦 Trạng thái đơn hàng")
@@ -787,9 +614,17 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     # CSS gradient uses theme tokens; only numerical angles come from actual data.
                     st.markdown(f'<div class="v4-donut" style="--p1:{s1:.2f}%;--p2:{s2:.2f}%;--p3:{s3:.2f}%">'
                                 f'<div><strong>{n}</strong><span>PO KH</span></div></div>',unsafe_allow_html=True)
+                    # 14/11 1 chạm: mỗi nhóm thu gọn ▸, mở ra là PO cụ thể; bấm PO -> Tracking đúng PO đó (không mở tab chung chung).
                     for i, (name,rs) in enumerate(by.items()):
-                        if st.button(f"{name}: {len(rs)} PO ↗",key=f"v4_track_group_{i}",width="stretch"):
-                            _go(st, "Tracking", pages)
+                        if not rs:
+                            continue
+                        with st.expander(f"{name}: {len(rs)} PO"):
+                            for j, row in enumerate(rs[:8]):
+                                who, po = identity_for_row("crm_tracking", row)
+                                if st.button(f"{po} · {who} ↗", key=f"v4_track_group_{i}_{j}", width="stretch"):
+                                    _go(st, "Tracking", pages, {"PO": po, "Đối tác": who, "_target_kind": "tracking"})
+                            if len(rs) > 8 and st.button(f"+{len(rs)-8} PO khác →", key=f"v4_track_group_{i}"):
+                                _go(st, "Tracking", pages)
                 else:
                     st.caption("Nguồn Tracking không khả dụng hoặc không có quyền.")
 
@@ -802,7 +637,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                     actual=monthly
                     target=actual_target(targets or [],now.year)
                     months=list(range(1,month+1))
-                    chart=pd.DataFrame({"Tháng":[f"T{m}" for m in months],
+                    chart=pd.DataFrame({"Tháng":[f"T{m:02d}" for m in months],   # T01..: tránh xếp T1,T10,T11,T2
                                         "Actual":[actual[m] for m in months]}).set_index("Tháng")
                     if target:
                         chart["Target"]=[target.get(m,float("nan")) for m in months]
@@ -813,7 +648,6 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                                             format_func=lambda m:f"T{m}/{now.year}",key="v4_chart_month")
                         if st.button(f"Mở PO T{chosen} →",key="v4_chart_source",width="stretch"):
                             _po_filter(st, year=now.year, month=chosen); _go(st, "Quản lý PO", pages)
-                    st.caption("Target là kế hoạch; Forecast chưa có nguồn xác thực.")
                 else:
                     st.caption("Chưa có quyền hoặc số liệu.")
         with customer_col:

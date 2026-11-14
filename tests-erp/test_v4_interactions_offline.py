@@ -104,9 +104,10 @@ def test_home_smoke_all_primary_cards_and_widgets_render():
     st=MockStreamlit()
     render(st)
     keys={key for kind,key in st.seen if kind == "button"}
-    assert {f"v4_kpi_go_{i}" for i in range(6)}.issubset(keys)
-    assert {"v4_kb_1_0", "v4_my_task_0", "v4_track_group_0",
-            "v4_customer_0", "v4_chart_source", "v4_recent_po_open_0"}.issubset(keys)
+    # 14/11: 4 ô số (bỏ Tiền mặt luôn trống, gộp Biên vào Lãi); bỏ hàng 5 nút trùng (Việc của tôi/PO gần đây/Lối tắt...)
+    assert {f"v4_kpi_go_{i}" for i in range(4)} <= keys and "v4_kpi_go_4" not in keys
+    assert {"v4_kb_1_0", "v4_track_group_1_0", "v4_customer_0", "v4_chart_source"}.issubset(keys)
+    assert not any(k.startswith(("v4_my_task_", "v4_recent_po_open_", "v4_flow_go_", "v4_notice_", "v4_quick_")) for k in keys)
     assert "_v4_drill" not in st.session_state
     assert st.session_state["_v4_full_alerts"] is False
 
@@ -122,24 +123,20 @@ def _click(key, **changes):
 
 
 @pytest.mark.parametrize("index,owner", [
-    (0, "Quản lý PO"), (1, "Dashboard"), (2, "Dashboard"),
-    (3, "Hóa đơn & Chứng từ"), (4, "Hóa đơn & Chứng từ"),
+    (0, "Quản lý PO"), (1, "Dashboard"),
+    (2, "Hóa đơn & Chứng từ"), (3, "Hóa đơn & Chứng từ"),
 ])
 def test_finance_kpis_open_real_owning_tab(index, owner):
     st=_click(f"v4_kpi_go_{index}")
     assert st.session_state["_pending_nav"] == owner
 
 
-def test_unverified_cash_kpi_is_disabled_not_fabricated():
-    st=MockStreamlit(click="v4_kpi_go_5")
-    render(st)
-    assert "_pending_nav" not in st.session_state
-
-
-def test_recent_po_opens_composite_hub_not_inline_detail():
-    st=_click("v4_recent_po_open_0")
-    assert st.session_state["_pending_unified_po"]==("A","PO-1")
-    assert st.session_state["_pending_nav"]=="Kho hàng"
+def test_order_status_opens_tracking_on_exact_po():
+    """14/11 1 chạm: Trạng thái đơn hàng -> bấm PO cụ thể -> Tracking đúng PO (không mở tab chung)."""
+    st=_click("v4_track_group_1_0")
+    assert st.session_state["_pending_nav"]=="Tracking"
+    assert st.session_state["_workflow_focus"]["po"]
+    assert st.session_state["_workflow_focus"]["kind"]=="tracking"
 
 
 def test_customer_ranking_opens_po_owner_not_inline_dossier():
@@ -157,19 +154,13 @@ def test_kanban_alert_opens_owner_and_preserves_exact_record():
     assert focus["group"]=="follow_today"
 
 
-def test_workflow_opens_owner_without_inline_table():
-    st=_click("v4_flow_go_2")
-    assert st.session_state["_pending_nav"]=="Tracking"
-
-
 # 600 deterministic interaction scenarios validating the new R1 contract.
 # These checks use actual Python renderer and mocked Streamlit controls only;
 # browser pixels, live credentials and database mutations are out of scope.
 @pytest.mark.parametrize("case", range(100))
 def test_acceptance_600_kpi_goes_to_verified_owner(case):
-    index=case % 5
-    owner=("Quản lý PO","Dashboard","Dashboard","Hóa đơn & Chứng từ",
-           "Hóa đơn & Chứng từ")[index]
+    index=case % 4
+    owner=("Quản lý PO","Dashboard","Hóa đơn & Chứng từ","Hóa đơn & Chứng từ")[index]
     st=_click(f"v4_kpi_go_{index}",
               user={"full_name":f"ROLE-{case}","role":"Giám đốc","username":"test"})
     assert st.session_state["_pending_nav"]==owner
@@ -185,26 +176,6 @@ def test_acceptance_600_customer_bar_no_detail_on_home(case):
 
 
 @pytest.mark.parametrize("case", range(100))
-def test_acceptance_600_workflow_routes_to_real_module(case):
-    index=case%6
-    st=_click(f"v4_flow_go_{index}")
-    expected=("Báo giá","Quản lý PO","Tracking","Tracking","Tracking","Tracking")[index]
-    assert st.session_state["_pending_nav"]==expected
-
-
-@pytest.mark.parametrize("case", range(100))
-def test_acceptance_600_sales_assignment_respects_customer_scope(case):
-    is_mine=case%2==0
-    st=MockStreamlit()
-    render_v4_home(**{**BASE,"st":st,
-        "user":{"full_name":"TEST SALE","username":"sales","role":"Sales"},
-        "my_customers":("A",) if is_mine else (),
-        "see_cost":False,"can_pay_supplier":False})
-    buttons={key for kind,key in st.seen if kind=="button"}
-    assert ("v4_my_task_0" in buttons) == is_mine
-
-
-@pytest.mark.parametrize("case", range(100))
 def test_acceptance_600_alert_goes_to_correct_po_and_customer(case):
     po=f"INDIVIDUAL-PO-{case:03d}"
     customer=f"CUSTOMER-{case%13}"
@@ -216,12 +187,3 @@ def test_acceptance_600_alert_goes_to_correct_po_and_customer(case):
     assert (focus["po"],focus["customer"],focus["kind"])==(po,customer,"follow")
 
 
-@pytest.mark.parametrize("case", range(100))
-def test_acceptance_600_recent_po_composite_identity(case):
-    who=f"CLIENT-{case:03d}"
-    po=f"SHARED-PO-{case%11:02d}"
-    orders=[{"customer":who,"po_number":po,"order_date":"2026-11-03","total_price":100},
-            {"customer":"OTHER","po_number":po,"order_date":"2026-10-01","total_price":900}]
-    st=_click("v4_recent_po_open_0",customer_orders=orders)
-    assert st.session_state["_pending_unified_po"]==(who,po)
-    assert st.session_state["_pending_nav"]=="Kho hàng"

@@ -93,7 +93,8 @@ jobs:
           keys = {b.key for b in at.button}
           assert "v4_kpi_go_0" in keys, "Missing Sales KPI"
           assert "v4_kb_1_0" in keys, "Missing today job"
-          assert "v4_track_group_0" in keys, "Missing Tracking overview"
+          track = sorted(k for k in keys if k and k.startswith("v4_track_group_") and k.count("_") == 4)
+          assert track, "Missing Tracking overview PO button"
 
           x = click(start(), "v4_kpi_go_0")
           assert x.session_state["_pending_nav"] == "Quản lý PO", "Sales KPI wrong owner"
@@ -101,12 +102,8 @@ jobs:
           assert x.session_state["_pending_nav"] == "Tracking", "Today job wrong owner"
           assert x.session_state["_workflow_focus"]["po"] == "V4-TEST-PO-001"
           assert x.session_state["_workflow_focus"]["customer"] == "V4-TEST-CUSTOMER"
-          x = click(start(), "v4_flow_go_0")
-          assert x.session_state["_pending_nav"] == "Báo giá", "Quote workflow wrong owner"
-          x = click(start(), "v4_track_group_0")
+          x = click(start(), track[0])   # 14/11: bấm PO cụ thể -> Tracking đúng PO
           assert x.session_state["_pending_nav"] == "Tracking", "Tracking status wrong owner"
-          x = click(start(), "v4_recent_po_open_0")
-          assert x.session_state["_pending_unified_po"] == ("V4-TEST-CUSTOMER", "V4-TEST-PO-001")
-          assert x.session_state["_pending_nav"] == "Kho hàng", "PO dossier wrong owner"
+          assert x.session_state["_workflow_focus"]["po"], "Tracking status lost PO"
           print("R1_OVERVIEW_DIRECT_NAVIGATION_PASSED")
           PY

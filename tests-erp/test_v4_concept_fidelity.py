@@ -20,23 +20,21 @@ def test_r1_home_has_six_actual_or_explicitly_unverified_kpis():
                  any(isinstance(t,ast.Name) and t.id=="kpis" for t in n.targets)]
     assert len(assignments)==1
     items=assignments[0].value
-    assert isinstance(items,ast.List) and len(items.elts)==6
+    # 14/11 anh Alex: 4 ô số (bỏ Tiền mặt luôn trống, Biên gộp vào ô Lãi)
+    assert isinstance(items,ast.List) and len(items.elts)==4
     kinds=[el.elts[-1].value for el in items.elts]
-    assert kinds==["sales","profit","profit","ar","ap","gap"]
-    assert '"Tiền mặt", "—"' in HOME
+    assert kinds==["sales","profit","ar","ap"]
+    assert '"Tiền mặt"' not in HOME
 
 
 def test_r2_home_puts_critical_work_above_analytics_and_hides_secondary_navigation():
     assert 'priority_col, tracking_col = st.columns([1.72, 1], gap="small")' in HOME
     assert 'analytics_col, customer_col = st.columns([1.72, 1], gap="small")' in HOME
     assert HOME.index("priority_col, tracking_col") < HOME.index("analytics_col, customer_col")
-    assert 'with nav_col:' in HOME
-    assert 'with st.popover("🧭 Lối tắt ↗", use_container_width=True):' in HOME
-    assert 'with st.expander("🔗 Luồng xử lý PO", expanded=False):' in HOME
-    assert 'with st.expander("📋 PO gần đây", expanded=False):' in HOME
-    assert 'with st.expander("⚡ Thao tác nhanh", expanded=False):' in HOME
-    assert 'row = st.columns(len(subset), gap="small")' in HOME
-    assert 'for start in range(0,len(permitted_quick),3):' in HOME
+    # 14/11 anh Alex: bỏ hàng 5 nút (Tìm nhanh/Thông báo/Việc của tôi/Nguồn/Lối tắt) - trùng ô tìm, chuông, menu trái
+    for gone in ("with nav_col:", "🧭 Lối tắt", "📋 PO gần đây", "⚡ Thao tác nhanh", "v4_r1_toolbar"):
+        assert gone not in HOME
+    assert 'with st.expander(f"{ico} {name} · {len(rows)}", expanded=False):' in HOME
 
 
 def test_approved_navigation_is_permission_gated_and_sidebar_visible():
@@ -71,9 +69,8 @@ def test_approved_visual_has_neon_gradients_not_uniform_blue():
 
 
 def test_approved_visual_uses_existing_business_actions():
-    for key in ("v4_kpi_go_", "v4_kb_", "v4_flow_go_", "v4_track_group_",
-                "v4_customer_", "v4_notice_", "v4_quick_", "v4_my_task_",
-                "v4_dossier_hub"):
+    for key in ("v4_kpi_go_", "v4_kb_", "v4_track_group_",
+                "v4_customer_", "v4_dossier_hub"):
         assert key in HOME
     render = HOME.split("def render_v4_home(", 1)[1]
     assert "_render_drilldown(" not in render

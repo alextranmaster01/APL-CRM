@@ -12604,7 +12604,26 @@ if MY_CUSTOMERS:
                "bad" if _late else "warn", key="mine")
     else: st.session_state.get("_notices", {}).pop("mine", None)
 _notices = [dict(v,_key=k) for k,v in st.session_state.get("_notices", {}).items()]
-_n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn"))
+# 14/11 anh Alex: chuông có "Đã xem" -> số về 0, chỉ hiện lại khi nội dung cảnh báo đổi (cảnh báo mới). Lưu crm_settings theo user; thiếu bảng thì giữ trong phiên.
+_BELL_KEY = "bell_seen:" + safe_str(CURRENT_USER.get("username"))
+def _bell_seen():
+    if "_bell_seen" not in st.session_state:
+        seen = {}
+        try:
+            r = supabase.table("crm_settings").select("value").eq("key", _BELL_KEY).limit(1).execute().data or []
+            seen = json.loads(r[0]["value"] or "{}") if r else {}
+        except Exception: pass
+        st.session_state["_bell_seen"] = seen if isinstance(seen, dict) else {}
+    return st.session_state["_bell_seen"]
+def _bell_mark_seen():
+    seen = {n["_key"]: n["text"] for n in _notices}
+    st.session_state["_bell_seen"] = seen
+    try: supabase.table("crm_settings").upsert({"key": _BELL_KEY, "value": json.dumps(seen, ensure_ascii=False)[:20000],
+                                                "updated_by": safe_str(CURRENT_USER.get("username"))}).execute()
+    except Exception: pass
+_seen_map = _bell_seen()
+for _n in _notices: _n["_seen"] = _seen_map.get(_n["_key"]) == _n["text"]
+_n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn") and not n["_seen"])
 
 # V4: one-row header with role-scoped top navigation. Preserve authorization source.
 # The legacy _search_page value is kept for source compatibility, but NO fake search widget is rendered.
@@ -12637,7 +12656,10 @@ with st.container(key="crm_header"):
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
             if not _notices: st.caption("Không có thông báo.")
-            for _n in sorted(_notices, key=lambda n: {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3)):
+            elif _n_alarm: st.button("✓ Đã xem hết", key="bell_seen_all", on_click=_bell_mark_seen, help="Số trên chuông về 0; chỉ hiện lại khi có cảnh báo mới")
+            _seen_cap = False
+            for _n in sorted(_notices, key=lambda n: (n["_seen"], {"bad": 0, "warn": 1, "info": 2}.get(n["level"], 3))):
+                if _n["_seen"] and not _seen_cap: st.caption("Đã xem"); _seen_cap = True
                 if _n["_key"].startswith("al:") or _n["_key"]=="mine":
                     if st.button("✏️ "+_n["text"],key="notice_progress_"+_n["_key"],width="stretch"):
                         _al_group = _n["_key"].removeprefix("al:")
@@ -12680,7 +12702,7 @@ with st.sidebar:
     # Reference navigation: real, role-authorized tabs only; same callbacks.
     _sb_group = None
     for _p in NAV_PAGES:
-        if _p == "Trung tâm công việc" and "Việc hôm nay" in NAV_PAGES and _nav != _p: continue   # UX B: trùng "Việc của tôi"; chuông/cảnh báo vẫn mở được trang này
+        # 14/11 anh Alex: hiện lại Trung tâm công việc trong menu (trước bị ẩn vì trùng "Việc của tôi")
         _sb_group_next = NAV_GROUPS.get(_p, "Khác")
         if _sb_group != _sb_group_next:
             _sb_group = _sb_group_next
