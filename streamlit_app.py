@@ -1255,6 +1255,7 @@ def recovery_invalidate():
     from crm_recovery import TABLES
     for table in TABLES + ("crm_data_backups",):
         _bump(table)
+    _app_memo("recovery_gen").clear()   # xoá/khôi phục -> lần chạy sau đọc lại phiên bản dữ liệu ngay
     _RUN_CACHE.clear()
     st.cache_data.clear()
     # Prevent a stale editor in this session from saving deleted rows back.
@@ -4359,7 +4360,8 @@ def stock_setting_mode():
     import erp_stock
     if not _stock_table_ok("crm_settings"): return "warn"
     try:
-        r = supabase.table("crm_settings").select("value").eq("key", "stock_negative").limit(1).execute().data or []
+        r = cached_query("setting:stock_negative", ("crm_settings",),   # 14/11: không đọc DB mỗi lần bấm (Master data/Kho)
+                         lambda: supabase.table("crm_settings").select("value").eq("key", "stock_negative").limit(1).execute().data or [])
         return erp_stock.stock_mode(r[0].get("value") if r else "")
     except Exception: return "warn"
 
@@ -12775,9 +12777,18 @@ t_issue = _nav == "Issue"
 t_users = _nav == "Người dùng"
 t_docs = _nav == "Hóa đơn & Chứng từ"
 # Reject stale editors from other sessions after a deletion or restore.
+# 14/11 tăng tốc: trước đây gọi RPC này ở MỌI lần bấm (+1 lượt mạng). Nay dùng chung trong tiến trình tối đa RECOVERY_GEN_TTL giây;
+# xoá/khôi phục qua app xoá ngay (recovery_invalidate). Ghi dữ liệu vẫn an toàn: trigger crm_recovery_write_guard trên DB
+# so header phiên bản của phiên với phiên bản thật -> phiên cũ không ghi đè được dù kiểm ở đây trễ vài giây.
+RECOVERY_GEN_TTL = 30
+def recovery_generation_now():
+    memo = _app_memo("recovery_gen"); e = memo.get("v")
+    if e and time.time() - e[1] < RECOVERY_GEN_TTL: return e[0]
+    g = _raw_supabase.rpc("crm_recovery_generation",{}).execute().data
+    if not isinstance(g,str): raise ValueError("Thiếu phiên bản dữ liệu")
+    memo["v"] = (g, time.time()); return g
 try:
-    _recovery_generation=_raw_supabase.rpc("crm_recovery_generation",{}).execute().data
-    if not isinstance(_recovery_generation,str): raise ValueError("Thiếu phiên bản dữ liệu")
+    _recovery_generation=recovery_generation_now()
 except Exception:
     st.error("Không xác minh được phiên dữ liệu. Hãy tải lại trước khi tiếp tục chỉnh sửa.")
     st.stop()
@@ -19506,7 +19517,11 @@ if t_docs:
     if st.session_state.get("_doc_msg"): st.success(st.session_state.pop("_doc_msg"))
     _live = [r for r in _docs if not is_true(r.get("deleted"))]
     try:
-        _recovery_locked_docs=recovery_locked_doc_ids()
+        # chỉ để HIỂN THỊ thùng rác: chứng từ bị khoá chỉ đổi khi xoá/khôi phục (= đổi phiên bản dữ liệu) -> nhớ theo phiên bản.
+        # Thao tác khôi phục/xoá hẳn vẫn kiểm lại thật qua protect_recovery_documents().
+        _lk = _app_memo("recovery_locked_docs")
+        if _lk.get("gen") != _recovery_generation: _lk.update(gen=_recovery_generation, ids=recovery_locked_doc_ids())
+        _recovery_locked_docs=set(_lk["ids"])
     except Exception:
         st.error("Không xác minh được bảo vệ bản chụp chứng từ. Chưa mở chức năng khôi phục/xoá hẳn.")
         st.stop()
