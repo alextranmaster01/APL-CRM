@@ -6,6 +6,31 @@ if hasattr(_time_tz, "tzset"): _time_tz.tzset()
 del _os_tz, _time_tz
 from urllib.parse import urlparse
 import streamlit as st
+# 15/11: deploy mới mà Streamlit Cloud không nạp lại module phụ (erp_*.py...) -> tab Chi phí vẫn bản cũ tới khi Reboot.
+# Mỗi lần chạy: stat file các module cùng thư mục app (~30 file, <1 ms, không gọi DB); có file đổi -> bỏ hết khỏi
+# sys.modules để lệnh import bên dưới nạp bản mới đồng bộ (không reload lẻ từng file -> tránh lẫn hàm cũ/mới).
+@st.cache_resource(show_spinner=False)
+def _module_stamps():
+    return {}
+
+def reload_changed_modules(root=None, stamps=None):
+    import sys, os
+    root = root or os.path.dirname(os.path.abspath(__file__))
+    seen = _module_stamps() if stamps is None else stamps
+    local, changed = [], False
+    for name, mod in list(sys.modules.items()):
+        f = getattr(mod, "__file__", None)
+        if name == "__main__" or not f or os.path.dirname(os.path.abspath(f)) != root: continue
+        try: t = os.stat(f).st_mtime_ns
+        except OSError: continue
+        local.append(name)
+        changed |= seen.get(name, t) != t
+        seen[name] = t
+    if changed:
+        for name in local: sys.modules.pop(name, None)
+    return changed
+
+reload_changed_modules()
 # Streamlit can delete a watched module from sys.modules during an import while
 # hot-reloading on Cloud. Python's importlib then raises a transient KeyError.
 # Retry exactly once; any repeat or genuine error is allowed to surface.
@@ -466,6 +491,11 @@ def _wrap_rows(fn):
                 kw["row_height"] = max(68 if rh>36 else 34,image_height,rh)
             if isinstance(kw.get("height"), int) and len(df):      # chiều cao người gọi tính theo 36px/dòng -> nâng theo row_height thật
                 kw["height"] = max(kw["height"], min(720, 76 + kw["row_height"] * min(len(df), 10)))
+            elif kw.get("height") in (None, "auto") and len(df):
+                # 15/11 anh Alex: auto-height của Streamlit không trừ thanh cuộn ngang 14px (CSS ở trên) -> dòng cuối bị cắt chữ.
+                # Đặt cao = tiêu đề + đủ dòng (tối đa 10, nhiều hơn thì cuộn dọc) + chỗ cho thanh cuộn ngang.
+                n = min(len(df) + (kw.get("num_rows") == "dynamic"), 10)
+                kw["height"] = (n + 1) * kw["row_height"] + 3 + 16
             result = fn(data, *a, **kw)
             if changes and isinstance(result,pd.DataFrame) and len(result)==len(df):
                 result=result.astype(object).copy()

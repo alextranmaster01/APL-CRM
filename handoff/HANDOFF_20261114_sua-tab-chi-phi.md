@@ -52,3 +52,9 @@ Anh Alex: mọi item không động vào thì không mở; tick mới mở, xong
 - Danh sách cảnh báo thu gọn mặc định: đợt trả NCC quá hạn (`render_today`), báo giá chờ duyệt (`render_quote_approvals`), giao gấp (`render_urgent_wait`).
 - Giữ nguyên: QC tự mở sau khi bấm Nhận hàng (bước tiếp của thao tác anh vừa làm), focus từ Việc cần làm.
 - Test: tests-audit/e2e_tu_an_sau_xong_viec/e2e_tick_moi_mo.py (7/7 PASS), e2e_quan_ly_po.py cập nhật bước tick; SP01 đổi theo rule mới.
+
+## Đợt 4 (15/11): module phụ tự nạp bản mới sau deploy
+Lỗi: merge #256 xong, app main vẫn hiện tab Chi phí bản #252. Streamlit Cloud không nạp lại `erp_expenses.py`, phải Reboot app mới thấy.
+- `reload_changed_modules()` (đầu streamlit_app.py, trước mọi import erp_*): stat file các module cùng thư mục app. Có file đổi thì bỏ HẾT module cục bộ khỏi sys.modules, để import nạp bản mới đồng bộ. Mốc lưu trong `_module_stamps` (cache_resource).
+- Chi phí: 0,06 ms mỗi lần chạy, 0 lần gọi DB.
+- Test: tests/test_module_reload.py; e2e tests-audit/e2e_tu_nap_module/e2e_deploy_moi.py (server chạy `--server.fileWatcherType none` giả lập Cloud). Main cũ: FAIL (vẫn bản cũ). Bản sửa: PASS.
