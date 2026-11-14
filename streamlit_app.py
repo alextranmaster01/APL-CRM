@@ -4772,6 +4772,13 @@ def read_table_cached(table):
 
 _QUERY_STORE = _app_memo("query_store")   # key -> (phiên bản các bảng, lúc đọc, kết quả pickle, epoch)
 
+def company_expenses():
+    """Sổ chi phí: đọc 1 lần mỗi lần chạy trang (Dashboard trước đây đọc 2 lần). Lần chạy sau / sau khi ghi đọc lại -> luôn mới."""
+    if "rpc:company_expenses" not in _RUN_CACHE:
+        from erp_expenses import read_rows
+        _RUN_CACHE["rpc:company_expenses"] = read_rows(supabase)
+    return [dict(r) for r in _RUN_CACHE["rpc:company_expenses"]]
+
 def cached_query(key, tables, fn):
     """Kết quả 1 truy vấn nhỏ (fn) dùng chung, đọc lại ngay khi 1 trong các bảng `tables` bị ghi qua app; quá CACHE_TTL giây thì
     trả bản đang có và đọc lại ở nền (như _read_table_shared). Lỗi KHÔNG được cache (raise như gọi thẳng). key phải duy nhất."""
@@ -11685,7 +11692,7 @@ def report_data(a, b, today=None):
     due = [p for p in pays if not is_paid_row(p) and safe_str(p.get("invoice_no")) and parse_date(p.get("eta_payment"))]
     hist, sups = fetch_all_rows("crm_shared_history"), fetch_all_rows("db_supplier_orders")
     from erp_expenses import read_rows as read_company_expenses
-    _report_expenses = read_company_expenses(supabase)
+    _report_expenses = company_expenses()
     prof = []
     for (cus, po), rs in sorted(pos.items(), key=lambda x: x[0][1]):
         p = po_profit_actual(po, cus, hist, sups, sp, dc, is_epe_customer(cus), dl, expenses=_report_expenses)
@@ -13054,7 +13061,7 @@ def render_kpi_cards():
     if see_price and see_pay:
         try:
             from erp_expenses import read_rows as read_company_expenses
-            exp = read_company_expenses(supabase)
+            exp = company_expenses()
         except Exception as e: exp_err = str(e)[:120]
     gp = K.gross_profit(fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_shared_history"), d0, d1, cmatch=customer_match, **H) if see_price and see_cost else None
     cf = K.cash_flow(pays, sp, exp, d0, d1, is_paid=is_paid_row, done_status=SUP_PAY_DONE, **H) if see_price and see_pay else None
@@ -13166,7 +13173,7 @@ if t1:
     from erp_expenses import read_rows as read_company_expenses
     _company_expense_rows, _company_expense_error = [], False
     if can("see_cost") and can("see_price"):
-        try: _company_expense_rows = read_company_expenses(supabase)
+        try: _company_expense_rows = company_expenses()
         except Exception: _company_expense_error = True
     _expense_years = {str(r["expense_date"])[:4] for r in _company_expense_rows}
     years = sorted((y for y in _expense_years | set(rev["Year"]) | set(cost["Year"]) | set(prof["Year"]) if y.isdigit() and len(y) == 4), reverse=True)

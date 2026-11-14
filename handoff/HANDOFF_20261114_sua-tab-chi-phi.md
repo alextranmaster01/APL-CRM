@@ -34,6 +34,10 @@
 - Backup: project files backup/main_16bd187_truoc-sua-tab-chi-phi/.
 - Cột tiền chỉ tự định dạng khi dữ liệu là SỐ; bảng nào đã đổi sang chữ thì giữ nguyên.
 
+## Bổ sung 14/11 (coordinator): Dashboard đọc sổ chi phí 1 lần
+- `streamlit_app.company_expenses()`: đọc `crm_company_expense_snapshot` 1 lần/lần chạy (_RUN_CACHE, xoá mỗi lần chạy + sau khi ghi) → không bao giờ cũ.
+- Dùng ở `render_kpi_cards`, Dashboard (t1), `report_data` (Báo cáo quản trị trên Dashboard). Đo AppTest: Dashboard 2 → 1 lần gọi.
+- `_cost_snapshot` giữ đọc thẳng (hàm tài chính có khoá, không thuộc Dashboard). `report_data`: cập nhật hash duyệt trong tests-erp/test_financial_immutability.py.
 ## Đợt 2 (anh Alex 14/11 tối, đã duyệt ảnh concept)
 - Thẻ "Chi phí theo khách hàng" (`_cost_drill`): công tắc ẩn/hiện bảng; bảng 1 dòng/khách (Trị giá PO, Tổng chi phí, Lãi, Tiền mua NCC, End user, Buyer, Quản lý, GAP, Thuế NK, VAT NK, Vận chuyển, Chi phát sinh) → TICK khách hiện bảng PO của khách → TICK PO hiện item (`ITEM_COLS`). Bỏ tick = ẩn hết bảng con (xoá `expense_po_tbl_*`). Không còn danh sách dài.
 - "Sổ chi phí phát sinh" (`_ledger_by_customer`): bảng tổng theo khách → tick khách xem từng khoản.
