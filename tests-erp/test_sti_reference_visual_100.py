@@ -61,6 +61,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 DATA_CHANGES_20261106 = {
     # 14/11 Dashboard đọc sổ chi phí 1 lần/lần chạy (trước 2 lần) – cùng dữ liệu, ít truy vấn
     "company_expenses", "render_kpi_cards",
+    # 15/11 chưa tick thì không mở: bỏ tự mở khi tìm ra 1 dòng (Trả NCC, Quản lý PO), danh sách cảnh báo thu gọn mặc định
+    "render_today", "render_quote_approvals", "render_supplier_payments", "render_po_register", "render_urgent_wait",
     # 14/11 sửa tab Chi phí: tiền mọi bảng có dấu phân cách + đọc tỉ/triệu/nghìn (tests-audit/e2e_chi_phi, tests/test_expense_entry.py)
     "money_column_format", "money_words", "_money_input", "fmt_short", "render_exec_panel",
     # 13/11 T13: quỹ ngoại tệ, tỷ giá xuất quỹ bình quân (hàm mới); test tests-audit/test_m_fx_fund.py.

@@ -44,3 +44,11 @@
 - `cost_report` thêm `_items` vào po_rows (không đổi số).
 - RULE anh Alex (mọi tab): bảng chọn dòng: tick → hiện chi tiết; bỏ tick → ẩn mọi bảng liên quan. Đã rà các bảng ROW_PICK: Quản lý PO (choose_po → None), Tracking (_tracking_pending_grid_po="" xoá sel_po_act), Lịch sử báo giá (bỏ chọn làm trống), Việc của tôi/hàng đợi (chỉ điều hướng), Trả NCC (giữ tự mở khi lọc còn 1 đợt / từ việc – rule 07/11).
 - e2e tests-audit/e2e_chi_phi/e2e_chi_phi.py 21 bước PASS.
+
+## Đợt 3 (15/11): chưa tick thì không mở
+Anh Alex: mọi item không động vào thì không mở; tick mới mở, xong tự ẩn.
+- Trả NCC (`render_supplier_payments`): bỏ tự mở form khi tìm ra 1 đợt và khi chỉ còn 1 đợt. Đi từ Việc cần làm (anh đã bấm) vẫn mở đúng đợt.
+- Quản lý PO (`render_po_register`): gõ đúng số PO chỉ lọc, tick dòng mới mở công cụ PO.
+- Danh sách cảnh báo thu gọn mặc định: đợt trả NCC quá hạn (`render_today`), báo giá chờ duyệt (`render_quote_approvals`), giao gấp (`render_urgent_wait`).
+- Giữ nguyên: QC tự mở sau khi bấm Nhận hàng (bước tiếp của thao tác anh vừa làm), focus từ Việc cần làm.
+- Test: tests-audit/e2e_tu_an_sau_xong_viec/e2e_tick_moi_mo.py (7/7 PASS), e2e_quan_ly_po.py cập nhật bước tick; SP01 đổi theo rule mới.

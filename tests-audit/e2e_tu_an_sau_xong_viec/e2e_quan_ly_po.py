@@ -15,8 +15,10 @@ with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.environ.get("CHROME", "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome")); p = b.new_page(viewport={"width": 1600, "height": 1000})
     p.goto("http://localhost:8599/?s=tok-audit_gd"); wait(p, 6000)
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
-    box = p.get_by_placeholder("Tra cứu số PO", exact=False).first
+    box = p.get_by_placeholder("Tìm số PO", exact=False).first
     box.fill(OLD); box.press("Enter"); wait(p)
+    g0 = p.locator("[data-testid=stDataFrame]:visible").filter(has_text=OLD).first; bb0 = g0.bounding_box()   # 15/11: tick mới mở
+    p.mouse.move(bb0["x"] + 18, bb0["y"] + 55); p.wait_for_timeout(300); p.mouse.click(bb0["x"] + 18, bb0["y"] + 55); wait(p)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 4000)
     assert p.get_by_role("button", name="XÁC NHẬN PO (Lưu tất cả)").count(), "chưa mở bảng PO"
     p.screenshot(path=out + f"1_mo_{OLD}.png", full_page=True)
