@@ -1,4 +1,4 @@
-# HANDOFF 15/11 – Tách chi phí 3 loại (thread "Sửa tab Chi phí ver1") – WIP, CHƯA MERGE
+# HANDOFF 15/11 – Tách chi phí 3 loại (thread "Sửa tab Chi phí ver1")
 Nhánh: claude/chi-phi-3-loai (từ main c222387).
 ## Quyết định anh Alex
 Chi phí cho: Đơn hàng (khách+PO, chia xuống item theo trị giá, trừ lãi PO) / Khách hàng (khách, không PO, trừ lãi khách) / Chung công ty (trừ Net Profit tháng).
@@ -10,6 +10,6 @@ Không thêm tab: bảng khách thêm cột "Chi phí riêng khách"; tick khác
 - Net Profit tổng KHÔNG đổi (Σ 3 cấp = Chi bổ sung) → Dashboard khớp, không sửa Dashboard.
 ## Test
 - tests/test_expense_levels.py (5 PASS); pytest tests tests-erp tests-audit: 3994 PASS.
-- e2e tests-audit/e2e_chi_phi/e2e_chi_phi.py (đã thêm phần 3 loại): còn 3 FAIL – kịch bản chưa khớp (bảng PO thứ tự grid, bỏ tick khi đang giữ `_exp_keep_cus`, grid bảng tháng là nth khác). Chạy: bash restart server 8597 rồi chạy e2e (server RAM, phải khởi động lại mỗi lần).
+- e2e_chi_phi.py (thêm phần 3 loại: tìm PO, PO mới, chi phí riêng khách, chi phí chung, bảng tháng TỔNG = Net Profit) ALL PASS; e2e_bang_cao.py PASS. Ảnh: /mnt/project-files/audit/chi_phi_3_loai_20261115/
 ## Còn dở
-1. Sửa 3 FAIL e2e. 2. Chụp ảnh, PR, CI, merge. 3. Ghi memory.
+Xem PR ở cuối thread; lưu ý: lưu ở ô nhập nhanh làm ô tick khách trống nhưng panel vẫn mở (giới hạn Streamlit), đóng bằng nút ✖ Đóng.
