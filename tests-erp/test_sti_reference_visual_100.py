@@ -136,6 +136,8 @@ DATA_CHANGES_20261106 = {
     "subtabs", "render_po_register",
     # 14/11 Xoá PO bằng tick: nút 🗑 Xoá PO cạnh PO đang chọn + mật khẩu (PR #249)
     "po_delete_btn",
+    # 14/11 chuông "Đã xem hết" (e2e tests-audit/e2e_trung_tam_cong_viec/)
+    "_bell_seen", "_bell_mark_seen",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
