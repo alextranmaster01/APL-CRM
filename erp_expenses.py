@@ -436,12 +436,33 @@ ITEM_COLS = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", '
              ('Payback(%)', 'Hoàn lại (payback)')]
 
 def _picked(st, pd, df, key, money_cols, hint):
-    """Bảng chọn 1 dòng: bấm 1 dòng -> trả chỉ số dòng (chi tiết hiện ngay bên dưới, chỉ của dòng đó)."""
+    """Tick 1 dòng -> bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bỏ tick (hoặc ✖ Đóng) -> hiện lại cả bảng để chọn dòng khác (anh Alex 15/11).
+    Nhớ dòng theo giá trị cột đầu (tên khách/số PO), nên lưu xong dữ liệu đổi vẫn giữ đúng dòng. Trả chỉ số dòng trong df hoặc None."""
     st.caption(hint)
-    ev = st.dataframe(df, hide_index=True, width='stretch', key=key, on_select='rerun', selection_mode='single-row',
-                      column_config=_money_cfg(st, [c for c in money_cols if c in df]))
-    rows = list(getattr(getattr(ev, 'selection', None), 'rows', None) or [])
-    return rows[0] if rows and rows[0] < len(df) else None
+    df = df.reset_index(drop=True)
+    pk, ver = key + '__pick', st.session_state.get(key + '__v', 0)
+    ids = [str(v) for v in df.iloc[:, 0]] if len(df.columns) else []
+    cur = ids.index(st.session_state[pk]) if st.session_state.get(pk) in ids else None
+    view = (df.iloc[[cur]] if cur is not None else df).copy()
+    view.insert(0, 'Chọn', cur is not None)
+    ed = st.data_editor(view, hide_index=True, width='stretch', key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
+                        column_config={'Chọn': st.column_config.CheckboxColumn('Chọn', width=44), **_money_cfg(st, [c for c in money_cols if c in df])})
+    ticked = [int(i) for i, v in zip(view.index, ed['Chọn']) if v]
+    new = (cur if cur in ticked else None) if cur is not None else (ticked[0] if ticked else None)
+    if cur is not None and st.button('✖ Bỏ chọn (Esc)', key=f'{key}__esc', help='Hiện lại cả bảng để chọn dòng khác'): new = None
+    if cur is not None: _esc_hook(st)
+    if new != cur:
+        st.session_state[pk] = ids[new] if new is not None else None
+        st.session_state[key + '__v'] = ver + 1
+        st.rerun()
+    return cur
+
+def _esc_hook(st):
+    """Phím Esc = bấm nút "Bỏ chọn" cuối cùng đang hiện (bảng con trong cùng). Gắn 1 lần vào trang, không gọi DB."""
+    import streamlit.components.v1 as components
+    components.html("""<script>const w = window.parent; if (!w.__crmEsc) { w.__crmEsc = 1; w.document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return; const b = [...w.document.querySelectorAll('button')].filter(x => x.innerText.includes('Bỏ chọn (Esc)') && x.offsetParent);
+      if (b.length) b[b.length - 1].click(); }); }</script>""", height=0)
 
 def _extra_by(expenses, year):
     """Chi bổ sung theo cấp: {(khách, PO): tiền}, {khách: tiền}, [dòng chung công ty]. Không gọi DB."""
@@ -470,7 +491,7 @@ def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0)
     và "Chi phí khách hàng"; cuối tab: "Chi phí chung công ty" + Net Profit từng tháng. Tick mới mở, bỏ tick ẩn hết bảng con."""
     key = lambda v: str(v or '').strip().casefold()
     if not st.toggle('Hiện bảng chi phí theo khách hàng', value=True, key='expense_show_table'):
-        st.session_state.pop('_exp_keep_cus', None); return
+        return
     by_po, by_cus, co_rows = _extra_by(expenses, year)
     def po_line(r):
         ok = r['Tình trạng'] == 'Đủ'
@@ -515,29 +536,22 @@ def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0)
         keys, summary = [k for k, _ in summary], [r for _, r in summary]
         money_cols = ['Trị giá PO', 'Tổng chi phí', 'Lãi', 'Chi phí riêng khách', 'Chi phát sinh PO'] + DRILL_COST
         i = _picked(st, pd, pd.DataFrame(summary), 'expense_cus_tbl', money_cols,
-                    'Tick 1 khách để xem Chi phí PO và Chi phí khách hàng; bỏ tick là ẩn hết. Lãi = trị giá − chi phí PO − chi phí riêng khách.')
-        # Lưu ở ô nhập nhanh làm dữ liệu bảng đổi -> Streamlit bỏ tick; giữ khách đang làm mở tới khi người dùng tick khách khác/bấm Đóng.
-        if i is not None: st.session_state.pop('_exp_keep_cus', None)
-        elif st.session_state.get('_exp_keep_cus') in keys: i = keys.index(st.session_state['_exp_keep_cus'])
+                    'Tick 1 khách: bảng chỉ còn khách đó + Chi phí PO, Chi phí khách hàng; bỏ tick hoặc Esc để chọn khách khác. Lãi = trị giá − chi phí PO − chi phí riêng khách.')
         k = keys[i] if i is not None else None
         if st.session_state.get('_exp_cus_open') != k:   # bỏ tick / đổi khách -> bảng PO, item cũ ẩn hết, mở lại bắt đầu từ đầu
             for s in [s for s in st.session_state if str(s).startswith(('expense_po_tbl_', 'expense_po_q_'))]: del st.session_state[s]
             st.session_state['_exp_cus_open'] = k
         if k is not None: _customer_panel(st, pd, names[k], summary[i], lines_of(k), groups[k], expenses, year, ctx)
     else: st.caption('Chưa có PO hay chi phí khách trong bộ lọc này.')
-    if show_company: _company_panel(st, pd, po_rows, expenses, co_rows, year, ctx, ship_delta)
+    if show_company and not (summary and k is not None): _company_panel(st, pd, po_rows, expenses, co_rows, year, ctx, ship_delta)
 
 def _customer_panel(st, pd, cus, row, lines, raw_rows, expenses, year, ctx):
     key = lambda v: str(v or '').strip().casefold()
     k = key(cus)
     money_cols = ['Trị giá PO', 'Tổng chi phí', 'Lãi', 'Chi phát sinh PO'] + DRILL_COST
     with st.container(border=True):
-        h1, h2 = st.columns([6, 1], vertical_alignment='center')
-        h1.markdown(f"**{cus}** · {row['Số PO']} PO · trị giá {money(row['Trị giá PO'])} · tổng chi phí {money(row['Tổng chi phí'])} · "
+        st.markdown(f"**{cus}** · {row['Số PO']} PO · trị giá {money(row['Trị giá PO'])} · tổng chi phí {money(row['Tổng chi phí'])} · "
                     f"**lãi khách {money(row['Lãi'])} VND**")
-        if h2.button('✖ Đóng', key=f'exp_close_{k}', help='Đóng khách này, ẩn hết bảng con'):
-            for s in ('_exp_keep_cus', 'expense_cus_tbl'): st.session_state.pop(s, None)
-            st.rerun()
         with st.expander('📦 Chi phí PO', expanded=False):
             st.caption(f"Chi phí phát sinh theo đơn hàng: {money(row['Chi phát sinh PO'])} VND · chia xuống item theo tỉ lệ trị giá, trừ vào lãi PO.")
             q = st.text_input('Tìm số PO', key=f'expense_po_q_{k}', placeholder='Gõ 1 phần số PO…').strip()
@@ -702,7 +716,6 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
         if _save_batch(st, client, insert, refresh, user, rows, nonce):
             txt = f"Đã lưu: {cus}{' · PO ' + str(po).strip() if po else ''} · {cat} · {detail.strip()} · {money(total)} VND"
             st.session_state.update({k('reset'): True, **({'_exp_saved_msg': True, '_exp_saved_txt': txt} if prefix == 'exp' else {k('msg'): txt})})
-            if prefix != 'exp' and level != FOR_CO: st.session_state['_exp_keep_cus'] = key(cus)   # lưu xong vẫn ở đúng khách đang làm
             refresh(); st.rerun()
 
 def _template(pd, io, customers, pos):
