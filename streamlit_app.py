@@ -411,11 +411,12 @@ def _wrap_rows(fn):
         identity = hashlib.sha1((re.sub(r"_\d+$", "", str(kw.get("key") or path)) + '|'+str(st.session_state.get('main_nav', ''))).encode()).hexdigest()[:12]
         _,costs,_=cost_overview_data(df,cfg)
         if not (can("see_cost") and can("see_price")) or (len(costs)<2 and "GAP" not in costs):costs=[]
-        order=[c for c in kw.get("column_order",df.columns) if c not in costs]
+        order=[c for c in kw.get("column_order",df.columns) if edit_costs or c not in costs]   # bảng sửa (PO): chi phí ở ngay trong bảng để thấy/sửa
         pages, widths = grid_column_pages(df, cfg, order, budget=320 if _is_mobile() else 1480)
         with st.container(key="crm_grid_" + identity):
-            changes=render_cost_overview(df,cfg,identity,finance,edit_costs) if costs else []
-            for c in costs:cfg[c]=None
+            changes=render_cost_overview(df,cfg,identity,finance) if costs else []
+            if not edit_costs:
+                for c in costs:cfg[c]=None
             leading = ([c for c in ("Select", "_gop", "no", "sku", "item_name", "hev_code") if c in pages[0]]
                        if str(kw.get("key") or "").startswith("data_editor_inventory_")
                        else grid_identity_columns(pages[0]))
