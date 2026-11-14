@@ -38,3 +38,9 @@
 - `streamlit_app.company_expenses()`: đọc `crm_company_expense_snapshot` 1 lần/lần chạy (_RUN_CACHE, xoá mỗi lần chạy + sau khi ghi) → không bao giờ cũ.
 - Dùng ở `render_kpi_cards`, Dashboard (t1), `report_data` (Báo cáo quản trị trên Dashboard). Đo AppTest: Dashboard 2 → 1 lần gọi.
 - `_cost_snapshot` giữ đọc thẳng (hàm tài chính có khoá, không thuộc Dashboard). `report_data`: cập nhật hash duyệt trong tests-erp/test_financial_immutability.py.
+## Đợt 2 (anh Alex 14/11 tối, đã duyệt ảnh concept)
+- Thẻ "Chi phí theo khách hàng" (`_cost_drill`): công tắc ẩn/hiện bảng; bảng 1 dòng/khách (Trị giá PO, Tổng chi phí, Lãi, Tiền mua NCC, End user, Buyer, Quản lý, GAP, Thuế NK, VAT NK, Vận chuyển, Chi phát sinh) → TICK khách hiện bảng PO của khách → TICK PO hiện item (`ITEM_COLS`). Bỏ tick = ẩn hết bảng con (xoá `expense_po_tbl_*`). Không còn danh sách dài.
+- "Sổ chi phí phát sinh" (`_ledger_by_customer`): bảng tổng theo khách → tick khách xem từng khoản.
+- `cost_report` thêm `_items` vào po_rows (không đổi số).
+- RULE anh Alex (mọi tab): bảng chọn dòng: tick → hiện chi tiết; bỏ tick → ẩn mọi bảng liên quan. Đã rà các bảng ROW_PICK: Quản lý PO (choose_po → None), Tracking (_tracking_pending_grid_po="" xoá sel_po_act), Lịch sử báo giá (bỏ chọn làm trống), Việc của tôi/hàng đợi (chỉ điều hướng), Trả NCC (giữ tự mở khi lọc còn 1 đợt / từ việc – rule 07/11).
+- e2e tests-audit/e2e_chi_phi/e2e_chi_phi.py 21 bước PASS.

@@ -270,7 +270,7 @@ def cost_report(hist, expenses, customers=None, year=None):
             if sums['Doanh thu'] <= 0: reason = 'Chưa có giá bán'
             elif abs(calc - sums['Lãi PO']) > 2: reason = 'Công thức chi phí PO lệch'
             elif None in saved or abs(sum(saved) - sums['Lãi PO']) > 2: reason = 'Lãi đã lưu lệch bảng chi phí'
-        row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ'}
+        row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
         else:
             for l in labels: total[l] += sums[l]
@@ -376,42 +376,113 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         with st.expander('Cách tính tổng chi phí → Net Profit', expanded=False):
             st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT')]),
                          hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
-        tab_po, tab_exp, tab_new = st.tabs(['Theo PO', 'Theo khách hàng', 'Nhập chi phí'])
+        tab_po, tab_exp, tab_new = st.tabs(['Chi phí theo khách hàng', 'Sổ chi phí phát sinh', 'Nhập chi phí'])
         with tab_po:
-            cols = ['PO khách', 'Ngày', 'Tình trạng', 'Doanh thu'] + [l for l, _ in PO_PARTS] + ['Lãi PO']
-            _by_customer(st, pd, rep['po_rows'], 'Khách hàng', cols, 'Doanh thu', 'Lãi PO', 'po')
+            _cost_drill(st, pd, rep['po_rows'], saved, year)
     else:
         st.caption('Vai trò này xem và nhập sổ chi phí; tổng chi phí PO và Net Profit chỉ hiện cho người có quyền xem giá vốn + giá bán.')
-        tab_exp, tab_new = st.tabs(['Theo khách hàng', 'Nhập chi phí'])
+        tab_exp, tab_new = st.tabs(['Sổ chi phí phát sinh', 'Nhập chi phí'])
     with tab_exp:
         totals, _ = summarize(filtered)
         st.caption(f"Trong sổ: {_vnd(sum(totals.values()))} VND · Chi bổ sung {_vnd(totals[ADDITIONAL])} · Chờ đối soát {_vnd(totals[PENDING])} · "
                    f"Đã trong giá vốn PO {_vnd(totals[INCLUDED])} · Vận chuyển thực tế {_vnd(totals[ACTUAL_SHIP])}")
         if filtered:
-            rows = [{**d, '_id': r['id']} for d, r in zip(display_rows(filtered), filtered)]
-            cols = ['Ngày chi', 'PO khách', 'Phân loại', 'Chi tiết', 'Số lượng', 'Số tiền', 'Tổng chi phí', 'Hạch toán', 'Tham chiếu PO/bill']
-            _by_customer(st, pd, rows, 'Tên khách hàng', cols, 'Tổng chi phí', None, 'exp')
+            _ledger_by_customer(st, pd, filtered)
             _saved_panel(st, pd, client, refresh, user, filtered, base64)
         else: st.caption('Chưa có khoản chi trong bộ lọc này. Bấm thẻ "Nhập chi phí" để thêm.')
     with tab_new:
         _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, all_names, po_map)
 
-def _by_customer(st, pd, rows, cus_col, cols, sum_col, sum2_col, tag):
-    """Bảng tổng theo khách + chi tiết TỪNG KHÁCH ẩn/hiện (mặc định thu gọn; bật 'Mở tất cả' để xem hết)."""
+DRILL_COST = ['Tiền mua NCC', 'End user', 'Buyer', 'Quản lý', 'GAP', 'Thuế NK', 'VAT NK', 'Vận chuyển tạm tính']
+ITEM_COLS = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", 'SL'), ('Total price(VND)', 'Trị giá bán'), ('Profit(VND)', 'Lãi'),
+             ('Total buying price(VND)', 'Tiền mua NCC'), ('End user(%)', 'End user'), ('Buyer(%)', 'Buyer'), ('Management fee(%)', 'Quản lý'),
+             ('GAP', 'GAP'), ('Import tax(%)', 'Thuế NK'), ('VAT', 'VAT NK'), ('Transportation', 'Vận chuyển tạm tính'),
+             ('Payback(%)', 'Hoàn lại (payback)')]
+
+def _picked(st, pd, df, key, money_cols, hint):
+    """Bảng chọn 1 dòng: bấm 1 dòng -> trả chỉ số dòng (chi tiết hiện ngay bên dưới, chỉ của dòng đó)."""
+    st.caption(hint)
+    ev = st.dataframe(df, hide_index=True, width='stretch', key=key, on_select='rerun', selection_mode='single-row',
+                      column_config=_money_cfg(st, [c for c in money_cols if c in df]))
+    rows = list(getattr(getattr(ev, 'selection', None), 'rows', None) or [])
+    return rows[0] if rows and rows[0] < len(df) else None
+
+def _cost_drill(st, pd, po_rows, expenses, year):
+    """Chi phí theo khách: 1 bảng (ẩn/hiện) mỗi khách 1 dòng -> bấm khách xem PO -> bấm PO xem từng item."""
+    key = lambda v: str(v or '').strip().casefold()
+    if not st.toggle('Hiện bảng chi phí theo khách hàng', value=True, key='expense_show_table'): return
+    extra = {}
+    for r in expenses:
+        if r['scope'] == ADDITIONAL and (not year or str(r['expense_date'])[:4] == str(year)):
+            k = (key(r['customer']), key(r.get('customer_po')))
+            extra[k] = extra.get(k, Decimal(0)) + number(r['amount'])
+    def po_line(r):
+        ok = r['Tình trạng'] == 'Đủ'
+        add = extra.get((key(r['Khách hàng']), key(r['PO khách'])), Decimal(0))
+        line = {'PO khách': r['PO khách'], 'Ngày': r['Ngày'], 'Tình trạng': r['Tình trạng'],
+                'Trị giá PO': float(r['Doanh thu']) if ok else None}
+        for c in DRILL_COST: line[c] = float(r[c]) if ok else None
+        cost = (sum(r[c] for c, _ in PO_PARTS) - r['Hoàn lại (payback)'] + add) if ok else None
+        line.update({'Chi phát sinh': float(add), 'Tổng chi phí': float(cost) if ok else None,
+                     'Lãi': float(r['Doanh thu'] - cost) if ok else None})
+        return line
     groups = {}
-    for r in rows: groups.setdefault(r.get(cus_col) or COMPANY, []).append(r)
-    num = lambda v: float(v) if isinstance(v, (int, float, Decimal)) else 0.0
-    summary = [{'Khách hàng': c, 'Số dòng': len(g), sum_col: sum(num(r.get(sum_col)) for r in g),
-                **({sum2_col: sum(num(r.get(sum2_col)) for r in g)} if sum2_col else {})} for c, g in groups.items()]
-    summary.sort(key=lambda r: -r[sum_col])
-    st.dataframe(pd.DataFrame(summary), hide_index=True, width='stretch', column_config=_money_cfg(st, [sum_col] + ([sum2_col] if sum2_col else [])))
-    open_all = st.toggle('Mở chi tiết tất cả khách', key=f'expense_open_all_{tag}')
-    money_cols = [c for c in cols if c not in ('PO khách', 'Ngày', 'Ngày chi', 'Tình trạng', 'Phân loại', 'Chi tiết', 'Hạch toán', 'Tham chiếu PO/bill', 'Số lượng')]
-    for s in summary:
-        g = groups[s['Khách hàng']]
-        with st.expander(f"{s['Khách hàng']} · {len(g)} dòng · {money(s[sum_col])} VND ({money_short(s[sum_col])})", expanded=open_all):
-            st.dataframe(pd.DataFrame([{c: (float(r[c]) if isinstance(r.get(c), Decimal) else r.get(c)) for c in cols} for r in g], columns=cols),
-                         hide_index=True, width='stretch', column_config=_money_cfg(st, money_cols))
+    for r in po_rows: groups.setdefault(r['Khách hàng'], []).append(r)
+    summary = []
+    for cus, rs in groups.items():
+        lines = [po_line(r) for r in rs]
+        cus_extra = sum((v for (c, p), v in extra.items() if c == key(cus) and p not in {key(r['PO khách']) for r in rs}), Decimal(0))
+        tot = lambda c: sum(l[c] or 0 for l in lines)
+        row = {'Khách hàng': cus, 'Số PO': len(rs), 'Trị giá PO': tot('Trị giá PO')}
+        row.update({c: tot(c) for c in DRILL_COST})
+        row['Chi phát sinh'] = tot('Chi phát sinh') + float(cus_extra)
+        row['Tổng chi phí'] = tot('Tổng chi phí') + float(cus_extra)
+        row['Lãi'] = row['Trị giá PO'] - row['Tổng chi phí']
+        row['PO thiếu dữ liệu'] = sum(1 for l in lines if l['Tình trạng'] != 'Đủ')
+        summary.append(row)
+    if not summary: st.caption('Chưa có PO trong bộ lọc này.'); return
+    summary.sort(key=lambda r: -r['Trị giá PO'])
+    money_cols = ['Trị giá PO', 'Tổng chi phí', 'Lãi'] + DRILL_COST + ['Chi phát sinh']
+    order = lambda first: first + money_cols + [c for c in ('PO thiếu dữ liệu',)]
+    summary = [{c: r[c] for c in order(['Khách hàng', 'Số PO'])} for r in summary]
+    i = _picked(st, pd, pd.DataFrame(summary), 'expense_cus_tbl', money_cols, 'Tick 1 khách để xem chi phí từng PO của khách đó; bỏ tick là ẩn hết bảng con.')
+    cus = summary[i]['Khách hàng'] if i is not None else None
+    if st.session_state.get('_exp_cus_open') != cus:   # bỏ tick / đổi khách -> bảng PO, item cũ ẩn hết, mở lại bắt đầu từ đầu
+        for k in [k for k in st.session_state if str(k).startswith('expense_po_tbl_')]: del st.session_state[k]
+        st.session_state['_exp_cus_open'] = cus
+    if cus is None: return
+    rs = sorted(groups[cus], key=lambda r: r['Ngày'], reverse=True)
+    with st.container(border=True):
+        st.markdown(f"**{cus}** · {len(rs)} PO · trị giá {money(summary[i]['Trị giá PO'])} VND · chi phí {money(summary[i]['Tổng chi phí'])} VND")
+        j = _picked(st, pd, pd.DataFrame([po_line(r) for r in rs], columns=['PO khách', 'Ngày'] + money_cols + ['Tình trạng']), f'expense_po_tbl_{key(cus)}', money_cols, 'Tick 1 PO để xem từng item; bỏ tick là ẩn.')
+        if j is None: return
+        r = rs[j]
+        st.markdown(f"**PO {r['PO khách']}** · {r['Ngày']} · {len(r['_items'])} item")
+        if not r['_items']: st.caption(r['Tình trạng']); return
+        items = [{label: (it.get(col) if col in ('Item code', 'Item name') else _num_or_none(it.get(col))) for col, label in ITEM_COLS} for it in r['_items']]
+        st.dataframe(pd.DataFrame(items), hide_index=True, width='stretch',
+                     column_config=_money_cfg(st, [l for c, l in ITEM_COLS if c not in ('Item code', 'Item name', "Q'ty")]))
+
+def _num_or_none(v):
+    n = _money(v)
+    return float(n) if n is not None else None
+
+def _ledger_by_customer(st, pd, filtered):
+    """Sổ chi phí phát sinh: 1 bảng tổng theo khách -> bấm khách xem từng khoản chi (không liệt kê dài mọi khách)."""
+    groups = {}
+    for r in filtered: groups.setdefault(r['customer'], []).append(r)
+    summary = []
+    for cus, rs in groups.items():
+        t = {s: sum((number(r['amount']) for r in rs if r['scope'] == s), Decimal(0)) for s in SCOPES}
+        summary.append({'Khách hàng': cus, 'Số khoản': len(rs), **{s: float(v) for s, v in t.items()}, 'Tổng': float(sum(t.values()))})
+    summary.sort(key=lambda r: -r['Tổng'])
+    i = _picked(st, pd, pd.DataFrame(summary), 'expense_ledger_tbl', SCOPES + ['Tổng'], 'Bấm 1 khách để xem từng khoản chi.')
+    if i is None: return
+    cus = summary[i]['Khách hàng']
+    cols = ['Ngày chi', 'PO khách', 'Phân loại', 'Chi tiết', 'Số lượng', 'Số tiền', 'Tổng chi phí', 'Hạch toán', 'Tham chiếu PO/bill']
+    rows = display_rows(sorted(groups[cus], key=lambda r: str(r['expense_date']), reverse=True))
+    st.markdown(f"**{cus}** · {len(rows)} khoản · {money(summary[i]['Tổng'])} VND")
+    st.dataframe(pd.DataFrame(rows, columns=cols), hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền', 'Tổng chi phí']))
 
 def _save_batch(st, client, insert, refresh, user, rows, nonce=''):
     key = batch_key(rows) if not nonce else hashlib.sha256((batch_key(rows) + nonce).encode()).hexdigest()
