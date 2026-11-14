@@ -17,7 +17,7 @@ with sync_playwright() as pw:
     p = b.new_page(viewport={"width": 1600, "height": 1000})
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p, 6000)
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
-    box = p.get_by_placeholder("Tra cứu số PO", exact=False).first; box.fill("AN-1"); box.press("Enter"); wait(p)
+    box = p.get_by_placeholder("Tìm số PO", exact=False).first; box.fill("AN-1"); box.press("Enter"); wait(p)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 5000)
     open_card(p)
     before = card(p); p.get_by_text("khoản chi phí").first.scroll_into_view_if_needed(); p.screenshot(path=out + "p1_truoc.png")
@@ -33,7 +33,7 @@ with sync_playwright() as pw:
     p.screenshot(path=out + "p3_luu.png", full_page=True)
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p, 6000)   # phiên mới: đọc lại từ DB
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
-    box = p.get_by_placeholder("Tra cứu số PO", exact=False).first; box.fill("AN-1"); box.press("Enter"); wait(p)
+    box = p.get_by_placeholder("Tìm số PO", exact=False).first; box.fill("AN-1"); box.press("Enter"); wait(p)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 5000)
     open_card(p); reopened = card(p); p.screenshot(path=out + "p4_mo_lai.png")
     res.update(bao_luu=msg, mo_lai_end="180,000" in reopened, mo_lai_o=p.locator("input[aria-label='End user (%)']").last.input_value(),
