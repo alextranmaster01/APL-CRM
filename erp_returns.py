@@ -116,7 +116,7 @@ def read_returns(client):
     try: return client.table(TABLE).select("*").execute().data or []
     except Exception: return None
 
-def render(st, pd, client, user, returns, cust_orders, sup_orders, tracking, can_sale, can_purchase, refresh):
+def render(st, pd, client, user, returns, cust_orders, sup_orders, tracking, can_sale, can_purchase, refresh, verify=None):
     """Phiếu trả hàng / giảm giá: chọn loại → PO → dòng (hoặc giảm giá) → lưu; danh sách phiếu + xóa (xóa mềm)."""
     kinds = [k for k, ok in ((SALE, can_sale), (PURCHASE, can_purchase)) if ok]
     if not kinds: return
@@ -150,9 +150,16 @@ def render(st, pd, client, user, returns, cust_orders, sup_orders, tracking, can
                                 "Mã hàng": r.get("item_code"), "SL": _f(r.get("qty")), "Tiền": _f(r.get("amount")), "Tiền tệ": r.get("currency"),
                                 "Tỷ giá": _f(r.get("rate")), "VND": _f(r.get("amount_vnd")), "Ngày": r.get("doc_date"), "Lý do": r.get("reason"),
                                 "Người lập": r.get("created_by")} for r in mine])
-            st.dataframe(df, hide_index=True, width="stretch", column_config={c_: st.column_config.NumberColumn(format="localized") for c_ in ("SL", "Tiền", "VND")})
-            x = st.selectbox("Xóa phiếu", [r.get("id") for r in mine], index=None, key="ret_del")
-            if x is not None and st.button("🗑 Xóa phiếu", key="ret_del_btn"):
-                client.table(TABLE).update({"deleted": True, "deleted_by": _s(user), "deleted_at": datetime.now().strftime("%Y-%m-%d %H:%M")}).eq("id", x).execute()
-                refresh(); st.rerun()
+            ev = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun", selection_mode="multi-row", key="ret_tbl",
+                              column_config={c_: st.column_config.NumberColumn(format="localized") for c_ in ("SL", "Tiền", "VND")})
+            ids = [mine[i].get("id") for i in ((ev.get("selection") or {}).get("rows") or []) if 0 <= i < len(mine)]
+            if ids:   # tick dòng -> mới hiện nút xoá + mật khẩu
+                with st.popover(f"🗑 Xóa {len(ids)} phiếu"):
+                    pw = st.text_input("Mật khẩu của bạn", type="password", key="ret_del_pw")
+                    if st.button("🗑 Xóa", key="ret_del_btn", type="primary"):
+                        if verify and not verify(pw): st.error("Sai mật khẩu – chưa xóa.")
+                        else:
+                            client.table(TABLE).update({"deleted": True, "deleted_by": _s(user), "deleted_at": datetime.now().strftime("%Y-%m-%d %H:%M")}).in_("id", ids).execute()
+                            refresh(); st.rerun()
+            else: st.caption("☐ Tick phiếu để xóa.")
         st.caption("Không sửa Công nợ / PO / công thức lãi: phải thu, phải trả, lãi PO sau điều chỉnh hiện thêm cột trong 2 bảng của Báo cáo quản trị.")

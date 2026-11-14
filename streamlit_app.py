@@ -1227,6 +1227,25 @@ def reset_box(key, label, plan=None, button="⚠️ Reset tab này"):
                "reset_"+key,scope,label,button=button)
 
 
+def po_delete_btn(customer, number, supplier="", customer_po="", key="po"):
+    """🗑 Xoá PO nhỏ, chỉ hiện khi đã chọn 1 PO (Giám đốc/Admin). PO NCC: supplier + customer_po. Xoá liên đới + bản chụp."""
+    if not can("danger") or not safe_str(number): return
+    from crm_recovery_ui import quick_delete
+    if supplier:
+        rows = [r for r in fetch_all_rows("db_supplier_orders") if po_key(r.get("po_number")) == po_key(number)
+                and norm_key(r.get("supplier")) == norm_key(supplier) and (not customer_po or po_key(r.get("customer_po")) == po_key(customer_po))]
+        orders = list({(safe_str(r.get("customer")), safe_str(r.get("customer_po")), safe_str(r.get("supplier")), safe_str(r.get("po_number"))) for r in rows})
+        ident = {"orders": [dict(zip(("customer", "customer_po", "supplier", "po_number"), o)) for o in orders]}
+        scope, label = "supplier_po", f"PO NCC {number}"
+    else:
+        rows = [r for r in fetch_all_rows("db_customer_orders") if po_key(r.get("po_number")) == po_key(number) and norm_key(r.get("customer")) == norm_key(customer)]
+        ident = {"orders": [dict(customer=c, po_number=p) for c, p in {(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in rows}]}
+        scope, label = "customer_po", f"PO {number}"
+    if not ident["orders"]: return
+    quick_delete(st, _raw_supabase, CURRENT_USER["username"], verify_password, recovery_invalidate,
+                 f"qdel_{key}_{po_key(number)}", scope, label, ident, button="🗑 Xoá PO")
+
+
 def total_box(label, value, tone=""):
     """Ô tổng tiền cuối bảng (thay các hộp chữ xanh lá cũ)."""
     st.markdown(f'<div class="crm-total {tone}"><div>{label}<b>{value}</b></div></div>', unsafe_allow_html=True)
@@ -11761,7 +11780,7 @@ def render_report():
         if _rets is not None:
             _ret.render(st, pd, supabase, safe_str((st.session_state.get("auth_user") or {}).get("username")), _rets,
                         fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"),
-                        can("see_price"), can("see_cost"), clear_data_cache)
+                        can("see_price"), can("see_cost"), clear_data_cache, verify=verify_password)
     with t2:
         cw = pd.DataFrame(cash_weeks(d["cash_in"], d["cash_out"], today))
         st.dataframe(cw, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in cw.columns if c != "Tuần"})
@@ -12456,7 +12475,12 @@ def render_po_register():
     selected = st.session_state.get("_po_reg_selected")
     chosen = next((g for g in visible if selected and g["key"] == selected[0]), None)
     if chosen:
-        st.markdown(f"**PO {_esc(chosen['number'])} · {_esc(chosen['customer'])}**")
+        with st.container(horizontal=True, vertical_alignment="center", key="po_reg_head"):
+            st.markdown(f"**PO {_esc(chosen['number'])} · {_esc(chosen['customer'])}**", width="content")
+            if selected[1]:   # PO NCC đang chọn: xoá đúng PO NCC đó
+                _sr = next((r for r in chosen["suppliers"] if safe_str(r.get("po_number")) == selected[1]), {})
+                po_delete_btn(chosen["customer"], selected[1], safe_str(_sr.get("supplier")), chosen["number"], key="reg")
+            elif chosen["source"] == "PO đã lưu": po_delete_btn(chosen["customer"], chosen["number"], key="reg")
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
         if chosen["rows"]:
             st.dataframe(pd.DataFrame(chosen["rows"]).reindex(columns=["item_code", "item_name", "specs", "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), hide_index=True, width="stretch")
@@ -12481,7 +12505,9 @@ def render_po_register():
                         st.link_button(safe_str(d.get("file_name")) or "Mở file", f"https://drive.google.com/file/d/{d['file_id']}/view"); found = True
             if not found: st.caption("Chưa có liên kết file khả dụng. Xem thêm tại Hóa đơn & Chứng từ.")
     elif selected and mode == "PO NCC":
-        st.dataframe(pd.DataFrame([r for r in suppliers if safe_str(r.get("po_number")) == selected[1] and po_register_key(r.get("customer"), r.get("customer_po")) == selected[0]]), hide_index=True, width="stretch")
+        _nr = [r for r in suppliers if safe_str(r.get("po_number")) == selected[1] and po_register_key(r.get("customer"), r.get("customer_po")) == selected[0]]
+        if _nr: po_delete_btn(safe_str(_nr[0].get("customer")), selected[1], safe_str(_nr[0].get("supplier")), safe_str(_nr[0].get("customer_po")), key="regncc")
+        st.dataframe(pd.DataFrame(_nr), hide_index=True, width="stretch")
     render_po_workflow_actions(chosen, selected[1] if selected else "")
 
 
@@ -12500,9 +12526,12 @@ def render_po_manager():
     selected = numbers if all_po else selected
     if len(selected)==1 and st.button("📥 Mở PO để sửa toàn bộ",key="po_manage_edit"):
         po_open_saved(customer, selected[0])
-    st.info("Xoá PO và dữ liệu liên quan: dùng mục Xoá PO khách / PO NCC phía trên. Bên dưới chỉ khôi phục các bản lưu trữ cũ.")
+    st.caption("Xoá PO: chọn PO ở danh sách PO khách / PO NCC → bấm 🗑 Xoá PO cạnh tên PO → nhập mật khẩu.")
     if not can("danger"):   # khôi phục ghi lại PO + thanh toán vào sổ: cùng quyền với Xoá PO (Giám đốc / Admin)
         st.caption("🔒 Khôi phục PO lưu trữ: chỉ Giám đốc / Admin."); return
+    with st.expander("↩ Khôi phục PO đã xoá (bản chụp)"):
+        from crm_recovery_ui import render_restore
+        render_restore(st, _raw_supabase, CURRENT_USER["username"], verify_password, recovery_invalidate, "po_restore_snap", ("customer_po", "supplier_po"))
     pw=st.text_input("Mật khẩu để khôi phục bản lưu trữ cũ",type="password",key="po_manage_pw")
     archived=[r for r in fetch_all_rows("crm_po_archive") if not r.get("restored_at")]
     if archived:
@@ -12685,6 +12714,7 @@ if "_recovery_generation" in st.session_state and st.session_state["_recovery_ge
     st.session_state["_recovery_generation"]=_recovery_generation
     st.rerun()
 st.session_state["_recovery_generation"]=_recovery_generation
+if (_qdm := st.session_state.pop("_quick_delete_msg", None)): st.success(_qdm)
 # Shared recoverable operations: the same planner/RPC is used by every tab.
 _recovery_scopes={"Kho hàng":"warehouse", "Báo giá":"quotes", "Quản lý PO":"po",
                   "Tracking":"tracking", "Hóa đơn & Chứng từ":"documents",
@@ -12693,11 +12723,7 @@ if can("danger") and _nav in _recovery_scopes:   # layout 14/11: công cụ nguy
     with st.sidebar.container(key="sb_danger_tools"):
         st.markdown('<div class="crm-sbgrp">Quản trị dữ liệu</div>', unsafe_allow_html=True)
         reset_box(_recovery_scopes[_nav],_nav)
-if can("danger") and _nav in ("Quản lý PO","Tracking"):   # thread "Xoá PO bằng tick" thay khối này bằng nút xoá cạnh PO đang chọn
-    with st.sidebar.container(key="sb_danger_tools_po"):
-        from crm_recovery_ui import render_po_delete
-        render_po_delete(st,_raw_supabase,CURRENT_USER["username"],verify_password,recovery_invalidate,
-                         "po_delete_"+("manager" if _nav=="Quản lý PO" else "tracking"),fetch_all_rows)
+# Xoá PO: chọn PO (Quản lý PO / Tracking) -> 🗑 Xoá PO cạnh PO đang chọn (po_delete_btn), không còn khung xoá cứng.
 render_progress_update()
 _role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
 if _nav == "Trung tâm công việc":
@@ -17922,7 +17948,8 @@ if t5:
                                 time.sleep(0.5)
                                 st.rerun()
 
-                        st.caption("Nếu PO tạo nhầm: vào Quản lý PO → công cụ hồ sơ → Lưu trữ PO. Không xóa riêng Tracking.")
+                        if can("danger"):   # PO tạo nhầm: xoá cả PO + dữ liệu liên quan (không xoá riêng dòng Tracking)
+                            po_delete_btn(safe_str(curr.get("partner")), sel_po, safe_str(curr.get("partner")) if otype == "NCC" else "", key="trk")
 
             with c2:
                 show = df_track_active.drop(columns=[c for c in ["id", "created_at"] if c in df_track_active.columns])

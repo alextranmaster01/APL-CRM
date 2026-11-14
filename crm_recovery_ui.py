@@ -48,24 +48,44 @@ def render_box(st,client,actor,verify,invalidate,key,scope,label,identity=None,b
                         st.session_state.pop(state_key,None)
                         invalidate();st.success('Đã lưu bản chụp và xoá đầy đủ. Mã backup: '+str(result['id']));st.rerun()
                     except Exception as error:st.error('Chưa hoàn tất: '+str(error))
-        with st.expander('↩ Khôi phục từ backup'):
+        with st.expander('↩ Khôi phục từ backup'):render_restore(st,client,actor,verify,invalidate,key,(scope,))
+
+def render_restore(st,client,actor,verify,invalidate,key,scopes):
+    try:
+        backups=client.table('crm_data_backups').select('id,created_at,actor,scope,restored_at').is_('restored_at','null').in_('scope',list(scopes)).order('created_at',desc=True).limit(100).execute().data or []
+    except Exception:
+        st.caption('Chưa có bản chụp hoặc chức năng khôi phục chưa được cài đặt.');return
+    if not backups:st.caption('Chưa có bản chụp chưa khôi phục.');return
+    options={b['id']:str(b['created_at'])+' · '+b['actor']+' · '+b['id'] for b in backups}
+    selected=st.selectbox('Bản chụp',list(options),format_func=options.get,key=key+'_restore_id')
+    password=st.text_input('Mật khẩu để khôi phục',type='password',key=key+'_restore_password')
+    if st.button('↩ Khôi phục toàn bộ bản chụp',key=key+'_restore'):
+        if not verify(password):st.error('Mật khẩu chưa đúng.');return
+        try:
+            result=client.rpc('crm_recover_data',dict(p_action='restore',p_actor=actor,p_id=selected)).execute().data
+            if not result or not result.get('restored'):raise ValueError('Chưa nhận được xác nhận khôi phục.')
+            invalidate();st.success('Đã khôi phục toàn bộ bản chụp.');st.rerun()
+        except Exception as error:st.error('Chưa khôi phục; không ghi đè dữ liệu mới: '+str(error))
+
+def quick_delete(st,client,actor,verify,invalidate,key,scope,label,identity,button='🗑 Xoá PO'):
+    """Tick/chọn đơn -> nút nhỏ -> mật khẩu -> xoá liên đới + tự lưu bản chụp (cùng planner/RPC với Reset)."""
+    with st.popover(button,help='Xoá '+label+' và toàn bộ dữ liệu liên quan'):
+        st.markdown('**Xoá '+label+'?** Xoá cả dữ liệu liên quan (PO NCC, tracking, thanh toán, chứng từ…). Tự lưu bản chụp, khôi phục ở Quản lý PO › Lưu trữ.')
+        password=st.text_input('Mật khẩu của bạn',type='password',key=key+'_qpw')
+        if st.button('🗑 Xoá',key=key+'_qdel',type='primary'):
+            if not verify(password):st.error('Sai mật khẩu – chưa xoá.');return
             try:
-                backups=client.table('crm_data_backups').select('id,created_at,actor,scope,restored_at').is_('restored_at','null').eq('scope',scope).order('created_at',desc=True).limit(100).execute().data or []
-            except Exception:
-                st.caption('Chưa có bản chụp hoặc chức năng khôi phục chưa được cài đặt.');return
-            if not backups:st.caption('Chưa có bản chụp chưa khôi phục.');return
-            options={b['id']:str(b['created_at'])+' · '+b['actor']+' · '+b['id'] for b in backups}
-            selected=st.selectbox('Bản chụp',list(options),format_func=options.get,key=key+'_restore_id')
-            password=st.text_input('Mật khẩu để khôi phục',type='password',key=key+'_restore_password')
-            if st.button('↩ Khôi phục toàn bộ bản chụp',key=key+'_restore'):
-                if not verify(password):st.error('Mật khẩu chưa đúng.');return
-                try:
-                    result=client.rpc('crm_recover_data',dict(p_action='restore',p_actor=actor,p_id=selected)).execute().data
-                    if not result or not result.get('restored'):raise ValueError('Chưa nhận được xác nhận khôi phục.')
-                    invalidate();st.success('Đã khôi phục toàn bộ bản chụp.');st.rerun()
-                except Exception as error:st.error('Chưa khôi phục; không ghi đè dữ liệu mới: '+str(error))
+                plan=plan_delete(fresh_reader(client),scope,identity,actor=actor)
+                result=client.rpc('crm_recover_data',dict(p_action='delete',p_actor=actor,p_id=str(uuid.uuid4()),p_plan=plan)).execute().data
+                if not result or not result.get('id'):raise ValueError('Chưa nhận được xác nhận; kiểm tra lại trước khi xoá lần nữa.')
+                n=sum(plan['counts'].values());invalidate()   # invalidate xoá session -> đặt thông báo SAU
+                st.session_state['recovery_last_id']=result['id']
+                st.session_state['_quick_delete_msg']=f'✅ Đã xoá {label} ({n:,} dòng liên quan). Mã backup: {result["id"]}'
+                st.rerun()
+            except Exception as error:st.error('Chưa xoá: '+str(error))
 
 def render_po_delete(st,client,actor,verify,invalidate,key,read):
+    return  # 14/11: bỏ khung xoá cứng; xoá = chọn PO -> 🗑 Xoá PO (quick_delete) ngay tại PO đang chọn
     with st.expander('🗑 Xoá PO khách / PO NCC và toàn bộ dữ liệu liên quan'):
         kind=st.radio('Loại đơn',['PO khách','PO NCC'],key=key+'_kind',horizontal=True)
         supplier=kind=='PO NCC';table='db_supplier_orders' if supplier else 'db_customer_orders'
