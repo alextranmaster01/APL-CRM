@@ -966,6 +966,17 @@ button[data-baseweb="tab"]:hover p, button[data-baseweb="tab"][aria-selected="tr
 .crm-kpi:hover .ico { transform: translateY(-58%) scale(1.06) rotate(-4deg); }
 @media (max-width: 1100px) { .crm-kpi .ico { width: 44px; height: 44px; opacity: .85; } [class*="st-key-tk_"]::after { width: 40px; height: 40px; } }
 @media (prefers-reduced-motion: reduce) { .block-container [data-testid="stElementContainer"] { animation: none; } [data-testid="stMetric"]:hover, .crm-kpi:hover { transform: none; } }
+/* ===== HIỂN THỊ ĐỦ CHỮ ở zoom 100% (anh Alex 14/11): không cắt "..." nhãn/số/lựa chọn; cột quá hẹp thì tự xuống hàng ===== */
+.stApp [data-testid="stMetricLabel"], .stApp [data-testid="stMetricLabel"] *, .stApp [data-testid="stMetricDelta"], .stApp [data-testid="stMetricDelta"] * {
+  white-space: normal !important; overflow: visible !important; text-overflow: clip !important; max-width: 100% !important; height: auto !important; }
+.stApp [data-testid="stMetricValue"], .stApp [data-testid="stMetricValue"] * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; }
+.stApp [data-testid="stMetricValue"], .stApp [data-testid="stMetricValue"] * { font-size: clamp(18px, 1.45vw, 42px) !important; }
+[data-baseweb="popover"]:has([role="listbox"]) { min-width: 170px !important; }
+[data-baseweb="popover"] [role="listbox"] { min-width: 170px !important; }
+[data-baseweb="popover"] [role="option"], [data-baseweb="popover"] [role="option"] * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *):has(> [data-testid="stColumn"] :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stTextInput"], [data-testid="stNumberInput"], [data-testid="stDateInput"], [data-testid="stMetric"], [data-testid="stSegmentedControl"], [data-testid="stButtonGroup"])) { flex-wrap: wrap !important; }
+[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *) > [data-testid="stColumn"]:has(:is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stTextInput"], [data-testid="stNumberInput"], [data-testid="stDateInput"], [data-testid="stMetric"])) { min-width: min(8.5rem, 100%) !important; }
+[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *) > [data-testid="stColumn"]:has(:is([data-testid="stSegmentedControl"], [data-testid="stButtonGroup"])) { min-width: fit-content !important; }
 /* ===== ĐIỆN THOẠI (user 24/10: dùng CRM trên điện thoại khi không có máy tính) ===== */
 @media (max-width: 768px) {
   .block-container { padding: 3.1rem 0.55rem 2.2rem !important; }   /* chừa chỗ thanh công cụ Streamlit phía trên */
@@ -12832,8 +12843,8 @@ def render_period_trade():
     see_price, see_cost, see_pay = can("see_price"), can("see_cost"), can("pay_supplier")
     st.markdown("#### 🧾 Giao dịch theo kỳ: đơn hàng khách · item · mua NCC · trả NCC")
     today = vn_now().date()
-    c = st.columns([2.2, 1, 1, 1.6, 1.6, 2], vertical_alignment="bottom")
-    kind = c[0].segmented_control("Kỳ", ["Tháng này", "Tháng trước", "Năm nay", "Năm trước", "Chọn"], default="Tháng này", key="pt_kind") or "Tháng này"
+    kind = st.segmented_control("Kỳ", ["Tháng này", "Tháng trước", "Năm nay", "Năm trước", "Chọn"], default="Tháng này", key="pt_kind") or "Tháng này"
+    c = [None] + st.columns([1, 1, 1.6, 1.6, 2], vertical_alignment="bottom")
     y = c[1].selectbox("Năm", list(range(today.year, today.year - 8, -1)), key="pt_year", disabled=kind != "Chọn")
     m = c[2].selectbox("Tháng", ["Cả năm"] + list(range(1, 13)), key="pt_month", disabled=kind != "Chọn")
     d0, d1, label = period_range(kind, today, y, None if m == "Cả năm" else m)
