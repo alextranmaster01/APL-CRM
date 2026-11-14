@@ -399,6 +399,30 @@ def grid_identity_columns(columns):
     return leading
 
 
+_MONEY_COL = re.compile(r"vnd|giá|price|tiền|doanh|chi phí|lãi|lợi nhuận|profit|amount|total|tổng|cước|thuế|tax|vat|gap|end ?user|buyer|quản lý|"
+                        r"management|payback|công nợ|phải thu|phải trả|đã thu|đã trả|còn nợ|còn phải|cost|giá trị|ngân sách|budget|số dư|"
+                        r"balance|revenue|transport|vận chuyển|\bphí\b|fee|tạm ứng|thanh toán|paid|debt|rmb|usd|ngoại tệ", re.I)
+_PCT_NAMED_MONEY = {"End user(%)", "Buyer(%)", "Import tax(%)", "Management fee(%)", "Payback(%)"}   # tên có (%) nhưng là tiền VND
+_NOT_MONEY_COL = re.compile(r"%|tỷ lệ|tỉ lệ|\brate\b|tỷ giá|tỉ giá|q'?ty|số lượng|\bsl\b|stt|^no$|ngày|date|tháng|năm|\bkm\b|"
+                            r"leadtime|số dòng|số po|count|số khoản|số lần|^id$|_id$|kg|trọng lượng", re.I)
+_FOREIGN_COL = re.compile(r"rmb|usd|cny|eur|jpy|ngoại tệ|\(fc\)|\bfc\b", re.I)
+
+def money_column_format(df, c, config):
+    """Mọi bảng (mọi tab): cột tiền dạng số -> 1,234,567,890 để đọc ra ngay tỉ/triệu/nghìn (anh Alex 14/11).
+    Không đụng cột %, số lượng, tỷ giá, ngày; giữ định dạng % / tiền tệ người gọi đã đặt; ngoại tệ giữ 2 số lẻ."""
+    label = str(config.get("label") or c)
+    if c in _PCT_NAMED_MONEY: label = str(c).replace("(%)", "")
+    if not (_MONEY_COL.search(str(c)) or _MONEY_COL.search(label)) or (c not in _PCT_NAMED_MONEY and _NOT_MONEY_COL.search(str(c))) or _NOT_MONEY_COL.search(label): return
+    if c not in df or not pd.api.types.is_numeric_dtype(df[c]) or pd.api.types.is_bool_dtype(df[c]): return
+    tc = config.get("type_config") if isinstance(config.get("type_config"), dict) else None
+    if tc is not None and tc.get("type") != "number": return
+    fmt = (tc or {}).get("format")
+    if fmt not in (None, "", "%.0f", "%d", "%.2f", "%.1f", "%f", "%g", "plain", "localized", "%,.0f"): return
+    tc = dict(tc or {"type": "number", "min_value": None, "max_value": None})
+    tc["format"] = "accounting"
+    tc["step"] = 0.01 if _FOREIGN_COL.search(str(c) + " " + label) else (tc.get("step") if tc.get("step") and tc.get("step") >= 1 else 1)
+    config["type_config"] = tc
+
 def _wrap_rows(fn):
     def wrapped(data, *a, **kw):
         df = data if isinstance(data, pd.DataFrame) else getattr(data, "data", None)      # DataFrame hoặc Styler (.data)
@@ -412,7 +436,7 @@ def _wrap_rows(fn):
         path = owner._get_delta_path_str() if hasattr(owner, "_get_delta_path_str") else st._main._get_delta_path_str()
         identity = hashlib.sha1((re.sub(r"_\d+$", "", str(kw.get("key") or path)) + '|'+str(st.session_state.get('main_nav', ''))).encode()).hexdigest()[:12]
         _,costs,_=cost_overview_data(df,cfg)
-        if not (can("see_cost") and can("see_price")) or (len(costs)<2 and "GAP" not in costs):costs=[]
+        if not (can("see_cost") and can("see_price")) or (len(costs)<2 and "GAP" not in costs) or st.session_state.get("main_nav")=="Chi phí":costs=[]
         order=[c for c in kw.get("column_order",df.columns) if edit_costs or c not in costs]   # bảng sửa (PO): chi phí ở ngay trong bảng để thấy/sửa
         pages, widths = grid_column_pages(df, cfg, order, budget=320 if _is_mobile() else 1480)
         with st.container(key="crm_grid_" + identity):
@@ -427,6 +451,7 @@ def _wrap_rows(fn):
                 config = dict(cfg.get(c) or {}) if isinstance(cfg.get(c), dict) or cfg.get(c) is None else {"label": str(cfg[c])}
                 config["width"] = widths[c]; cfg[c] = config
                 config["pinned"] = c in leading
+                money_column_format(df, c, config)
             kw["column_config"], kw["column_order"] = cfg, visible
             kw["width"] = "stretch"
             if str(kw.get("key") or "").startswith("data_editor_inventory_"):
@@ -469,6 +494,26 @@ def _st_base(f):
     return f
 st.dataframe = _wrap_rows(_st_base(st.dataframe))
 st.data_editor = _typed_editor(_wrap_rows(_st_base(st.data_editor)))   # bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)
+def money_words(v):
+    """Đọc gọn 2 cấp: 1 tỉ 250 triệu · 88 triệu 731 nghìn (dùng chung erp_expenses.money_short)."""
+    from erp_expenses import money_short
+    return money_short(v)
+
+def _money_input(fn):
+    """Ô nhập số tiền (mọi tab): Streamlit không có dấu phân cách khi gõ -> hiện ngay dòng nhỏ '= 1,250,000,000 VND · 1 tỉ 250 triệu'."""
+    def wrapped(self, label, *a, **kw):
+        value = fn(self, label, *a, **kw)
+        text = str(label or "")
+        if (isinstance(value, (int, float)) and abs(value) >= 1000 and _MONEY_COL.search(text)
+                and not _NOT_MONEY_COL.search(text.replace("(%)", "")) and not _FOREIGN_COL.search(text) and "%" not in text):
+            try: self.caption(f"= {value:,.0f} VND · {money_words(value)}")
+            except Exception: pass
+        return value
+    wrapped._crm_orig = fn
+    return wrapped
+from streamlit.delta_generator import DeltaGenerator as _DG
+_DG.number_input = _money_input(_st_base(_DG.number_input))
+st.number_input = lambda *a, **k: _DG.number_input(st._main, *a, **k)
 
 # Bảng chọn 1 dòng: bấm Ô BẤT KỲ của dòng cũng chọn được (trước chỉ ô vuông nhỏ đầu dòng – người dùng bấm vào chữ không ăn).
 ROW_PICK = ["single-row", "single-cell"]
@@ -4143,11 +4188,8 @@ def region_of(province):
     return "Miền Bắc" if PROVINCES[province][0] >= 19.5 else "Miền Trung"
 
 def fmt_short(v):
-    """Số tiền gọn cho bản đồ/biểu đồ: 5,2 tỷ · 850 tr · 12 k."""
-    v = to_float(v)
-    for div, unit in [(1e9, "tỷ"), (1e6, "tr"), (1e3, "k")]:
-        if abs(v) >= div: return f"{v / div:,.1f}".rstrip("0").rstrip(".").replace(".", ",") + f" {unit}"
-    return f"{v:,.0f}"
+    """Số tiền gọn, đọc ngay tỉ/triệu/nghìn (mọi tab, anh Alex 14/11): 1 tỉ 250 triệu · 88 triệu 731 nghìn · 850 nghìn."""
+    return money_words(to_float(v))
 
 def area_breakdown(rows, customers, office="Hà Nội"):
     """Gom doanh số theo TỈNH và LOẠI HÀNG. rows: list {customer, amount, category}.
@@ -9656,7 +9698,7 @@ def exec_summary(today=None):
 def render_exec_panel():
     try: x = exec_summary()
     except Exception as e: st.caption(f"Chưa tính được chỉ số điều hành: {str(e)[:160]}"); return
-    ty = lambda v: f"{v / 1e9:,.2f} tỷ" if abs(v) >= 1e8 else f"{v / 1e6:,.0f} tr"
+    ty = fmt_short
     cards = [("💰 Tiền kẹt công nợ", ty(x["ar"]), f"quá hạn {ty(x['ar_late'])}", "bad" if x["ar_late"] else "ok"),
              ("🏦 Phải trả NCC", ty(x["ap"]) if can("pay_supplier") else "–", f"quá hạn {ty(x['ap_late'])}" if can("pay_supplier") else "không có quyền", "bad" if x["ap_late"] else "ok"),
              ("⏰ Đơn trễ", f"{x['late_n']}", "giao trễ · NCC trễ · chưa đặt", "bad" if x["late_n"] else "ok"),
@@ -12724,7 +12766,9 @@ if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
     _exp_profit = can("see_cost") and can("see_price")   # Kế toán: chỉ sổ chi phí, không giá vốn/lãi
     render_company_expenses(st, pd, supabase, db_insert, clear_data_cache,
         safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date(),
-        hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit)
+        hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit,
+        customers=[safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers")],
+        pos=[(r.get("customer"), r.get("po_number")) for r in fetch_all_rows("db_customer_orders")])
 
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
