@@ -1269,7 +1269,13 @@ def reset_box(key, label, plan=None, button="⚠️ Reset tab này"):
     from crm_recovery_ui import render_box
     scope={"md_all":"master"}.get(key,key)
     render_box(st,_raw_supabase,CURRENT_USER["username"],verify_password,recovery_invalidate,
-               "reset_"+key,scope,label,button=button)
+               "reset_"+key,scope,label,button=button,list_backups=_list_backups)
+
+
+def _list_backups(scopes):
+    """Danh sách bản chụp cho ô Khôi phục: cache theo phiên bản bảng crm_data_backups (recovery_invalidate tăng sau xoá/khôi phục)."""
+    from crm_recovery_ui import list_backups_raw
+    return cached_query("backups:" + ",".join(sorted(scopes)), ("crm_data_backups",), lambda: list_backups_raw(_raw_supabase, scopes))
 
 
 def po_delete_btn(customer, number, supplier="", customer_po="", key="po"):
@@ -12573,7 +12579,7 @@ def render_po_manager():
         st.caption("🔒 Khôi phục PO lưu trữ: chỉ Giám đốc / Admin."); return
     with st.expander("↩ Khôi phục PO đã xoá (bản chụp)"):
         from crm_recovery_ui import render_restore
-        render_restore(st, _raw_supabase, CURRENT_USER["username"], verify_password, recovery_invalidate, "po_restore_snap", ("customer_po", "supplier_po"))
+        render_restore(st, _raw_supabase, CURRENT_USER["username"], verify_password, recovery_invalidate, "po_restore_snap", ("customer_po", "supplier_po"), _list_backups)
     pw=st.text_input("Mật khẩu để khôi phục bản lưu trữ cũ",type="password",key="po_manage_pw")
     archived=[r for r in fetch_all_rows("crm_po_archive") if not r.get("restored_at")]
     if archived:

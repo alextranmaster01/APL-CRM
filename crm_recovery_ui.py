@@ -18,7 +18,7 @@ def fresh_reader(client):
             offset+=1000
     return read
 
-def render_box(st,client,actor,verify,invalidate,key,scope,label,identity=None,button='⚠️ Reset tab này'):
+def render_box(st,client,actor,verify,invalidate,key,scope,label,identity=None,button='⚠️ Reset tab này',list_backups=None):
     state_key='recovery_plan_'+key
     with st.popover(button):
         st.caption('Tự lưu bản chụp trước khi xoá. Khôi phục toàn bộ bằng một nút; không khôi phục từng phần.')
@@ -48,11 +48,15 @@ def render_box(st,client,actor,verify,invalidate,key,scope,label,identity=None,b
                         st.session_state.pop(state_key,None)
                         invalidate();st.success('Đã lưu bản chụp và xoá đầy đủ. Mã backup: '+str(result['id']));st.rerun()
                     except Exception as error:st.error('Chưa hoàn tất: '+str(error))
-        with st.expander('↩ Khôi phục từ backup'):render_restore(st,client,actor,verify,invalidate,key,(scope,))
+        with st.expander('↩ Khôi phục từ backup'):render_restore(st,client,actor,verify,invalidate,key,(scope,),list_backups)
 
-def render_restore(st,client,actor,verify,invalidate,key,scopes):
+def list_backups_raw(client,scopes):
+    return client.table('crm_data_backups').select('id,created_at,actor,scope,restored_at').is_('restored_at','null').in_('scope',list(scopes)).order('created_at',desc=True).limit(100).execute().data or []
+
+def render_restore(st,client,actor,verify,invalidate,key,scopes,list_backups=None):
+    # list_backups: bản đọc có cache (popover/expander chạy MỖI lần bấm -> không đọc thẳng DB mỗi lần, 14/11)
     try:
-        backups=client.table('crm_data_backups').select('id,created_at,actor,scope,restored_at').is_('restored_at','null').in_('scope',list(scopes)).order('created_at',desc=True).limit(100).execute().data or []
+        backups=list_backups(scopes) if list_backups else list_backups_raw(client,scopes)
     except Exception:
         st.caption('Chưa có bản chụp hoặc chức năng khôi phục chưa được cài đặt.');return
     if not backups:st.caption('Chưa có bản chụp chưa khôi phục.');return
