@@ -33,3 +33,8 @@
 ## Lưu ý
 - Backup: project files backup/main_16bd187_truoc-sua-tab-chi-phi/.
 - Cột tiền chỉ tự định dạng khi dữ liệu là SỐ; bảng nào đã đổi sang chữ thì giữ nguyên.
+
+## Bổ sung 14/11 (coordinator): Dashboard đọc sổ chi phí 1 lần
+- `streamlit_app.company_expenses()`: đọc `crm_company_expense_snapshot` 1 lần/lần chạy (_RUN_CACHE, xoá mỗi lần chạy + sau khi ghi) → không bao giờ cũ.
+- Dùng ở `render_kpi_cards`, Dashboard (t1), `report_data` (Báo cáo quản trị trên Dashboard). Đo AppTest: Dashboard 2 → 1 lần gọi.
+- `_cost_snapshot` giữ đọc thẳng (hàm tài chính có khoá, không thuộc Dashboard). `report_data`: cập nhật hash duyệt trong tests-erp/test_financial_immutability.py.
