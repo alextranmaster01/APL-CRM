@@ -132,6 +132,8 @@ DATA_CHANGES_20261106 = {
     # 13/11 T04 phiếu thu một phần / cấn trừ / trả trước (tests-audit/test_m_receipts.py)
     "customer_po_pay_guard", "render_today", "render_receipts", "receipt_rows", "receipt_plan", "receipt_delete_plan", "receipt_open",
     "receipt_fifo", "receipt_live", "receipt_sums", "prepay_balance", "payment_left", "pays_net", "_receipt_last_date", "_pid", "_pk",
+    # 14/11 layout gọn: tab con subtabs(), Quản lý PO 1 hàng tìm + lọc (e2e Playwright handoff/HANDOFF_20261114_toi-uu-layout.md)
+    "subtabs", "render_po_register",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
