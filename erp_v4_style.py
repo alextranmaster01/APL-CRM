@@ -160,7 +160,7 @@ V4_STYLE = r"""
     flex:0 0 auto !important; width:auto !important; min-width:0 !important;
     order:initial !important;
   }
-  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+2):nth-child(-n+5) {
+  .st-key-crm_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(8)) > [data-testid="stColumn"]:nth-child(n+2):nth-child(-n+5) {
     display:none !important;
   }
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(6) {
@@ -799,7 +799,7 @@ body:has(.st-key-v4_command_home) .crm-sbbrand{display:none !important;}
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]{
     min-width:0 !important;order:initial !important;
   }
-  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+7){
+  .st-key-crm_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(8)) > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+7){
     display:none !important;flex:0 0 0 !important;width:0 !important;
   }
   .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1){
@@ -1679,7 +1679,7 @@ body:has(.st-key-v4_command_home) .st-key-v4_priority{
  }
 }
 @media(max-width:1190px){
- .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+7){
+ .st-key-crm_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(8)) > [data-testid="stColumn"]:nth-child(n+3):nth-child(-n+7){
   display:none !important;
  }
  .st-key-crm_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+8){
@@ -1687,5 +1687,17 @@ body:has(.st-key-v4_command_home) .st-key-v4_priority{
  }
 }
 
+/* Header 4 cột (thương hiệu · tìm · chuông · tài khoản, 14/11): màn hẹp/zoom 100% vẫn hiện chuông + tài khoản, ô tìm co giãn. */
+@media(max-width:1190px){
+ .st-key-crm_header [data-testid="stHorizontalBlock"]:not(:has(> [data-testid="stColumn"]:nth-child(8))) > [data-testid="stColumn"]:nth-child(2):nth-child(2){
+  flex:1 1 160px !important;width:auto !important;min-width:0 !important;
+ }
+ .st-key-crm_header [data-testid="stHorizontalBlock"]:not(:has(> [data-testid="stColumn"]:nth-child(8))) > [data-testid="stColumn"]:nth-child(n+3){
+  display:flex !important;flex:0 0 auto !important;width:auto !important;
+ }
+ .st-key-crm_header [data-testid="stHorizontalBlock"]:not(:has(> [data-testid="stColumn"]:nth-child(8))) > [data-testid="stColumn"]:nth-child(1){
+  flex:0 1 auto !important;
+ }
+}
 </style>
 """.strip()
