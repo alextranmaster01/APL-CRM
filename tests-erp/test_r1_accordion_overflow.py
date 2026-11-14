@@ -73,7 +73,8 @@ def test_inert_top_search_is_removed_but_global_search_still_exists():
     assert "v4_top_po_search" not in APP
     # UX A 06/11: ô tìm header là tìm THẬT (global_search -> hồ sơ PO), không còn ô giả
     assert 'key="gsearch"' in APP and "on_change=_gsearch_go" in APP and "def global_search(q):" in APP
-    assert "v4_home_global_search" in (ROOT / "erp_v4_home.py").read_text(encoding="utf-8")
+    # 14/11: bỏ ô "Tìm nhanh" trùng trên Trung tâm công việc - chỉ còn ô tìm chung ở thanh đầu
+    assert "v4_home_global_search" not in (ROOT / "erp_v4_home.py").read_text(encoding="utf-8")
     assert "with _h_bell:" in APP
     assert "with _h_user:" in APP
 
@@ -125,7 +126,7 @@ def test_priority_cards_are_auto_height_equal_column_siblings():
         "min-height:192px !important",
     ):
         assert token in STYLE
-    assert "v4_kb_{i}_{j}" in (ROOT / "erp_v4_home.py").read_text(encoding="utf-8")
+    assert "v4_kb_{gi}_{j}" in (ROOT / "erp_v4_home.py").read_text(encoding="utf-8")   # 14/11: việc ưu tiên theo mức, ▸ thu gọn
 
 
 def test_no_business_schema_or_form_writes_in_new_ui_controls():

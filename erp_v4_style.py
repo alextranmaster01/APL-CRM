@@ -1699,5 +1699,10 @@ body:has(.st-key-v4_command_home) .st-key-v4_priority{
   flex:0 1 auto !important;
  }
 }
+/* 14/11 Trung tâm công việc: 1 danh sách việc gấp, mỗi việc 1 dòng, trái->phải */
+.st-key-v4_urgent_list button{min-height:38px !important;height:auto !important;justify-content:flex-start !important;text-align:left !important;
+  border-left:3px solid var(--sti-cyan) !important;padding:6px 10px !important;}
+.st-key-v4_urgent_list button div,.st-key-v4_urgent_list button span{justify-content:flex-start !important;text-align:left !important;width:100%;}
+.st-key-v4_urgent_list button p{font-size:13px !important;line-height:1.35 !important;white-space:normal !important;text-align:left !important;overflow-wrap:anywhere !important;}
 </style>
 """.strip()

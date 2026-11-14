@@ -75,7 +75,7 @@ def test_v4_is_read_only_and_does_not_invent_forecast():
     src = (Path(__file__).resolve().parents[1] / "erp_v4_home.py").read_text(encoding="utf-8")
     for operation in ("db_insert(", "db_update(", "db_delete(", ".insert(", ".update(", ".delete(", ".rpc("):
         assert operation not in src
-    assert "Forecast chưa có nguồn xác thực" in src
+    assert "Forecast" not in src.split("def render_v4_home(", 1)[1]   # 14/11: không bịa Forecast, bỏ cả chú thích thừa
     assert "Cash Gap 30 ngày" in src
     assert "cash_flow" not in src
 

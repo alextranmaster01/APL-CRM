@@ -134,9 +134,8 @@ def test_visual_is_from_canonical_theme_and_buttons_have_real_handlers():
     style=(ROOT/"erp_v4_style.py").read_text(encoding="utf-8")
     app=(ROOT/"streamlit_app.py").read_text(encoding="utf-8")
     ast.parse(src)
-    for marker in ("v4_kpi_go_", "v4_kb_", "v4_flow_go_", "v4_track_group_",
-                   "v4_customer_", "v4_notice_", "v4_quick_", "v4_my_task_",
-                   "_pending_unified_po"):
+    for marker in ("v4_kpi_go_", "v4_kb_", "v4_track_group_",
+                   "v4_customer_", "_pending_unified_po"):
         assert marker in src, marker
     render = src.split("def render_v4_home(", 1)[1]
     assert "_render_drilldown(" not in render
