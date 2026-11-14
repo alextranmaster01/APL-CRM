@@ -1,0 +1,35 @@
+# HANDOFF 14/11/2026 — Sửa tab Chi phí (3 lỗi anh Alex)
+
+## Mục tiêu (anh Alex 14/11)
+1. Nhập chi phí bằng tay / import Excel cho TỪNG KHÁCH, TỪNG KHOẢN được và đúng.
+2. Bảng chi tiết chi phí từng khách ẩn/hiện được.
+3. Mọi số tiền nhìn rõ tỉ/triệu/nghìn — ÁP DỤNG MỌI TAB.
+
+## Nguyên nhân
+- Nhập: lưới data_editor mẫu luôn có 1 dòng trống → "Dòng 1: Thiếu nội dung", nút Lưu bị ẩn; dòng thêm mới (None) lỗi số/ngày; khách/PO gõ tay; Excel lỗi dừng ở dòng đầu, không nhận "1.500.000", ngày dd/mm/yyyy. DB main: crm_company_expenses chưa từng nhận 1 dòng (log chỉ có snapshot).
+- Chi tiết: bảng chi tiết sổ hiện 1 khối luôn mở; thẻ Theo PO bị `_wrap_rows` chèn thẻ "CHI PHÍ 1 khoản" thừa.
+- Tiền: bảng hiện số liền (5815000); ô nhập số Streamlit không có dấu phân cách; KPI dạng "6 tr".
+
+## Đã làm (PR xem dưới)
+- `erp_expenses.py`: hàm mới `parse_money`, `parse_day`, `default_scope`, `money`, `money_short`, `prepare`, `_cus_pos`, `_by_customer`, `_save_batch`, `_manual_entry`, `_excel_entry`, `_template`; `render` thêm `customers`, `pos`; thẻ "Khoản phát sinh" → "Theo khách hàng".
+  - Nhập tay: Ngày · Khách (Master data + PO + sổ) · PO khách (lọc theo khách) · Khoản chi · Nội dung · SL · Đơn giá · Hạch toán (mặc định Chi bổ sung; Vận chuyển gắn PO = Chờ đối soát) · bill → 💾 Lưu, form tự trống, báo "Đã lưu: …".
+  - Excel: mẫu có sheet Danh mục + PO theo khách; khớp tên không phân biệt hoa thường; báo HẾT dòng lỗi (số dòng Excel); nút "Lưu N khoản · tổng"; file trùng bị chặn (batch_key).
+  - Theo PO / Theo khách hàng: bảng tổng theo khách + mỗi khách 1 mục thu gọn, toggle "Mở chi tiết tất cả khách".
+- `streamlit_app.py`: `money_column_format` (trong `_wrap_rows`) → mọi st.dataframe/data_editor cột tiền dạng số hiện 1,234,567 (ngoại tệ 2 số lẻ; bỏ qua %, SL, tỷ giá, ngày); `_money_input` bọc number_input mọi tab: hiện "= 1,250,000 VND · 1 triệu 250 nghìn"; `fmt_short`/KPI điều hành/`erp_v4_home._fmt` = `money_short` (1 tỉ 250 triệu); trang Chi phí bỏ thẻ CHI PHÍ thừa; truyền customers (crm_customers.short_name) + pos (db_customer_orders).
+- Không đổi công thức Net Profit / cost_report (khớp Dashboard như #219/#222).
+
+## Kiểm chéo
+- `cost_report`, `profit_adjustment`, `normalize`, ràng buộc DB (scope_rule) giữ nguyên; lưu vẫn qua `validate_actual_shipping` + `db_insert`.
+- `_wrap_rows` dùng ở mọi bảng: e2e Sửa PO (sửa End user 77,777, % cả PO, Lưu chi phí) vẫn PASS; 10 tab mở không lỗi.
+- test_sti_reference_visual_100: đăng ký money_column_format, money_words, _money_input, fmt_short, render_exec_panel.
+
+## Test
+- `tests/test_expense_entry.py` (5), tests/ + tests-erp/ 3383 PASS.
+- `tests-audit/apptest_chi_phi_rev2.py` 16/16 PASS.
+- `tests-audit/e2e_chi_phi/` (serve.py = 5 PO THẬT của main + khoản mẫu): e2e_chi_phi.py 17/17 PASS (nhập tay → Net giảm đúng; Excel lỗi dòng + lưu; ẩn/hiện chi tiết).
+- e2e_sua_po_chi_phi (sửa placeholder ô tìm sau #248) PASS.
+- Ảnh trước/sau: project files audit/chi_phi_20261114/.
+
+## Lưu ý
+- Backup: project files backup/main_16bd187_truoc-sua-tab-chi-phi/.
+- Cột tiền chỉ tự định dạng khi dữ liệu là SỐ; bảng nào đã đổi sang chữ thì giữ nguyên.

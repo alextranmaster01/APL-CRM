@@ -113,12 +113,8 @@ def unique_customer_pos(rows):
 def _fmt(v):
     if v is None:
         return "—"
-    av = abs(v)
-    if av >= 1_000_000_000:
-        return f"{v / 1_000_000_000:,.2f} tỷ"
-    if av >= 1_000_000:
-        return f"{v / 1_000_000:,.1f} tr"
-    return f"{v:,.0f}"
+    from erp_expenses import money_short   # đọc ngay tỉ/triệu/nghìn, cùng 1 hàm mọi tab
+    return money_short(v)
 
 
 def _po_filter(st, customer="Tất cả", year=None, month=None):

@@ -14,7 +14,7 @@ with sync_playwright() as pw:
     p = b.new_page(viewport={"width": 1600, "height": 1000})
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p, 6000)
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
-    box = p.get_by_placeholder("Tra cứu số PO", exact=False).first; box.fill("AN-1"); box.press("Enter"); wait(p)
+    box = p.get_by_placeholder("Tìm số PO", exact=False).first; box.fill("AN-1"); box.press("Enter"); wait(p)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 5000)
     p.get_by_role("button", name="XÁC NHẬN PO (Lưu tất cả)").scroll_into_view_if_needed(); p.wait_for_timeout(1000)
     grid = p.locator("[data-testid=stDataFrame]").last
