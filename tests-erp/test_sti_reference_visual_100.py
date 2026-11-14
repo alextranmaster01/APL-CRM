@@ -139,6 +139,7 @@ DATA_CHANGES_20261106 = {
     # 14/11 Xoá PO bằng tick: nút 🗑 Xoá PO cạnh PO đang chọn + mật khẩu (PR #249)
     "po_delete_btn",
     "_list_backups",
+    "recovery_generation_now",
     # 14/11 chuông "Đã xem hết" (e2e tests-audit/e2e_trung_tam_cong_viec/)
     "_bell_seen", "_bell_mark_seen",
 }
