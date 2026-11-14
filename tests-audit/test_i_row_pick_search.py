@@ -80,9 +80,11 @@ def test_ME01_tracking_eta_counts_from_po_date():
 
 
 def test_SP01_supplier_payment_list_has_search():
-    """Trả NCC: danh sách đợt chờ trả có ô tìm (PO NCC / PO khách / NCC / khách) như mọi danh sách; còn 1 đợt -> mở form luôn."""
+    """Trả NCC: danh sách đợt chờ trả có ô tìm (PO NCC / PO khách / NCC / khách) như mọi danh sách.
+    15/11 anh Alex: tìm chỉ lọc, còn 1 đợt vẫn KHÔNG tự mở form; tick dòng mới mở."""
     body = SRC.split("def render_supplier_payments", 1)[1].split("\ndef ", 1)[0]
-    assert 'key="suppay_q"' in body and "if len(todo) == 1: focused_id" in body
+    assert 'key="suppay_q"' in body and "if len(todo) == 1" not in body
+    assert "selected is None and len(todo) == 1" not in body
 
 
 def test_QC01_receive_goods_opens_qc_for_that_po():

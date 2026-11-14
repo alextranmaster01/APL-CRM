@@ -9894,7 +9894,7 @@ def render_today():
                 _sh["docmiss_day"] = _day; tg_event(f"docmiss:{_day}", _dm, "po")
         except Exception: pass
     if (sp_late or sp_near) and (qk is None or "sup_pay" in qk):
-        with st.expander(f"🏦 {len(sp_late)} đợt trả NCC quá hạn · {len(sp_near)} đợt đến hạn ≤ {WARN_DAYS} ngày", expanded=True):
+        with st.expander(f"🏦 {len(sp_late)} đợt trả NCC quá hạn · {len(sp_near)} đợt đến hạn ≤ {WARN_DAYS} ngày", expanded=False):
             st.dataframe(pd.DataFrame([{"Hạn": deadline_badge(r.get("due_date")), "PO NCC": safe_str(r.get("supplier_po")), "NCC": safe_str(r.get("supplier")),
                                         "Đợt": safe_str(r.get("stage")), "VND dự kiến": to_float(r.get("amount_vnd_est"))} for r in sp_late + sp_near]),
                          hide_index=True, width="stretch", column_config={"VND dự kiến": st.column_config.NumberColumn(format="localized")})
@@ -10011,7 +10011,7 @@ def render_quote_approvals():
     if not (cfg["enabled"] and can("approve_quote")): return
     pend = QA.pending_quotes(read_table_cached("crm_quotations_log"), cfg, qa_approvals())
     if not pend: return
-    with st.expander(f"🟡 Báo giá chờ duyệt (lãi < {cfg['min_pct']:g}%) · {len(pend)}", expanded=True):
+    with st.expander(f"🟡 Báo giá chờ duyệt (lãi < {cfg['min_pct']:g}%) · {len(pend)}", expanded=False):
         for i, q in enumerate(pend[:30]):
             c1, c2, c3 = st.columns([5, 1, 2], vertical_alignment="center")
             c1.markdown(f"**{q['quote_no']}** · {q['customer']} · {q['date']} · {q['created_by']} · "
@@ -10906,13 +10906,12 @@ def render_supplier_payments(one=False):
         n = supplier_pay_create()
         st.session_state["_msg_suppay"] = f"Đã tạo lịch cho {n} PO NCC." if n else "Không còn PO NCC thiếu lịch."
         st.rerun()
-    # 07/11: ô tìm như mọi danh sách khác (PO NCC / PO khách / NCC / khách / đợt); còn đúng 1 đợt -> mở form luôn
+    # 07/11: ô tìm như mọi danh sách khác; 15/11 anh Alex: tìm chỉ lọc, chưa tick dòng thì không mở form
     _sq = st.text_input("🔎 Tìm PO NCC / PO khách / NCC / khách", key="suppay_q", placeholder="VD: P26-K7M3X-Q hoặc số PO khách") if todo and focused_id is None else ""
     if safe_str(_sq).strip():
         _nq = norm_key(_sq)
         todo = [r for r in todo if _nq in norm_key(" ".join(safe_str(r.get(c)) for c in ("supplier_po", "customer_po", "supplier", "customer", "stage", "ref_no")))]
         if not todo: st.warning(f"Không có đợt chờ trả khớp '{_sq}'."); return
-        if len(todo) == 1: focused_id = todo[0].get("id")
     if not todo:
         st.info("Không còn đợt chờ trả.")
         return
@@ -10930,7 +10929,6 @@ def render_supplier_payments(one=False):
     indices = [] if (_selr := sel_row(event)) is None else [_selr]
     selected = (todo[indices[0]] if indices and indices[0] < len(todo) else
                 next((r for r in todo if r.get("id") == focused_id), None))
-    if selected is None and len(todo) == 1: selected = todo[0]
     if selected is None:
         st.info("👆 Nhấn một dòng trong bảng để mở form nhập tiền NCC trực tiếp.")
         return
@@ -12492,8 +12490,7 @@ def render_po_register():
         st.session_state.pop("_po_reg_selected", None)
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
-        if keyword and len(table) == 1 and po_key(keyword) in {po_key(table[0].get(c)) for c in ("Số PO", "PO NCC", "PO khách")}:
-            st.session_state["_po_reg_selected"] = identities[0]   # gõ đúng số PO, ra 1 PO -> chọn luôn, khỏi tick thêm
+        # 15/11 anh Alex: gõ đúng số PO chỉ lọc, tick dòng mới mở chi tiết
     _fs = st.session_state.pop("_po_focus_select", None)     # đến từ hồ sơ PO / Việc của tôi: chọn sẵn đúng PO
     if _fs and mode == "PO khách":
         _g = next((g for g in visible if po_key(g["number"]) == po_key(_fs)), None)
@@ -17307,7 +17304,7 @@ def render_urgent_wait():
     if not urg: return
     track, links, dp = fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")), import_decl_pos(decl_rows())
     today = vn_now().date()
-    with st.expander(f"⚡ Giao gấp – chờ hàng NK về để bù HĐ ({len(urg)} PO)", expanded=True):
+    with st.expander(f"⚡ Giao gấp – chờ hàng NK về để bù HĐ ({len(urg)} PO)", expanded=False):
         st.caption("Đã giao trước cho khách. Hàng NCC về đủ (Tracking 'Hàng đã về kho' hoặc lưu tờ khai nhập) → tự chuyển xuống Xuất hoá đơn.")
         rows = []
         for p in urg:
