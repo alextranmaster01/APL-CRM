@@ -233,7 +233,7 @@ import numpy as np
 import altair as alt # Thêm thư viện vẽ biểu đồ
 
 # Bảng sửa được bắt đầu TRỐNG (dự án mới, danh sách email…): cột toàn rỗng bị Streamlit coi là kiểu "empty"
-# -> giá trị gõ vào trả về dạng LIST ['abc'] (lỗi 24/10: "Email sai định dạng: ['Alextran.master@gmail.com']").
+# -> giá trị gõ vào trả về dạng LIST ['abc'] (lỗi 24/10: "Email sai định dạng: ['ten@congty.vn']").
 # Gán kiểu theo column_config trước khi hiện (số / ngày / tick / chữ), trả về lại kiểu thường (None thay cho NA).
 DEL_COL = "🗑"
 def _typed_editor(fn):
@@ -931,6 +931,16 @@ button[data-baseweb="tab"]:hover p, button[data-baseweb="tab"][aria-selected="tr
 [class*="st-key-sb_nav_"] button { justify-content: flex-start !important; min-height: 2.55rem !important; border-radius: 12px !important; padding: 0.2rem 0.8rem !important; }
 [class*="st-key-sb_nav_"] button > div { justify-content: flex-start !important; flex: 1 1 auto; } [class*="st-key-sb_nav_"] button p { font-size: 14px !important; font-weight: 500 !important; text-align: left; }
 .stApp:has([data-testid="stSidebar"][aria-expanded="true"]) .st-key-crm_header .crm-brand { display: none; }
+/* Tab con kiểu trình duyệt (subtabs(), 14/11): radio ngang → thanh tab gọn, tab đang chọn sáng màu nhấn */
+[class*="st-key-subtab_"] [role="radiogroup"] { gap: 2px !important; flex-wrap: nowrap !important; background: rgba(255,255,255,.04); border: 1px solid rgba(148,163,184,.18); border-radius: 10px; padding: 3px; }
+[class*="st-key-subtab_"] [role="radiogroup"] > label { margin: 0 !important; padding: 5px 14px !important; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+[class*="st-key-subtab_"] [role="radiogroup"] > label > div:first-child { display: none !important; }
+[class*="st-key-subtab_"] [role="radiogroup"] > label p { font-size: 13.5px !important; font-weight: 500; color: #9FB0C3; }
+[class*="st-key-subtab_"] [role="radiogroup"] > label:hover { background: rgba(255,255,255,.06); }
+[class*="st-key-subtab_"] [role="radiogroup"] > label:has(input:checked) { background: #1E6FE0; box-shadow: 0 1px 6px rgba(30,111,224,.35); }
+[class*="st-key-subtab_"] [role="radiogroup"] > label:has(input:checked) p { color: #fff; font-weight: 600; }
+.st-key-sb_danger_tools { margin-top: 18px; border-top: 1px solid rgba(148,163,184,.15); padding-top: 4px; }
+.st-key-sb_danger_tools [data-testid="stPopover"] button, .st-key-sb_danger_tools [data-testid="stExpander"] summary { font-size: 13px !important; }
 [class*="st-key-sb_nav_"] [data-testid="stBaseButton-secondary"] { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
 [class*="st-key-sb_nav_"] [data-testid="stBaseButton-secondary"] p { color: #A9B5C3 !important; }
 [class*="st-key-sb_nav_"] [data-testid="stBaseButton-secondary"]:hover { background: rgba(47,155,255,.10) !important; border-color: var(--crm-edge) !important; transform: translateX(2px); }
@@ -9733,7 +9743,7 @@ def open_work_item(r):
 def render_my_work():
     st.markdown(f"## Việc của tôi <span style='font-size:14px;opacity:.6'>· {vn_now():%d/%m}</span>", unsafe_allow_html=True)
     render_quote_approvals()
-    qn = st.radio("Hàng đợi", list(WORK_QUEUES), index=list(WORK_QUEUES).index(default_queue()), key="today_queue", horizontal=True, label_visibility="collapsed")
+    qn = subtabs("Hàng đợi", list(WORK_QUEUES), "today_queue", index=list(WORK_QUEUES).index(default_queue()))
     items = my_work_items(WORK_QUEUES[qn])
     if not items: st.success("✅ Không có việc cần xử lý. Gõ ô tìm phía trên để mở bất kỳ PO nào."); return
     for lv in ("bad", "warn", "info"):
@@ -11719,7 +11729,7 @@ def data_orphans(cust_orders, sup_orders, sup_pays, payments, decls, decl_lines,
 
 def render_report():
     with page_head("TỔNG QUAN · BÁO CÁO QUẢN TRỊ", "Báo cáo quản trị", help="Tuần / tháng / quý / năm: báo giá, PO, trả NCC, thuế, thu tiền, lãi dự kiến và lãi thực tế."):
-        kind = st.radio("Kỳ", REPORT_PERIODS, index=1, horizontal=True, key="rep_kind", label_visibility="collapsed")
+        kind = subtabs("Kỳ", REPORT_PERIODS, "rep_kind", index=1)
         ref = st.date_input("Trong kỳ chứa ngày", value=vn_now().date(), format="DD/MM/YYYY", key="rep_ref", label_visibility="collapsed", width=150,
                             help="Trong kỳ chứa ngày")
     a, b = period_range(kind, ref); today = vn_now().date()
@@ -12297,33 +12307,51 @@ def po_open_saved(customer, number):
     st.rerun()
 
 
-def render_po_register(keyword="", customer="Tất cả", year="Tất cả", month="Tất cả"):
+def subtabs(label, options, key, **kw):
+    """Tab con kiểu trình duyệt (layout 14/11): radio ngang, CSS .st-key-subtab_* vẽ thành tab gọn; chỉ vẽ nội dung tab đang chọn."""
+    with st.container(key=f"subtab_{key}", width="content"):
+        return st.radio(label, options, horizontal=True, key=key, label_visibility="collapsed", **kw)
+
+def render_po_register():
     orders = fetch_all_rows("db_customer_orders")
     suppliers = fetch_all_rows("db_supplier_orders")
     tracking = fetch_all_rows("crm_tracking")
     archives = fetch_all_rows("crm_po_archive")
     customers = fetch_all_rows("crm_customers")
     groups = cached_po_groups()   # = po_register_groups(...) trên đúng các bảng này, cache theo phiên bản bảng (trước: tính lại ~1s mỗi lần bấm)
-    st.markdown("**Tất cả PO**")
     if st.session_state.get("_po_mode_next"): st.session_state["po_register_mode"] = st.session_state.pop("_po_mode_next")
+    if "_po_kw_next" in st.session_state: st.session_state["po_search_kw"] = st.session_state.pop("_po_kw_next")
     if st.session_state.pop("_po_filters_reset_next", False):   # mở 1 PO cụ thể: bỏ mọi bộ lọc cũ để PO đó chắc chắn hiện
-        st.session_state.update(po_reg_sources=[], po_reg_sales=[], po_reg_stages=[], po_reg_alerts=[])
-    mode = st.radio("Danh sách PO", ["PO khách", "PO NCC", "Lưu trữ"], horizontal=True, key="po_register_mode", label_visibility="collapsed")
+        st.session_state.update(po_reg_sources=[], po_reg_sales=[], po_reg_stages=[], po_reg_alerts=[], po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
+    # 1 hàng duy nhất: tab con · ô tìm · Lọc (anh Alex 14/11: trước có 2 ô tìm + 2 nút lọc + radio to)
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_bar"):
+        mode = subtabs("Danh sách PO", ["PO khách", "PO NCC", "Lưu trữ"], "po_register_mode")
+        keyword = search_box("po_search_kw", "Tìm số PO, khách, NCC, mã hàng, specs, HEV code…", width="stretch")
+        keyword = pn_parse(keyword) or keyword
+        filt = st.popover("⏷ Lọc", help="Lọc danh sách theo khách / năm / tháng / sale / tình trạng")
+    with filt:
+        _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
+        if st.session_state.get("po_f_cust", "Tất cả") not in ["Tất cả"] + _cl:   # khách từ nút khác không khớp danh sách → tìm theo chữ
+            st.session_state["po_search_kw"] = keyword = safe_str(st.session_state.pop("po_f_cust")); st.session_state["po_f_cust"] = "Tất cả"
+        _c1, _c2, _c3 = st.columns([2, 1, 1])
+        customer = _c1.selectbox("Khách hàng", ["Tất cả"] + _cl, key="po_f_cust")
+        year = _c2.selectbox("Năm", ["Tất cả"] + [str(y) for y in range(datetime.now().year, 2019, -1)], key="po_f_year")
+        month = _c3.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
     if mode == "Lưu trữ":
         st.caption("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
         render_po_manager(); return
-    with st.popover("⏷ Lọc danh sách PO"):
+    with filt:
         st.session_state.setdefault("po_reg_sources", ["PO đã lưu"])     # không truyền default: tránh cảnh báo "created with a default value…"
         sources, stages, ncc_states = st.session_state["po_reg_sources"], [], []
         if mode == "PO khách":
             sources = st.multiselect("Nguồn PO", ["PO đã lưu", "Kho cũ", "Chỉ PO NCC"], key="po_reg_sources")
-        sales = st.multiselect("Sale hiện phụ trách", sorted({g["sales"] or "Chưa gán sale" for g in groups}), key="po_reg_sales")
+        sales = st.multiselect("Sale hiện phụ trách", sorted({g["sales"] or "Chưa gán sale" for g in groups}), key="po_reg_sales", placeholder="Tất cả")
         if mode == "PO khách":
-            stages = st.multiselect("Tình trạng xử lý", ["Open", "Ongoing", "Closed", "Chỉ doanh số / chưa theo dõi"], key="po_reg_stages",
+            stages = st.multiselect("Tình trạng xử lý", ["Open", "Ongoing", "Closed", "Chỉ doanh số / chưa theo dõi"], key="po_reg_stages", placeholder="Tất cả",
                                     help="Open = chưa đặt/nhận/giao gì · Ongoing = đang đặt NCC / nhận / giao / thu tiền · Closed = giao đủ + thu đủ")
         else:   # PO NCC: lọc theo trạng thái thật của PO NCC (Tracking), không dùng Open/Ongoing của PO khách
-            ncc_states = st.multiselect("Trạng thái PO NCC", NCC_STATE_OPTS, key="po_reg_ncc_states")
-        alerts = st.multiselect("Việc cần xử lý", sorted({a for g in groups for a in g["alerts"]}), key="po_reg_alerts")
+            ncc_states = st.multiselect("Trạng thái PO NCC", NCC_STATE_OPTS, key="po_reg_ncc_states", placeholder="Tất cả")
+        alerts = st.multiselect("Việc cần xử lý", sorted({a for g in groups for a in g["alerts"]}), key="po_reg_alerts", placeholder="Tất cả")
         st.caption("Bỏ chọn nguồn để xem tất cả nguồn. Các phiếu đã thu chưa đủ căn cứ tự đóng toàn bộ PO.")
         def clear_filters():
             for key in ("po_reg_sales", "po_reg_stages", "po_reg_alerts", "po_reg_ncc_states"): st.session_state[key] = []
@@ -12551,6 +12579,7 @@ _n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn"))
 
 # V4: one-row header with role-scoped top navigation. Preserve authorization source.
 # The legacy _search_page value is kept for source compatibility, but NO fake search widget is rendered.
+PAGES_OWN_SEARCH = {"Chi phí", "Quản lý PO", "Kho hàng", "Dự án", "Master data", "Giao nhận & sửa chữa"}
 _search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES else "Quản lý PO" if "Quản lý PO" in NAV_PAGES else "Tracking" if "Tracking" in NAV_PAGES else NAV_PAGES[0]
 for _k in ("_pending_nav", "main_nav"):
     if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES:
@@ -12573,7 +12602,8 @@ with st.container(key="crm_header"):
     with _h_brand:
         st.markdown(f'<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>Xin chào, {_esc(_short)}</small></span></div>', unsafe_allow_html=True)
     with _h_search:
-        if "Việc hôm nay" in NAV_PAGES and _nav != "Chi phí":   # Chi phí chỉ lọc theo khách + khoản chi (anh Alex 13/11)
+        # Mỗi màn chỉ 1 ô tìm (anh Alex 14/11): trang đã có ô tìm riêng thì ẩn ô tìm chung ở thanh đầu
+        if "Việc hôm nay" in NAV_PAGES and _nav not in PAGES_OWN_SEARCH:
             st.text_input("Tìm", key="gsearch", placeholder="🔍 Tìm PO, PO NCC, số hóa đơn, mã hàng, khách… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
@@ -12659,13 +12689,15 @@ st.session_state["_recovery_generation"]=_recovery_generation
 _recovery_scopes={"Kho hàng":"warehouse", "Báo giá":"quotes", "Quản lý PO":"po",
                   "Tracking":"tracking", "Hóa đơn & Chứng từ":"documents",
                   "Dự án":"projects", "Giao nhận & sửa chữa":"delivery"}
-if can("danger") and _nav in _recovery_scopes:
-    with st.container(horizontal=True,horizontal_alignment="right"):
+if can("danger") and _nav in _recovery_scopes:   # layout 14/11: công cụ nguy hiểm ít dùng → cuối menu trái, không chiếm 2 hàng đầu mọi trang
+    with st.sidebar.container(key="sb_danger_tools"):
+        st.markdown('<div class="crm-sbgrp">Quản trị dữ liệu</div>', unsafe_allow_html=True)
         reset_box(_recovery_scopes[_nav],_nav)
-if can("danger") and _nav in ("Quản lý PO","Tracking"):
-    from crm_recovery_ui import render_po_delete
-    render_po_delete(st,_raw_supabase,CURRENT_USER["username"],verify_password,recovery_invalidate,
-                     "po_delete_"+("manager" if _nav=="Quản lý PO" else "tracking"),fetch_all_rows)
+if can("danger") and _nav in ("Quản lý PO","Tracking"):   # thread "Xoá PO bằng tick" thay khối này bằng nút xoá cạnh PO đang chọn
+    with st.sidebar.container(key="sb_danger_tools_po"):
+        from crm_recovery_ui import render_po_delete
+        render_po_delete(st,_raw_supabase,CURRENT_USER["username"],verify_password,recovery_invalidate,
+                         "po_delete_"+("manager" if _nav=="Quản lý PO" else "tracking"),fetch_all_rows)
 render_progress_update()
 _role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
 if _nav == "Trung tâm công việc":
@@ -13128,7 +13160,7 @@ if t1:
             else:
                 # Chỉ vẽ biểu đồ đang chọn (st.tabs vẽ cả 4 mỗi lần bấm -> chậm ~1-2s)
                 _CH = ["Doanh số theo tháng", "Theo năm", "Chi phí mua theo NCC", "Cơ cấu"]
-                _ch = st.radio("Biểu đồ", _CH, horizontal=True, key="dash_chart", label_visibility="collapsed")
+                _ch = subtabs("Biểu đồ", _CH, "dash_chart")
                 if _ch == _CH[0]:
                     if not rev.empty:
                         chart_data = rev.groupby(["Month", "Who"])["Amount"].sum().reset_index()
@@ -13485,7 +13517,7 @@ if t1:
                 except Exception: _oc_all = []
                 _logs_all = fetch_all_rows("crm_quotations_log")
                 render_winrate_cleanup(_logs_all, _oc_all)
-                _wr_by = st.radio("Theo", ["Khách hàng", "Loại hàng", "Người báo giá"], horizontal=True, key="wr_by", label_visibility="collapsed")
+                _wr_by = subtabs("Theo", ["Khách hàng", "Loại hàng", "Người báo giá"], "wr_by")
                 _wr = win_rate_table(_logs_all, _oc_all, {"Khách hàng": "customer", "Loại hàng": "category", "Người báo giá": "created_by"}[_wr_by])
                 if not _wr: st.caption("Chưa có báo giá nào.")
                 else:
@@ -13511,7 +13543,9 @@ if t1:
 # --- TAB 2: KHO HÀNG (FINAL FIX: FORCE TYPE CASTING) ---
 if t2:
     _inv_rows = fetch_all_rows("crm_purchases")
-    render_unified_po_hub(_inv_rows)
+    # Layout 14/11: hồ sơ PO thống nhất ít dùng ở Kho → dời xuống cuối trang; chỉ hiện trên đầu khi có nút khác mở đúng PO
+    _hub_top = bool(st.session_state.get("_pending_unified_po") or st.session_state.get("_pending_hub_search_po"))
+    if _hub_top: render_unified_po_hub(_inv_rows)
     _kho_pending = st.session_state.get("_kho_quote_replace_pending")
     if _kho_pending:
         st.warning(f"⚠️ Báo giá đang làm chưa lưu. Chuẩn bị thay bằng {_kho_pending['po']} · {_kho_pending['customer']} · {len(_kho_pending['stock_ids'])} item; dữ liệu đang làm sẽ bị thay thế.")
@@ -13523,7 +13557,7 @@ if t2:
         if _kcp2.button("Hủy · Giữ báo giá hiện tại", key="kho_quote_replace_cancel"):
             st.session_state.pop("_kho_quote_replace_pending", None)
             st.rerun()
-    k_l, k_r = st.columns([2, 3], vertical_alignment="bottom")
+    k_l, k_r = st.columns([1, 2], vertical_alignment="bottom")
     with k_l:
         sec("KHO HÀNG · GIÁ MUA", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",
             help="Sửa trực tiếp trên bảng rồi bấm Lưu. Tick ô đầu dòng để sao chép / xóa (xóa cần mật khẩu). Import / xuất Excel ở menu ⋯ Công cụ.")
@@ -13547,7 +13581,7 @@ if t2:
                         rename_customer_po(customer,old,new,stock_only=None); st.toast("Đã đổi số PO và đồng bộ liên kết."); st.rerun()
                     except Exception as e: st.error(f"Chưa đổi số PO: {rename_err(e)}")
             else: st.caption("Chưa có PO khách liên kết với kho.")
-        search = search_box("search_pur", "Tìm theo tên, mã, quy cách…", width=300)
+        search = search_box("search_pur", "Tìm tên, mã, quy cách…", width=240)
         with st.popover("⋯ Công cụ", help="Nhập / xuất hàng loạt"):
             if st.button("📥 Import kho từ Excel", key="tool_inv_imp", width="stretch", on_click=panel_cb("_panel_inv", "import")): pass
             if st.button("🔗 Tự gắn SKU (MISA)", key="tool_inv_sku", width="stretch",
@@ -13678,7 +13712,7 @@ if t2:
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.session_state.pop("_panel_inv", None)
                         st.session_state["_inv_msg"] = f"Đã xoá mã nội bộ ở {len(ids):,} dòng."; st.rerun()
             if _inv_panel == "reset":
-                st.info("Dùng Reset tab này ở đầu trang để lưu bản chụp và xoá an toàn; có thể khôi phục một nút.")
+                st.info("Dùng ⚠️ Reset tab này (cuối menu trái) để lưu bản chụp và xoá an toàn; có thể khôi phục một nút.")
     if _inv_panel == "import":
       with _pb:
         st.caption("Form mới: " + " · ".join(h for _, h in KHO_FORM) + ". Đọc THEO TÊN CỘT (file PROFIT CALCULATION: Ngày mua / Khách hàng / "
@@ -13897,8 +13931,9 @@ if t2:
                 # Tách từ: mỗi từ phải có trong dòng (không cần đúng thứ tự / cùng cột): 'nozzle 3510' tìm ra Name 213510 + Specs Nozzle…
                 df_pur = df_pur[kho_search_mask(df_pur, search)]
             # XEM GỌN (mặc định): cùng item + cùng khách -> 3 mức giá (cao nhất / thấp thứ 2 / thấp nhất), cùng giá gộp SL. DB không đổi.
-            _vc1, _vc2 = st.columns([4, 1.4], vertical_alignment="center")
-            full_hist = _vc2.toggle(f"📚 Xem toàn bộ lịch sử ({len(df_pur)} dòng)", key="inv_full_hist",
+            # Layout 14/11: 4 công tắc hiển thị chung 1 hàng gọn (trước rải 3 hàng)
+            _vbar = st.container(horizontal=True, vertical_alignment="center", gap="medium", key="inv_view_bar"); _vcap = st.container()
+            full_hist = _vbar.toggle(f"📚 Xem toàn bộ lịch sử ({len(df_pur)} dòng)", key="inv_full_hist",
                                     help="Tắt = xem gọn: mỗi item của 1 khách chỉ hiện giá cao nhất, thấp thứ 2, thấp nhất; các lần cùng giá gộp 1 dòng (cộng SL)")
             if not full_hist and not df_pur.empty:
                 _ck = (_shared()["ver"]["crm_purchases"], int(time.time() // CACHE_TTL) if CACHE_TTL > 0 else time.time(), search, len(df_pur))
@@ -13908,8 +13943,7 @@ if t2:
                 if _n_hid:
                     df_pur = pd.DataFrame(_cmp)
                     df_pur["_gop"] = [(f"×{r['_n']} lần" if r["_n"] > 1 else "") + (f" · ẩn {r['_hidden']} giá" if r["_hidden"] else "") for r in _cmp]
-                    _vc1.caption(f"🗂 Xem gọn: {len(df_pur)} dòng (gộp / ẩn {_n_hid} dòng cùng item – cùng khách). "
-                                 "SL của dòng gộp = tổng các lần cùng giá. Bật 'Xem toàn bộ lịch sử' để xem / sửa từng lần.")
+                    _vcap.caption(f"🗂 Xem gọn: {len(df_pur)} dòng (gộp / ẩn {_n_hid} dòng cùng item – cùng khách; SL dòng gộp = tổng các lần cùng giá).")
             _inv_group = dict(zip(df_pur["id"], df_pur["_ids"])) if "_ids" in df_pur.columns else {}
             df_pur = df_pur.drop(columns=[c for c in ("_ids", "_n", "_hidden") if c in df_pur.columns])
 
@@ -13948,7 +13982,7 @@ if t2:
             if "image_path" in df_pur.columns: df_pur["image_path"] = df_pur["image_path"].apply(drive_img_url)
 
             # --- 2. THỨ TỰ CỘT = FORM KHO MỚI (No. … New/Used) + ảnh; cột phụ (tên hàng, tỷ giá, giá VND, leadtime…) trong công tắc "Đủ cột" ---
-            _vc1, _vc2 = st.columns([1, 1]) if not IS_MOBILE else (st.container(), st.container())
+            _vc1 = _vc2 = _vbar
             fit_cols = _vc1.toggle("🖥 Vừa màn hình", value=True, key="inv_fit",
                                    help="Bật: chỉ hiện cột chính – xem hết trong 1 màn hình, không phải kéo ngang. Tắt: đủ cột theo form kho "
                                         "(kéo thanh cuộn ngang dưới bảng, hoặc giữ Shift + lăn chuột).")
@@ -14145,6 +14179,7 @@ if t2:
             selection_bar(len(_sel_ids), "sel_inv", on_delete=_inv_del, on_copy=_inv_copy, what="dòng", extra=_inv_img, slot=_slot_inv,
                           total=len(df_pur), on_clear=set_ticks("inv_ver", f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}", "Select"))
         else: st.caption("Kho hàng trống – bấm ⋯ Công cụ › Import kho từ Excel.")
+    if not _hub_top: render_unified_po_hub(_inv_rows)
 
 
 # =============================================================================
@@ -14411,10 +14446,11 @@ if t3:
     # -------------------------------------------------------------------------
     # Tiêu đề luôn hiện; mũi tên cạnh tiêu đề đóng/mở lịch sử, không xóa lựa chọn.
     _q_panel = st.session_state.get("_panel_q")
-    with st.container(key="card_panel_q"):
-      with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+    with (st.container(key="card_panel_q") if _q_panel else st.empty()):   # layout 14/11: đóng thì ẩn hẳn (nút 🗂 trên thanh công cụ mở lại), không còn 2 chỗ cùng 1 việc
+      if _q_panel:
+       with st.container(horizontal=True, vertical_alignment="center", gap="small"):
         st.markdown('<span class="crm-eyebrow">LỊCH SỬ & TRA CỨU BÁO GIÁ</span>', unsafe_allow_html=True, width="content")
-        st.button("▴" if _q_panel else "▾", key="toggle_panel_q", help="Ẩn bảng lịch sử" if _q_panel else "Hiện bảng lịch sử",
+        st.button("✕ Đóng" if _q_panel else "▾", key="toggle_panel_q", help="Ẩn bảng lịch sử" if _q_panel else "Hiện bảng lịch sử",
                   on_click=panel_cb("_panel_q", None if _q_panel else "history"))
       if _q_panel:
         h_view, h_search, h_admin = st.tabs(["📂 Xem / nạp báo giá cũ", "🔎 Tra cứu & trạng thái", "🛠️ Quản trị"])
@@ -14423,7 +14459,7 @@ if t3:
           # Xóa hết: mật khẩu CÁ NHÂN của người bấm (quyền danger) + ghi nhật ký – giống mọi nút xóa khác (user 30/10)
           if not can("danger"): st.caption("Chỉ Giám đốc / Admin được xóa toàn bộ lịch sử báo giá.")
           else:
-              st.info("Dùng Reset tab này ở đầu trang để xoá lịch sử kèm bản chụp và khôi phục an toàn.")
+              st.info("Dùng ⚠️ Reset tab này (cuối menu trái) để xoá lịch sử kèm bản chụp và khôi phục an toàn.")
 
       with h_search:
           c_src1, c_src2 = st.columns(2)
@@ -16265,33 +16301,23 @@ if t4:
     if st.session_state.get("_pending_po_no"): st.session_state["po_no_input_val"] = st.session_state.pop("_pending_po_no")
     if st.session_state.get("_pending_po_cust"): st.session_state["po_cust_sel"] = st.session_state.pop("_pending_po_cust")
     if st.session_state.get("_pending_po_date"): st.session_state["po_date_val"] = st.session_state.pop("_pending_po_date")
-    c_title, c_tools = st.columns([2, 3], vertical_alignment="bottom")
+    # Layout 14/11 (anh Alex): 1 hàng tiêu đề gọn; ô tìm + Lọc + tab con nằm ngay trên danh sách (render_po_register), không lặp
+    c_title, c_tools = st.columns([1, 1], vertical_alignment="bottom")
     with c_title:
-        sec("PO · KHÁCH HÀNG & NHÀ CUNG CẤP", "Quản lý PO",
+        sec("PO", "Quản lý PO",
             help="Nhập số PO, chọn khách, tải file PO (Excel / CSV / PDF / ảnh – PDF scan tự OCR) → Tải PO & Load lịch sử → kiểm tra bảng "
                  "→ ✅ XÁC NHẬN PO (lưu PO khách + tách PO cho từng NCC + chi phí + tracking).")
     with c_tools, toolbar():
         # Số PO, khách, ngày, file PO, cấu hình phí, nút Tải: gom vào 1 menu ☰ xổ xuống (user 26/10, giống Dashboard)
         _lab = " · ".join(x for x in [safe_str(st.session_state.get("po_no_input_val")), safe_str(st.session_state.get("po_cust_sel"))] if x)
         po_menu = st.popover(f"☰ {_lab or 'Nhập PO mới'}", help="Số PO, khách hàng, ngày PO, file PO, cấu hình chi phí, Tải PO")
-        if "_po_kw_next" in st.session_state:
-            st.session_state["po_search_kw"] = st.session_state.pop("_po_kw_next")
-            if st.session_state.get("_po_filters_reset_next"): st.session_state.update(po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
-        kw = search_box("po_search_kw", "Tra cứu số PO, khách, NCC, mã hàng, specs, HEV code…", width=300)
-        with st.popover("⏷ Lọc", help="Lọc kết quả tra cứu theo khách / năm / tháng"):
-            _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
-            if st.session_state.get("po_f_cust", "Tất cả") not in ["Tất cả"] + _cl:   # khách từ nút khác không khớp danh sách → tìm theo chữ
-                st.session_state["po_search_kw"] = safe_str(st.session_state.pop("po_f_cust")); st.session_state["po_f_cust"] = "Tất cả"
-            f_cust = st.selectbox("Khách hàng", ["Tất cả"] + _cl, key="po_f_cust")
-            f_year = st.selectbox("Năm", ["Tất cả"] + [str(y) for y in range(datetime.now().year, 2019, -1)], key="po_f_year")
-            f_mon = st.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
         if st.button("↺ Làm mới", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
             reset_po_workspace(); bump_po_editor()
             for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
             st.session_state["_po_action_panel"] = ""
             st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
             st.rerun()
-    render_po_register(pn_parse(kw) or kw, f_cust, f_year, f_mon)
+    render_po_register()
 
     if 'po_main_df' not in st.session_state: st.session_state.po_main_df = pd.DataFrame()
 
@@ -18536,7 +18562,7 @@ if t6:
         n_imp = sum(1 for r in logs if safe_str(r.get("history_id")).startswith("IMP-"))
         st.caption(f"Nhập giá đã báo cũ (lưu trên Google Sheet / Excel) để khi làm báo giá app tự hiện **giá cũ + ngày báo** và hỏi có dùng lại không. "
                    f"Đang có {n_imp:,} dòng giá cũ đã nhập. Nhập lại / đồng bộ lại nhiều lần **không bị trùng**.")
-        src = st.radio("Nguồn dữ liệu", ["🌐 Google Sheet (link)", "📄 File Excel"], horizontal=True, key="ph_src", label_visibility="collapsed")
+        src = subtabs("Nguồn dữ liệu", ["🌐 Google Sheet (link)", "📄 File Excel"], "ph_src")
         if src.startswith("🌐"):
             g1, g2 = st.columns([4, 1])
             url = g1.text_input("Link Google Sheet", value=safe_str(st.secrets.get("price_history_sheet", "")), key="ph_url",
