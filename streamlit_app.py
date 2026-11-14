@@ -341,7 +341,7 @@ def cost_overview_data(df, cfg=None):
     totals={c:sum(parse_number(v,0) for v in rows[c]) for c in costs}
     return rows,costs,totals
 
-def render_cost_overview(df, cfg, identity, finance=None, editable=False):
+def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_editor=None):
     rows,costs,totals=cost_overview_data(df,cfg)
     if not costs:return []
     finance=finance or {}
@@ -364,6 +364,7 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False):
                 cards=st.columns(4)
                 for slot,c in zip(cards,costs[start:start+4]):
                     slot.caption(COST_OVERVIEW[c]);slot.markdown(f"**{totals[c]:,.0f}**")
+            if pct_editor: pct_editor()   # bảng sửa (PO): ô % cả PO, nhập xong tiền từng dòng tính lại như Báo giá
             with st.popover("⚙️ Chi phí từng dòng",use_container_width=True):
                 st.caption("Đơn vị: VND. GAP được tính từ giá bán và AP; các tỷ lệ vẫn xem ở Cấu hình chi phí.")
                 identifiers=[c for c in ("No","Item code","Item name") if c in rows]
@@ -406,6 +407,7 @@ def _wrap_rows(fn):
         cfg = dict(kw.get("column_config") or {})
         finance=kw.pop("_crm_finance",None)
         edit_costs=kw.pop("_crm_edit_costs",False)
+        pct_editor=kw.pop("_crm_cost_pct",None)
         owner = getattr(fn, "__self__", None) or st._main
         path = owner._get_delta_path_str() if hasattr(owner, "_get_delta_path_str") else st._main._get_delta_path_str()
         identity = hashlib.sha1((re.sub(r"_\d+$", "", str(kw.get("key") or path)) + '|'+str(st.session_state.get('main_nav', ''))).encode()).hexdigest()[:12]
@@ -414,7 +416,7 @@ def _wrap_rows(fn):
         order=[c for c in kw.get("column_order",df.columns) if edit_costs or c not in costs]   # bảng sửa (PO): chi phí ở ngay trong bảng để thấy/sửa
         pages, widths = grid_column_pages(df, cfg, order, budget=320 if _is_mobile() else 1480)
         with st.container(key="crm_grid_" + identity):
-            changes=render_cost_overview(df,cfg,identity,finance) if costs else []
+            changes=render_cost_overview(df,cfg,identity,finance,pct_editor=pct_editor) if costs else []
             if not edit_costs:
                 for c in costs:cfg[c]=None
             leading = ([c for c in ("Select", "_gop", "no", "sku", "item_name", "hev_code") if c in pages[0]]
@@ -16198,6 +16200,56 @@ if t4:
     def bump_po_editor():
         st.session_state.po_editor_ver = st.session_state.get("po_editor_ver", 0) + 1
 
+    # % chi phí cả PO (ô trong thẻ CHI PHÍ): nhập % -> mọi dòng tính lại tiền bằng po_line_calc = quote_calculate (công thức Báo giá)
+    PO_PCT = [("end", "End user (%)", "End user(%)"), ("buy", "Buyer (%)", "Buyer(%)"), ("tax", "Thuế NK (%)", "Import tax(%)"),
+              ("vat", "VAT chi phí (%)", "VAT"), ("mgmt", "Quản lý (%)", "Management fee(%)"), ("pay", "Payback (%)", "Payback(%)")]
+
+    def po_row_pct(row, k, default=0.0):
+        """% đang dùng của 1 dòng: _hidden_cfg (Thuế/VAT: cột % của dòng); dòng cũ chưa có cấu hình -> suy từ số tiền như Báo giá."""
+        if k == "tax" and safe_str(row.get(TAX_PCT_COL)) != "": return to_float(row.get(TAX_PCT_COL))
+        if k == "vat" and safe_str(row.get("VAT %")) != "": return to_float(row.get("VAT %"))
+        cfg = json.loads(safe_str(row.get("_hidden_cfg")) or "{}") or {}
+        if k in cfg: return to_float(cfg[k])
+        qty = local_parse_money(row.get("Q'ty"))
+        base = {"end": local_parse_money(row.get("AP price(VND)")) * qty, "buy": local_parse_money(row.get("Unit price(VND)")) * qty,
+                "mgmt": local_parse_money(row.get("Unit price(VND)")) * qty, "tax": local_parse_money(row.get("Buying price(VND)")) * qty,
+                "vat": local_parse_money(row.get("Buying price(VND)")) * qty,
+                "pay": (local_parse_money(row.get("Unit price(VND)")) - local_parse_money(row.get("AP price(VND)"))) * qty}[k]
+        money = local_parse_money(row.get(dict((a, c) for a, _, c in PO_PCT)[k]))
+        return round(money / base * 100, 4) if base > 0 and money else default
+
+    def po_apply_pct(k, v):
+        df = st.session_state.po_main_df
+        for c in ("_hidden_cfg", "_manual", TAX_PCT_COL, "VAT %"):
+            if c not in df.columns: df[c] = ""
+        money_col = dict((a, c) for a, _, c in PO_PCT)[k]
+        for i in range(len(df)):
+            row = df.iloc[i].to_dict()
+            cfg = json.loads(safe_str(row.get("_hidden_cfg")) or "{}") or {a: po_row_pct(row, a) for a, _, _ in PO_PCT}
+            cfg[k] = float(v)
+            df.at[i, "_hidden_cfg"] = json.dumps(cfg)
+            if k == "tax": df.at[i, TAX_PCT_COL] = float(v)
+            if k == "vat": df.at[i, "VAT %"] = float(v)
+            manual = set(json.loads(safe_str(row.get("_manual")) or "[]") or []) - {money_col}   # % mới thay số gõ tay cột đó
+            df.at[i, "_manual"] = json.dumps(sorted(manual))
+        st.session_state.po_main_df = recalculate_po_logic_final(df)
+        bump_po_editor()
+
+    def po_cost_pct_bar(defaults):
+        df = st.session_state.po_main_df
+        if df is None or df.empty: return
+        ver = st.session_state.get("po_editor_ver", 0)
+        st.caption("Nhập % cho cả PO → tiền từng dòng tự tính lại (giống Báo giá). Sửa riêng 1 dòng: gõ số tiền trong bảng. "
+                   "PO đã lưu: xong bấm 💾 Lưu chi phí (cuối trang) để tab Chi phí, Dashboard dùng số mới.")
+        cols = st.columns(len(PO_PCT))
+        for col, (k, label, _) in zip(cols, PO_PCT):
+            vals = {round(po_row_pct(r, k, d), 4) for r, d in ((r, defaults[[a for a, _, _ in PO_PCT].index(k)]) for r in df.to_dict("records"))}
+            cur = sorted(vals)[0] if len(vals) == 1 else None
+            key = f"po_pct_{k}_{ver}"
+            col.number_input(label, min_value=0.0, value=cur, step=0.5, format="%g", key=key, placeholder="khác nhau",
+                             help=None if cur is not None else "Các dòng đang khác nhau – nhập 1 số để áp cho cả PO",
+                             on_change=lambda k=k, key=key: st.session_state.get(key) is not None and po_apply_pct(k, st.session_state[key]))
+
     # --- 3. ĐẦU TRANG: tiêu đề + thanh công cụ (☰ thông tin PO · tra cứu PO · làm mới) ---
     if st.session_state.get("_pending_po_no"): st.session_state["po_no_input_val"] = st.session_state.pop("_pending_po_no")
     if st.session_state.get("_pending_po_cust"): st.session_state["po_cust_sel"] = st.session_state.pop("_pending_po_cust")
@@ -16644,7 +16696,7 @@ if t4:
         if _miss_ld: _ap.caption(f"⚠️ {len(_miss_ld)} dòng chưa ghi Logo / Khai báo")
         _slot_po = sel_slot("po")
         edited_po = st.data_editor(df_show, column_config=col_cfg, width="stretch", height=min(600, 35 * (len(df_show) + 1) + 40), hide_index=True,   # co theo số dòng (user 26/10)
-                                   _crm_edit_costs=True,
+                                   _crm_edit_costs=True, _crm_cost_pct=lambda: po_cost_pct_bar((g_end, g_buy, g_tax, g_vat, g_mgmt, g_pay)),
                                    key=f"po_editor_fix_string_fmt_{st.session_state.get('po_editor_ver', 0)}")
 
         # Sync Logic
@@ -16951,7 +17003,7 @@ if t4:
         def _blocked():
             if saved_before and not overwrite: st.error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại."); return True
             return False
-        b_all, b_sales, b_ncc = po_save_menu.columns(3)
+        b_all, b_sales, b_ncc, *b_cost = po_save_menu.columns(4 if saved_before else 3)
         if b_all.button("✅ XÁC NHẬN PO (Lưu tất cả)", type="primary", key="btn_confirm_po", width="stretch",
                         help="Lưu PO khách + tách PO NCC + chi phí + tracking"):
             if check_ready(need_supplier=True) and not _blocked():
@@ -16979,6 +17031,21 @@ if t4:
                     if n0: st.warning(f"⚠️ {n0} dòng giá bán = 0 → chưa có doanh số. Sửa cột Unit price rồi lưu lại (ghi đè).")
                     if lnk: st.markdown(f"📂 [Link File Drive]({lnk})")
                 except Exception as e: st.error(f"Lỗi lưu PO: {e}")
+        # PO đã lưu, báo giá quên/sai % chi phí: chỉ ghi lại chi phí chuẩn (crm_shared_history = nguồn Chi phí/Net Profit/Dashboard),
+        # không đụng PO khách, PO NCC, lịch trả, tracking. Có nhật ký trước/sau.
+        if b_cost and b_cost[0].button("💾 Lưu chi phí", key="btn_po_cost_only", width="stretch",
+                                                help="PO đã lưu: chỉ cập nhật End user, Buyer, Thuế, VAT, Quản lý, Payback, lãi vào dữ liệu gốc "
+                                                     "(tab Chi phí, Dashboard đọc lại). Không đổi PO NCC, lịch trả, tracking."):
+            if check_ready():
+                try:
+                    _cur = st.session_state["po_no_input"]; _df = st.session_state.po_main_df
+                    _old = sum(to_float(r.get("profit_vnd")) for r in _read_table("crm_shared_history") if _same_po(r, "quote_no"))
+                    with _po_save_lock(): save_cost()
+                    _new = _df["Profit(VND)"].apply(to_float).sum()
+                    audit("Cập nhật chi phí PO", "crm_shared_history", f"{cust_name} · {_cur}", before={"profit_vnd": _old}, after={"profit_vnd": _new})
+                    st.session_state["_po_clean_sig"] = po_editor_sig(_df)
+                    st.success(f"✅ Đã cập nhật chi phí PO {_cur}: lãi {_old:,.0f} → {_new:,.0f} VND. Tab Chi phí, Dashboard đã dùng số mới.")
+                except Exception as e: st.error(f"Lỗi lưu chi phí: {e}")
         if b_ncc.button("🏭 Đặt hàng NCC (link sang chi phí)", key="btn_po_ncc_only", width="stretch",
                         help="Chỉ tách & đặt PO cho từng NCC + lưu chi phí (Dashboard). Không lưu PO khách vào doanh số."):
             if check_ready(need_supplier=True):
