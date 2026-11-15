@@ -15,7 +15,7 @@ def wait(p, ms=2000):
 with sync_playwright() as pw:
     b=pw.chromium.launch(executable_path="/opt/pw-browsers/chromium-1243/chrome-linux64/chrome"); p=b.new_page(viewport={"width":W,"height":H})
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p,6000)
-    navs=["Việc của tôi","Dashboard","Báo giá","Quản lý PO","Dự án","Tracking","Giao nhận & sửa chữa","Hóa đơn & Chứng từ","Chi phí","Kho hàng","Master data","Người dùng"]
+    navs=["Việc của tôi","Dashboard","Báo giá","Quản lý PO","Dự án","Tracking","Sửa chữa & bảo hành","Hóa đơn & Chứng từ","Chi phí","Kho hàng","Master data","Người dùng"]
     print("NAV",navs)
     only=os.environ.get("ONLY")
     for i,n in enumerate(navs):

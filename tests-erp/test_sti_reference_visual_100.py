@@ -163,6 +163,8 @@ DATA_CHANGES_20261106 = {
     "render_shipments", "render_supplier_payments", "render_period_trade",
     # 15/11 chữ giải thích cố định → ⓘ (note, sec), báo đã lưu → toast
     "note", "sec", "open_or_new", "action_bar", "more_menu", "page_head", "render_po_register", "render_aging", "render_repair_jobs", "render_sales_assignment_import", "render_winrate_cleanup",
+    # 15/11 sắp xếp tab theo workflow: Tracking bỏ Lịch sử → Hóa đơn ✅ Đã thu xong + Quản lý PO ✅ Hoàn tất (handoff/HANDOFF_20261115_sap-xep-workflow.md)
+    "render_paid_done", "render_bbgh", "po_master", "po_dossier",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

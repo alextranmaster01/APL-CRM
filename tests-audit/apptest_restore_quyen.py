@@ -29,7 +29,7 @@ for user, allowed in [("audit_sales", False), ("audit_kt", False), ("audit_gd", 
     at.query_params["s"] = f"tok-{user}"; at.session_state["main_nav"] = "Quản lý PO"
     at.run(timeout=300)
     if not at.exception and [r for r in at.radio if r.key == "po_register_mode"]:
-        at.radio(key="po_register_mode").set_value("Lưu trữ").run(timeout=300)
+        at.radio(key="po_register_mode").set_value("🗑 Đã xoá").run(timeout=300)
     check(f"{user}: mở Lưu trữ không lỗi", not at.exception, [str(e.message)[:200] for e in at.exception])
     has_pw = any(t.key == "po_manage_pw" for t in at.text_input)
     has_btn = any(b.key == "po_manage_restore" for b in at.button)

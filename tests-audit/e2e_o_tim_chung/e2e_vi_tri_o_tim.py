@@ -4,7 +4,7 @@ và 8598 (APP=bản cũ, chỉ để chụp ảnh trước). Đo: 🔍 + ↻ cù
 import os
 from playwright.sync_api import sync_playwright
 out = os.environ.get("OUT", "/tmp/")
-PAGES = ["Trung tâm công việc", "Việc của tôi", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Giao nhận & sửa chữa",
+PAGES = ["Trung tâm công việc", "Việc của tôi", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Sửa chữa & bảo hành",
          "Hóa đơn & Chứng từ", "Chi phí", "Kho hàng", "Master data", "Người dùng"]
 def wait(p, ms=2500):
     p.wait_for_timeout(400)
@@ -37,7 +37,7 @@ with sync_playwright() as pw:
         if tag == "sau":
             ref = pos[PAGES[0]]
             for pg in PAGES: check(f"{pg}: 🔍 + ↻ đúng 1 chỗ như mọi tab (lệch ≤2px)", all(a and abs(a[0] - b[0]) <= 2 and abs(a[1] - b[1]) <= 2 for a, b in zip(pos[pg], ref)), (pos[pg], ref))
-            check("Ô có thì mở/chưa có thì tạo có ở Dự án + Giao nhận", set(opennew) == {"Dự án", "Giao nhận & sửa chữa"}, opennew)
+            check("Ô có thì mở/chưa có thì tạo có ở Dự án + Giao nhận", set(opennew) == {"Dự án", "Sửa chữa & bảo hành"}, opennew)
             v = list(opennew.values()); check("Ô đó cùng x, cùng độ rộng", max(x for x, y, w in v) - min(x for x, y, w in v) <= 2 and len({w for x, y, w in v}) == 1, opennew)
         p.close()
     br.close()

@@ -35,7 +35,7 @@ with sync_playwright() as pw:
     search(p, "NCC-AN-1"); res["PO_NCC_con_cung_het"] = p.get_by_text("Không có PO phù hợp").count() > 0
     search(p, "AN-2"); res["AN-2_van_con"] = xoa_btn(p).count() == 1
     search(p, "")
-    p.get_by_text("Lưu trữ", exact=True).first.click(); wait(p)
+    p.get_by_text("🗑 Đã xoá", exact=True).first.click(); wait(p)
     p.get_by_text("Khôi phục PO đã xoá (bản chụp)").first.click(); wait(p, 800)
     p.get_by_label("Mật khẩu để khôi phục", exact=True).fill("pw123"); p.get_by_label("Mật khẩu để khôi phục", exact=True).press("Enter"); wait(p, 800)
     p.get_by_role("button", name="↩ Khôi phục toàn bộ bản chụp").click(); wait(p, 3000)
