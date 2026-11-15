@@ -28,6 +28,12 @@ if not getattr(c, "_seeded_chi_phi", False):
                      {'Ngày chi': '2026-11-13', 'Tên khách hàng': 'LOTES', 'Nhóm khoản chi': 'Tiếp khách', 'Phân loại': 'Ăn uống', 'Chi tiết': 'ăn trưa', 'Số lượng': 1, 'Số tiền': 600000, 'Hạch toán': PENDING, 'Tham chiếu PO/bill': '', 'PO khách': ''}])
     for i, r in enumerate(EXP, 1): r.update(id=i, batch_key="b1", line_no=i)
     db["crm_company_expenses"] = EXP
+if os.environ.get("TRACK") and not db.get("crm_tracking"):   # TRACK=1: 3 PO đang theo dõi (Tracking ACTIVE) cho robot "chỉ còn dòng đã chọn"
+    db["crm_tracking"] = [{"id": 900 + i, "po_no": po, "partner": cus, "order_type": "KH", "status": "Ordered", "eta": "2026-12-01"}
+                          for i, ((cus, po, _), _) in enumerate(list(PO.items())[:3])]
+    db["crm_quotations_log"] = [{"id": 950 + i, "date": f"2026-11-0{i+1}", "customer": c, "quote_no": f"BG-E2E-0{i+1}", "item_code": f"IT{i}",
+                                 "item_name": "Cảm biến", "specs": "", "qty": 1, "total_price_vnd": 1000000 * (i + 1), "config_data": "{}"}
+                                for i, c in enumerate(["AJAX", "LOTES", "4P HP"])]
 _old = fake.RPC.execute
 def rpc(self):
     if self.name == "crm_company_expense_snapshot":

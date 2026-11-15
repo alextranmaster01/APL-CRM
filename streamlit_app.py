@@ -18106,7 +18106,7 @@ if t5:
                     show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
                 st.caption("👆 Chạm một dòng PO để mở form cập nhật phía trên. Chọn dòng không tự ghi dữ liệu.")
                 def _trk_unpick():
-                    for _k in ("sel_po_act", "sel_po_act__query", "_tracking_focus_context", "_tracking_pending_grid_po"): st.session_state.pop(_k, None)
+                    st.session_state["_tracking_pending_grid_po"] = ""   # cơ chế bỏ chọn sẵn có: lần vẽ sau xoá PO đang chọn trước khi tạo ô chọn PO
                 show, _, _trk_one = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking")
                 _tracking_table_height = min(460, max(220, 35 * (len(show) + 1)))
                 _trk_key = "tracking_active_select_grid" + ("_one" if _trk_one else "")

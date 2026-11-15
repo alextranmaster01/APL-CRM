@@ -17,16 +17,28 @@ def click(p, g, i=0):
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.environ.get("CHROME", "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome"))
     p = b.new_page(viewport={"width": 1440, "height": 1000})
-    p.goto("http://localhost:8599/?s=tok-audit_gd"); wait(p, 8000)
-    for page, key in [("Tracking", "tracking_active_select_grid"), ("Quản lý PO", "po_register_table")]:
+    p.goto(f"http://localhost:{os.environ.get('PORT', '8599')}/?s=tok-audit_gd"); wait(p, 8000)
+    def open_page(page):
         p.get_by_role("button", name=page).first.click(); wait(p, 5000)
-        g = lambda: p.locator(f"[class*='st-key-{key}'] [data-testid=stDataFrame]").filter(visible=True).first
+        if page == "Tracking": p.get_by_role("tab", name="📦 THEO DÕI (ACTIVE)").click(); wait(p, 3000)
+        if page == "Báo giá":
+            p.evaluate("document.querySelector('.st-key-tool_q_hist button').click()"); wait(p, 4000)   # nút nằm trong thanh công cụ (có thể thu gọn)
+            if not p.locator("[class*='st-key-qh_sum'] [data-testid=stDataFrame]").filter(visible=True).count():   # danh sách mở sẵn khi chưa chọn
+                p.locator("[data-testid=stExpander] summary").filter(has_text="Danh sách lịch sử báo giá").first.click(); wait(p, 3000)
+    pages = [("Tracking", "tracking_active_select_grid"), ("Báo giá", "qh_sum")] if os.environ.get("PORT") == "8597" else [("Quản lý PO", "po_register_table")]
+    for page, key in pages:
+        open_page(page)
+        def g():
+            loc = p.locator(f"[class*='st-key-{key}'] [data-testid=stDataFrame]").filter(visible=True)
+            if page == "Báo giá" and not loc.count():   # chọn báo giá xong danh sách tự thu gọn -> mở lại để xem
+                p.locator("[data-testid=stExpander] summary").filter(has_text="Danh sách lịch sử báo giá").first.click(); wait(p, 2500)
+            return loc.first
         if not g().count(): check(f"{page}: có bảng", False); continue
         n0 = rows(g()); click(p, g(), 0)
         check(f"{page}: chọn 1 dòng → bảng chỉ còn 1 dòng ({n0} → 1)", n0 > 1 and rows(g()) == 1, rows(g()))
         check(f"{page}: có nút Bỏ chọn (Esc)", p.get_by_role("button", name="✖ Bỏ chọn (Esc)").filter(visible=True).count() == 1)
         p.screenshot(path=out + f"chi_con_dong_{key}.png")
-        p.mouse.click(1350, 140); p.keyboard.press("Escape"); wait(p)
+        p.evaluate("document.activeElement && document.activeElement.blur()"); p.keyboard.press("Escape"); wait(p)
         check(f"{page}: Esc → hiện lại cả bảng", rows(g()) == n0, rows(g()))
         click(p, g(), 0); click(p, g(), 0)
         check(f"{page}: bấm lại dòng đang chọn (bỏ tick) → hiện lại cả bảng", rows(g()) == n0, rows(g()))
