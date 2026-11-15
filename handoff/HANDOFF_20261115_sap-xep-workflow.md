@@ -19,6 +19,13 @@
 ## Lỗi phát hiện khi test
 - ĐÃ SỬA (anh Alex duyệt 15/11): `report_data` biến "a" che ngày đầu kỳ → Báo cáo quản trị văng TypeError khi có tiền thu; đổi thành amt + cập nhật hash test_financial_immutability.
 
-## Còn làm (đợt 2)
-- PR C: thanh tiến độ 8 bước chung (màu, %, bấm bước mở đúng màn), Bỏ qua/Làm bù, Đóng PO chưa đủ.
-- PR D: loại hàng Nội địa/Nhập khẩu.
+## Đợt 2 (PR thanh-8-buoc, base main 6126af8) – anh Alex duyệt 15/11
+- `erp_po_flow.py` (logic thuần, test `tests/test_po_flow.py`): 8 bước `STEPS` = Báo giá · PO khách · Đặt NCC · Hàng về/HQ · Giao khách · Biên bản · Hóa đơn · Thu tiền/Trả NCC. `build()` từ `po_timeline` + cờ `po_master` → mức done/doing/todo/bad/skip/na + phần lẻ theo item (đặt NCC x/n, nhận qty, giao dòng). `pct`, `score` (x/n, bỏ bước không áp dụng), `missing`, `fix_list`, `apply` (skip/unskip/close/reopen/kind), `guess_kind`/`kind_of`.
+- Lưu quyết định: 1 dòng `crm_settings` key `po_flow` (JSON: po[KHÁCH|SỐ PO].skip/closed, ncc_kind[NCC]) → KHÔNG cần SQL mới. Đọc `po_flow_data()` qua fetch_all_rows (cache theo phiên bản bảng); ghi `po_flow_save()` đọc thẳng DB rồi upsert + `_bump` + audit trước/sau.
+- `po_flow_bar(g, key, steps, fl, actions)` (streamlit_app.py): st.pills tô màu bằng CSS theo key (xanh lá/xanh dương/xám/đỏ/tím), "Tiến độ x%" + st.progress; bấm bước → `_flow_go` đặt `_workflow_focus` + mở đúng trang (`_FLOW_GO`). Popover "⋯ Bỏ qua bước / Đóng PO": ⏭ Bỏ qua (lý do chọn sẵn/gõ tay; bước trước chưa xong hỏi Bỏ qua/Làm bù; bước tiền chỉ "Ghi chênh lệch"; ↩ Hoàn tác) · 🔒 Đóng PO (chặn khi bước tiền chưa xong; mỗi bước thiếu chọn Cần bù/Không cần + lý do; ↩ Mở lại) · 🏷 Loại hàng theo NCC.
+- Thay thanh cũ `stage_bar_html` ở: hồ sơ PO (`po_dossier`), khung item Việc của tôi (`po_items_peek`, không có nút hành động); thêm vào Quản lý PO khi tick PO. `stage_bar_html` còn giữ (không nơi gọi) để test cũ không vỡ.
+- ✅ Hoàn tất = Closed HOẶC đóng tay; cột "Hoàn tất" (✅ Đủ / 🟡 x/n) cạnh Số PO; PO đóng tay rời danh sách PO khách. PO NCC có cột "Loại hàng" (tự đoán: có RMB/ngoại tệ/tracking quốc tế = Nhập khẩu, còn lại Nội địa; đổi tay nhớ theo NCC).
+- Việc của tôi: mục "🟡 Bước cần làm bù · n" (bấm mở hồ sơ PO).
+- Chưa làm: lọc từng tab chỉ hiện PO đúng công đoạn (các tab đã tự lọc theo trạng thái dữ liệu: Tracking chỉ đơn chưa xong, Thanh toán chỉ phiếu chưa thu); % nội địa hiện chỉ ghi chú "hàng nội địa" ở bước Hàng về/HQ (chưa tách bước HQ riêng).
+- Test: pytest 4011 PASS (2 lỗi sẵn như main); e2e tests-audit/e2e_sap_xep_workflow: e2e_lich_su 11, e2e_bien_ban 5, e2e_thanh_8_buoc 12, e2e_loai_hang 13 – ALL PASS. serve.py vá upsert crm_settings theo key (DB giả mặc định chỉ thêm dòng).
+- Không thêm gọi DB khi bấm: crm_settings đọc qua cache bảng; ngữ cảnh timeline dựng 1 lần/lần chạy (`_RUN_CACHE["_flow_ctx"]`).
