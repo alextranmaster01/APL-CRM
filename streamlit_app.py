@@ -11872,7 +11872,7 @@ def report_data(a, b, today=None):
     pays = fetch_all_rows("crm_payments")
     # 15/11: "Đã thu" = cùng hàm gốc erp_cost_match.collections (phiếu thu nhiều lần + HĐ thu đủ), trước chỉ đếm HĐ thu đủ -> sót phiếu thu 1 phần.
     from erp_cost_match import collections as _cm_colls
-    got = [a for d, _c, _po, a in _cm_colls(pays, receipt_rows() or []) if a <= d <= b]
+    got = [amt for d, _c, _po, amt in _cm_colls(pays, receipt_rows() or []) if a <= d <= b]   # 15/11 sửa: biến vòng lặp "a" che ngày đầu kỳ "a" → TypeError khi đã có tiền thu
     due = [p for p in pays if not is_paid_row(p) and safe_str(p.get("invoice_no")) and parse_date(p.get("eta_payment"))]
     hist, sups = fetch_all_rows("crm_shared_history"), fetch_all_rows("db_supplier_orders")
     from erp_expenses import read_rows as read_company_expenses

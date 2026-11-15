@@ -16,8 +16,8 @@
 - pytest tests tests-erp tests-audit/test_*.py: 4006 PASS (2 lỗi giống hệt main: ancestor cần full history; test_customs_quick chỉ lỗi khi chạy chung cả bộ, chạy riêng PASS).
 - e2e: tests-audit/e2e_sap_xep_workflow/ (serve.py cổng 8597 có PO AN-2 Closed): e2e_lich_su.py 11/11, e2e_bien_ban.py 5/5; robot bố cục e2e_thanh_hanh_dong.js 56 PASS (sửa lỗi script `document` dòng 61). Ảnh: audit/sap_xep_workflow_20261115/.
 
-## Lỗi phát hiện, CHƯA sửa (cần anh duyệt vì đụng hàm tài chính có khoá hash)
-- `report_data`: `got = [a for d,_c,_po,a in _cm_colls(...) if a <= d <= b]` – biến "a" che ngày đầu kỳ → Dashboard › Báo cáo quản trị văng TypeError khi có ≥1 khoản đã thu. Sửa = đổi tên biến thành amt + cập nhật hash report_data trong tests-erp/test_financial_immutability.py.
+## Lỗi phát hiện khi test
+- ĐÃ SỬA (anh Alex duyệt 15/11): `report_data` biến "a" che ngày đầu kỳ → Báo cáo quản trị văng TypeError khi có tiền thu; đổi thành amt + cập nhật hash test_financial_immutability.
 
 ## Còn làm (đợt 2)
 - PR C: thanh tiến độ 8 bước chung (màu, %, bấm bước mở đúng màn), Bỏ qua/Làm bù, Đóng PO chưa đủ.
