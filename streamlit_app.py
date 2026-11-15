@@ -10030,7 +10030,7 @@ def render_today():
         with st.container(key="quick_acts", horizontal=True):
             for p, l, i in _qa: st.button(l, key=f"qa_{ALL_PAGES.index(p)}", on_click=_go_page, args=(p,))
     # Hàng đợi theo vai trò (06/11): chỉ hiện việc của nhóm đang chọn; bấm 1 dòng = mở hồ sơ PO
-    qn = st.radio("Hàng đợi việc", list(WORK_QUEUES), index=list(WORK_QUEUES).index(default_queue()), key="today_queue", horizontal=True)
+    qn = st.radio("Hàng đợi việc", list(WORK_QUEUES), **({} if url_restore("today_queue", list(WORK_QUEUES)) else {"index": list(WORK_QUEUES).index(default_queue())}), key="today_queue", horizontal=True)
     qk = WORK_QUEUES[qn]
     if al: render_alerts({k: (v if qk is None or k in qk else []) for k, v in al.items()}, "today")
     if qn == "Giao nhận" and al and "Tracking" in NAV_PAGES:   # 📱 Giao nhanh (điện thoại): 1 nút to / PO -> form ghi đã giao + ảnh bằng chứng
@@ -12682,8 +12682,53 @@ def po_open_saved(customer, number):
     st.rerun()
 
 
+# 15/11 anh Alex: tải lại trang (F5/lỗi mạng) phải ở NGUYÊN chỗ đang làm. Trang + tab con lưu trên URL (?p=…&<key>=…),
+# không gọi DB. Chỉ về "Việc của tôi" khi tự bấm. Tab gốc st.tabs (không có key) nhớ bằng sessionStorage ở tab_keeper().
+URL_KEEP = {"today_queue", "rep_kind", "po_register_mode", "dash_chart", "wr_by", "ph_src", "quote_mode", "bb_mode",
+            "pt_kind", "expense_mode"}
+
+def url_restore(key, options):
+    """Phiên mới (vừa tải lại): lấy lại lựa chọn từ URL nếu còn hợp lệ. True = đã đặt session_state (người gọi bỏ index/default)."""
+    v = st.query_params.get(key)
+    if key in st.session_state or v is None or v not in [str(o) for o in options]: return False
+    st.session_state[key] = next(o for o in options if str(o) == v); return True
+
+def url_keep_sync(nav):
+    """Ghi trang + tab con đang chọn lên URL (chỉ khi đổi – không thêm lượt chạy lại)."""
+    want = {"p": nav, **{k: str(st.session_state[k]) for k in URL_KEEP if st.session_state.get(k) is not None}}
+    for k, v in want.items():
+        if st.query_params.get(k) != v: st.query_params[k] = v
+
+def tab_keeper():
+    """Nhớ tab st.tabs đang mở theo từng nhóm tab (sessionStorage của tab trình duyệt); tải lại trang thì bấm lại đúng tab 1 lần."""
+    import streamlit.components.v1 as components
+    components.html(r'''<script>
+(() => {
+  const w = window.parent, d = w.document;
+  if (w.__crmTabKeeper) return; w.__crmTabKeeper = 1;
+  const norm = t => (t || '').replace(/\(.*?\)|[0-9]/g, '').replace(/\s+/g, ' ').trim();
+  const gkey = l => 'crmTab:' + [...l.querySelectorAll('[role="tab"]')].map(b => norm(b.innerText)).join('|');
+  const done = new Set();
+  d.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[role="tab"]'), l = b && b.closest('[role="tablist"]');
+    if (l) try { w.sessionStorage.setItem(gkey(l), norm(b.innerText)); } catch (_) {}
+  }, {capture: true, passive: true});
+  let q = false;
+  const scan = () => { q = false;
+    d.querySelectorAll('[role="tablist"]').forEach(l => {
+      const k = gkey(l); if (done.has(k)) return; done.add(k);
+      let v = null; try { v = w.sessionStorage.getItem(k); } catch (_) {}
+      const b = v && [...l.querySelectorAll('[role="tab"]')].find(x => norm(x.innerText) === v);
+      if (b && b.getAttribute('aria-selected') !== 'true') b.click();
+    });
+  };
+  new w.MutationObserver(() => { if (!q) { q = true; w.requestAnimationFrame(scan); } }).observe(d.body, {childList: true, subtree: true});
+})();
+</script>''', height=0)
+
 def subtabs(label, options, key, **kw):
     """Tab con kiểu trình duyệt (layout 14/11): radio ngang, CSS .st-key-subtab_* vẽ thành tab gọn; chỉ vẽ nội dung tab đang chọn."""
+    if url_restore(key, options): kw.pop("index", None)
     with st.container(key=f"subtab_{key}", width="content"):
         return st.radio(label, options, horizontal=True, key=key, label_visibility="collapsed", **kw)
 
@@ -13007,8 +13052,9 @@ for _k in ("_pending_nav", "main_nav"):
 if st.session_state.get("_pending_nav") in NAV_PAGES:
     st.session_state["main_nav"] = st.session_state.pop("_pending_nav")
 if st.session_state.get("main_nav") not in NAV_PAGES:
-    st.session_state["main_nav"] = "Việc hôm nay" if "Việc hôm nay" in NAV_PAGES else "Trung tâm công việc" if "Trung tâm công việc" in NAV_PAGES else NAV_PAGES[0]   # UX A: màn đầu = Việc của tôi
+    st.session_state["main_nav"] = st.query_params.get("p") if st.query_params.get("p") in NAV_PAGES else "Việc hôm nay" if "Việc hôm nay" in NAV_PAGES else "Trung tâm công việc" if "Trung tâm công việc" in NAV_PAGES else NAV_PAGES[0]   # UX A: màn đầu = Việc của tôi
 _nav = st.session_state["main_nav"]
+url_keep_sync(_nav); tab_keeper()
 if st.session_state.get("_v4_last_page") != _nav:
     st.session_state["_v4_menu_open"] = False
     st.session_state["_v4_last_page"] = _nav
@@ -13095,6 +13141,7 @@ with st.sidebar:
 if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
     from erp_expenses import render as render_company_expenses
     _exp_profit = can("see_cost") and can("see_price")   # Kế toán: chỉ sổ chi phí, không giá vốn/lãi
+    url_restore("expense_mode", ["Nhập tay", "Nhập Excel"])
     render_company_expenses(st, pd, supabase, db_insert, clear_data_cache,
         safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date(),
         hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit, hq_rates=_hq_rates() if _exp_profit else None,
@@ -13314,7 +13361,8 @@ def render_period_trade():
     see_price, see_cost, see_pay = can("see_price"), can("see_cost"), can("pay_supplier")
     st.markdown("#### 🧾 Giao dịch theo kỳ: đơn hàng khách · item · mua NCC · trả NCC")
     today = vn_now().date()
-    kind = st.segmented_control("Kỳ", ["Tháng này", "Tháng trước", "Năm nay", "Năm trước", "Chọn"], default="Tháng này", key="pt_kind") or "Tháng này"
+    _ptk = ["Tháng này", "Tháng trước", "Năm nay", "Năm trước", "Chọn"]
+    kind = st.segmented_control("Kỳ", _ptk, **({} if url_restore("pt_kind", _ptk) else {"default": "Tháng này"}), key="pt_kind") or "Tháng này"
     c = [None] + st.columns([1, 1, 1.6, 1.6, 2], vertical_alignment="bottom")
     y = c[1].selectbox("Năm", list(range(today.year, today.year - 8, -1)), key="pt_year", disabled=kind != "Chọn")
     m = c[2].selectbox("Tháng", ["Cả năm"] + list(range(1, 13)), key="pt_month", disabled=kind != "Chọn")
@@ -14680,6 +14728,7 @@ if t3:
     _q_title = st.container()
     qh_l, qh_r = action_bar("quote")
     with qh_l:
+        url_restore("quote_mode", QUOTE_MODES)
         quote_mode = st.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
     with qh_r:
         _qa = st.container(horizontal=True, width="content", vertical_alignment="center", gap="small")
@@ -19958,6 +20007,7 @@ if t_docs:
                    "Tracking › Đếm ngược › 🚚 Giao hàng (PO) hoặc 📁 Chứng từ › 📤 Thêm (chưa có PO) với loại 'Biên bản giao hàng'.")
         _follow, _orders = fetch_all_rows("crm_po_follow"), fetch_all_rows("db_customer_orders")
         _cust_rows = {safe_str(c.get("short_name")): c for c in (_custs.to_dict("records") if not _custs.empty else [])}
+        url_restore("bb_mode", ["Theo PO", "Khách cũ – chưa có PO", "Khách mới"])
         bb_mode = st.radio("Tạo theo", ["Theo PO", "Khách cũ – chưa có PO", "Khách mới"], horizontal=True, key="bb_mode")
         bb_po, bb_cus, bb_new = "", "", {}
         if bb_mode == "Theo PO":

@@ -150,6 +150,8 @@ DATA_CHANGES_20261106 = {
     "receipt_fifo", "receipt_live", "receipt_sums", "prepay_balance", "payment_left", "pays_net", "_receipt_last_date", "_pid", "_pk",
     # 14/11 layout gọn: tab con subtabs(), Quản lý PO 1 hàng tìm + lọc (e2e Playwright handoff/HANDOFF_20261114_toi-uu-layout.md)
     "subtabs", "render_po_register",
+    # 15/11 giữ nguyên tab khi tải lại trang (handoff/HANDOFF_20261115_giu-tab-khi-tai-lai.md)
+    "url_restore", "url_keep_sync", "tab_keeper",
     # 14/11 Xoá PO bằng tick: nút 🗑 Xoá PO cạnh PO đang chọn + mật khẩu (PR #249)
     "po_delete_btn",
     "_list_backups",
