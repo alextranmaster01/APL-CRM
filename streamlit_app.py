@@ -9501,6 +9501,130 @@ def flags_html(fl):
     col = {"bad": "#F45D67", "warn": "#FFB547", "info": "#58D5FF"}
     return "".join(f'<span style="display:inline-block;margin:2px 6px 2px 0;padding:1px 10px;border-radius:99px;border:1px solid {col[l]};color:{col[l]};font-size:12.5px">{_esc(t)}</span>' for t, l in fl)
 
+# ===================== THANH TIẾN ĐỘ 8 BƯỚC DÙNG CHUNG (anh Alex 15/11) =====================
+# Màu: xanh lá xong · xanh dương đang làm · xám chưa tới · đỏ ⚠ trễ/thiếu · tím đã bỏ qua. Bấm bước = mở đúng màn của bước đó.
+# Quyết định (bỏ qua / đóng PO chưa đủ / loại hàng theo NCC) lưu 1 dòng crm_settings key=po_flow (đọc qua cache bảng, không gọi DB mỗi lần bấm).
+import erp_po_flow as PF
+_FLOW_GO = {"Báo giá": ("Báo giá", ""), "PO khách": ("Quản lý PO", ""), "Đặt NCC": ("Quản lý PO", "po_ncc"), "Hàng về / HQ": ("Tracking", "tracking"),
+            "Giao khách": ("Tracking", "follow"), "Biên bản": ("Tracking", "bbgh"), "Hóa đơn": ("Hóa đơn & Chứng từ", "payment"), "Thu tiền / Trả NCC": ("Hóa đơn & Chứng từ", "payment")}
+
+def po_flow_data():
+    try: r = next((x for x in fetch_all_rows("crm_settings") if x.get("key") == PF.FLOW_KEY), None)
+    except Exception: r = None
+    try: d = json.loads((r or {}).get("value") or "{}")
+    except (TypeError, ValueError): d = {}
+    return d if isinstance(d, dict) else {}
+
+def po_flow_save(action, pid, **kw):
+    """Đọc thẳng DB (không cache) rồi ghi → 2 người sửa cùng lúc không đè mất của nhau; ghi audit trước/sau."""
+    try: r = supabase.table("crm_settings").select("value").eq("key", PF.FLOW_KEY).limit(1).execute().data or []
+    except Exception as e: st.error(f"Không đọc được dữ liệu bước: {str(e)[:120]}. Chưa lưu."); return False
+    try: cur = json.loads(r[0]["value"] or "{}") if r else {}
+    except (TypeError, ValueError): cur = {}
+    new, (what, before, after) = PF.apply(cur, action, pid, safe_str(CURRENT_USER.get("username")), **kw)
+    try:
+        supabase.table("crm_settings").upsert({"key": PF.FLOW_KEY, "value": json.dumps(new, ensure_ascii=False),
+                                               "updated_by": safe_str(CURRENT_USER.get("username"))}).execute()
+    except Exception as e: st.error(f"Chưa lưu được: {str(e)[:120]}"); return False
+    _bump("crm_settings"); _RUN_CACHE.pop("crm_settings", None)
+    audit("bước PO: " + what, "crm_settings", what, before=before, after=after)
+    return True
+
+def po_kinds(g, flow=None):
+    flow = po_flow_data() if flow is None else flow
+    by = {}
+    for r in g.get("suppliers") or []: by.setdefault(safe_str(r.get("supplier")), []).append(r)
+    return {sup: PF.kind_of(sup, rows, flow) for sup, rows in by.items()}
+
+def po_flow_of(g, steps=None, fl=None, flow=None):
+    if steps is None:
+        if "_flow_ctx" not in _RUN_CACHE:   # dựng 1 lần / lần chạy (bảng ✅ Hoàn tất gọi cho từng PO)
+            try: outs = fetch_all_rows("crm_quote_outcomes")
+            except Exception: outs = []
+            _RUN_CACHE["_flow_ctx"] = (outs, docs_by_po(), supplier_pay_rows() if can("pay_supplier") else None)
+        steps = po_timeline(g, *_RUN_CACHE["_flow_ctx"])
+        fl = po_master(g, steps)[2]
+    flow = po_flow_data() if flow is None else flow
+    return PF.build(g, steps, fl or [], flow, list(po_kinds(g, flow).values()))
+
+def _flow_go(key, g):
+    n = st.session_state.get(key)
+    st.session_state[key] = None
+    if not n or n.split(" ", 1)[-1].rsplit(" ·", 1)[0] not in _FLOW_GO: return
+    page, kind = _FLOW_GO[n.split(" ", 1)[-1].rsplit(" ·", 1)[0]]
+    if page not in NAV_PAGES: return
+    st.session_state["_workflow_focus"] = {"po": g["number"], "customer": g["customer"], "kind": kind, "next": n}
+    if page == "Quản lý PO":
+        st.session_state["_po_kw_next"] = safe_str(g["number"]); st.session_state["_po_focus_select"] = safe_str(g["number"])
+        st.session_state["_po_mode_next"] = "PO NCC" if kind == "po_ncc" else "PO khách"
+    st.session_state["_pending_nav"] = page; st.session_state.pop("_po_open", None)
+
+def po_flow_bar(g, key, steps=None, fl=None, actions=True):
+    """Thanh 8 bước: màu + % (bước làm dở tính lẻ theo item), bấm bước mở đúng màn; ⋯ Bỏ qua / Đóng PO chưa đủ / Loại hàng."""
+    flow = po_flow_data(); fs = po_flow_of(g, steps, fl, flow); p = PF.pct(fs); ok, tot = PF.score(fs)
+    closed = PF.closed_info(flow, g["customer"], g["number"])
+    labels = [f"{PF.ICON[s['level']]} {s['name']}" + (f" · {round(100 * s['frac'])}%" if s["level"] in ("doing", "bad") and 0 < s["frac"] < 1 else "") for s in fs]
+    k = f"flow_{key}"
+    css = "".join(f".st-key-{k} [data-testid=stButtonGroup] button:nth-of-type({i + 1}){{background:{PF.COLOR[s['level']]}{'' if s['level'] in ('doing', 'bad') else '33'}!important;"
+                  f"color:{'#fff' if s['level'] in ('doing', 'bad') else PF.COLOR[s['level']]}!important;border-color:{PF.COLOR[s['level']]}!important}}" for i, s in enumerate(fs))
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"{k}_head"):
+        st.markdown(f"**Tiến độ {p}%**" + (f" · 🟡 Hoàn tất {ok}/{tot}" if closed and ok < tot else " · ✅ Hoàn tất" if closed else ""), width="content")
+        st.progress(p / 100, width=160)
+    st.pills("Bước", labels, key=k, label_visibility="collapsed", on_change=_flow_go, args=(k, g),
+             help="Bấm 1 bước để mở đúng màn xử lý bước đó")
+    notes = [f"{s['name']}: {s['note']}" for s in fs if s["note"]]
+    if notes: st.caption(" · ".join(notes))
+    if not actions or CURRENT_USER.get("role") not in ("Giám đốc", "Admin", "Sales", "Kế toán"): return fs
+    pid = PF.po_id(g["customer"], g["number"])
+    rec = (flow.get("po") or {}).get(pid) or {}
+    with st.popover("⋯ Bỏ qua bước / Đóng PO", help="PO không đi đủ 8 bước: bỏ qua có lý do, hoặc đóng PO khi chưa đủ"):
+        t_sk, t_cl, t_kd = st.tabs(["⏭ Bỏ qua", "🔒 Đóng PO", "🏷 Loại hàng"])
+        with t_sk:
+            can_skip = [s["name"] for s in fs if s["level"] not in ("done", "skip", "na")]
+            if not can_skip: st.caption("Không còn bước nào để bỏ qua.")
+            else:
+                stp = st.selectbox("Bước", can_skip, key=f"{k}_sk_step")
+                money = stp in PF.MONEY
+                why = st.selectbox("Lý do", PF.SKIP_REASONS, key=f"{k}_sk_why")
+                if why == PF.SKIP_REASONS[-1]: why = st.text_input("Gõ lý do", key=f"{k}_sk_txt").strip()
+                diff = st.number_input("Chênh lệch chấp nhận (VND)", value=0.0, step=100000.0, key=f"{k}_sk_diff",
+                                       help="Bước tiền không bỏ qua được, chỉ ghi khoản chênh lệch chấp nhận") if money else 0.0
+                prev = [] if money else [n for n in can_skip if PF.STEPS.index(n) < PF.STEPS.index(stp) and n not in PF.MONEY]   # ghi chênh lệch tiền không đụng bước khác
+                fix_prev = {n: st.radio(f"Bước trước chưa xong: {n}", ["Bỏ qua", "Làm bù"], horizontal=True, key=f"{k}_sk_prev_{n}") == "Làm bù" for n in prev}
+                if money: st.caption("💰 Bước tiền: chỉ ghi chênh lệch chấp nhận (không bỏ qua).")
+                if st.button("💾 Lưu bỏ qua" if not money else "💾 Ghi chênh lệch", key=f"{k}_sk_go", type="primary", disabled=not why):
+                    good = po_flow_save("skip", pid, step=stp, why=why, diff=diff)
+                    for n, fx in fix_prev.items():
+                        good = good and po_flow_save("skip", pid, step=n, why=f"Làm tắt tới {stp}" + ("" if not fx else " – cần làm bù"), fix=fx)
+                    if good: st.toast(f"Đã lưu: {stp}", icon="✅"); st.rerun()
+            for n, sv in (rec.get("skip") or {}).items():
+                if st.button(f"↩ Hoàn tác bỏ qua {n} ({sv.get('by')} {sv.get('at')})", key=f"{k}_unsk_{PF.STEPS.index(n) if n in PF.STEPS else n}"):
+                    if po_flow_save("unskip", pid, step=n): st.rerun()
+        with t_cl:
+            if closed:
+                st.caption(f"Đã đóng bởi {closed.get('by')} lúc {closed.get('at')}.")
+                if st.button("↩ Mở lại PO", key=f"{k}_reopen"):
+                    if po_flow_save("reopen", pid): st.rerun()
+            else:
+                miss = PF.missing(fs)
+                if not miss: st.caption("PO đã đủ bước – tự vào ✅ Hoàn tất, không cần đóng tay.")
+                elif any(n in PF.MONEY for n in miss): st.warning("Còn bước tiền (thu tiền / trả NCC) chưa xong: ghi chênh lệch ở tab ⏭ trước khi đóng PO.")
+                else:
+                    plan = {}
+                    for n in miss:
+                        c1, c2 = st.columns([1, 2])
+                        need = c1.selectbox(n, ["Cần bù", "Không cần"], key=f"{k}_cl_{PF.STEPS.index(n)}")
+                        plan[n] = {"fix": need == "Cần bù", "why": c2.text_input("Lý do", key=f"{k}_clw_{PF.STEPS.index(n)}").strip()}
+                    if st.button(f"🔒 Đóng PO (chưa đủ {len(miss)} bước)", key=f"{k}_close", type="primary", disabled=not all(v["why"] for v in plan.values())):
+                        if po_flow_save("close", pid, steps=plan): st.toast("Đã đóng PO – chuyển sang ✅ Hoàn tất", icon="✅"); st.rerun()
+        with t_kd:
+            for sup, kd in po_kinds(g, flow).items():
+                nk = st.segmented_control(sup or "NCC", [PF.DOMESTIC, PF.IMPORT], default=kd, key=f"{k}_kd_{abs(hash(sup)) % 10**8}")
+                if nk and nk != kd and po_flow_save("kind", pid, supplier=sup, kind=nk): st.rerun()
+            st.caption("Tự đoán: NCC trong nước, giá VND, không có tracking quốc tế = Nội địa. Đổi 1 lần, app nhớ theo NCC.")
+    return fs
+
 def po_items_table(rows, price, ncc=False):
     """Bảng item dùng chung (hồ sơ PO, Việc của tôi, thanh 🎯): PO khách = giá bán; PO NCC = giá mua (quyền see_cost)."""
     if not rows: st.caption("Chưa có dòng hàng."); return
@@ -9530,8 +9654,8 @@ def po_items_peek(q, key="peek"):
         iss = st.session_state.get("_mw_issue") or {}
         iss = iss if po_key(iss.get("po")) == po_key(q) else {}
         if stage:
-            st.markdown(stage_bar_html(i, ISSUE_STAGE.get(iss.get("lam"))) + flags_html(([(f"⚠ Việc cần làm: {iss['viec']} · {iss['lam']}", "bad")] if iss else []) + fl),
-                        unsafe_allow_html=True)
+            st.markdown(flags_html(([(f"⚠ Việc cần làm: {iss['viec']} · {iss['lam']}", "bad")] if iss else []) + fl), unsafe_allow_html=True)
+            po_flow_bar(g, f"peek_{key}", actions=False)
         po_items_table(rows, can("see_cost") if ncc else can("see_price"), ncc)
 
 def po_dossier(g, key="dz"):
@@ -9549,7 +9673,8 @@ def po_dossier(g, key="dz"):
         if nx[1] == "Quản lý PO":       # mở Quản lý PO đã lọc + chọn sẵn đúng PO (không rơi vào danh sách chung)
             st.session_state["po_search_kw"] = safe_str(g["number"]); st.session_state["_po_focus_select"] = safe_str(g["number"])
         st.session_state["_pending_nav"] = nx[1]; st.rerun()
-    st.markdown(stage_bar_html(i) + flags_html(fl), unsafe_allow_html=True)
+    st.markdown(flags_html(fl), unsafe_allow_html=True)
+    po_flow_bar(g, key, steps, fl)
     if "Kho hàng" in NAV_PAGES and st.button("🔗 Mở Hồ sơ PO thống nhất (xem/sửa đủ dữ liệu)", key=f"{key}_hub"):   # nối hub V4 (khách + PO)
         st.session_state["_pending_unified_po"] = (g["customer"], g["number"]); st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
     t_it, t_st, t_hi = st.tabs(["📦 Item", "🧭 Các bước", "🕘 Lịch sử"])   # UX A: chi tiết chia tab, không dồn 1 trang
@@ -9979,6 +10104,12 @@ def render_my_work():
     st.markdown(f"## Việc của tôi <span style='font-size:14px;opacity:.6'>· {vn_now():%d/%m}</span>", unsafe_allow_html=True)
     render_quote_approvals()
     qn = subtabs("Hàng đợi", list(WORK_QUEUES), "today_queue", index=list(WORK_QUEUES).index(default_queue()))
+    _fix = PF.fix_list(po_flow_data())
+    if _fix:
+        with st.expander(f"🟡 Bước cần làm bù · {len(_fix)}", expanded=False):
+            for j, (pid, n, why) in enumerate(_fix):
+                _c, _p = pid.split("|", 1)
+                if st.button(f"{_p} · {_c} — {n}" + (f" ({why})" if why else ""), key=f"mw_fix_{j}"): po_open(_p); st.rerun()
     items = my_work_items(WORK_QUEUES[qn])
     if not items: st.success("✅ Không có việc cần xử lý. Gõ ô tìm phía trên để mở bất kỳ PO nào."); return
     for lv in ("bad", "warn", "info"):
@@ -12751,7 +12882,9 @@ def render_po_register(bar=None):
     # 1 hàng duy nhất: tab con · ô tìm · Lọc (anh Alex 14/11: trước có 2 ô tìm + 2 nút lọc + radio to)
     with (bar or st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_bar")):
         if st.session_state.get("po_register_mode") not in (None, *PO_REG_MODES): st.session_state["po_register_mode"] = PO_REG_MODES[0]   # tên cũ "Lưu trữ"
-        _n_done = sum(g["stage"] == "Closed" for g in groups)
+        _flow = po_flow_data()
+        _is_done = lambda g: g["stage"] == "Closed" or bool(PF.closed_info(_flow, g["customer"], g["number"]))
+        _n_done = sum(_is_done(g) for g in groups)
         mode = subtabs("Danh sách PO", PO_REG_MODES, "po_register_mode", format_func=lambda m: f"{m} ({_n_done})" if m == PO_DONE else m)
         done_mode = mode == PO_DONE   # 15/11 lịch sử thống nhất: PO giao đủ + thu đủ tự vào đây, dùng chung bảng/hồ sơ của PO khách
         if done_mode: mode = "PO khách"
@@ -12777,7 +12910,7 @@ def render_po_register(bar=None):
         if mode == "PO khách":
             sources = st.multiselect("Nguồn PO", ["PO đã lưu", "Kho cũ", "Chỉ PO NCC"], key="po_reg_sources")
         sales = st.multiselect("Sale hiện phụ trách", sorted({g["sales"] or "Chưa gán sale" for g in groups}), key="po_reg_sales", placeholder="Tất cả")
-        if done_mode: stages = ["Closed"]
+        if done_mode: stages = []   # Closed + PO đóng tay (chưa đủ bước) – lọc ngay dưới
         elif mode == "PO khách":
             stages = st.multiselect("Tình trạng xử lý", ["Open", "Ongoing", "Closed", "Chỉ doanh số / chưa theo dõi"], key="po_reg_stages", placeholder="Tất cả",
                                     help="Open = chưa đặt/nhận/giao gì · Ongoing = đang đặt NCC / nhận / giao / thu tiền · Closed = giao đủ + thu đủ")
@@ -12790,11 +12923,13 @@ def render_po_register(bar=None):
             st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
         st.button("Xóa bộ lọc PO", key="po_register_clear", on_click=clear_filters)
     visible = po_register_filter(groups, keyword, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
-    if mode == "PO khách" and not stages and not keyword.strip():   # PO đã xong rời danh sách đang làm → ✅ Hoàn tất (gõ số PO vẫn tìm ra)
-        visible = [g for g in visible if g["stage"] != "Closed"]
+    if done_mode: visible = [g for g in visible if _is_done(g)]
+    if mode == "PO khách" and not done_mode and not stages and not keyword.strip():   # PO đã xong rời danh sách đang làm → ✅ Hoàn tất (gõ số PO vẫn tìm ra)
+        visible = [g for g in visible if g["stage"] != "Closed" and not PF.closed_info(_flow, g["customer"], g["number"])]
     _kwpo = keyword.split("·")[0].strip()   # dán nguyên nhãn cảnh báo "PO · Đối tác" vẫn tìm được
     if not visible and _kwpo and _kwpo != keyword.strip():
         visible = po_register_filter(groups, _kwpo, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
+        if done_mode: visible = [g for g in visible if _is_done(g)]
     _orphan = None
     if not visible and _kwpo and (_par := ncc_parent_po(_kwpo)):   # tìm theo số PO NCC → ra PO khách gốc
         visible = [g for g in groups if po_register_key(g["customer"], g["number"]) == po_register_key(*_par)]
@@ -12807,9 +12942,11 @@ def render_po_register(bar=None):
             table.append({"Số PO": g["number"], "Khách hàng": g["customer"], "Ngày PO": g["date"],
                 "Sale": g["sales"] or "Chưa gán sale", "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
                 "Đặt NCC": g["placing"], "Nhận từ NCC": g["receiving"], "Giao khách": g["delivery"],
-                "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"]})
+                "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"],
+                **({"Hoàn tất": (lambda x: "✅ Đủ" if x[0] >= x[1] else f"🟡 {x[0]}/{x[1]}")(PF.score(po_flow_of(g, flow=_flow)))} if done_mode else {})})
             identities.append((g["key"], ""))
-        st.caption(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
+        if done_mode: table = [{"Số PO": r["Số PO"], "Hoàn tất": r["Hoàn tất"], **{k: v for k, v in r.items() if k not in ("Số PO", "Hoàn tất")}} for r in table]   # nhãn 🟡 x/8 ngay cạnh số PO
+        st.caption(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
                    + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết."))
         if done_mode and table:
             st.download_button("⬇ Xuất Excel", lambda d=pd.DataFrame(table): xlsx_bytes({"PO hoan tat": d}), f"PO_HOAN_TAT_{datetime.now():%Y%m%d}.xlsx", key="dl_po_done")
@@ -12832,7 +12969,7 @@ def render_po_register(bar=None):
         for (parent, supplier, number), rows in sorted(sg.items()):
             tr = next((r for r in tracking if r.get("order_type") == "NCC" and po_register_key(r.get("partner"), r.get("po_no")) == po_register_key(supplier, number)), {})
             if ncc_states and ncc_state_label(tr) not in ncc_states: continue
-            table.append({"PO NCC": number, "Nhà cung cấp": supplier, "PO khách": rows[0].get("customer_po", ""),
+            table.append({"PO NCC": number, "Nhà cung cấp": supplier, "Loại hàng": PF.kind_of(supplier, rows, _flow, tr), "PO khách": rows[0].get("customer_po", ""),
                 "Khách hàng": rows[0].get("customer", ""), "Số dòng": len(rows), "Giá mua (VND)": sum(to_float(r.get("total_vnd")) for r in rows),
                 "Giá mua (RMB)": sum(to_float(r.get("total_rmb")) for r in rows), "Đặt hàng": "Đã xác nhận" if tr.get("ordered_at") else "Chưa xác nhận", "Trạng thái nhận": ncc_state_label(tr)})
             identities.append((parent, number))
@@ -12903,6 +13040,7 @@ def render_po_register(bar=None):
                 _sr = next((r for r in chosen["suppliers"] if safe_str(r.get("po_number")) == selected[1]), {})
                 po_delete_btn(chosen["customer"], selected[1], safe_str(_sr.get("supplier")), chosen["number"], key="reg")
             elif chosen["source"] == "PO đã lưu": po_delete_btn(chosen["customer"], chosen["number"], key="reg")
+        po_flow_bar(chosen, "reg")
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
         if chosen["rows"]:
             st.dataframe(pd.DataFrame(chosen["rows"]).reindex(columns=["item_code", "item_name", "specs", "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), hide_index=True, width="stretch")

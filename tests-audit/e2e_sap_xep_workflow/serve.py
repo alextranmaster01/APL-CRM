@@ -26,6 +26,13 @@ if not getattr(c, "_seeded", False):
             return fake.Res({"dry_run": False, "rows": 2})
         raise Exception(f"rpc {self.name} không có trong bản giả")
     fake.RPC.execute = rpc
+    _exec = fake.Q.execute
+    def execute(self):   # crm_settings.key là khoá chính trên DB thật: upsert = thay dòng cùng key (bản giả mặc định chỉ thêm dòng)
+        if self.op == "upsert" and self.t == "crm_settings":
+            keys = {r.get("key") for r in (self.payload if isinstance(self.payload, list) else [self.payload])}
+            db["crm_settings"] = [r for r in db.get("crm_settings", []) if r.get("key") not in keys]
+        return _exec(self)
+    fake.Q.execute = execute
     db["crm_supplier_payments"] = [{"id": 501 + i, "supplier_po": f"NCC-AN-{i+1}", "supplier": "NCC AN", "customer": "KH AN", "customer_po": "AN-1",
         "stage": "Đợt 1", "due_date": f"2026-11-{20+i}", "amount_vnd_est": 1000000 * (i + 1), "amount_fc": 0, "currency": "", "status": "Chờ trả"} for i in range(3)]
     for r in db["db_customer_orders"]: r["total_price"] = r["unit_price"] * r["qty"]
