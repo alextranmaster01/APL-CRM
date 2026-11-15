@@ -2,7 +2,7 @@
 //   STREAMLIT_CLIENT_TOOLBAR_MODE=viewer (giả lập thanh Share/☆ của Streamlit Cloud) TZ=ICT-7 streamlit run tests-audit/e2e_tu_an_sau_xong_viec/serve.py --server.port 8599 --server.headless true
 // Chạy: NODE_PATH=$(npm root -g) node tests-audit/e2e_bo_cuc/e2e_thanh_hanh_dong.js [port]
 const {chromium} = require('playwright');
-const PAGES = ["Trung tâm công việc","Việc của tôi","Dashboard","Báo giá","Quản lý PO","Dự án","Tracking","Giao nhận & sửa chữa","Hóa đơn & Chứng từ","Chi phí","Kho hàng","Master data","Người dùng"];
+const PAGES = ["Trung tâm công việc","Việc của tôi","Dashboard","Báo giá","Quản lý PO","Dự án","Tracking","Sửa chữa & bảo hành","Hóa đơn & Chứng từ","Chi phí","Kho hàng","Master data","Người dùng"];
 const port = process.argv[2] || 8599; const bad = [];
 const check = (n, ok, info = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + n, ok ? '' : JSON.stringify(info)); if (!ok) bad.push(n); };
 (async () => {
@@ -46,8 +46,8 @@ const check = (n, ok, info = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + n, 
   check('Quản lý PO: ⏷ Lọc vẫn mở được (Khách/Năm/Tháng)', await p.locator('[data-testid=stPopoverBody]:visible').getByText('Tháng').count() > 0);
   await p.keyboard.press('Escape'); await p.waitForTimeout(400);
   // Giao nhận: ô có thì mở nằm bên TRÁI thanh, gõ được
-  await go("Giao nhận & sửa chữa");
-  const gn = p.locator('.st-key-crm_barl_quan_ly_giao_nhan_bao_hanh input');
+  await go("Sửa chữa & bảo hành");
+  const gn = p.locator('.st-key-crm_barl_sua_chua_bao_hanh input');
   check('Giao nhận: ô có thì mở nằm trong thanh hành động', await gn.count() === 1);
   // 4) ↻ 🔍 🔔 bấm ăn ngay (không rê chuột trước), kể cả khi đã cuộn trang xuống dưới thanh công cụ Streamlit
   await go("Báo giá"); await p.mouse.move(600, 500); await p.mouse.wheel(0, 40); await p.waitForTimeout(800);
@@ -57,8 +57,8 @@ const check = (n, ok, info = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + n, 
       for (const fx of [.1, .5, .9]) for (const fy of [.1, .5, .9]) { const e = document.elementFromPoint(r.x + r.width * fx, r.y + r.height * fy); if (e && b.contains(e)) ok++; }
       out[k] = ok; } return out; });
   for (const [k, v] of Object.entries(hit)) check(`Thanh đầu ${k}: 9/9 điểm bấm trúng sau khi cuộn`, v === 9, hit);
-  const tb = await p.evaluate(() => getComputedStyle(document.querySelector('[data-testid=stToolbar]') || document.body).pointerEvents);
-  check('Thanh công cụ Streamlit không chặn click', tb === 'none' || tb === 'auto' && !document.querySelector('[data-testid=stToolbar]'), tb);
+  const [tb, hasTb] = await p.evaluate(() => [getComputedStyle(document.querySelector('[data-testid=stToolbar]') || document.body).pointerEvents, !!document.querySelector('[data-testid=stToolbar]')]);
+  check('Thanh công cụ Streamlit không chặn click', tb === 'none' || tb === 'auto' && !hasTb, tb);
   for (const [k, idx] of [['🔍', 0], ['🔔', 1]]) {
     await p.mouse.move(5, 690); await p.mouse.click(600, 650); await p.waitForTimeout(500);
     const b = await p.locator('.st-key-crm_header [data-testid=stPopover] button').nth(idx).boundingBox();

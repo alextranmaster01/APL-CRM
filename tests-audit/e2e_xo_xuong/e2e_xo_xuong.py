@@ -37,7 +37,7 @@ with sync_playwright() as pw:
     p.get_by_role("button", name="💾 Tạo dự án").click(); wait(p, 3000)
     t = txt(); check("Dự án: tạo xong tự mở dự án mới", "Robot hàn mới" in t and "Nhật ký" in t)
     # ---- Giao nhận ----
-    nav("Giao nhận & sửa chữa")
+    nav("Sửa chữa & bảo hành")
     check("Giao nhận: chưa tick → không hiện form", p.get_by_role("button", name="💾 Lưu phiếu giao nhận").count() == 0)
     search("serial", "SN111")
     check("Giao nhận: gõ serial có → lọc 1 phiếu, chưa mở", grids().count() == 1 and p.get_by_role("button", name="💾 Lưu phiếu giao nhận").count() == 0)
