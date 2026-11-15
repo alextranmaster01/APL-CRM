@@ -52,4 +52,21 @@ class Flow(unittest.TestCase):
         d = {s["name"]: s for s in PF.build(G, STEPS, [], {}, [PF.DOMESTIC])}
         self.assertIn("nội địa", d["Hàng về / HQ"]["text"])
 
+    def test_import_counts_customs_domestic_does_not(self):
+        g = dict(G, suppliers=[{"supplier": "NCC A", "po_number": "N1", "qty": 4, "qty_received": 4}])
+        st = [x if x[0] != "Nhận hàng" else ("Nhận hàng", "Đã nhận đủ", "done", "Tracking") for x in STEPS]
+        hq = lambda **k: next(s for s in PF.build(g, st, [], {}, **k) if s["name"] == "Hàng về / HQ")
+        d = hq(kinds=[PF.DOMESTIC], ncc=[("N1", PF.DOMESTIC)], decl_pos=set())
+        self.assertEqual((d["level"], d["frac"]), ("done", 1.0)); self.assertIn("Nội địa", d["note"])      # nội địa: không tính hải quan
+        i = hq(kinds=[PF.IMPORT], ncc=[("N1", PF.IMPORT)], decl_pos=set())
+        self.assertEqual((i["level"], i["frac"]), ("doing", .5)); self.assertIn("tờ khai 0/1", i["note"])   # nhập khẩu: nhận đủ nhưng chưa tờ khai = 50%
+        i = hq(kinds=[PF.IMPORT], ncc=[("N1", PF.IMPORT)], decl_pos={"N1"})
+        self.assertEqual((i["level"], i["frac"]), ("done", 1.0))
+        i = hq(kinds=[PF.IMPORT], ncc=[("N1", PF.IMPORT)], decl_pos=None)                                   # chưa có bảng tờ khai: không xét HQ
+        self.assertEqual(i["level"], "done")
+
+    def test_active_stages(self):
+        fs = PF.build(G, STEPS, [], {})
+        self.assertEqual(PF.active(fs), {"Đặt NCC", "Hàng về / HQ", "Giao khách", "Biên bản"})
+
 if __name__ == "__main__": unittest.main()

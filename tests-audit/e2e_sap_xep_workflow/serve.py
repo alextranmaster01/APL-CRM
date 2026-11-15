@@ -35,6 +35,13 @@ if not getattr(c, "_seeded", False):
     fake.Q.execute = execute
     db["crm_supplier_payments"] = [{"id": 501 + i, "supplier_po": f"NCC-AN-{i+1}", "supplier": "NCC AN", "customer": "KH AN", "customer_po": "AN-1",
         "stage": "Đợt 1", "due_date": f"2026-11-{20+i}", "amount_vnd_est": 1000000 * (i + 1), "amount_fc": 0, "currency": "", "status": "Chờ trả"} for i in range(3)]
+    # AN-3: đã đặt đủ NCC nhập khẩu (RMB), chưa có tờ khai → thuộc công đoạn Tracking, mặc định ẩn ở Quản lý PO
+    db["db_customer_orders"].extend({"id": 7100 + i, "customer": "KH AN", "po_number": "AN-3", "order_date": "2026-11-12", "item_code": f"IT{i}",
+        "item_name": f"Hàng {i}", "qty": 1, "unit_price": 1000000} for i in range(2))
+    db.setdefault("db_supplier_orders", []).extend({"id": 7200 + i, "customer": "KH AN", "customer_po": "AN-3", "supplier": "NCC TQ", "po_number": "NCC-AN3",
+        "order_date": "2026-11-12", "item_code": f"IT{i}", "item_name": f"Hàng {i}", "qty": 1, "total_rmb": 100, "total_vnd": 350000} for i in range(2))
+    db.setdefault("crm_tracking", []).append({"id": 9102, "order_type": "NCC", "partner": "NCC TQ", "po_no": "NCC-AN3", "status": "Ordered",
+        "ordered_at": "2026-11-12T09:00:00", "eta": "2026-11-25"})
     for r in db["db_customer_orders"]: r["total_price"] = r["unit_price"] * r["qty"]
     db.setdefault("crm_tracking", []).append({"id": 9101, "order_type": "KH", "partner": "KH AN", "po_no": "AN-2", "status": "Delivered", "eta": "2026-11-12"})
     db.setdefault("crm_payments", []).append({"id": 9201, "po_no": "AN-2", "partner": "KH AN", "amount": 2000000, "invoice_no": "HD-0099",
