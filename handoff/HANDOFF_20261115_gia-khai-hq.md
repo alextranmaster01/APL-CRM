@@ -37,3 +37,6 @@ Luồng: Tracking › Bảng giá khai nhập khẩu → chọn PO → chỉnh %
 - `erp_customs_profit.saved_rates(lines)` = Σ khai / Σ mua VND theo PO khách; `with_hq(..., rates)`, `cost_report(..., hq_rates)`, `render_po(..., rates)`; streamlit `_hq_rates()` đọc qua fetch_all_rows (cache). PO chưa lưu: tạm tính 95% và ghi rõ "Chưa lưu".
 - Test: tests/test_customs_quick.py (lưu 90% rồi 80% không nhân đôi, audit before, Net Chi phí = Dashboard = 80%, AppTest nút Lưu, Excel không có giá mua). 4007 PASS.
 - Còn mở: thuế NK/VAT NK chưa tính lại theo trị giá khai; khi có tờ khai ECUS thật, lãi thực vẫn theo po_profit_actual.
+
+## Đợt 4 (15/11 19:45) – Gộp 1 mục
+Anh Alex: "giá khai HQ theo 2 mức lãi" và "điền giá khai" phải là 1. Bỏ mục riêng 🧮 2 mức lãi; mục duy nhất "🧮 Giá khai hải quan · chọn PO → % → 2 mức lãi → Lưu → Excel": chọn PO → nhập % → bảng giá + 4 thẻ lãi (Doanh thu, Giá mua khai HQ, Lãi lý thuyết, Lãi theo HQ) theo đúng % đang gõ (`_profit_preview`, chỉ người có quyền giá vốn+giá bán) → 💾 Lưu → ⬇ Excel. `render(..., show_profit)`. `erp_customs_profit.render_po` không còn gọi (giữ cho test).

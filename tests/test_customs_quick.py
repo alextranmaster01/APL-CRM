@@ -57,15 +57,18 @@ class Quick(unittest.TestCase):
         def app():
             import streamlit as st, pandas as pd, erp_customs_valuation as V
             db = st.session_state["_db"]
-            V.render_quick(st, pd, st.session_state["_src"], db.fetch, db.insert, db.update, "alex")
+            V.render_quick(st, pd, st.session_state["_src"], db.fetch, db.insert, db.update, "alex", hist=st.session_state["_hist"])
         db = FakeDB()
-        at = AppTest.from_function(app, default_timeout=30); at.session_state["_src"] = SRC; at.session_state["_db"] = db; at.run()
+        at = AppTest.from_function(app, default_timeout=30); at.session_state["_src"] = SRC; at.session_state["_db"] = db; at.session_state["_hist"] = hist(); at.run()
         at.selectbox[0].select("ncc-01").run()
         df = at.dataframe[0].value
         self.assertNotIn("Giá khai HQ (RMB)", df.columns)
         self.assertEqual(list(df["Giá khai HQ unit (VND)"]), [332500.0, 34913.0])
         self.assertIn("Chưa lưu", " ".join(c.value for c in at.caption))
-        at.number_input[0].set_value(85).run(); at.button(key="cv_quick_save").click().run()
+        self.assertEqual([m.value for m in at.metric][2:], ["300,000", "335,000"])      # 95%: lý thuyết vs theo HQ
+        at.number_input[0].set_value(85).run()
+        self.assertEqual([m.value for m in at.metric][1:], ["595,000", "300,000", "405,000"])  # đổi % -> lãi đổi ngay
+        at.button(key="cv_quick_save").click().run()
         self.assertFalse(at.exception)
         self.assertEqual([l["declaration_unit"] for l in db.t[V.LINES]], [297500.0, 31238.0])
         self.assertIn("Đã lưu", " ".join(c.value for c in at.caption))
