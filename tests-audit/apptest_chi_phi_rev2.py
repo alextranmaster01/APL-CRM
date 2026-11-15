@@ -42,7 +42,7 @@ def open_page(user):
     return at.run(timeout=300)
 at = open_page("audit_gd")
 check("GĐ mở Chi phí không lỗi", not at.exception, [str(e.message)[:300] for e in at.exception])
-check("Không còn ô tìm PO/NCC/mã hàng trên trang", not [t for t in at.text_input if t.key == "gsearch"], [t.key for t in at.text_input])
+check("Chỉ còn 1 ô 🔍 chung thanh đầu (15/11), không ô tìm PO/NCC/mã riêng", [t.key for t in at.text_input if t.key == "gsearch"] == ["gsearch"], [t.key for t in at.text_input])
 m = {x.label: x.value for x in at.metric}; print(m)
 print("nav", at.session_state["main_nav"] if "main_nav" in at.session_state else None, "auth", "auth_user" in at.session_state,
       "headers", [h.value for h in at.header][:4], "errors", [str(e.value)[:200] for e in at.error][:4])

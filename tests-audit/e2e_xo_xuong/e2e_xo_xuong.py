@@ -31,7 +31,7 @@ with sync_playwright() as pw:
     p.screenshot(path=out + "du_an_tick.png", full_page=True)
     click_row(grids().nth(0), 0, 64)
     check("Dự án: bỏ tick → ẩn hết", "Nhật ký" not in txt())
-    search("dự án mới", "Robot hàn mới")
+    search("tên dự án", "Robot hàn mới")
     check("Dự án: gõ tên chưa có → form tạo mới điền sẵn", p.locator("input[value='Robot hàn mới']").count() > 0)
     p.screenshot(path=out + "du_an_tao_moi.png", full_page=True)
     p.get_by_role("button", name="💾 Tạo dự án").click(); wait(p, 3000)

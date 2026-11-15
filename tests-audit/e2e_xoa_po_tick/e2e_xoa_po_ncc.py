@@ -1,6 +1,8 @@
 """E2E 2: Sales chọn PO -> KHÔNG có nút xoá; GĐ ở PO NCC chọn NCC-AN-1 -> 🗑 Xoá PO -> chỉ mất PO NCC, PO khách AN-1 còn;
 Tracking chọn PO AN-2 -> có 🗑 Xoá PO. Server mới (serve.py cổng 8598)."""
 import os
+import sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from e2e_gfind import gfind
 from playwright.sync_api import sync_playwright
 out = os.environ.get("OUT", "/tmp/"); res = {}
 def wait(p, ms=2000):
@@ -9,7 +11,7 @@ def wait(p, ms=2000):
     except Exception: pass
     p.wait_for_timeout(ms)
 def search(p, kw):
-    box = p.get_by_placeholder("Tìm số PO", exact=False).first; box.fill(kw); box.press("Enter"); wait(p)
+    gfind(p, kw, wait)
 def xoa_btn(p): return p.get_by_role("button", name="🗑 Xoá PO")
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.environ.get("CHROME", "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome"))

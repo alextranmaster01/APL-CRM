@@ -16,7 +16,7 @@ if not getattr(c, "_seeded", False):
             "order_date": "2026-11-11", "item_code": f"IT{i}", "item_name": f"Hàng {i}", "qty": 1, "unit_price": 1000000} for i in range(2))
     def rpc(self):
         if self.name == "crm_recovery_generation": return fake.Res("ram-0")
-        if self.name == "crm_recovery_locked_documents": return fake.Res([])
+        if self.name in ("crm_recovery_locked_documents", "crm_company_expense_snapshot"): return fake.Res([])
         a = self.args or {}
         if self.name == "crm_rename_linked_customer_po_v8":
             if a.get("p_dry_run"): return fake.Res({"dry_run": True, "rows": 2, "tables": {"db_customer_orders": 2}, "served": False})

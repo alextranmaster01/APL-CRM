@@ -373,7 +373,7 @@ def render(st, fetch_rows, insert, update, user):
                "Không gửi giá mua, giá bán hay công thức nội bộ. Hồ sơ chưa duyệt có dấu DRAFT.")
     try:
         data=spreadsheet_bytes(batch,lines,approved=status=="APPROVED" and valid)
-        st.download_button("⬇ Export Excel · Hồ sơ Hải quan",data=data,
+        st.download_button("⬇️ Xuất Excel · Hồ sơ Hải quan",data=data,
             file_name=f"APL_CUSTOMS_{batch['batch_code']}_v{batch.get('version',1)}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="customs_value_export")
