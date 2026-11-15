@@ -435,7 +435,7 @@ ITEM_COLS = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", '
              ('GAP', 'GAP'), ('Import tax(%)', 'Thuế NK'), ('VAT', 'VAT NK'), ('Transportation', 'Vận chuyển tạm tính'),
              ('Payback(%)', 'Hoàn lại (payback)')]
 
-def _picked(st, pd, df, key, money_cols, hint):
+def _picked(st, pd, df, key, money_cols, hint, cfg=None):
     """Tick 1 dòng -> bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bỏ tick (hoặc ✖ Đóng) -> hiện lại cả bảng để chọn dòng khác (anh Alex 15/11).
     Nhớ dòng theo giá trị cột đầu (tên khách/số PO), nên lưu xong dữ liệu đổi vẫn giữ đúng dòng. Trả chỉ số dòng trong df hoặc None."""
     st.caption(hint)
@@ -446,7 +446,7 @@ def _picked(st, pd, df, key, money_cols, hint):
     view = (df.iloc[[cur]] if cur is not None else df).copy()
     view.insert(0, 'Chọn', cur is not None)
     ed = st.data_editor(view, hide_index=True, width='stretch', key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
-                        column_config={'Chọn': st.column_config.CheckboxColumn('Chọn', width=44), **_money_cfg(st, [c for c in money_cols if c in df])})
+                        column_config={'Chọn': st.column_config.CheckboxColumn('Chọn', width=44), **_money_cfg(st, [c for c in money_cols if c in df]), **(cfg or {})})
     ticked = [int(i) for i, v in zip(view.index, ed['Chọn']) if v]
     new = (cur if cur in ticked else None) if cur is not None else (ticked[0] if ticked else None)
     if cur is not None and st.button('✖ Bỏ chọn (Esc)', key=f'{key}__esc', help='Hiện lại cả bảng để chọn dòng khác'): new = None
@@ -460,9 +460,12 @@ def _picked(st, pd, df, key, money_cols, hint):
 def _esc_hook(st):
     """Phím Esc = bấm nút "Bỏ chọn" cuối cùng đang hiện (bảng con trong cùng). Gắn 1 lần vào trang, không gọi DB."""
     import streamlit.components.v1 as components
-    components.html("""<script>const w = window.parent; if (!w.__crmEsc) { w.__crmEsc = 1; w.document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape') return; const b = [...w.document.querySelectorAll('button')].filter(x => x.innerText.includes('Bỏ chọn (Esc)') && x.offsetParent);
-      if (b.length) b[b.length - 1].click(); }); }</script>""", height=0)
+    # Script chạy trong trang chính (không phải iframe) để vẫn sống khi iframe bị bỏ ở lần vẽ sau.
+    components.html("""<script>const w = window.parent; if (!w.__crmEsc) { w.__crmEsc = 1; const s = w.document.createElement('script');
+      s.textContent = "document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; " +
+        "const b = [...document.querySelectorAll('button')].filter(x => x.innerText.includes('Bỏ chọn (Esc)') && x.offsetParent); " +
+        "if (b.length) b[b.length - 1].click(); }, true);";
+      w.document.head.appendChild(s); }</script>""", height=0)
 
 def _extra_by(expenses, year):
     """Chi bổ sung theo cấp: {(khách, PO): tiền}, {khách: tiền}, [dòng chung công ty]. Không gọi DB."""
@@ -491,6 +494,7 @@ def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0)
     và "Chi phí khách hàng"; cuối tab: "Chi phí chung công ty" + Net Profit từng tháng. Tick mới mở, bỏ tick ẩn hết bảng con."""
     key = lambda v: str(v or '').strip().casefold()
     if not st.toggle('Hiện bảng chi phí theo khách hàng', value=True, key='expense_show_table'):
+        st.session_state.pop('expense_cus_tbl__pick', None)   # tắt bảng = bỏ chọn khách; bật lại thấy cả bảng
         return
     by_po, by_cus, co_rows = _extra_by(expenses, year)
     def po_line(r):

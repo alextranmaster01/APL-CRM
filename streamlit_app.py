@@ -559,6 +559,20 @@ def sel_row(ev):
         return c[0] if isinstance(c, (list, tuple)) else (c.get("row") if isinstance(c, dict) else None)
     return None
 
+def pick_view(df, ids, cur, clear_fn, key):
+    """Anh Alex 15/11 (mọi tab): đã chọn 1 dòng thì bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bấm ✖ Bỏ chọn hoặc Esc thì
+    hiện lại cả bảng để chọn dòng khác. df: DataFrame hoặc list dòng; ids: mã từng dòng; cur: mã đang chọn; clear_fn: hàm bỏ chọn.
+    Trả (bảng hiển thị, ids hiển thị, one). one=True: bảng 1 dòng -> người gọi đổi key bảng (+"_one") và coi bấm vào dòng đó là BỎ TICK.
+    Không gọi DB."""
+    ids = list(ids)
+    if cur is None or cur == "" or cur not in ids: return df, ids, False
+    i = ids.index(cur)
+    if st.button("✖ Bỏ chọn (Esc)", key=f"pickv_{key}", help="Hiện lại cả bảng để chọn dòng khác"):
+        clear_fn(); st.rerun()
+    from erp_expenses import _esc_hook
+    _esc_hook(st)
+    return (df.iloc[[i]].reset_index(drop=True) if isinstance(df, pd.DataFrame) else [df[i]]), [cur], True
+
 def grid_focus_keeper():
     """Preserve grid viewport and cell focus when Streamlit replaces edited data."""
     import streamlit.components.v1 as components
@@ -10328,7 +10342,8 @@ def repair_image_bytes(file_id):
 def render_repair_jobs():
     import uuid
     with page_head("GIAO NHẬN · SỬA CHỮA", "Quản lý giao nhận & bảo hành"):
-        search = search_box("repair_search", "Tìm phiếu / hàng / serial / khách / NCC", width=320)
+        if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
+        search = search_box("repair_search", "Tìm phiếu / serial… (chưa có thì tạo phiếu mới)", width=320)
     rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
     show = [r for r in rows if not search or norm_key(search) in norm_key(" ".join(safe_str(r.get(c)) for c in ("job_key","item_name","specs","serial_no","customer","supplier")))]
     labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
@@ -10340,14 +10355,19 @@ def render_repair_jobs():
         record.update({"Trạng thái":repair_stage(r),"Kết quả":"Chưa có" if r.get("repair_success") is None else ("Thành công" if is_true(r.get("repair_success")) else "Không sửa được"),
                        "BH đến":warranty["end"].isoformat() if warranty["end"] else "", "BH còn ngày":warranty["days"],"Yêu cầu BH":r.get("warranty_claim_on")})
         display.append(record)
-    if display: st.dataframe(pd.DataFrame(display),hide_index=True,width="stretch")
-    else: st.info("Chưa có phiếu phù hợp. Chọn Nhận hàng mới để bắt đầu.")
-    choices=[""]+[r["job_key"] for r in show]
     lookup={r["job_key"]:r for r in show}
-    pending=st.session_state.pop("_repair_pending_pick",None)
-    if pending in choices: st.session_state["repair_pick"]=pending
-    if st.session_state.get("repair_pick") not in choices: st.session_state["repair_pick"]=""
-    selected=st.selectbox("Mở phiếu",choices,key="repair_pick",format_func=lambda k:"＋ Nhận hàng mới" if not k else f"{k} · {safe_str(lookup[k].get('item_name'))} · {safe_str(lookup[k].get('customer'))}")
+    # 15/11 (anh Alex): 1 ô gõ – có thì tick phiếu để mở, chưa có thì tạo phiếu mới ngay (điền sẵn serial vừa gõ); chưa tick thì không mở form.
+    from erp_expenses import _picked
+    _i = _picked(st, pd, pd.DataFrame(display), "repair_tbl", ["Giá sửa"], "Tick 1 phiếu để mở / cập nhật (bỏ tick ẩn form).") if display else None
+    selected = display[_i]["Phiếu"] if _i is not None else ""
+    _q = safe_str(search).strip()
+    _exact = _q and any(norm_key(_q) in (norm_key(r.get("job_key")), norm_key(r.get("serial_no"))) for r in rows)
+    if not selected:
+        if _q and not _exact:
+            st.info(f"Chưa có phiếu cho «{_q}» → điền phiếu nhận hàng mới bên dưới (đã điền sẵn Serial).")
+        elif not st.toggle("＋ Nhận hàng mới", key="repair_new_open", help="Hoặc gõ serial ở ô tìm: chưa có thì tự mở phiếu mới"):
+            if not display: st.caption("Chưa có phiếu phù hợp.")
+            return
     edit_slot="_repair_edit_base"
     if st.session_state.get("_repair_edit_selected") != selected or edit_slot not in st.session_state:
         st.session_state[edit_slot]=dict(lookup.get(selected,{})); st.session_state["_repair_edit_selected"]=selected
@@ -10367,7 +10387,7 @@ def render_repair_jobs():
         a,b,c=st.columns(3)
         name=a.text_input("Name",value=safe_str(original.get("item_name")))
         specs=b.text_input("Specs",value=safe_str(original.get("specs")))
-        serial=c.text_input("Serial No",value=safe_str(original.get("serial_no")))
+        serial=c.text_input("Serial No",value=safe_str(original.get("serial_no")) or ("" if selected or _exact else _q))
         a,b,c,d=st.columns(4)
         qty=a.number_input("Số lượng",min_value=0.001,value=to_float(original.get("qty")) or 1.0,step=1.0)
         unit=b.text_input("Đơn vị tính",value=safe_str(original.get("unit")) or "EA")
@@ -10427,7 +10447,8 @@ def render_repair_jobs():
                 payload["images"]=images
                 if not original: payload["created_by"]=CURRENT_USER["username"]
                 save_repair_job(payload,original or None)
-                st.session_state.pop(edit_slot,None); st.session_state["_repair_pending_pick"]=key
+                st.session_state.pop(edit_slot,None); st.session_state["repair_tbl__pick"]=key; st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
+                st.session_state["_repair_new_close"]=True
                 st.toast("Đã lưu phiếu giao nhận."); st.rerun()
             except Exception as e: st.error(f"Chưa lưu phiếu: {e}")
     if images and st.toggle(f"Xem ảnh hàng ({len(images)})",key="repair_show_photos_"+key):
@@ -11027,12 +11048,17 @@ def render_supplier_payments(one=False):
         "Ngoại tệ": (f"{to_float(r.get('amount_fc')):,.2f} {safe_str(r.get('currency'))}" if to_float(r.get("amount_fc")) else "—"),
         "VND dự kiến": to_float(r.get("amount_vnd_est")) or None
     } for r in todo])
+    _ids = [r.get("id") for r in todo]
+    table, _ids_v, _one = pick_view(table, _ids, st.session_state.get("_suppay_pick"), lambda: st.session_state.pop("_suppay_pick", None), "suppay")
     event = st.dataframe(table, hide_index=True, width="stretch",
-        height=min(300, 38 + 35 * (len(todo) + 1)), key="suppay_choose_row",
+        height=min(300, 38 + 35 * (len(table) + 1)), key="suppay_choose_row" + ("_one" if _one else ""),
         on_select="rerun", selection_mode=ROW_PICK,
         column_config={"ID": None, "VND dự kiến": st.column_config.NumberColumn(format="localized")})
-    indices = [] if (_selr := sel_row(event)) is None else [_selr]
-    selected = (todo[indices[0]] if indices and indices[0] < len(todo) else
+    _i = sel_row(event)
+    if _one and _i is not None: st.session_state.pop("_suppay_pick", None); st.rerun()   # bấm lại dòng đang chọn = bỏ tick
+    if _i is not None and _i < len(_ids_v) and _ids_v[_i] != st.session_state.get("_suppay_pick"):
+        st.session_state["_suppay_pick"] = _ids_v[_i]; st.rerun()   # chọn xong -> bảng chỉ còn dòng đó
+    selected = (next((r for r in todo if r.get("id") == st.session_state.get("_suppay_pick")), None) or
                 next((r for r in todo if r.get("id") == focused_id), None))
     if selected is None:
         st.info("👆 Nhấn một dòng trong bảng để mở form nhập tiền NCC trực tiếp.")
@@ -12624,10 +12650,15 @@ def render_po_register():
     if not table:
         if not _orphan: st.info("Không có PO phù hợp bộ lọc.")   # PO NCC mồ côi đã hiện 🔎 + ô PO khách gốc ở trên
         render_po_workflow_actions(); return
-    widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}"
+    def _po_unpick():
+        for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
+        st.session_state["_po_action_panel"] = ""; st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
+    table, identities, _one = pick_view(table, identities, st.session_state.get("_po_reg_selected"), _po_unpick, "po_reg")
+    widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}" + ("_one" if _one else "")
     def choose_po():
         event = st.session_state.get(widget_key, {})
         selected = [] if (_selr := sel_row(event)) is None else [_selr]
+        if _one: _po_unpick(); return   # bảng chỉ còn 1 dòng đang chọn: bấm lại = bỏ tick -> hiện lại cả bảng
         st.session_state["_po_reg_selected"] = identities[selected[0]] if selected and 0 <= selected[0] < len(identities) else None
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
@@ -14786,26 +14817,30 @@ if t3:
                       _sum = _sum.reset_index(drop=True)
                       st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
                                  "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
+                      def _qh_unpick():   # bỏ chọn -> bảng trống, không giữ báo giá cũ
+                          _old_q = safe_str(st.session_state.get("qh_sel")).rpartition("Quote: ")[2]
+                          clear_quote_history_selection()
+                          if _old_q and safe_str(st.session_state.get("q_no")) == _old_q:   # bảng tính đang là BG vừa bỏ chọn -> làm trống luôn
+                              st.session_state.quote_df = pd.DataFrame(); st.session_state.show_review = False
+                              st.session_state["q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)
+                              st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+                      _sum, _, _qh_one = pick_view(_sum, [f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records")],
+                                          st.session_state.get("qh_sel") or None, _qh_unpick, "qh")
                       _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
                       def _open_history_selection(displays=_history_displays):
                           # Capture the event before any app rerun; rows belong to the rendered list.
+                          if _qh_one: _qh_unpick(); return   # bấm lại dòng đang chọn = bỏ tick
                           rows = [] if (_selr := sel_row(st.session_state.get("qh_sum", {}))) is None else [_selr]
                           if rows and 0 <= rows[0] < len(displays):
                               selected = displays[rows[0]]
                               st.session_state["_qh_sel_seen"] = selected
                               st.session_state["qh_sel"] = selected
                               st.session_state["_qh_autoload"] = selected
-                          else:                                   # bỏ chọn -> bảng trống, không giữ báo giá cũ
-                              _old_q = safe_str(st.session_state.get("qh_sel")).rpartition("Quote: ")[2]
-                              clear_quote_history_selection()
-                              if _old_q and safe_str(st.session_state.get("q_no")) == _old_q:   # bảng tính đang là BG vừa bỏ chọn -> làm trống luôn
-                                  st.session_state.quote_df = pd.DataFrame(); st.session_state.show_review = False
-                                  st.session_state["q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)
-                                  st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+                          else: _qh_unpick()
                       _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
                                          height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
-                                         selection_mode=ROW_PICK, key="qh_sum")
-                      _rows_sel = [] if (_selr := sel_row(_ev)) is None else [_selr]
+                                         selection_mode=ROW_PICK, key="qh_sum_one" if _qh_one else "qh_sum")
+                      _rows_sel = [] if (_qh_one or (_selr := sel_row(_ev)) is None) else [_selr]
                       if _rows_sel and _rows_sel[0] < len(_sum):
                           _r = _sum.iloc[_rows_sel[0]]
                           _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
@@ -18156,15 +18191,20 @@ if t5:
                     _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
                     show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
                 st.caption("👆 Chạm một dòng PO để mở form cập nhật phía trên. Chọn dòng không tự ghi dữ liệu.")
+                def _trk_unpick():
+                    st.session_state["_tracking_pending_grid_po"] = ""   # cơ chế bỏ chọn sẵn có: lần vẽ sau xoá PO đang chọn trước khi tạo ô chọn PO
+                show, _, _trk_one = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking")
                 _tracking_table_height = min(460, max(220, 35 * (len(show) + 1)))
+                _trk_key = "tracking_active_select_grid" + ("_one" if _trk_one else "")
                 def _tracking_grid_changed():
-                    if sel_row(st.session_state.get("tracking_active_select_grid", {})) is None:
+                    if _trk_one: _trk_unpick(); return   # bấm lại dòng đang chọn = bỏ tick -> hiện lại cả bảng
+                    if sel_row(st.session_state.get(_trk_key, {})) is None:
                         st.session_state["_tracking_pending_grid_po"] = ""
                 _grid = st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
                              width="stretch", hide_index=True, height=_tracking_table_height,
-                             on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key="tracking_active_select_grid")
-                _picked_rows = [] if (_selr := sel_row(_grid)) is None else [_selr]
+                             on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key=_trk_key)
+                _picked_rows = [] if (_trk_one or (_selr := sel_row(_grid)) is None) else [_selr]
                 if _picked_rows:
                     _picked_idx = _picked_rows[0]
                     if isinstance(_picked_idx, int) and 0 <= _picked_idx < len(show):
@@ -19195,43 +19235,44 @@ if t7:
 
     # --- Thanh công cụ (cùng hàng tiêu đề): tìm · hiện dự án đã đóng · tạo dự án mới ---
     with _prj_bar:
-        _q = search_box("prj_q", "Tìm mã, tên, khách, bước tiếp theo…", 280)
+        if st.session_state.pop("_prj_q_clear", False): st.session_state["prj_q"] = ""
+        _q = search_box("prj_q", "Tìm mã / tên dự án, hoặc gõ tên dự án mới…", 300)
         _show_closed = st.toggle("Hiện dự án đã đóng", key="prj_closed")
-        with st.popover("➕ Dự án mới"):
-            with st.form("f_new_prj", clear_on_submit=True):
-                n_name = st.text_input("Tên dự án *")
-                a1, a2 = st.columns(2)
-                n_code = a1.text_input("Mã dự án", placeholder="để trống = tự tạo PRJ-yymm-NN")
-                n_cust = a2.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
-                a3, a4, a5 = st.columns(3)
-                n_type = a3.selectbox("Loại", PRJ_TYPES)
-                n_stage = a4.selectbox("Giai đoạn", PRJ_STAGES[:7])
-                n_owner = a5.selectbox("Phụ trách", _people, accept_new_options=True)
-                a6, a7 = st.columns([2, 1])
-                n_next = a6.text_input("Bước tiếp theo", placeholder="vd: Khảo sát hiện trạng máy")
-                n_due = a7.date_input("Hạn", value=None, format="DD/MM/YYYY")
-                n_img = st.file_uploader("Ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
-                n_docs = st.file_uploader("Tài liệu (bản vẽ, ảnh hiện trạng, yêu cầu KH…)", accept_multiple_files=True)
-                n_watch = st.checkbox("📌 Cả team theo dõi")
-                if st.form_submit_button("💾 Tạo dự án", type="primary"):
-                    codes = [safe_str(p.get("project_code")).upper() for p in _prj_all]
-                    code = safe_str(n_code).strip().upper() or prj_next_code(codes, _today)
-                    if not n_name.strip(): st.error("Chưa nhập tên dự án.")
-                    elif code in codes: st.error(f"Mã dự án {code} đã có.")
-                    else:
-                        img = ""
-                        if n_img:
-                            img, _ = upload_to_drive_simple(io.BytesIO(n_img.getvalue()), "CRM_PROJECT_IMAGES", f"PRJ_{safe_fname(code)}_{n_img.name}")
-                        folder = prj_upload_files(code, n_docs)
-                        rec = {"project_code": code, "project_name": n_name.strip(), "customer_name": safe_str(n_cust), "ptype": n_type,
-                               "stage": n_stage, "status": "In Progress", "owner": safe_str(n_owner), "next_action": n_next.strip(),
-                               "next_due": n_due.isoformat() if n_due else "", "project_image": img, "project_docs": folder,
-                               "start_date": _today.isoformat(), "watch": bool(n_watch), "updated_at": _now_s()}
-                        db_insert("crm_projects", [rec])
-                        prj_log(code, f"Tạo dự án · {n_type} · {n_stage}" + (f" · bước tiếp theo: {n_next.strip()}" if n_next.strip() else ""), "system", folder)
-                        tg_event(f"prj:new:{code}", f"🆕 Dự án mới <b>{tg_esc(n_name.strip())}</b> ({tg_esc(code)}) · {tg_esc(n_type)} · "
-                                 f"KH {tg_esc(n_cust) or '-'} · PIC {tg_esc(n_owner) or '-'}" + (" · 📌" if n_watch else ""), "project")
-                        st.session_state["_prj_msg"] = f"Đã tạo dự án {code}."; st.session_state["prj_sel"] = code; st.rerun()
+    def _new_prj_form(name0=""):   # 15/11: gõ tên chưa có ở ô tìm -> tạo dự án ngay tại chỗ (thay popover ➕ Dự án mới)
+        with st.form("f_new_prj", clear_on_submit=True, border=True):
+            n_name = st.text_input("Tên dự án *", value=name0)
+            a1, a2 = st.columns(2)
+            n_code = a1.text_input("Mã dự án", placeholder="để trống = tự tạo PRJ-yymm-NN")
+            n_cust = a2.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
+            a3, a4, a5 = st.columns(3)
+            n_type = a3.selectbox("Loại", PRJ_TYPES)
+            n_stage = a4.selectbox("Giai đoạn", PRJ_STAGES[:7])
+            n_owner = a5.selectbox("Phụ trách", _people, accept_new_options=True)
+            a6, a7 = st.columns([2, 1])
+            n_next = a6.text_input("Bước tiếp theo", placeholder="vd: Khảo sát hiện trạng máy")
+            n_due = a7.date_input("Hạn", value=None, format="DD/MM/YYYY")
+            n_img = st.file_uploader("Ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
+            n_docs = st.file_uploader("Tài liệu (bản vẽ, ảnh hiện trạng, yêu cầu KH…)", accept_multiple_files=True)
+            n_watch = st.checkbox("📌 Cả team theo dõi")
+            if st.form_submit_button("💾 Tạo dự án", type="primary"):
+                codes = [safe_str(p.get("project_code")).upper() for p in _prj_all]
+                code = safe_str(n_code).strip().upper() or prj_next_code(codes, _today)
+                if not n_name.strip(): st.error("Chưa nhập tên dự án.")
+                elif code in codes: st.error(f"Mã dự án {code} đã có.")
+                else:
+                    img = ""
+                    if n_img:
+                        img, _ = upload_to_drive_simple(io.BytesIO(n_img.getvalue()), "CRM_PROJECT_IMAGES", f"PRJ_{safe_fname(code)}_{n_img.name}")
+                    folder = prj_upload_files(code, n_docs)
+                    rec = {"project_code": code, "project_name": n_name.strip(), "customer_name": safe_str(n_cust), "ptype": n_type,
+                           "stage": n_stage, "status": "In Progress", "owner": safe_str(n_owner), "next_action": n_next.strip(),
+                           "next_due": n_due.isoformat() if n_due else "", "project_image": img, "project_docs": folder,
+                           "start_date": _today.isoformat(), "watch": bool(n_watch), "updated_at": _now_s()}
+                    db_insert("crm_projects", [rec])
+                    prj_log(code, f"Tạo dự án · {n_type} · {n_stage}" + (f" · bước tiếp theo: {n_next.strip()}" if n_next.strip() else ""), "system", folder)
+                    tg_event(f"prj:new:{code}", f"🆕 Dự án mới <b>{tg_esc(n_name.strip())}</b> ({tg_esc(code)}) · {tg_esc(n_type)} · "
+                             f"KH {tg_esc(n_cust) or '-'} · PIC {tg_esc(n_owner) or '-'}" + (" · 📌" if n_watch else ""), "project")
+                    st.session_state["_prj_msg"] = f"Đã tạo dự án {code}."; st.session_state["prj_pick__pick"] = code; st.session_state["_prj_q_clear"] = True; st.rerun()
 
     # --- Tổng quan: số dự án theo giai đoạn + bước tiếp theo quá hạn ---
     _open = [p for p in _prj_all if prj_is_open(p)]
@@ -19245,8 +19286,9 @@ if t7:
              and (not _q or norm_key(_q) in norm_key(" ".join(safe_str(p.get(c)) for c in
                   ("project_code", "project_name", "customer_name", "next_action", "owner", "ptype", "quote_refs", "po_refs"))))]
     _view.sort(key=lambda p: (parse_date(p.get("next_due")) or datetime(2100, 1, 1).date(), safe_str(p.get("project_code"))))
+    _i = None
     if not _view:
-        st.caption("Chưa có dự án nào." if not _prj_all else "Không có dự án khớp bộ lọc.")
+        st.caption("Chưa có dự án nào – gõ tên dự án ở ô tìm để tạo mới." if not _prj_all else "Không có dự án khớp bộ lọc.")
     else:
         def _due_lbl(p):
             d = parse_date(p.get("next_due"))
@@ -19257,20 +19299,21 @@ if t7:
                               "Dự án": safe_str(p.get("project_name")), "Khách": safe_str(p.get("customer_name")), "Loại": safe_str(p.get("ptype")),
                               "Giai đoạn": prj_stage(p), "Bước tiếp theo": safe_str(p.get("next_action")), "Hạn": _due_lbl(p),
                               "PIC": safe_str(p.get("owner")), "📌": "📌" if p.get("watch") in (True, "true", 1) else ""} for p in _view])
-        st.dataframe(df_p, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(df_p)),
-                     column_config={"Ảnh": st.column_config.ImageColumn("Ảnh", width="small"),
-                                    "Dự án": st.column_config.TextColumn("Dự án", width="medium"),
-                                    "Bước tiếp theo": st.column_config.TextColumn("Bước tiếp theo", width="medium")},
-                     column_order=[c for c in df_p.columns if c != "Ảnh" or not IS_MOBILE])
-        _codes = [safe_str(p.get("project_code")) for p in _view]
-        if st.session_state.get("prj_sel") not in _codes: st.session_state["prj_sel"] = _codes[0]
-        _names = {safe_str(p.get("project_code")): safe_str(p.get("project_name")) for p in _view}
-        sel = st.selectbox("Mở dự án", _codes, key="prj_sel", format_func=lambda c: f"{c} · {_names.get(c, '')}")
-        P = next(p for p in _view if safe_str(p.get("project_code")) == sel)
+        df_p = df_p[["Mã"] + [c for c in df_p.columns if c != "Mã" and (c != "Ảnh" or not IS_MOBILE)]]
+        from erp_expenses import _picked
+        _i = _picked(st, pd, df_p, "prj_pick", [], "Tick 1 dự án để mở chi tiết (bỏ tick ẩn hết).",
+                     cfg={"Ảnh": st.column_config.ImageColumn("Ảnh", width="small"), "Dự án": st.column_config.TextColumn("Dự án", width="medium"),
+                          "Bước tiếp theo": st.column_config.TextColumn("Bước tiếp theo", width="medium")})
+    _qn = norm_key(_q) if _q else ""
+    if _qn and not any(_qn in (norm_key(p.get("project_code")), norm_key(p.get("project_name"))) for p in _prj_all):
+        if _view: st.caption(f"Chưa có dự án tên đúng «{_q.strip()}». Tạo mới:")
+        _new_prj_form(_q.strip())
+    if _view and _i is not None:
+        P = _view[_i]; sel = safe_str(P.get("project_code"))
         _folder = safe_str(P.get("project_docs"))
         st.markdown(f"#### {_esc(safe_str(P.get('project_name')))} <span style='font-size:.8em;opacity:.7'>({_esc(sel)} · {_esc(prj_stage(P))})</span>", unsafe_allow_html=True)
         _tabs = ["📋 Tổng quan", "📝 Nhật ký", "🧩 Hạng mục nháp", "⏳ Thực hiện"] + (["💸 Chi phí"] if _is_gd else [])
-        T_ = st.tabs(_tabs)
+        T_ = [st.expander(t, expanded=not k) for k, t in enumerate(_tabs)]   # 15/11: mục xổ xuống thay tab con, chỉ Tổng quan mở sẵn
 
         # ---------- TỔNG QUAN ----------
         with T_[0]:
@@ -19336,7 +19379,7 @@ if t7:
                                 try: supabase.table(t).delete().eq("project_code", sel).execute()
                                 except Exception: pass
                             audit("xoá dự án", "crm_projects", sel)
-                            st.session_state["_prj_msg"] = f"Đã xoá dự án {sel}."; st.session_state.pop("prj_sel", None); st.rerun()
+                            st.session_state["_prj_msg"] = f"Đã xoá dự án {sel}."; st.session_state.pop("prj_pick__pick", None); st.rerun()
 
         # ---------- NHẬT KÝ ----------
         with T_[1]:
@@ -19491,7 +19534,7 @@ if t7:
                 if _bva["level"] == "bad": st.error(f"Vượt ngân sách: đã dùng {pct_text(_bva['pct'])}.")
                 elif _bva["level"] == "warn": st.warning(f"Sắp hết ngân sách: đã dùng {pct_text(_bva['pct'])}.")
                 if _bva["sources"]:
-                    with st.expander(f"Nguồn thực tế ({len(_bva['sources'])} dòng)"):
+                    with st.popover(f"Nguồn thực tế ({len(_bva['sources'])} dòng)"):
                         st.dataframe(pd.DataFrame([{"Nguồn": a, "Chứng từ": b, "Số tiền (VND)": float(c)} for a, b, c in _bva["sources"]]),
                                      hide_index=True, width="stretch")
 
@@ -19676,6 +19719,21 @@ if t_docs:
                    "(bắt buộc file HĐ, tự lưu 🧾) → thu tiền. Bảng dưới kiểm từng PO đã đủ chứng từ chưa; thiếu thì thêm ở 📁 Chứng từ › 📤 Thêm.")
         if not _po_chk: st.caption("Chưa có PO nào giao xong.")
         else:
+            def _doc_fill(_fr, fkey):
+                """XỬ LÝ TẠI CHỖ: nộp ngay file còn thiếu cho đúng PO, không phải sang tab Thêm điền lại (dùng cho thanh việc + tick PO 15/11)."""
+                _need = [n for n, lbl in (("Biên bản giao hàng", "biên bản giao hàng"), ("Hóa đơn GTGT", "file hoá đơn")) if lbl in _fr["Còn thiếu"]]
+                if not (_need and _docs_ok): return
+                with st.form(fkey, clear_on_submit=True):
+                    f1, f2 = st.columns([1, 2])
+                    _ft = f1.selectbox("Bổ sung", _need, key=fkey + "_type")
+                    _ff = f2.file_uploader("File đã ký / hoá đơn (PDF, ảnh, XML)", accept_multiple_files=True, key=fkey + "_files")
+                    if st.form_submit_button("💾 Lưu vào hồ sơ PO này", type="primary"):
+                        _inv = safe_str(_fr.get("Số HĐ")) if _ft == "Hóa đơn GTGT" else ""
+                        if not _ff: st.error("Chưa chọn file. Chưa lưu gì.")
+                        else:
+                            _ok, _err = doc_link_po([_fr["PO"]], _ff, _ft, _fr["Khách"], _inv)
+                            if _ok: st.session_state["_doc_msg"] = f"Đã lưu {_ft} cho PO {_fr['PO']}."; st.rerun()
+                            st.error(_err)
             _only = st.toggle("Chỉ PO còn thiếu", value=bool(_n_miss), key="doc_po_miss")
             # Giữ PO đang xử lý (render_payments đã pop _workflow_focus ở tab Thanh toán) cho tới khi bấm "Xem toàn bộ"
             if _focus_fin.get("po") and (_focus_fin.get("group") == "doc_review" or _focus_fin.get("kind") == "payment"):
@@ -19692,19 +19750,7 @@ if t_docs:
                     st.warning(f"PO **{_doc_focus.get('po')}** đang cần kiểm tra chứng từ: " +
                                "; ".join(str(r["Còn thiếu"]) for r in _focused_doc_rows if r["Còn thiếu"] != "✅ Đủ"))
                     _fr = _focused_doc_rows[0]
-                    _need = [n for n, lbl in (("Biên bản giao hàng", "biên bản giao hàng"), ("Hóa đơn GTGT", "file hoá đơn")) if lbl in _fr["Còn thiếu"]]
-                    if _need and _docs_ok:      # XỬ LÝ TẠI CHỖ: nộp ngay file còn thiếu cho đúng PO, không phải sang tab Thêm điền lại
-                        with st.form("f_doc_focus_add", clear_on_submit=True):
-                            f1, f2 = st.columns([1, 2])
-                            _ft = f1.selectbox("Bổ sung", _need, key="doc_focus_type")
-                            _ff = f2.file_uploader("File đã ký / hoá đơn (PDF, ảnh, XML)", accept_multiple_files=True, key="doc_focus_files")
-                            if st.form_submit_button("💾 Lưu vào hồ sơ PO này", type="primary"):
-                                _inv = safe_str(_fr.get("Số HĐ")) if _ft == "Hóa đơn GTGT" else ""
-                                if not _ff: st.error("Chưa chọn file. Chưa lưu gì.")
-                                else:
-                                    _ok, _err = doc_link_po([_fr["PO"]], _ff, _ft, _fr["Khách"], _inv)
-                                    if _ok: st.session_state["_doc_msg"] = f"Đã lưu {_ft} cho PO {_fr['PO']}."; st.rerun()
-                                    st.error(_err)
+                    _doc_fill(_fr, "f_doc_focus_add")
                 else:
                     st.warning("Chưa có phiếu thanh toán/biên bản giao liên kết để kiểm tra PO này; đừng đánh dấu đã đủ.")
                 if st.button("← Xem toàn bộ PO cần chứng từ", key="doc_focus_clear"):
@@ -19713,7 +19759,17 @@ if t_docs:
             _po_display = ([r for r in _po_chk if po_key(r.get("PO")) == _focus_po] if _focus_po else    # đang xử lý 1 PO: luôn hiện PO đó, kể cả đã đủ
                            [r for r in _po_chk if not _only or r["Còn thiếu"] != "✅ Đủ"])
             if _po_display:
-                st.dataframe(pd.DataFrame(_po_display), hide_index=True, width="stretch")
+                # 15/11: PO còn thiếu lên đầu; tick 1 PO -> tự mở mục "Chứng từ còn thiếu" của đúng PO đó (bỏ tick ẩn)
+                _po_display = sorted(_po_display, key=lambda r: r["Còn thiếu"] == "✅ Đủ")
+                _po_display = [{"PO": r["PO"], "Còn thiếu": r["Còn thiếu"], **{k: v for k, v in r.items() if k not in ("PO", "Còn thiếu")}} for r in _po_display]
+                from erp_expenses import _picked
+                _pi = _picked(st, pd, pd.DataFrame(_po_display), "doc_po_tbl", [], "Tick 1 PO để bổ sung chứng từ còn thiếu ngay tại đây.")
+                if _pi is not None and not _focus_po:
+                    _fr = _po_display[_pi]
+                    with st.expander(f"📎 Chứng từ còn thiếu · PO {_fr['PO']}", expanded=True):
+                        if _fr["Còn thiếu"] == "✅ Đủ": st.success("PO này đã đủ biên bản giao + file hoá đơn.")
+                        elif not _docs_ok: st.warning("Chưa lưu được chứng từ (Google Drive / bảng chứng từ chưa sẵn sàng).")
+                        else: st.caption(f"Còn thiếu: {_fr['Còn thiếu']}"); _doc_fill(_fr, "f_doc_pick_add")
             else:
                 st.info("Không có chứng từ liên kết phù hợp bộ lọc. Mở Chứng từ → Thêm để bổ sung file thực tế.")
 
