@@ -106,8 +106,8 @@ def spreadsheet_bytes(batch, rows, approved=False):
       ("Model","model"),("Brand","brand"),("Detailed specifications","specs"),
       ("Material","material"),("Function / Usage","usage"),("Condition","condition"),
       ("Country of Origin","origin"),("HS Code - verify","hs_code"),("Quantity","qty"),
-      ("Unit","uom"),("Proposed declaration unit value","declaration_unit"),
-      ("Declaration currency","declaration_currency"),("Invoice number","invoice_no"),
+      ("Unit","uom"),("Buying unit price (PO)","buy_unit"),("Proposed declaration unit value","declaration_unit"),
+      ("Declaration currency","declaration_currency"),("Declaration unit VND","declaration_vnd"),("Invoice number","invoice_no"),
       ("AWB / Package","package_no"),("Net weight kg","net_kg"),("Gross weight kg","gross_kg"),
       ("Evidence","evidence")]
     ws.append([x[0] for x in cols]+["Declaration total"])
@@ -151,12 +151,56 @@ def clean_excel(value):
     return value
 
 
+def quick_rows(sources, po, pct):
+    """15/11 anh Alex: chọn PO (NCC hoặc PO khách) → item + giá khai = pct% giá mua. Chỉ đọc, không ghi DB."""
+    k=lambda v:str(v or "").strip().casefold()
+    r=Decimal(str(pct))/100;out=[]
+    for src in sources:
+        if po not in (k(src.get("po_number")),k(src.get("customer_po"))):continue
+        row=row_from_supplier(src)
+        if row["qty"]<=0:continue
+        vnd=D(src.get("buying_price_vnd"))
+        row["buy_vnd"]=float(vnd) if vnd is not None else None
+        row["declaration_unit"]=float((D(row["buy_unit"])*r).quantize(Decimal("0.01"),ROUND_HALF_UP)) if row["buy_unit"] is not None else None
+        row["declaration_vnd"]=float((vnd*r).quantize(Decimal("1"),ROUND_HALF_UP)) if vnd is not None else None
+        out.append(row)
+    return out
+
+
+def render_quick(st, pd, sources):
+    """Chọn PO → item tự hiện → gõ % → giá khai tự tính → Xuất Excel gửi bộ phận liên quan."""
+    k=lambda v:str(v or "").strip().casefold()
+    opts={}
+    for s_ in sources:
+        if not str(s_.get("po_number") or "").strip():continue
+        opts.setdefault(k(s_.get("po_number")),f"{s_.get('po_number')} · {s_.get('supplier') or ''} · PO khách {s_.get('customer_po') or '—'} · {s_.get('customer') or ''}")
+    c1,c2=st.columns([4,1])
+    po=c1.selectbox("PO",sorted(opts,key=lambda x:opts[x],reverse=True),index=None,format_func=opts.get,key="cv_quick_po",
+                    placeholder="Gõ số PO NCC / PO khách / tên khách…",label_visibility="collapsed")
+    pct=c2.number_input("% giá mua",min_value=1.0,max_value=200.0,value=95.0,step=1.0,key="cv_quick_pct",format="%.0f",
+                        help="Giá khai hải quan = % × giá mua trong PO NCC")
+    if not po:
+        st.caption("Bước tiếp: chọn PO ▸ item tự hiện ▸ chỉnh % ▸ ⬇ Xuất Excel.");return
+    rows=quick_rows(sources,po,pct)
+    if not rows:st.info("PO này chưa có item có số lượng.");return
+    df=pd.DataFrame([{"PO NCC":r["supplier_po"],"PO khách":r["customer_po"],"Mã hàng":r["item_code"],"Tên hàng":r["item_name"],
+                      "Specs":r["specs"],"SL":r["qty"],"Giá mua (RMB)":r["buy_unit"],"Giá khai HQ (RMB)":r["declaration_unit"],
+                      "Thành tiền khai (RMB)":(r["declaration_unit"] or 0)*r["qty"],"Giá mua (VND)":r["buy_vnd"],
+                      "Giá khai HQ (VND)":r["declaration_vnd"]} for r in rows])
+    st.dataframe(df,hide_index=True,width="stretch",column_config={c:st.column_config.NumberColumn(format="localized")
+                 for c in df.columns if "Giá" in c or "Thành tiền" in c})
+    tot=float(df["Thành tiền khai (RMB)"].sum())
+    name=rows[0]["supplier_po"] or po
+    a,b=st.columns([3,1])
+    a.caption(f"{len(rows)} item · Tổng trị giá khai {tot:,.2f} RMB ({pct:.0f}% giá mua)")
+    b.download_button("⬇ Xuất Excel",spreadsheet_bytes({"batch_code":name,"status":f"{pct:.0f}% giá mua","version":1},rows),
+                      file_name=f"Gia_khai_HQ_{re.sub(r'[^A-Za-z0-9_-]+','_',name)}.xlsx",key="cv_quick_xlsx",width="stretch",
+                      mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 def render(st, fetch_rows, insert, update, user):
     """Integrated inside the existing authorized Invoice(HQ)/Tracking tab."""
     import pandas as pd
-    st.markdown("### 🧾 Bảng giá nhập khẩu · Formula Bar")
-    st.caption("Dữ liệu lấy từ PO NCC; dữ liệu nhập, công thức và giá dự kiến lưu độc lập trong Supabase. "
-               "Không thay trị giá ECUS hoặc giá mua gốc.")
     try:
         batches=fetch_rows(BATCH)
         sources=fetch_rows("db_supplier_orders")
@@ -166,6 +210,8 @@ def render(st, fetch_rows, insert, update, user):
     if not isinstance(batches,list) or not isinstance(sources,list):
         st.error("Nguồn dữ liệu chưa sẵn sàng.");return
     actor=str((user or {}).get("username") or (user or {}).get("full_name") or "unknown")
+    render_quick(st,pd,sources)
+    if not st.toggle("Lô đã lưu (lưu công thức, duyệt, phiên bản)",key="cv_show_batches"):return
     bleft,bright=st.columns([3,1])
     with bleft:
         choices={str(b.get("batch_code")):b for b in batches}
