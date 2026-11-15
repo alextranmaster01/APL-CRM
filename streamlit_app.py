@@ -841,6 +841,8 @@ div.stButton > button p, div.stDownloadButton > button p, div.stFormSubmitButton
 .crm-note > summary { cursor: pointer; list-style: none; display: inline-block; opacity: .75; }
 .crm-note > summary::-webkit-details-marker { display: none; }
 .crm-note > summary:hover, .crm-note[open] > summary { opacity: 1; color: #3DD6C3; }
+[data-testid="stPopoverBody"]:has(.st-key-gsearch) { min-width: min(460px, 92vw) !important; max-width: min(720px, 96vw) !important; }
+[data-testid="stPopoverBody"]:has(.st-key-gsearch) button p { white-space: normal !important; word-break: break-all; text-align: left; }
 .crm-note > div { margin-top: 4px; padding: 6px 10px; border-left: 2px solid #3DD6C3; background: rgba(61,214,195,.06); border-radius: 4px; line-height: 1.5; }
 .crm-help { cursor: help; }
 /* Thanh hành động khi tick chọn dòng */
