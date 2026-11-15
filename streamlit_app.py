@@ -562,15 +562,16 @@ def sel_row(ev):
 def pick_view(df, ids, cur, clear_fn, key):
     """Anh Alex 15/11 (mọi tab): đã chọn 1 dòng thì bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bấm ✖ Bỏ chọn hoặc Esc thì
     hiện lại cả bảng để chọn dòng khác. df: DataFrame hoặc list dòng; ids: mã từng dòng; cur: mã đang chọn; clear_fn: hàm bỏ chọn.
-    Trả (bảng hiển thị, ids hiển thị). Không gọi DB."""
+    Trả (bảng hiển thị, ids hiển thị, one). one=True: bảng 1 dòng -> người gọi đổi key bảng (+"_one") và coi bấm vào dòng đó là BỎ TICK.
+    Không gọi DB."""
     ids = list(ids)
-    if cur is None or cur == "" or cur not in ids: return df, ids
+    if cur is None or cur == "" or cur not in ids: return df, ids, False
     i = ids.index(cur)
     if st.button("✖ Bỏ chọn (Esc)", key=f"pickv_{key}", help="Hiện lại cả bảng để chọn dòng khác"):
         clear_fn(); st.rerun()
     from erp_expenses import _esc_hook
     _esc_hook(st)
-    return (df.iloc[[i]].reset_index(drop=True) if isinstance(df, pd.DataFrame) else [df[i]]), [cur]
+    return (df.iloc[[i]].reset_index(drop=True) if isinstance(df, pd.DataFrame) else [df[i]]), [cur], True
 
 def grid_focus_keeper():
     """Preserve grid viewport and cell focus when Streamlit replaces edited data."""
@@ -10966,12 +10967,13 @@ def render_supplier_payments(one=False):
         "VND dự kiến": to_float(r.get("amount_vnd_est")) or None
     } for r in todo])
     _ids = [r.get("id") for r in todo]
-    table, _ids_v = pick_view(table, _ids, st.session_state.get("_suppay_pick"), lambda: st.session_state.pop("_suppay_pick", None), "suppay")
+    table, _ids_v, _one = pick_view(table, _ids, st.session_state.get("_suppay_pick"), lambda: st.session_state.pop("_suppay_pick", None), "suppay")
     event = st.dataframe(table, hide_index=True, width="stretch",
-        height=min(300, 38 + 35 * (len(table) + 1)), key="suppay_choose_row",
+        height=min(300, 38 + 35 * (len(table) + 1)), key="suppay_choose_row" + ("_one" if _one else ""),
         on_select="rerun", selection_mode=ROW_PICK,
         column_config={"ID": None, "VND dự kiến": st.column_config.NumberColumn(format="localized")})
     _i = sel_row(event)
+    if _one and _i is not None: st.session_state.pop("_suppay_pick", None); st.rerun()   # bấm lại dòng đang chọn = bỏ tick
     if _i is not None and _i < len(_ids_v) and _ids_v[_i] != st.session_state.get("_suppay_pick"):
         st.session_state["_suppay_pick"] = _ids_v[_i]; st.rerun()   # chọn xong -> bảng chỉ còn dòng đó
     selected = (next((r for r in todo if r.get("id") == st.session_state.get("_suppay_pick")), None) or
@@ -12567,11 +12569,12 @@ def render_po_register():
     def _po_unpick():
         for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
         st.session_state["_po_action_panel"] = ""; st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
-    table, identities = pick_view(table, identities, st.session_state.get("_po_reg_selected"), _po_unpick, "po_reg")
-    widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}"
+    table, identities, _one = pick_view(table, identities, st.session_state.get("_po_reg_selected"), _po_unpick, "po_reg")
+    widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}" + ("_one" if _one else "")
     def choose_po():
         event = st.session_state.get(widget_key, {})
         selected = [] if (_selr := sel_row(event)) is None else [_selr]
+        if _one: _po_unpick(); return   # bảng chỉ còn 1 dòng đang chọn: bấm lại = bỏ tick -> hiện lại cả bảng
         st.session_state["_po_reg_selected"] = identities[selected[0]] if selected and 0 <= selected[0] < len(identities) else None
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
@@ -14735,11 +14738,12 @@ if t3:
                               st.session_state.quote_df = pd.DataFrame(); st.session_state.show_review = False
                               st.session_state["q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)
                               st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-                      _sum, _ = pick_view(_sum, [f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records")],
+                      _sum, _, _qh_one = pick_view(_sum, [f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records")],
                                           st.session_state.get("qh_sel") or None, _qh_unpick, "qh")
                       _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
                       def _open_history_selection(displays=_history_displays):
                           # Capture the event before any app rerun; rows belong to the rendered list.
+                          if _qh_one: _qh_unpick(); return   # bấm lại dòng đang chọn = bỏ tick
                           rows = [] if (_selr := sel_row(st.session_state.get("qh_sum", {}))) is None else [_selr]
                           if rows and 0 <= rows[0] < len(displays):
                               selected = displays[rows[0]]
@@ -14749,8 +14753,8 @@ if t3:
                           else: _qh_unpick()
                       _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
                                          height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
-                                         selection_mode=ROW_PICK, key="qh_sum")
-                      _rows_sel = [] if (_selr := sel_row(_ev)) is None else [_selr]
+                                         selection_mode=ROW_PICK, key="qh_sum_one" if _qh_one else "qh_sum")
+                      _rows_sel = [] if (_qh_one or (_selr := sel_row(_ev)) is None) else [_selr]
                       if _rows_sel and _rows_sel[0] < len(_sum):
                           _r = _sum.iloc[_rows_sel[0]]
                           _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
@@ -18103,16 +18107,18 @@ if t5:
                 st.caption("👆 Chạm một dòng PO để mở form cập nhật phía trên. Chọn dòng không tự ghi dữ liệu.")
                 def _trk_unpick():
                     for _k in ("sel_po_act", "sel_po_act__query", "_tracking_focus_context", "_tracking_pending_grid_po"): st.session_state.pop(_k, None)
-                show, _ = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking")
+                show, _, _trk_one = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking")
                 _tracking_table_height = min(460, max(220, 35 * (len(show) + 1)))
+                _trk_key = "tracking_active_select_grid" + ("_one" if _trk_one else "")
                 def _tracking_grid_changed():
-                    if sel_row(st.session_state.get("tracking_active_select_grid", {})) is None:
+                    if _trk_one: _trk_unpick(); return   # bấm lại dòng đang chọn = bỏ tick -> hiện lại cả bảng
+                    if sel_row(st.session_state.get(_trk_key, {})) is None:
                         st.session_state["_tracking_pending_grid_po"] = ""
                 _grid = st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
                              width="stretch", hide_index=True, height=_tracking_table_height,
-                             on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key="tracking_active_select_grid")
-                _picked_rows = [] if (_selr := sel_row(_grid)) is None else [_selr]
+                             on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key=_trk_key)
+                _picked_rows = [] if (_trk_one or (_selr := sel_row(_grid)) is None) else [_selr]
                 if _picked_rows:
                     _picked_idx = _picked_rows[0]
                     if isinstance(_picked_idx, int) and 0 <= _picked_idx < len(show):
