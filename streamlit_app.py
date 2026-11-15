@@ -9928,6 +9928,10 @@ def my_work_items(qk):
             n = n_dot[po_key(r.get("supplier_po"))]
             out.append({"lv": lv, "PO": safe_str(r.get("supplier_po")), "Đối tác": safe_str(r.get("supplier")),
                         "Việc": f"Trả NCC{f' ({n} đợt)' if n > 1 else ''} · {deadline_badge(r.get('due_date'))}", "Làm": "Trả NCC", "_t": None})
+    if on("cost_match") and can("see_cost") and can("see_price") and "Chi phí" in NAV_PAGES:
+        for i in cost_match_issues():
+            out.append({"lv": "bad" if i["Quá hạn"] else "warn", "PO": i["PO khách"] or i["NCC"], "Đối tác": i["Khách"] or i["NCC"],
+                        "Việc": f"{i['Loại']} · {i['Khoản']} · {i['Số tiền']:,} đ" + (f" · {i['Số ngày']} ngày" if i["Quá hạn"] else ""), "Làm": "Đối soát chi phí", "_t": None})
     try:
         ex = queue_extra(qk)
         for k, lv, act in (("po_draft", "warn", "Tạo PO NCC"), ("qc", "warn", "QC"), ("docs", "info", "Bổ sung")):
@@ -9951,6 +9955,7 @@ WORK_ACTIONS = {
     "QC": ("nav", "Tracking", "qc"),
     "Bổ sung": ("nav", "Hóa đơn & Chứng từ", "doc_review"),
     "Tạo PO NCC": ("dossier", "", ""),
+    "Đối soát chi phí": ("nav", "Chi phí", "cost_match"),   # 15/11: mở Chi phí › Thực chi, chọn sẵn đúng việc
 }
 
 def open_work_item(r):
@@ -11852,7 +11857,9 @@ def report_data(a, b, today=None):
     paid_sup = [p for p in sp if safe_str(p.get("status")) == SUP_PAY_DONE and inr(p.get("paid_date"))]
     imp = [d for d in dc if d.get("kind") == "IMP" and inr(d.get("reg_date"))]
     pays = fetch_all_rows("crm_payments")
-    got = [p for p in pays if is_paid_row(p) and inr(p.get("payment_date"))]
+    # 15/11: "Đã thu" = cùng hàm gốc erp_cost_match.collections (phiếu thu nhiều lần + HĐ thu đủ), trước chỉ đếm HĐ thu đủ -> sót phiếu thu 1 phần.
+    from erp_cost_match import collections as _cm_colls
+    got = [a for d, _c, _po, a in _cm_colls(pays, receipt_rows() or []) if a <= d <= b]
     due = [p for p in pays if not is_paid_row(p) and safe_str(p.get("invoice_no")) and parse_date(p.get("eta_payment"))]
     hist, sups = fetch_all_rows("crm_shared_history"), fetch_all_rows("db_supplier_orders")
     from erp_expenses import read_rows as read_company_expenses
@@ -11866,13 +11873,129 @@ def report_data(a, b, today=None):
             "quote_value": sum(to_float(q.get("total_price_vnd")) for q in ql), "n_po": len(pos), "n_po_cust": len({c for c, _ in pos}),
             "revenue": sum(to_float(o.get("total_price")) for o in orders), "paid_sup": sum(to_float(p.get("amount_vnd_paid")) for p in paid_sup),
             "import_tax": sum(to_float(d.get("import_tax")) for d in imp), "vat_in": sum(to_float(d.get("vat")) for d in imp),
-            "freight": sum(to_float(d.get("freight_vnd")) for d in imp), "received": sum(to_float(p.get("amount")) for p in got),
+            "freight": sum(to_float(d.get("freight_vnd")) for d in imp), "received": float(sum(got)),
             "overdue": sum(to_float(p.get("amount")) for p in due if parse_date(p.get("eta_payment")) < today),
             "due_30": sum(to_float(p.get("amount")) for p in due if 0 <= (parse_date(p.get("eta_payment")) - today).days <= 30),
             "profit_exp": sum(r["Lãi dự kiến"] for r in prof), "profit_real": sum(r["Lãi thực"] for r in prof), "profit_rows": prof,
             "cash_in": [(parse_date(p.get("eta_payment")), to_float(p.get("amount"))) for p in due],
             "cash_out": [(parse_date(p.get("due_date")), to_float(p.get("amount_vnd_est"))) for p in sp
                          if safe_str(p.get("status")) != SUP_PAY_DONE and parse_date(p.get("due_date"))]}
+
+COST_MATCH_TABLES = ("crm_shared_history", "db_supplier_orders", "crm_supplier_payments", "crm_customs_decl", "crm_customs_lines", "crm_payments",
+                     "crm_receipts", "crm_po_follow", "db_customer_orders", "crm_company_expenses", "crm_cost_recognition", "crm_cost_adjustments")
+
+def _opt_rows(table):
+    """Bảng có thể chưa tạo (chưa chạy SQL) -> None, không hiện lỗi đỏ."""
+    try: _table_probe(table)
+    except Exception: return None
+    return fetch_all_rows(table)
+
+def cost_match_data():
+    """15/11 ĐỐI SOÁT THỰC CHI ↔ DỰ KIẾN – 1 hàm gốc mọi tab đọc (Chi phí, Báo cáo quản trị, Việc của tôi).
+    Dùng chung cache theo phiên bản bảng: bấm lại không gọi DB; chỉ tính lại khi 1 bảng nguồn được ghi qua app."""
+    return cached_query("cost_match_v1", COST_MATCH_TABLES, _cost_match_compute)
+
+def _cost_match_compute():
+    import erp_cost_match as M
+    from erp_expenses import read_rows, ADDITIONAL, PENDING, INCLUDED, ACTUAL_SHIP, cost_level, FOR_PO as EXP_PO
+    hist, sups = fetch_all_rows("crm_shared_history"), fetch_all_rows("db_supplier_orders")
+    sp, dc = supplier_pay_rows() or [], decl_rows() or []
+    dl = decl_line_rows() if dc else []
+    pays, recs_in = fetch_all_rows("crm_payments"), receipt_rows() or []
+    exps = company_expenses()
+    refs = supplier_lines_ref(sups)
+    lines = [{"ref": _ref_norm(*ref.split("|", 1)), "spo": ref.split("|", 1)[0].strip().upper(), "customer": safe_str(o.get("customer")),
+              "customer_po": safe_str(o.get("customer_po")), "supplier": safe_str(o.get("supplier")), "value": to_float(o.get("total_vnd"))}
+             for ref, o in refs.items()]
+    known = {(M.C(o.get("customer")), M.K(o.get("po_number"))) for o in fetch_all_rows("db_customer_orders")}
+    known |= {(M.C(h.get("customer")), M.K(h.get("quote_no"))) for h in hist}
+    ledger = M.cash_ledger(lines, sp, dc, dl, exps, known, refkey=_ref_norm)
+    colls = M.collections(pays, recs_in)
+    hist_by = {}
+    for h in hist: hist_by.setdefault((M.C(h.get("customer")), M.K(h.get("quote_no"))), []).append(h)
+    follow_by = {}
+    for f in po_follow_rows()[0]: follow_by.setdefault((M.C(f.get("customer")), M.K(f.get("po_no"))), []).append(f)
+    names, colls_by, last = {}, {}, {}
+    for d, c, po, a in colls:
+        k = (M.C(c), M.K(po)); names.setdefault(k, (safe_str(c), safe_str(po))); colls_by.setdefault(k, []).append((d, a))
+    for r in ledger:
+        if r["Gắn"] == M.FOR_PO:
+            k = (M.C(r["Khách"]), M.K(r["PO khách"])); names.setdefault(k, (r["Khách"], r["PO khách"]))
+            if r["Ngày"] and (k not in last or r["Ngày"] > last[k]): last[k] = r["Ngày"]
+    extra = {}
+    for e in exps:
+        if e.get("scope") == ADDITIONAL and cost_level(e) == EXP_PO:
+            k = (M.C(e.get("customer")), M.K(e.get("customer_po"))); extra[k] = extra.get(k, 0) + M.vnd(e.get("amount"))
+    # Lọc trước dữ liệu NCC/tờ khai theo PO NCC liên quan (đủ để chia theo trị giá như item_landed_cost) -> nhanh.
+    spo_of = {}
+    for l in lines: spo_of.setdefault((M.C(l["customer"]), M.K(l["customer_po"])), set()).add(l["spo"])
+    items, compares, nocost = {}, {}, {}
+    for k, (cus, po) in names.items():
+        hrows = hist_by.get(k, [])
+        full = M.full_of(hrows)
+        cdates = [d for d, _ in colls_by.get(k, [])]
+        when = max([x for x in cdates + [last.get(k)] if x] or [None])
+        if not full:
+            if colls_by.get(k): nocost[(cus, po)] = (sum(a for _, a in colls_by[k]), when)
+            continue
+        spos = set(spo_of.get(k, set()))
+        ds = [d for d in dc if spos & {x.strip().upper() for x in safe_str(d.get("supplier_pos")).split(",")}
+              or any(safe_str(l.get("decl_no")) == safe_str(d.get("decl_no")) and safe_str(l.get("supplier_po")).strip().upper() in spos for l in dl)]
+        for d in ds: spos |= {x.strip().upper() for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()}
+        so = [o for o in sups if safe_str(o.get("po_number")).strip().upper() in spos]
+        pp = [p for p in sp if safe_str(p.get("supplier_po")).strip().upper() in spos]
+        dno = {safe_str(d.get("decl_no")) for d in ds}
+        pr = po_profit_actual(po, cus, hrows, so, pp, ds, is_epe_customer(cus), [l for l in dl if safe_str(l.get("decl_no")) in dno], expenses=exps)
+        rev = sum(M.vnd(r.get("Total price(VND)")) for r in full)
+        items[(cus, po)] = M.po_items(full, follow_by.get(k, []), actual_cost=rev - pr["real"], extra=extra.get(k, 0))
+        from erp_expenses import actual_shipping
+        compares[(cus, po)] = (M.compare_po(full, pr["items"], actual_shipping(exps, cus, po)), when)
+    pending = [r for r in exps if r.get("scope") == PENDING]
+    return {"ledger": ledger, "colls": colls, "colls_by": {names[k]: v for k, v in colls_by.items()}, "items": items, "compares": compares,
+            "nocost": nocost, "pending": pending, "sup_pays": sp, "decls": dc, "expenses": exps,
+            "recs": _opt_rows(M.REC_TABLE), "adjs": _opt_rows(M.ADJ_TABLE),
+            "period_cost": [(M.day(e.get("expense_date")), cost_level(e), safe_str(e.get("customer")), M.vnd(e.get("amount")))
+                            for e in exps if e.get("scope") == ADDITIONAL and cost_level(e) != EXP_PO]}
+
+def cost_match_ctx():
+    """Thao tác thật cho thẻ Thực chi & ghi nhận tháng (tab Chi phí): gắn đơn, chấp nhận chênh lệch, hạch toán, chốt / mở khoá tháng."""
+    import erp_cost_match as M
+    f = st.session_state.get("_workflow_focus") or {}
+    focus = st.session_state.pop("_workflow_focus") if f.get("kind") == "cost_match" else None
+    user = safe_str((st.session_state.get("auth_user") or {}).get("username"))
+    def done(msg):
+        st.session_state["_cm_toast"] = msg; st.session_state["_cm_stay"] = True
+        for k in ("cm_issue__pick", "cm_fix_po", "cm_fix_spo", "cm_var_note"): st.session_state.pop(k, None)
+        st.rerun()
+    def insert(table, rows):
+        try: db_insert(table, rows); return True
+        except Exception as e: st.error(f"Chưa lưu được ({table}): {str(e)[:200]}"); return False
+    def reconcile(e, scope):
+        from erp_expenses import check_saved, validate_actual_shipping
+        try:
+            check_saved([e], scope=scope); validate_actual_shipping(supabase, [{**e, "scope": scope}])
+            supabase.rpc("crm_reconcile_company_expenses", {"p_rows": [{"id": e["id"], "scope": e["scope"]}], "p_scope": scope, "p_actor": user}).execute()
+            _bump("crm_company_expenses"); _RUN_CACHE.clear(); return None
+        except ValueError as exc: return str(exc)
+        except Exception: return "Chưa lưu được hạch toán; làm mới rồi thử lại."
+    def unlock(m, why):
+        supabase.table(M.REC_TABLE).update({"voided": True, "voided_by": user, "void_reason": why, "voided_at": vn_now().isoformat()}).eq("period", m).eq("voided", False).execute()
+    def open_po(po, cus):   # Sửa dự kiến: sang Quản lý PO, chọn sẵn đúng PO khách (cùng đường việc "Đặt NCC")
+        st.session_state.update(po_register_mode="PO khách", po_search_kw=po, _po_focus_select=po)
+        st.session_state["_workflow_focus"] = {"po": po, "customer": cus, "kind": "po_edit", "group": "", "next": "Sửa bảng chi phí theo thực tế"}
+        st.session_state["_pending_nav"] = "Quản lý PO"; st.rerun()
+    if (msg := st.session_state.pop("_cm_toast", None)): st.toast("✅ " + msg)
+    return {"data": cost_match_data, "focus": focus, "can_lock": can("see_cost"), "can_unlock": can("danger"), "insert": insert, "update": db_update,
+            "reconcile": reconcile, "unlock": unlock, "open_po": open_po, "done": done,
+            "po_options": lambda: sorted({(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders") if safe_str(r.get("po_number"))}),
+            "spo_options": lambda: sorted({safe_str(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number"))})}
+
+def cost_match_issues(today=None):
+    """Việc đối soát chi phí còn treo (dùng chung Việc của tôi + tab Chi phí). Lỗi đọc -> [] (không chặn trang khác)."""
+    import erp_cost_match as M
+    try: d = cost_match_data()
+    except Exception: return []
+    return M.issues(d["ledger"], d["compares"], d["nocost"], d["adjs"] or [], today or vn_now().date(), d["pending"])
 
 def cash_weeks(cash_in, cash_out, today, n=8):
     """Dòng tiền n tuần tới (quá hạn dồn vào tuần này): [(tuần, vào, ra, ròng)]."""
@@ -12831,6 +12954,13 @@ if MY_CUSTOMERS:
         notify(f"👤 Khách của bạn: {len(_late)} PO QUÁ HẠN giao, {len(_soon)} PO sắp đến hạn (≤ 7 ngày) → Tracking › Đếm ngược (bật 'Khách của tôi')",
                "bad" if _late else "warn", key="mine")
     else: st.session_state.get("_notices", {}).pop("mine", None)
+# 15/11 anh Alex: việc đối soát chi phí treo quá 7 ngày -> chuông (bấm mở đúng việc ở Chi phí › Thực chi). Dùng chung cache, 0 lần gọi DB khi bảng không đổi.
+if can("see_cost") and can("see_price") and "Chi phí" in NAV_PAGES:
+    try:
+        _cm_stale = cached_query(f"cost_match_stale:{vn_now().date()}", COST_MATCH_TABLES, lambda: [i["PO khách"] for i in cost_match_issues() if i["Quá hạn"]])
+    except Exception: _cm_stale = []
+    if _cm_stale: notify(f"💸 {len(_cm_stale)} việc đối soát chi phí treo quá 7 ngày (chưa gắn đơn / lệch dự kiến) → Chi phí › Thực chi", "bad", key="cm:stale")
+    else: st.session_state.get("_notices", {}).pop("cm:stale", None)
 _notices = [dict(v,_key=k) for k,v in st.session_state.get("_notices", {}).items()]
 # 14/11 anh Alex: chuông có "Đã xem" -> số về 0, chỉ hiện lại khi nội dung cảnh báo đổi (cảnh báo mới). Lưu crm_settings theo user; thiếu bảng thì giữ trong phiên.
 _BELL_KEY = "bell_seen:" + safe_str(CURRENT_USER.get("username"))
@@ -12901,6 +13031,10 @@ with st.container(key="crm_header"):
                         st.session_state.pop("_progress_target", None)
                         st.session_state["_pending_nav"] = "Trung tâm công việc"
                         st.rerun()
+                elif _n["_key"] == "cm:stale":
+                    if st.button("💸 " + _n["text"], key="notice_cost_match", width="stretch"):
+                        st.session_state["_workflow_focus"] = {"po": (_cm_stale or [""])[0], "kind": "cost_match"}
+                        st.session_state["_pending_nav"] = "Chi phí"; st.rerun()
                 elif _n["_key"] == "drive":
                     if st.button("☁️ Google Drive lỗi · Xem nguyên nhân và cách sửa", key="notice_drive_fix", width="stretch"):
                         st.session_state["_erp_alert_open_group"] = "drive"
@@ -12953,7 +13087,8 @@ if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
         safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date(),
         hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit,
         customers=[safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers")],
-        pos=[(r.get("customer"), r.get("po_number")) for r in fetch_all_rows("db_customer_orders")])
+        pos=[(r.get("customer"), r.get("po_number")) for r in fetch_all_rows("db_customer_orders")],
+        match=cost_match_ctx() if _exp_profit else None)
 
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"
