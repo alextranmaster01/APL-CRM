@@ -153,6 +153,8 @@ DATA_CHANGES_20261106 = {
     # 15/11 1 ô 🔍 + 1 nút ↻ chung thanh đầu cho mọi tab (bỏ ô tìm/làm mới riêng từng tab)
     "search_clear", "search_box", "_gs_groups", "global_search", "_gsearch_go", "_gs_pick", "gsearch_hits", "render_gsearch", "refresh_all",
     "render_shipments", "render_supplier_payments", "render_period_trade",
+    # 15/11 chữ giải thích cố định → ⓘ (note, sec), báo đã lưu → toast
+    "note", "sec", "render_aging", "render_repair_jobs", "render_sales_assignment_import", "render_winrate_cleanup",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
