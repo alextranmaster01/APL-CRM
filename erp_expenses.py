@@ -363,7 +363,7 @@ def _cus_pos(customers, pos, hist, saved):
 def _money_cfg(st, cols):
     return {c: st.column_config.NumberColumn(c, format='accounting', step=1) for c in cols}
 
-def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None):
+def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None, match=None):
     """Một màn: lọc (năm, khách ẩn/hiện) → tổng chi phí phải trả + Net Profit → 3 thẻ: Theo PO · Theo khách hàng · Nhập chi phí."""
     import io
     import base64
@@ -394,7 +394,8 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         m2.metric('Tổng chi phí phải trả', f"{_vnd(rep['cost'])} VND" if rep['complete'] else 'Chưa đủ',
                   money_short(rep['cost']) if rep['complete'] else f"tạm tính {_vnd(rep['cost'])} VND", delta_color='off', delta_arrow='off')
         m3.metric('Net Profit', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
-                  money_short(rep['net']) if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off', delta_arrow='off')
+                  money_short(rep['net']) if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off', delta_arrow='off',
+                  help='Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
         if rep['missing']:
             st.warning(f"{len(rep['missing'])} PO chưa đủ dữ liệu chi phí nên chưa cộng vào tổng (không tự tính 0). Xem thẻ Theo PO.")
         if rep['ship_error']: st.warning(rep['ship_error'])
@@ -410,7 +411,21 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         with st.expander('Cách tính tổng chi phí → Net Profit', expanded=False):
             st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT')]),
                          hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
-        tab_po, tab_exp, tab_new = st.tabs(['Chi phí theo khách hàng', 'Sổ chi phí phát sinh', 'Nhập chi phí'])
+        # 15/11: thẻ Thực chi & ghi nhận tháng (erp_cost_match). Mở từ Việc của tôi -> thẻ này đứng đầu (mở đúng chỗ xử lý).
+        names_ = ['Chi phí theo khách hàng', '💸 Thực chi & ghi nhận tháng', 'Sổ chi phí phát sinh', 'Nhập chi phí'] if match else \
+                 ['Chi phí theo khách hàng', 'Sổ chi phí phát sinh', 'Nhập chi phí']
+        if match and match.get('focus'): names_ = [names_[1], names_[0]] + names_[2:]
+        _stay = st.session_state.pop('_cm_stay', False) and match   # vừa xử lý 1 việc đối soát -> ở lại đúng thẻ (thông báo phía trên đổi làm Streamlit về thẻ đầu)
+        tabs_ = dict(zip(names_, st.tabs(names_, default='💸 Thực chi & ghi nhận tháng' if _stay else None)))
+        tab_po, tab_exp, tab_new = tabs_['Chi phí theo khách hàng'], tabs_['Sổ chi phí phát sinh'], tabs_['Nhập chi phí']
+        if match:
+            with tabs_['💸 Thực chi & ghi nhận tháng']:
+                try: data = match['data']()
+                except Exception as exc: st.error(f'Chưa tính được đối soát thực chi: {str(exc)[:200]}'); data = None
+                if data is not None:
+                    import erp_cost_match as _cm
+                    _cm.render(st, pd, data, year, customers_pick or None,
+                               dict(match, money=money, money_short=money_short, today=today, user=user, picked=_picked, money_cfg=lambda c: _money_cfg(st, c)))
         with tab_po:
             ctx = {'args': (client, insert, refresh, user, today, io, base64), 'customers': all_names, 'pos': po_map}
             _cost_drill(st, pd, rep['po_rows'], [r for r in saved if not customers_pick or key(r['customer']) in {key(c) for c in customers_pick}],

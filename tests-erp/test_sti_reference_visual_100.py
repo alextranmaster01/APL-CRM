@@ -59,6 +59,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
+    # 15/11 Đối soát thực chi ↔ dự kiến (erp_cost_match): hàm gốc + nối Việc của tôi / Báo cáo quản trị (Đã thu gồm phiếu thu)
+    "COST_MATCH_TABLES", "_opt_rows", "cost_match_data", "_cost_match_compute", "cost_match_ctx", "cost_match_issues", "my_work_items", "report_data",
     # 14/11 Dashboard đọc sổ chi phí 1 lần/lần chạy (trước 2 lần) – cùng dữ liệu, ít truy vấn
     "company_expenses", "render_kpi_cards",
     # 15/11 module phụ tự nạp bản mới sau deploy (không cần Reboot app)
