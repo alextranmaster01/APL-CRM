@@ -9568,10 +9568,9 @@ def gsearch_hits(q, per=6):
 def render_gsearch():
     """Ô 🔍 chung thanh đầu (anh Alex 15/11): bình thường chỉ là icon, bấm mới bung; gõ là lọc tab đang mở + gợi ý chia nhóm."""
     q = safe_str(st.session_state.get("gsearch"))
-    with st.popover(f"🔍 {q[:14]}" if q else "🔍", help="Tìm chung mọi tab: PO khách, PO NCC, số hóa đơn, khách, mã hàng, serial"):
-        st.text_input("Tìm", key="gsearch", placeholder="Gõ số PO, PO NCC, số HĐ, khách, mã hàng, serial… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
-        if not q: st.caption("Gõ ít nhất 2 ký tự. Tab đang mở sẽ lọc theo chữ này; bấm 1 kết quả để mở đúng chỗ."); return
-        if (st.session_state.get("_page_search_keys") or {}).get(st.session_state.get("main_nav")): st.caption(f"Tab đang mở đã lọc theo “{q}”.")
+    with st.popover(f"🔍 {q[:14]}" if q else "🔍"):   # 15/11 anh Alex: không tooltip hướng dẫn
+        st.text_input("Tìm", key="gsearch", placeholder="Gõ số PO, khách, mã hàng…", label_visibility="collapsed", on_change=_gsearch_go)
+        if not q: return
         hits = gsearch_hits(q)
         if not hits: st.caption("Không thấy kết quả ở tab khác."); return
         for grp, rows in hits.items():
@@ -12802,7 +12801,7 @@ with st.container(key="crm_header"):
         # Mỗi màn chỉ 1 ô tìm (anh Alex 14/11): trang đã có ô tìm riêng thì ẩn ô tìm chung ở thanh đầu
         # 15/11: 1 ô 🔍 chung + 1 nút ↻ cho mọi tab, sát chuông (bỏ ô tìm / nút làm mới riêng từng tab)
         with st.container(horizontal=True, horizontal_alignment="right", gap="small", key="crm_hdr_tools"):
-            st.button("↻", key="hdr_refresh", help="Làm mới: đọc lại dữ liệu mới nhất cho mọi tab", on_click=refresh_all)
+            st.button("↻", key="hdr_refresh", on_click=refresh_all)
             render_gsearch()
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
@@ -13192,13 +13191,12 @@ def render_kpi_cards():
 if t1:
     # --- 1. HEADER & ADMIN RESET ---
     c_h1, c_h2 = st.columns([3, 1.2], vertical_alignment="bottom")
-    _q = (vn_now().month - 1) // 3 + 1
     _name = _esc(safe_str(CURRENT_USER.get("full_name") or CURRENT_USER.get("username")))
     _hour = vn_now().hour
     _hello = "Good Morning" if _hour < 11 else "Good Afternoon" if _hour < 18 else "Good Evening"
-    c_h1.markdown(f'<div class="crm-hero"><span class="sti-eyebrow">Q{_q} · {vn_now().year} · STI CRM DASHBOARD</span>'
+    c_h1.markdown(f'<div class="crm-hero">'
                   f'<h1>{_hello}, {_name} ☀️</h1>'
-                  '<div class="sti-greeting-sub">Tổng quan kinh doanh và công việc · dữ liệu trực tiếp từ ERP</div></div>',
+                  '</div>',
                   unsafe_allow_html=True)
     c_h2.markdown(f'<div class="sti-date-pill">📅 <b>{vn_now():%d/%m/%Y}</b> · {vn_now():%H:%M}</div>', unsafe_allow_html=True)
     with c_h2.container(horizontal=True, horizontal_alignment="right", gap="small"):
