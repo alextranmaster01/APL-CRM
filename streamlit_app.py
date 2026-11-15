@@ -9541,11 +9541,18 @@ def po_flow_of(g, steps=None, fl=None, flow=None):
         if "_flow_ctx" not in _RUN_CACHE:   # dựng 1 lần / lần chạy (bảng ✅ Hoàn tất gọi cho từng PO)
             try: outs = fetch_all_rows("crm_quote_outcomes")
             except Exception: outs = []
+            outs = [o for o in outs if safe_str(o.get("status")) == "won"]   # po_timeline chỉ dùng báo giá trúng → lọc trước 1 lần
             _RUN_CACHE["_flow_ctx"] = (outs, docs_by_po(), supplier_pay_rows() if can("pay_supplier") else None)
         steps = po_timeline(g, *_RUN_CACHE["_flow_ctx"])
         fl = po_master(g, steps)[2]
     flow = po_flow_data() if flow is None else flow
-    return PF.build(g, steps, fl or [], flow, list(po_kinds(g, flow).values()))
+    if "_flow_decl" not in _RUN_CACHE:   # tờ khai nhập đã gắn PO NCC (đọc qua cache bảng, 1 lần / lần chạy); None = chưa có bảng tờ khai
+        try: _d = decl_rows()
+        except Exception: _d = None
+        _RUN_CACHE["_flow_decl"] = None if _d is None else import_decl_pos(_d)
+    kinds = po_kinds(g, flow)
+    ncc = [(po_key(r.get("po_number")), kinds.get(safe_str(r.get("supplier")))) for r in g.get("suppliers") or []]
+    return PF.build(g, steps, fl or [], flow, list(kinds.values()), ncc, _RUN_CACHE["_flow_decl"])
 
 def _flow_go(key, g):
     n = st.session_state.get(key)
@@ -12926,6 +12933,17 @@ def render_po_register(bar=None):
     if done_mode: visible = [g for g in visible if _is_done(g)]
     if mode == "PO khách" and not done_mode and not stages and not keyword.strip():   # PO đã xong rời danh sách đang làm → ✅ Hoàn tất (gõ số PO vẫn tìm ra)
         visible = [g for g in visible if g["stage"] != "Closed" and not PF.closed_info(_flow, g["customer"], g["number"])]
+        # 15/11 mỗi tab = 1 công đoạn: Quản lý PO chỉ hiện PO còn việc Ở ĐÂY (chưa đặt đủ NCC / PO chỉ doanh số); PO đã đặt đủ NCC đang ở Tracking / Hóa đơn.
+        # Tính từ trường có sẵn của nhóm PO (không dựng timeline từng PO → không nặng thêm). Gõ tìm / lọc / mở từ việc khác: luôn hiện đủ.
+        _busy = (one_job() or {}).get("po") or (st.session_state.get("_workflow_focus") or {}).get("po") or st.session_state.get("_po_focus_select")
+        if not alerts and not _busy:
+            _here = [g for g in visible if g["stage"] == "Chỉ doanh số / chưa theo dõi" or placing_level(g["placing"]) != "done"]
+            _n_else = len(visible) - len(_here)
+            if _n_else:
+                with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_stage_bar"):
+                    _all = st.toggle(f"Hiện cả {_n_else} PO đã đặt đủ NCC (đang ở Tracking / Hóa đơn)", key="po_reg_all_stage",
+                                     help="Mặc định chỉ hiện PO còn việc ở công đoạn này: chưa tạo / chưa xác nhận đủ PO NCC. Gõ số PO ở 🔍 thì luôn tìm ra.")
+                if not _all: visible = _here
     _kwpo = keyword.split("·")[0].strip()   # dán nguyên nhãn cảnh báo "PO · Đối tác" vẫn tìm được
     if not visible and _kwpo and _kwpo != keyword.strip():
         visible = po_register_filter(groups, _kwpo, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)

@@ -39,8 +39,10 @@ def _frac_placing(t):
     m = re.search(r"(\d+)\s*/\s*(\d+)", t or "")
     return int(m.group(1)) / int(m.group(2)) if m and int(m.group(2)) else 0.0
 
-def build(g, steps, flags, flow, kinds=()):
+def build(g, steps, flags, flow, kinds=(), ncc=None, decl_pos=None):
     """g = nhóm PO (po_register_groups), steps = po_timeline, flags = po_master fl, flow = dict đã lưu.
+    ncc = [(khoá PO NCC, loại hàng)], decl_pos = {khoá PO NCC đã có tờ khai nhập} (None = chưa có bảng tờ khai → không xét HQ).
+    Hàng nội địa: bước "Hàng về / HQ" chỉ tính NHẬN hàng. Hàng nhập khẩu: tính cả tờ khai (nhận 50% + tờ khai 50%).
     -> list[{name, text, level, page, frac, note}] đúng 8 bước STEPS."""
     rec = ((flow or {}).get("po") or {}).get(po_id(g.get("customer"), g.get("number"))) or {}
     by = {n: (t, l, p) for n, t, l, p in steps}
@@ -60,13 +62,20 @@ def build(g, steps, flags, flow, kinds=()):
         base["Thu tiền / Trả NCC"] = (f"Thu: {pay[0]} · Trả NCC: {sup[0]}", lv, pay[2])
     else: base["Thu tiền / Trả NCC"] = pay
     bad = {s for f, l in flags or () if l in ("bad", "warn") for k, s in _FLAG_STEP if f.startswith(k)}
+    imp = sorted({k for k, kd in ncc or [] if kd == IMPORT and k})
     out = []
     for n in STEPS:
         t, lv, page = base.get(n) or ("Chưa có dữ liệu", "todo", "Quản lý PO")
         note = ""
         sk = (rec.get("skip") or {}).get(n)
         if n == "Hàng về / HQ" and domestic:
-            t, note = t + " · hàng nội địa (không qua HQ)", "Nội địa"
+            t, note = t + " · hàng nội địa (không qua HQ)", "Nội địa – không tính hải quan"
+        elif n == "Hàng về / HQ" and imp and decl_pos is not None and lv != "na":
+            hq = sum(k in decl_pos for k in imp) / len(imp)
+            t += f" · tờ khai {sum(k in decl_pos for k in imp)}/{len(imp)} PO NCC nhập khẩu"
+            frac[n] = ((1.0 if lv == "done" else frac.get(n, 0.0)) + hq) / 2
+            if hq < 1 and lv == "done": lv = "doing"
+            note = f"Nhập khẩu · tờ khai {sum(k in decl_pos for k in imp)}/{len(imp)}"
         if sk and n not in MONEY and lv != "done":
             lv, note = "skip", f"Bỏ qua: {sk.get('why', '')}" + (" · cần làm bù" if sk.get("fix") else "")
         elif sk and n in MONEY and lv != "done":
@@ -74,6 +83,12 @@ def build(g, steps, flags, flow, kinds=()):
         elif n in bad and lv != "done": lv = "bad"
         out.append({"name": n, "text": t, "level": lv, "page": page, "frac": 1.0 if lv == "done" else frac.get(n, 0.0) if lv in ("doing", "bad") else 0.0, "note": note})
     return out
+
+def active(fs):
+    """Công đoạn PO đang nằm: mọi bước đang làm dở / trễ + bước chưa làm đầu tiên (giao từng phần, thu tiền trước → PO ở 2 công đoạn)."""
+    a = {s["name"] for s in fs if s["level"] in ("doing", "bad")}
+    first = next((s["name"] for s in fs if s["level"] == "todo"), None)
+    return a | ({first} if first else set())
 
 def pct(fs):
     c = [s for s in fs if s["level"] not in ("na", "skip")]
