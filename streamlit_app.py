@@ -1198,6 +1198,13 @@ def search_clear(*keys):
     for k in keys: st.session_state[k] = ""
     st.session_state["gsearch"] = ""
 
+OPEN_NEW_W = 420
+def open_or_new(key, placeholder):
+    """15/11 anh Alex: ô "gõ: có thì mở, chưa có thì tạo" – 1 hàm, 1 độ rộng, 1 vị trí cho mọi tab:
+    hàng đầu ngay dưới tiêu đề tab, căn trái. (Tìm/lọc thường dùng ô 🔍 chung thanh đầu.)"""
+    with st.container(key=f"crm_opennew_{key}"):
+        return safe_str(st.text_input("Có thì mở, chưa có thì tạo", key=key, placeholder=f"🔎＋ {placeholder}", label_visibility="collapsed", width=OPEN_NEW_W))
+
 def search_box(key, placeholder="Tìm…", width=240):
     """15/11 anh Alex: mọi tab dùng CHUNG 1 ô 🔍 ở thanh đầu. Ở tab không vẽ ô nhập nữa: gõ ở 🔍 thì chữ đổ vào đây,
     có chữ thì hiện chip "🔍 chữ ✕" (bấm ✕ bỏ lọc). Trả về chữ đang lọc như ô cũ."""
@@ -10343,7 +10350,7 @@ def render_repair_jobs():
     import uuid
     with page_head("GIAO NHẬN · SỬA CHỮA", "Quản lý giao nhận & bảo hành"):
         if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
-        search = search_box("repair_search", "Tìm phiếu / serial… (chưa có thì tạo phiếu mới)", width=320)
+    search = open_or_new("repair_search", "Gõ số phiếu / serial: có thì mở, chưa có thì tạo phiếu mới")
     rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
     show = [r for r in rows if not search or norm_key(search) in norm_key(" ".join(safe_str(r.get(c)) for c in ("job_key","item_name","specs","serial_no","customer","supplier")))]
     labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
@@ -19236,8 +19243,8 @@ if t7:
     # --- Thanh công cụ (cùng hàng tiêu đề): tìm · hiện dự án đã đóng · tạo dự án mới ---
     with _prj_bar:
         if st.session_state.pop("_prj_q_clear", False): st.session_state["prj_q"] = ""
-        _q = search_box("prj_q", "Tìm mã / tên dự án, hoặc gõ tên dự án mới…", 300)
         _show_closed = st.toggle("Hiện dự án đã đóng", key="prj_closed")
+    _q = open_or_new("prj_q", "Gõ mã / tên dự án: có thì mở, chưa có thì tạo mới")
     def _new_prj_form(name0=""):   # 15/11: gõ tên chưa có ở ô tìm -> tạo dự án ngay tại chỗ (thay popover ➕ Dự án mới)
         with st.form("f_new_prj", clear_on_submit=True, border=True):
             n_name = st.text_input("Tên dự án *", value=name0)
