@@ -733,7 +733,18 @@ _css_raw = "\n".join(_l for _l in """
 .stApp, [data-testid="stAppViewContainer"] { background: #070A0E; color: #E6EDF3; }
 html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button { font-family: 'Inter', system-ui, sans-serif; font-feature-settings: 'tnum' 1, 'cv11' 1; }
 [data-testid="stHeader"] { background: transparent; pointer-events: none; }   /* Cloud hiện thanh công cụ -> header chặn click menu ☰ trên máy tính */
-[data-testid="stHeader"] [data-testid="stToolbar"] { pointer-events: auto; }
+/* 15/11 anh Alex: ↻ 🔍 🔔 bấm phải đợi "nổi lên" mới ăn. Nguyên nhân: stToolbar (Cloud vẽ Share/☆/⋮) rộng 100% thanh Streamlit,
+   nhận click và phủ trong suốt lên thanh đầu CRM. Chỉ chính các nút/link của Streamlit nhận click;
+   nút thanh đầu không nhảy (translate) khi rê chuột -> bấm lần đầu là ăn. */
+[data-testid="stHeader"] [data-testid="stToolbar"] { pointer-events: none; }
+/* Thanh hành động chung (docs/QUY_TAC_BO_CUC.md): lưới 8px, nút 36px, trái chọn/lọc – phải hành động, màn hẹp tự xuống hàng */
+[class*="st-key-crm_bar_"] { flex-wrap: wrap !important; gap: 8px !important; align-items: center !important; }
+[class*="st-key-crm_barl_"] { flex-wrap: wrap !important; gap: 8px !important; }
+[class*="st-key-crm_barr_"] { flex: 1 1 auto !important; flex-wrap: wrap !important; gap: 8px !important; justify-content: flex-end !important; min-width: min(100%, 240px) !important; }
+[class*="st-key-crm_bar_"] :is(.stButton, .stDownloadButton, .stPopover) button { min-height: 36px !important; height: 36px !important; border-radius: 10px !important; padding: 0 12px !important; white-space: nowrap !important; }
+[class*="st-key-crm_bar_"] button, [class*="st-key-crm_bar_"] button:hover, [class*="st-key-crm_bar_"] button:active { transform: none !important; }
+[data-testid="stHeader"] [data-testid="stToolbar"] :is(button, a, [role="button"]) { pointer-events: auto; }
+.st-key-crm_header button, .st-key-crm_header button:hover, .st-key-crm_header button:active { transform: none !important; transition: background-color .1s, border-color .1s !important; }
 .block-container { padding: 3.4rem 2rem 2.5rem !important; max-width: none !important; }   /* tràn hết màn hình rộng (anh Alex 30/10: 2 bên trống lãng phí) */   /* chừa chỗ thanh công cụ Streamlit phía trên */
 [data-testid="stVerticalBlock"] { gap: 0.7rem; }
 hr { margin: 0.6rem 0 !important; border-color: #18212B !important; }
@@ -1215,11 +1226,26 @@ def search_box(key, placeholder="Tìm…", width=240):
     if q: st.button(f"🔍 {q[:30]}  ✕", key=f"{key}__x", help="Đang lọc theo chữ này · bấm để bỏ lọc", on_click=search_clear, args=(key,))
     return q
 
-def page_head(eyebrow, title, sub="", help="", ratio=(2, 3)):
-    """Đầu trang 1 hàng: trái = tiêu đề (sec), phải = thanh thao tác toolbar(). Dùng: with page_head(...): nút / ô tìm…"""
-    l, r = st.columns(list(ratio), vertical_alignment="bottom")
-    with l: sec(eyebrow, title, sub, help)
-    return r.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
+def action_bar(key):
+    """QUY TẮC BỐ CỤC (docs/QUY_TAC_BO_CUC.md, anh Alex 15/11): 1 thanh hành động mỗi tab, ngay dưới tiêu đề.
+    Trả (trái, phải): trái = chọn/lọc (tab con, ô có thì mở, Khách/Năm/Tháng); phải = nút phụ → ⋯ → nút chính → ⬇ Xuất Excel.
+    Màn hẹp tự xuống hàng, giữ thứ tự, nhóm phải luôn căn phải (CSS .st-key-crm_bar_*)."""
+    with st.container(key=f"crm_bar_{key}", horizontal=True, vertical_alignment="center", gap="small"):
+        l = st.container(key=f"crm_barl_{key}", horizontal=True, vertical_alignment="center", gap="small", width="content")
+        r = st.container(key=f"crm_barr_{key}", horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
+    return l, r
+
+def more_menu(box=None, help="Việc ít dùng"):
+    """⋯ trong nhóm PHẢI của thanh hành động: việc ít dùng / xoá / sao lưu / import (quy tắc 4, 5)."""
+    return (box or st).popover("⋯", help=help)
+
+def page_head(eyebrow, title, sub="", help="", key=None, both=False):
+    """Tiêu đề tab (1 hàng riêng) + thanh hành động; trả nhóm PHẢI (both=True: trả (trái, phải)). Dùng: with page_head(...): nút…"""
+    sec(eyebrow, title, sub, help)
+    import unicodedata
+    ascii_t = unicodedata.normalize("NFKD", safe_str(title).lower().replace("đ", "d")).encode("ascii", "ignore").decode()
+    lr = action_bar(key or re.sub(r"[^a-z0-9]+", "_", ascii_t).strip("_") or "x")   # key ASCII: "Dự án" → crm_bar_du_an
+    return lr if both else lr[1]
 
 def toolbar():
     """Thanh thao tác đầu trang kiểu CRM (Salesforce/HubSpot): luôn hiện, căn phải, cùng hàng tiêu đề.
@@ -10350,9 +10376,9 @@ def repair_image_bytes(file_id):
 
 def render_repair_jobs():
     import uuid
-    with page_head("GIAO NHẬN · SỬA CHỮA", "Quản lý giao nhận & bảo hành"):
-        if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
-    search = open_or_new("repair_search", "Gõ số phiếu / serial: có thì mở, chưa có thì tạo phiếu mới")
+    _rp_l, _rp_r = page_head("GIAO NHẬN · SỬA CHỮA", "Quản lý giao nhận & bảo hành", both=True)
+    if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
+    with _rp_l: search = open_or_new("repair_search", "Gõ số phiếu / serial: có thì mở, chưa có thì tạo phiếu mới")   # thanh hành động: TRÁI
     rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
     show = [r for r in rows if not search or norm_key(search) in norm_key(" ".join(safe_str(r.get(c)) for c in ("job_key","item_name","specs","serial_no","customer","supplier")))]
     labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
@@ -12526,7 +12552,8 @@ def subtabs(label, options, key, **kw):
     with st.container(key=f"subtab_{key}", width="content"):
         return st.radio(label, options, horizontal=True, key=key, label_visibility="collapsed", **kw)
 
-def render_po_register():
+def render_po_register(bar=None):
+    """bar = nhóm TRÁI của thanh hành động tab (action_bar): tab con · Lọc nằm cùng hàng với nút (docs/QUY_TAC_BO_CUC.md)."""
     orders = fetch_all_rows("db_customer_orders")
     suppliers = fetch_all_rows("db_supplier_orders")
     tracking = fetch_all_rows("crm_tracking")
@@ -12538,7 +12565,7 @@ def render_po_register():
     if st.session_state.pop("_po_filters_reset_next", False):   # mở 1 PO cụ thể: bỏ mọi bộ lọc cũ để PO đó chắc chắn hiện
         st.session_state.update(po_reg_sources=[], po_reg_sales=[], po_reg_stages=[], po_reg_alerts=[], po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
     # 1 hàng duy nhất: tab con · ô tìm · Lọc (anh Alex 14/11: trước có 2 ô tìm + 2 nút lọc + radio to)
-    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_bar"):
+    with (bar or st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_bar")):
         mode = subtabs("Danh sách PO", ["PO khách", "PO NCC", "Lưu trữ"], "po_register_mode")
         keyword = search_box("po_search_kw", "Tìm số PO, khách, NCC, mã hàng, specs, HEV code…", width="stretch")
         keyword = pn_parse(keyword) or keyword
@@ -13820,11 +13847,10 @@ if t2:
         if _kcp2.button("Hủy · Giữ báo giá hiện tại", key="kho_quote_replace_cancel"):
             st.session_state.pop("_kho_quote_replace_pending", None)
             st.rerun()
-    k_l, k_r = st.columns([1, 2], vertical_alignment="bottom")
-    with k_l:
+    with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
         sec("KHO HÀNG · GIÁ MUA", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",
             help="Sửa trực tiếp trên bảng rồi bấm Lưu. Tick ô đầu dòng để sao chép / xóa (xóa cần mật khẩu). Import / xuất Excel ở menu ⋯ Công cụ.")
-    with k_r, toolbar():
+    with action_bar('kho')[1]:
         with st.popover("✏️ Đổi số PO",help="Đổi số PO nhập sai; PO khách đã liên kết thì đồng bộ mọi tab trong 1 giao dịch. Cần mật khẩu"):
             pairs=sorted({(safe_str(r.get("customer")),safe_str(r.get("po_no"))) for r in _inv_rows if r.get("customer") and r.get("po_no")})
             if pairs:
@@ -14502,21 +14528,22 @@ if t3:
 
     # --- 2 MẢNG BÁO GIÁ (theo workflow): Hàng mới / Sửa chữa & Dịch vụ. Mỗi mảng giữ bảng tính riêng ---
     QUOTE_MODES = ["🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ"]
-    # 1 hàng đầu trang: trái = tiêu đề + chọn loại báo giá; phải = thanh thao tác (số tự động, KH mới, làm mới, nháp, lịch sử)
-    qh_l, qh_r = st.columns([2, 3], vertical_alignment="bottom")
+    # Quy tắc bố cục (docs/QUY_TAC_BO_CUC.md): tiêu đề 1 hàng; thanh hành động: trái = loại báo giá; phải = Số tự động · KH mới · Nháp · Lịch sử · ⋯ (Xoá bảng)
+    _q_title = st.container()
+    qh_l, qh_r = action_bar("quote")
     with qh_l:
-        _q_title = st.container()
         quote_mode = st.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
-    with qh_r, toolbar():
+    with qh_r:
         _qa = st.container(horizontal=True, width="content", vertical_alignment="center", gap="small")
         _slot_drafts = st.container(horizontal=True, width="content")
-        st.button("🗂 Lịch sử & tra cứu báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"))
+        st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"), help="Tìm, mở lại, sửa báo giá đã lưu")
+        _q_more = more_menu(help="Xoá bảng đang làm")
     is_service = quote_mode == QUOTE_MODES[1]
     with _q_title:
         sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Làm báo giá",
             help=("Sửa chữa & Dịch vụ: thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn (VND)." if is_service else
                   "Chọn khách → import RFQ hoặc thêm hạng mục → đặt giá bằng công thức / % lãi mục tiêu → Lưu lịch sử / Xuất báo giá. "
-                  "Bảng tự lưu nháp; bấm Lịch sử & tra cứu báo giá để tìm báo giá đã lưu."))
+                  "Bảng tự lưu nháp; bấm 🗂 Lịch sử báo giá để tìm báo giá đã lưu."))
     prev_mode = st.session_state.get("_active_quote_mode", QUOTE_MODES[0])
     if prev_mode != quote_mode:
         old_source = st.session_state.get("q_input_source", "✍️ Nhập tay")
@@ -15086,7 +15113,7 @@ if t3:
                 db_insert("crm_customers", [{"short_name": short, "eng_name": nk_name.strip(), "vn_name": nk_name.strip(), "payment_term": nk_term.strip()}])
                 st.session_state["_pending_q_cust"] = short
                 st.rerun()
-    if _qa.button("🗑 Xoá bảng đang làm", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
+    if _q_more.button("🗑 Xoá bảng đang làm", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
         st.session_state["_q_reset_source"] = st.session_state.get("q_input_source", "✍️ Nhập tay")
         st.session_state["rfq_upload_ver"] = st.session_state.get("rfq_upload_ver",0)+1
         delete_draft()
@@ -16568,22 +16595,22 @@ if t4:
     if st.session_state.get("_pending_po_cust"): st.session_state["po_cust_sel"] = st.session_state.pop("_pending_po_cust")
     if st.session_state.get("_pending_po_date"): st.session_state["po_date_val"] = st.session_state.pop("_pending_po_date")
     # Layout 14/11 (anh Alex): 1 hàng tiêu đề gọn; ô tìm + Lọc + tab con nằm ngay trên danh sách (render_po_register), không lặp
-    c_title, c_tools = st.columns([1, 1], vertical_alignment="bottom")
-    with c_title:
+    with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
         sec("PO", "Quản lý PO",
             help="Nhập số PO, chọn khách, tải file PO (Excel / CSV / PDF / ảnh – PDF scan tự OCR) → Tải PO & Load lịch sử → kiểm tra bảng "
                  "→ ✅ XÁC NHẬN PO (lưu PO khách + tách PO cho từng NCC + chi phí + tracking).")
-    with c_tools, toolbar():
+    _po_bl, _po_br = action_bar('po')
+    with _po_br:
         # Số PO, khách, ngày, file PO, cấu hình phí, nút Tải: gom vào 1 menu ☰ xổ xuống (user 26/10, giống Dashboard)
         _lab = " · ".join(x for x in [safe_str(st.session_state.get("po_no_input_val")), safe_str(st.session_state.get("po_cust_sel"))] if x)
         po_menu = st.popover(f"☰ {_lab or 'Nhập PO mới'}", help="Số PO, khách hàng, ngày PO, file PO, cấu hình chi phí, Tải PO")
-        if st.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
+        if more_menu(help="Xoá bảng PO đang làm").button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):   # quy tắc 5: xoá vào ⋯
             reset_po_workspace(); bump_po_editor()
             for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
             st.session_state["_po_action_panel"] = ""
             st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
             st.rerun()
-    render_po_register()
+    render_po_register(bar=_po_bl)
 
     if 'po_main_df' not in st.session_state: st.session_state.po_main_df = pd.DataFrame()
 
@@ -17707,13 +17734,12 @@ def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
     today = vn_now().date()   # giờ VN (Cloud chạy UTC: 0h–7h VN là ngày hôm trước)
-    f_l, f_r = st.columns([3, 2], vertical_alignment="bottom")
-    with f_l:
+    with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
         sec("TRACKING · ĐẾM NGƯỢC GIAO HÀNG", "PO cần giao",
             help=f"Mọi PO đang mở ở 1 chỗ: PO có sẵn (đồng bộ từ file theo dõi PO, KHÔNG cần báo giá) + PO xác nhận trong app. "
                  f"Hạn giao = ngày PO + {FOLLOW_LEAD_DAYS} ngày (sửa được ở cột Hạn giao). Màu càng gắt càng gần hạn. "
                  f"Chọn số PO để xem item và cập nhật giao hàng; giao sau hạn app ghi rõ trễ bao nhiêu ngày.")
-    with f_r, toolbar():
+    with action_bar('follow')[1]:
         q = search_box("pf_q", "Tìm PO, khách, mã, tên hàng…", width=260)
         with st.popover("⟳ Đồng bộ PO", help="Lấy PO mới từ file theo dõi PO (Google Sheet / Excel)"):
             link = st.text_input("Link Google Sheet / Drive", value=safe_str(st.secrets.get("po_follow_sheet", "")) if hasattr(st, "secrets") else "",
@@ -17955,13 +17981,10 @@ if t5:
         else: st.caption("PO này chưa có bản Tracking.")
         if st.button("Đóng tra cứu PO", key="po_tracking_close"):
             st.session_state.pop("_po_tracking_number", None); st.session_state.pop("_po_tracking_customer", None); st.rerun()
-    tk_l, tk_r = st.columns([3, 2], vertical_alignment="bottom")
-    with tk_l:
+    with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
         sec("TRACKING · GIAO HÀNG", "Theo dõi đơn hàng",
             help="Đang theo dõi: cập nhật trạng thái giao, ETA, ảnh bằng chứng (bắt buộc khi Delivered). Thanh toán & xuất HĐ: trang Hóa đơn & Chứng từ "
                  "(hạn TT tự tính theo payment term). Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự chuyển sang Lịch sử.")
-    with tk_r, toolbar():
-        pass   # ↻ Làm mới: 1 nút chung ở thanh đầu (15/11)
     _focus = st.session_state.get("_workflow_focus") or {}
     # UX B (06/11): bỏ khối cảnh báo lặp ở đầu Tracking – mọi cảnh báo nằm ở "Việc của tôi" (1 nơi duy nhất)
     _tk_labels = ["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"]
@@ -18347,7 +18370,8 @@ if t5:
 if t6:
     # Reset TOÀN BỘ Master data (khách, NCC, mã hàng + bí danh, giá cũ import, tồn kho MISA, template, import data) – không đụng
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
-    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
+    with st.sidebar.container(key="sb_danger_tools"):   # quy tắc bố cục 5: nút xoá/reset không nằm đầu trang → cuối menu trái như các tab khác
+        st.markdown('<div class="crm-sbgrp">Quản trị dữ liệu</div>', unsafe_allow_html=True)
         reset_box("md_all", "Master data (mọi tab)", [("crm_customers", None), ("crm_suppliers", None), ("crm_items", None),
                   ("crm_item_aliases", None), ("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-")), ("crm_misa_stock", None), ("crm_templates", None),
                   ("crm_import_data", None)], button="⚠️ Reset toàn bộ Master data")
@@ -18426,8 +18450,7 @@ if t6:
         if st.session_state.get(f"_msg_{key}"): st.toast(st.session_state.pop(f"_msg_{key}"), icon="✅")
 
         # --- Tiêu đề + thanh công cụ (tìm · thêm · công cụ) trên 1 hàng ---
-        h_l, h_r = st.columns([2, 3], vertical_alignment="bottom")
-        with h_l:
+        with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
             sec(f"MASTER DATA · {who.upper()}", f"Danh sách {who}",
                 f"{len(df_edit)} {who}" + (f" · {n_nocode} chưa có mã kín" if n_nocode else ""),
                 help=f"Mã kín dùng trên chứng từ gửi NCC thay cho tên thật, dạng {ex}. Gõ 2 chữ (vd {'HE' if kind == 'KH' else 'KM'}) vào cột Mã kín "
@@ -18438,7 +18461,7 @@ if t6:
             st.session_state[f"_msg_{key}"] = f"Đã thêm {rec['short_name']}" + (f" (mã kín {code})" if code else "")
             st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
 
-        with h_r, toolbar():
+        with action_bar(f"md_{key}")[1]:
             q = search_box(f"q_{key}", f"Tìm {who}…")
             with st.popover("＋ Thêm", help=f"Thêm {who} mới"):
                 with st.form(f"f_add_{key}", clear_on_submit=True):
@@ -19236,7 +19259,7 @@ if t7:
     _cust_opts = [""] + (sorted(_cdb["short_name"].dropna().astype(str).unique().tolist()) if not _cdb.empty and "short_name" in _cdb.columns else [])
     _is_gd = CURRENT_USER["role"] == "Giám đốc"
     _now_s = lambda: vn_now().strftime("%Y-%m-%d %H:%M")
-    _prj_bar = page_head("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án",
+    _prj_bar, _ = page_head("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án", both=True, sub=
         "Giai đoạn · bước tiếp theo (Telegram nhắc khi đến hạn) · nhật ký · hạng mục nháp → báo giá",
         help="Dự án sửa chữa / cải tiến / phần mềm thường chưa đủ data để báo giá: ghi nhật ký + đặt bước tiếp theo có hạn; "
              "khi đủ data thì Hạng mục nháp › Tạo báo giá. Báo giá / PO tự gắn ngược về dự án.")
@@ -19245,8 +19268,8 @@ if t7:
     # --- Thanh công cụ (cùng hàng tiêu đề): tìm · hiện dự án đã đóng · tạo dự án mới ---
     with _prj_bar:
         if st.session_state.pop("_prj_q_clear", False): st.session_state["prj_q"] = ""
+        _q = open_or_new("prj_q", "Gõ mã / tên dự án: có thì mở, chưa có thì tạo mới")   # thanh hành động: TRÁI = ô có thì mở + lọc
         _show_closed = st.toggle("Hiện dự án đã đóng", key="prj_closed")
-    _q = open_or_new("prj_q", "Gõ mã / tên dự án: có thì mở, chưa có thì tạo mới")
     def _new_prj_form(name0=""):   # 15/11: gõ tên chưa có ở ô tìm -> tạo dự án ngay tại chỗ (thay popover ➕ Dự án mới)
         with st.form("f_new_prj", clear_on_submit=True, border=True):
             n_name = st.text_input("Tên dự án *", value=name0)
