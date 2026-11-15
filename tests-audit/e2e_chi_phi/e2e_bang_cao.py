@@ -34,6 +34,7 @@ with sync_playwright() as pw:
         g.scroll_into_view_if_needed(); p.wait_for_timeout(300); bb = g.bounding_box(); x, y = bb["x"] + 18, bb["y"] + 36 + 36 * i + 18
         p.mouse.move(x, y); p.wait_for_timeout(800); p.mouse.click(x, y); wait(p, 2500)
     click_row(grids().nth(0), 0)   # AJAX lớn nhất
+    p.locator("[data-testid=stExpander] summary").filter(has_text="Chi phí PO").filter(visible=True).first.click(); wait(p, 1500)
     check("Tick AJAX → bảng PO", grids().count() == 2, grids().count())
     grid_ok("Bảng PO AJAX", grids().nth(1))
     click_row(grids().nth(1), 1)   # VTN00001722: 6 item
