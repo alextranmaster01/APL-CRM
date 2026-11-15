@@ -34,7 +34,7 @@ def _navigate(st, page, entry=None):
     st.rerun()
 
 
-def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors=(), drive_error="", my_customers=()):
+def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors=(), drive_error="", my_customers=(), search=None):
     pages = tuple(pages)
     actions = action_queue(alerts, pages)
     by_id = {identity(a): a for a in actions}
@@ -115,8 +115,9 @@ def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors
         else:
             st.caption(f"Nhóm: **{category}**. Chọn một dòng bên dưới để xem chi tiết trước khi xử lý.")
 
-        keyword = st.text_input("Tìm trong danh sách", placeholder="🔎 Số PO, khách hàng, NCC, mã kiện, tình trạng…",
-                                key="erp_find_task")
+        # 15/11: app truyền search = ô 🔍 chung (search_box); chạy riêng module thì vẫn có ô nhập cũ
+        keyword = search("erp_find_task", "Số PO, khách hàng, NCC, mã kiện…") if search else st.text_input(
+            "Tìm trong danh sách", placeholder="🔎 Số PO, khách hàng, NCC, mã kiện, tình trạng…", key="erp_find_task")
         visible = filter_actions(actions, category, group, keyword)
         if st.session_state.get("_erp_only_mine"):
             mine = {str(x).strip().casefold() for x in my_customers}

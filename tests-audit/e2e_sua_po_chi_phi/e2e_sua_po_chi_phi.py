@@ -2,6 +2,8 @@
 thẻ "Chi phí" thu gọn → anh Alex không thấy, không sửa được) → gõ End user dòng 1 = 77777 → giữ số, TOTAL cập nhật.
 Cần serve.py chạy cổng 8598 (APP=<bản cũ> để so). Lưới glide vẽ canvas: kiểm bằng độ rộng lưới + ảnh OUT/*.png (xem bằng mắt)."""
 import os
+import sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from e2e_gfind import gfind
 from playwright.sync_api import sync_playwright
 out = os.environ.get("OUT", "/tmp/")
 def wait(p, ms=2500):
@@ -14,7 +16,7 @@ with sync_playwright() as pw:
     p = b.new_page(viewport={"width": 1600, "height": 1000})
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p, 6000)
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
-    box = p.get_by_placeholder("Tìm số PO", exact=False).first; box.fill("AN-1"); box.press("Enter"); wait(p)
+    gfind(p, "AN-1", wait)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 5000)
     p.get_by_role("button", name="XÁC NHẬN PO (Lưu tất cả)").scroll_into_view_if_needed(); p.wait_for_timeout(1000)
     grid = p.locator("[data-testid=stDataFrame]").last

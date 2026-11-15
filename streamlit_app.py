@@ -1163,9 +1163,18 @@ def notify(text, level="warn", key=None):
     lst = st.session_state.setdefault("_notices", {})
     lst[key or text] = {"text": text, "level": level}
 
+def search_clear(*keys):
+    """✕ trên chip lọc: bỏ chữ ở ô lọc của tab + ô 🔍 chung."""
+    for k in keys: st.session_state[k] = ""
+    st.session_state["gsearch"] = ""
+
 def search_box(key, placeholder="Tìm…", width=240):
-    """Ô tìm kiếm gọn trên thanh công cụ (không nhãn, không chiếm 1 hàng riêng)."""
-    return st.text_input("Tìm", key=key, placeholder=f"🔍  {placeholder}", label_visibility="collapsed", width=width)
+    """15/11 anh Alex: mọi tab dùng CHUNG 1 ô 🔍 ở thanh đầu. Ở tab không vẽ ô nhập nữa: gõ ở 🔍 thì chữ đổ vào đây,
+    có chữ thì hiện chip "🔍 chữ ✕" (bấm ✕ bỏ lọc). Trả về chữ đang lọc như ô cũ."""
+    st.session_state.setdefault("_page_search_keys", {}).setdefault(st.session_state.get("main_nav"), {})[key] = placeholder
+    q = safe_str(st.session_state.get(key))
+    if q: st.button(f"🔍 {q[:30]}  ✕", key=f"{key}__x", help="Đang lọc theo chữ này · bấm để bỏ lọc", on_click=search_clear, args=(key,))
+    return q
 
 def page_head(eyebrow, title, sub="", help="", ratio=(2, 3)):
     """Đầu trang 1 hàng: trái = tiêu đề (sec), phải = thanh thao tác toolbar(). Dùng: with page_head(...): nút / ô tìm…"""
@@ -4587,7 +4596,7 @@ def render_misa_reconcile():
         out = io.BytesIO()
         with pd.ExcelWriter(out) as xw:
             for k, v in sheets.items(): v.to_excel(xw, sheet_name=re.sub(r"[^\w ]", " ", k)[:31], index=False)
-        st.download_button("📥 Tải file đối chiếu CRM ↔ MISA", out.getvalue(), f"DOI_CHIEU_MISA_{vn_now():%Y%m%d}.xlsx", key="dl_misa_rec")
+        st.download_button("⬇️ Xuất Excel đối chiếu CRM ↔ MISA", out.getvalue(), f"DOI_CHIEU_MISA_{vn_now():%Y%m%d}.xlsx", key="dl_misa_rec")
 
 def build_alias_index():
     """norm(mã bí danh) -> [(sku, partner, code_type)] từ crm_item_aliases + chính mã SKU."""
@@ -8491,9 +8500,7 @@ def render_progress_update():
     if not row:st.warning("Cảnh báo đã thay đổi hoặc dòng đã bị xóa.");return
     po=safe_str(row.get("po_no"));who=safe_str(row.get("partner") or row.get("customer"));prefix=f"progress_{kind}_{rid}"
     with st.expander(f"✏️ Cập nhật tiến độ · {po} · {who}",expanded=True):
-        a,b=st.columns(2)
-        if a.button("↻ Tải lại tiến độ",key=prefix+"_reload"):st.session_state.pop("_progress_base",None);st.rerun()
-        if b.button("Đóng cập nhật",key=prefix+"_close"):st.session_state.pop("_progress_target",None);st.rerun()
+        if st.button("Đóng cập nhật",key=prefix+"_close"):st.session_state.pop("_progress_target",None);st.rerun()
         po_items_peek(po, prefix+"_items")   # anh Alex 13/11: bấm việc phải thấy PO gồm item gì
         if kind=="tracking" and safe_str(row.get("order_type"))=="NCC" and not safe_str(row.get("ordered_at")):
             st.error(f"🛒 PO NCC **{_esc(po)}** · {_esc(who)} CHƯA ĐẶT HÀNG với NCC. Đặt hàng tại Quản lý PO › 🏭 PO NCC (kiểm item → gửi file PO cho NCC → xác nhận).")
@@ -9079,10 +9086,7 @@ def shipment_party(label,options,key,current=''):
 def render_shipments(customs=False):
     prefix='hq' if customs else 'ship'
     with page_head('HÀNG VỀ · INVOICE(HQ)' if customs else 'TRACKING · KIỆN HÀNG', 'Invoice(HQ)' if customs else 'Kiện hàng & nhận hàng',
-                   'Dùng chung mã kiện và số lượng nhận với Tracking; chọn mã kiện mới mở danh sách item.'):
-        if st.button('↻ Tải lại kiện hàng',key=prefix+'_refresh'):
-            for t in ('crm_shipments','crm_shipment_lines','db_supplier_orders'):_bump(t)
-            st.rerun()
+                   'Dùng chung mã kiện và số lượng nhận với Tracking; chọn mã kiện mới mở danh sách item.'): pass   # ↻ chung ở thanh đầu
     try:
         packages=fetch_all_rows('crm_shipments');lines=fetch_all_rows('crm_shipment_lines');orders=fetch_all_rows('db_supplier_orders')
     except Exception as e:
@@ -9495,11 +9499,15 @@ def po_dossier(g, key="dz"):
         h = sorted(h, key=lambda r: safe_str(r.get("ts")), reverse=True)[:8]
         st.markdown("\n".join(f"- {_esc(safe_str(r.get('ts'))[:16])} · {_esc(r.get('username'))}: {_esc(r.get('action'))}" for r in h) or "Chưa có ghi nhận.")
 
+def _gs_groups():
+    """Nhóm PO người đang đăng nhập được xem (Sales chỉ khách của mình)."""
+    return [g for g in cached_po_groups() if g["source"] != "Kho cũ" and (CURRENT_USER["role"] != "Sales" or not MY_CUSTOMERS or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS))]
+
 def global_search(q):
     """Ô tìm trên cùng: số PO khách / PO NCC / số hóa đơn / mã hàng / tên khách -> danh sách nhóm PO (khớp đúng trước)."""
     Q = safe_str(q).upper()
     if not Q: return []
-    gs = [g for g in cached_po_groups() if g["source"] != "Kho cũ" and (CURRENT_USER["role"] != "Sales" or not MY_CUSTOMERS or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS))]
+    gs = _gs_groups()
     exact = [g for g in gs if safe_str(g["number"]).upper() == Q]
     if exact: return exact
     pos = {safe_str(p.get("po_no")).upper() for p in fetch_all_rows("crm_payments") if safe_str(p.get("invoice_no")).upper() == Q}
@@ -9516,8 +9524,60 @@ def po_open(q):
     st.session_state["_po_open"] = safe_str(q); st.session_state.pop("_po_pick", None)
 
 def _gsearch_go():
-    q = safe_str(st.session_state.get("gsearch")); st.session_state["gsearch"] = ""
-    if q: po_open(q)
+    """Gõ ở 🔍 chung: lọc luôn danh sách của tab đang mở (mọi ô lọc tab đó đã đăng ký qua search_box)."""
+    q = safe_str(st.session_state.get("gsearch"))
+    for k in (st.session_state.get("_page_search_keys") or {}).get(st.session_state.get("main_nav"), {}): st.session_state[k] = q
+
+GS_TARGET = {"cust": ("Quản lý PO", "_po_kw_next"), "item": ("Kho hàng", "search_pur"), "serial": ("Giao nhận & sửa chữa", "repair_search")}
+def _gs_pick(kind, val):
+    """Bấm 1 kết quả ở 🔍: PO/PO NCC/HĐ → mở hồ sơ PO (có nút làm tiếp); khách/mã hàng/serial → mở đúng tab đã lọc sẵn."""
+    st.session_state["gsearch"] = ""
+    if kind == "po": po_open(val); return
+    page, key = GS_TARGET[kind]
+    st.session_state[key] = val
+    if kind == "cust": st.session_state["_po_filters_reset_next"] = True
+    st.session_state["_pending_nav"] = page
+
+def gsearch_hits(q, per=6):
+    """Kết quả ô 🔍 chia nhóm, chỉ đọc bảng đã cache (không gọi DB thêm). {nhóm: [(nhãn, loại, giá trị)]}"""
+    Q, out = norm_key(q), {}
+    if len(Q) < 2: return out
+    gs = _gs_groups(); allowed = {po_key(g["number"]) for g in gs}
+    U = safe_str(q).upper()
+    po = [g for g in gs if Q in norm_key(g["number"])][:per] or global_search(q)[:per]
+    out["📄 PO khách"] = [(f"{g['number']} · {g['customer']}", "po", g["number"]) for g in po]
+    out["🏭 PO NCC"] = list({po_key(r.get("po_number")): (f"{safe_str(r.get('po_number'))} · {safe_str(r.get('supplier'))} (PO khách {safe_str(r.get('customer_po'))})", "po", safe_str(r.get("po_number")))
+                             for r in fetch_all_rows("db_supplier_orders") if Q in norm_key(r.get("po_number")) and po_key(r.get("customer_po")) in allowed}.values())[:per]
+    out["🧾 Hóa đơn"] = [(f"HĐ {safe_str(p.get('invoice_no'))} · PO {safe_str(p.get('po_no'))}", "po", safe_str(p.get("invoice_no")))
+                        for p in fetch_all_rows("crm_payments") if Q in norm_key(p.get("invoice_no")) and po_key(p.get("po_no")) in allowed][:per]
+    if "Quản lý PO" in NAV_PAGES:
+        cs = sorted({safe_str(g["customer"]) for g in gs if Q in norm_key(g["customer"])})
+        out["👤 Khách"] = [(f"{c} · xem PO", "cust", c) for c in cs[:per]]
+    if "Kho hàng" in NAV_PAGES:
+        its = {}
+        for r in fetch_all_rows("crm_purchases"):
+            if Q in norm_key(r.get("item_code")) or Q in norm_key(r.get("item_name")):
+                its.setdefault(safe_str(r.get("item_code")) or safe_str(r.get("item_name")), safe_str(r.get("item_name")))
+                if len(its) >= per: break
+        out["📦 Mã hàng"] = [(f"{c} · {n}"[:70], "item", c) for c, n in its.items()]
+    if "Giao nhận & sửa chữa" in NAV_PAGES:
+        out["🔧 Serial / phiếu"] = [(f"{safe_str(r.get('serial_no')) or safe_str(r.get('job_key'))} · {safe_str(r.get('item_name'))} · {safe_str(r.get('customer'))}"[:70], "serial", safe_str(r.get("serial_no")) or safe_str(r.get("job_key")))
+                                   for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived") and (Q in norm_key(r.get("serial_no")) or Q in norm_key(r.get("job_key")))][:per]
+    return {k: v for k, v in out.items() if v}
+
+def render_gsearch():
+    """Ô 🔍 chung thanh đầu (anh Alex 15/11): bình thường chỉ là icon, bấm mới bung; gõ là lọc tab đang mở + gợi ý chia nhóm."""
+    q = safe_str(st.session_state.get("gsearch"))
+    with st.popover(f"🔍 {q[:14]}" if q else "🔍", help="Tìm chung mọi tab: PO khách, PO NCC, số hóa đơn, khách, mã hàng, serial"):
+        st.text_input("Tìm", key="gsearch", placeholder="Gõ số PO, PO NCC, số HĐ, khách, mã hàng, serial… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
+        if not q: st.caption("Gõ ít nhất 2 ký tự. Tab đang mở sẽ lọc theo chữ này; bấm 1 kết quả để mở đúng chỗ."); return
+        if (st.session_state.get("_page_search_keys") or {}).get(st.session_state.get("main_nav")): st.caption(f"Tab đang mở đã lọc theo “{q}”.")
+        hits = gsearch_hits(q)
+        if not hits: st.caption("Không thấy kết quả ở tab khác."); return
+        for grp, rows in hits.items():
+            st.markdown(f"**{grp}**")
+            for i, (lab, kind, val) in enumerate(rows):
+                st.button(lab, key=f"gs_{kind}_{grp[:2]}_{i}", width="stretch", on_click=_gs_pick, args=(kind, val))
 # UX 06/11: thanh "Việc cần làm" – vào từ cảnh báo chỉ thấy 1 việc + 3 bước, không nhiễu
 FOCUS_STEPS = {
     "tracking": ("Trang Tracking › tab 📦 THEO DÕI", ["Tìm số PO ở ô lọc", "Đổi trạng thái / ETA (Delivered cần ảnh)", "Bấm Lưu"]),
@@ -10937,7 +10997,7 @@ def render_supplier_payments(one=False):
         st.session_state["_msg_suppay"] = f"Đã tạo lịch cho {n} PO NCC." if n else "Không còn PO NCC thiếu lịch."
         st.rerun()
     # 07/11: ô tìm như mọi danh sách khác; 15/11 anh Alex: tìm chỉ lọc, chưa tick dòng thì không mở form
-    _sq = st.text_input("🔎 Tìm PO NCC / PO khách / NCC / khách", key="suppay_q", placeholder="VD: P26-K7M3X-Q hoặc số PO khách") if todo and focused_id is None else ""
+    _sq = search_box("suppay_q", "PO NCC / PO khách / NCC / khách") if todo and focused_id is None else ""   # 15/11: gõ ở 🔍 chung
     if safe_str(_sq).strip():
         _nq = norm_key(_sq)
         todo = [r for r in todo if _nq in norm_key(" ".join(safe_str(r.get(c)) for c in ("supplier_po", "customer_po", "supplier", "customer", "stage", "ref_no")))]
@@ -12439,7 +12499,9 @@ def render_po_register():
             st.session_state["po_search_kw"] = keyword = safe_str(st.session_state.pop("po_f_cust")); st.session_state["po_f_cust"] = "Tất cả"
         _c1, _c2, _c3 = st.columns([2, 1, 1])
         customer = _c1.selectbox("Khách hàng", ["Tất cả"] + _cl, key="po_f_cust")
-        year = _c2.selectbox("Năm", ["Tất cả"] + [str(y) for y in range(datetime.now().year, 2019, -1)], key="po_f_year")
+        _yl = ["Tất cả"] + sorted({str(g["date"].year) for g in groups if g.get("date")}, reverse=True)   # 15/11: chỉ năm có PO thật (như Dashboard / Báo giá)
+        if st.session_state.get("po_f_year", "Tất cả") not in _yl: st.session_state["po_f_year"] = "Tất cả"
+        year = _c2.selectbox("Năm", _yl, key="po_f_year")
         month = _c3.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
     if mode == "Lưu trữ":
         st.caption("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
@@ -12711,7 +12773,9 @@ _n_alarm = sum(1 for n in _notices if n["level"] in ("bad", "warn") and not n["_
 
 # V4: one-row header with role-scoped top navigation. Preserve authorization source.
 # The legacy _search_page value is kept for source compatibility, but NO fake search widget is rendered.
-PAGES_OWN_SEARCH = {"Chi phí", "Quản lý PO", "Kho hàng", "Dự án", "Master data", "Giao nhận & sửa chữa"}
+def refresh_all():
+    """↻ chung thanh đầu: đọc lại DB + bỏ bản nháp đang tải dở (tiến độ) để thấy dữ liệu mới nhất."""
+    clear_data_cache(); st.session_state.pop("_progress_base", None)
 _search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES else "Quản lý PO" if "Quản lý PO" in NAV_PAGES else "Tracking" if "Tracking" in NAV_PAGES else NAV_PAGES[0]
 for _k in ("_pending_nav", "main_nav"):
     if st.session_state.get(_k) in NAV_MERGED and NAV_MERGED[st.session_state[_k]] in NAV_PAGES:
@@ -12724,6 +12788,7 @@ _nav = st.session_state["main_nav"]
 if st.session_state.get("_v4_last_page") != _nav:
     st.session_state["_v4_menu_open"] = False
     st.session_state["_v4_last_page"] = _nav
+    st.session_state["gsearch"] = ""   # sang tab khác: ô 🔍 trống, không mang chữ tab cũ
 # R1: top navigation and native sidebar are sufficient; remove redundant hamburger.
 _menu_open = False
 st.session_state["_v4_menu_open"] = False
@@ -12735,8 +12800,10 @@ with st.container(key="crm_header"):
         st.markdown(f'<div class="v4-app-brand"><span class="v4-brand-icon">◭</span><span><b>APL-CRM</b><small>Xin chào, {_esc(_short)}</small></span></div>', unsafe_allow_html=True)
     with _h_search:
         # Mỗi màn chỉ 1 ô tìm (anh Alex 14/11): trang đã có ô tìm riêng thì ẩn ô tìm chung ở thanh đầu
-        if "Việc hôm nay" in NAV_PAGES and _nav not in PAGES_OWN_SEARCH:
-            st.text_input("Tìm", key="gsearch", placeholder="🔍 Tìm PO, PO NCC, số hóa đơn, mã hàng, khách… rồi Enter", label_visibility="collapsed", on_change=_gsearch_go)
+        # 15/11: 1 ô 🔍 chung + 1 nút ↻ cho mọi tab, sát chuông (bỏ ô tìm / nút làm mới riêng từng tab)
+        with st.container(horizontal=True, horizontal_alignment="right", gap="small", key="crm_hdr_tools"):
+            st.button("↻", key="hdr_refresh", help="Làm mới: đọc lại dữ liệu mới nhất cho mọi tab", on_click=refresh_all)
+            render_gsearch()
     with _h_bell:
         with st.popover(f"🔔 {_n_alarm}" if _n_alarm else "🔔", help="Thông báo & cảnh báo"):
             if not _notices: st.caption("Không có thông báo.")
@@ -12774,7 +12841,7 @@ with st.container(key="crm_header"):
             if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
                 st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
-if "Việc hôm nay" in NAV_PAGES and st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
+if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
 render_focus_bar()
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
@@ -12960,7 +13027,7 @@ if _nav == "Trung tâm công việc":
             st=st, user=CURRENT_USER, pages=NAV_PAGES, alerts=_erp_alerts,
             customer_po_rows=_v4_customer_orders or [],
             data_errors=_v4_errors, drive_error=_drive_err,
-            my_customers=MY_CUSTOMERS,
+            my_customers=MY_CUSTOMERS, search=search_box,
         )
 if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
 _iss_tab = contextlib.nullcontext()
@@ -13033,7 +13100,7 @@ def render_period_trade():
     sups = sorted(({safe_str(o.get("supplier")) for o in sup} | {safe_str(p.get("supplier")) for p in pays}) - {""}, key=str.lower) if see_cost or see_pay else []
     cu = c[3].selectbox("Khách hàng", ["Tất cả"] + custs, key="pt_cust")
     su = c[4].selectbox("Nhà cung cấp", ["Tất cả"] + sups, key="pt_sup", disabled=not sups)
-    q = c[5].text_input("Tìm PO / mã hàng", key="pt_q", placeholder="PO khách, PO NCC, mã, tên…")
+    with c[5]: q = search_box("pt_q", "PO khách, PO NCC, mã, tên…")   # 15/11: gõ ở 🔍 chung
     r = period_trade_report(sales, sup, pays, kho_by_id, d0, d1, pdate=parse_date, num=to_float, s=safe_str, cmatch=customer_match,
                             customer="" if cu == "Tất cả" else cu, supplier="" if su == "Tất cả" else su, text=q, done_status=SUP_PAY_DONE)
     S = r["summary"]
@@ -13061,7 +13128,7 @@ def render_period_trade():
            "Giá mua (VND)", "Thành tiền (VND)", "Dự kiến (VND)", "Đã trả (VND)", "Giá trị đặt mua (VND)", "Giá mua cho đơn khách trong kỳ", "Đã trả trong kỳ", "Chờ trả đến hạn trong kỳ", "Số tiền ngoại tệ")}
     cfg.update({c_: st.column_config.DateColumn(format="DD/MM/YYYY") for c_ in ("Ngày PO", "Ngày đặt", "Hạn trả", "Ngày trả")})
     tag = re.sub(r"[^A-Za-z0-9]+", "_", unicodedata.normalize("NFKD", label.replace("Đ", "D").replace("đ", "d")).encode("ascii", "ignore").decode()).strip("_")
-    st.download_button(f"⬇️ Xuất Excel {label} ({len(sheets)} sheet)", lambda: to_xlsx({"Tổng hợp": pd.DataFrame([{"Kỳ": label, "Từ": d0, "Đến": d1,
+    st.download_button(f"⬇️ Xuất Excel · {label} ({len(sheets)} sheet)", lambda: to_xlsx({"Tổng hợp": pd.DataFrame([{"Kỳ": label, "Từ": d0, "Đến": d1,
                        **{a: b for a, b in S.items() if (see_price or a not in ("Doanh số", "Lãi gộp", "Doanh số có giá mua"))
                           and (see_cost or a not in ("Giá mua NCC", "Lãi gộp", "Đặt mua NCC", "Dòng chưa có giá mua", "Doanh số có giá mua")) and (see_pay or a not in ("Đã trả NCC", "Chờ trả đến hạn"))}}]), **sheets}),
                        f"GIAO_DICH_{tag}_{vn_now():%Y%m%d_%H%M}.xlsx", key="pt_dl", type="primary")
@@ -13135,7 +13202,6 @@ if t1:
                   unsafe_allow_html=True)
     c_h2.markdown(f'<div class="sti-date-pill">📅 <b>{vn_now():%d/%m/%Y}</b> · {vn_now():%H:%M}</div>', unsafe_allow_html=True)
     with c_h2.container(horizontal=True, horizontal_alignment="right", gap="small"):
-        if st.button("↻ Làm mới dữ liệu", help="Đọc lại dữ liệu mới nhất từ Supabase"): clear_data_cache(); st.rerun()
         with st.popover("⋯ Quản trị", help="Quản trị và sao lưu an toàn"):
             st.info("Đã vô hiệu hóa chức năng xóa sạch lịch sử giao dịch. Xóa PO phải đi qua lưu trữ/khôi phục riêng ở Quản lý PO.")
             if "Người dùng" in NAV_PAGES and st.button("📦 Đến sao lưu / nhật ký", key="dash_manage_backup"):
@@ -13745,7 +13811,7 @@ if t2:
                 _extra = [c for c in ("item_code", "buying_price_vnd", "leadtime", "type", "note") if c in _xd.columns]
                 _xd = _xd[[f for f, _ in KHO_FORM] + _extra].rename(columns=dict(KHO_FORM) | {"item_code": "Code (nội bộ)",
                       "buying_price_vnd": "Buying price (VND)", "leadtime": "Leadtime", "type": "Type", "note": "Ghi chú"})
-                st.download_button("⬇️ Xuất kho ra Excel", lambda d=_xd: xlsx_bytes({"Sheet1": d}), f"KHO_HANG_{datetime.now():%Y%m%d}.xlsx", key="dl_inv", width="stretch")
+                st.download_button("⬇️ Xuất Excel", lambda d=_xd: xlsx_bytes({"Sheet1": d}), f"KHO_HANG_{datetime.now():%Y%m%d}.xlsx", key="dl_inv", width="stretch")
             if can("danger"):
                 st.divider(); st.caption("Quản trị · thao tác hàng loạt")
                 st.button("🗑 Xoá toàn bộ ảnh…", key="tool_inv_imgreset", width="stretch", on_click=panel_cb("_panel_inv", "imgreset"),
@@ -14684,8 +14750,7 @@ if t3:
                   _fcust = _hc1.selectbox("Khách hàng", [_all] + _custs_h, key="qh_cust")
                   _fyear = _hc2.selectbox("Năm", [_all] + _years, key="qh_year")
                   _fmonth = _hc3.selectbox("Tháng", [_all] + [f"{m:02d}" for m in range(1, 13)], key="qh_month")
-                  _fq_no = _hc4.text_input("Tìm trong báo giá", key="qh_qno", placeholder="Số báo giá, item name, item code, specs…",
-                                            help="Tìm mọi thông tin đã lưu trong báo giá, kể cả nội dung chi tiết. Không phân biệt hoa/thường, có dấu/không dấu; nhiều từ khóa được tìm đồng thời.")
+                  with _hc4: _fq_no = search_box("qh_qno", "Số báo giá, item, specs…")   # 15/11: gõ ở 🔍 chung
                   _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
                   _dfh = filter_quote_hist(_dfh, *("" if v == _all else v for v in (_fcust, _fyear, _fmonth)))
                   _dfh_txt = quote_history_search(_dfh, _fq_no)
@@ -14963,7 +15028,7 @@ if t3:
                 db_insert("crm_customers", [{"short_name": short, "eng_name": nk_name.strip(), "vn_name": nk_name.strip(), "payment_term": nk_term.strip()}])
                 st.session_state["_pending_q_cust"] = short
                 st.rerun()
-    if _qa.button("↺ Làm mới", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
+    if _qa.button("🗑 Xoá bảng đang làm", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
         st.session_state["_q_reset_source"] = st.session_state.get("q_input_source", "✍️ Nhập tay")
         st.session_state["rfq_upload_ver"] = st.session_state.get("rfq_upload_ver",0)+1
         delete_draft()
@@ -16454,7 +16519,7 @@ if t4:
         # Số PO, khách, ngày, file PO, cấu hình phí, nút Tải: gom vào 1 menu ☰ xổ xuống (user 26/10, giống Dashboard)
         _lab = " · ".join(x for x in [safe_str(st.session_state.get("po_no_input_val")), safe_str(st.session_state.get("po_cust_sel"))] if x)
         po_menu = st.popover(f"☰ {_lab or 'Nhập PO mới'}", help="Số PO, khách hàng, ngày PO, file PO, cấu hình chi phí, Tải PO")
-        if st.button("↺ Làm mới", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
+        if st.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
             reset_po_workspace(); bump_po_editor()
             for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
             st.session_state["_po_action_panel"] = ""
@@ -17838,7 +17903,7 @@ if t5:
             help="Đang theo dõi: cập nhật trạng thái giao, ETA, ảnh bằng chứng (bắt buộc khi Delivered). Thanh toán & xuất HĐ: trang Hóa đơn & Chứng từ "
                  "(hạn TT tự tính theo payment term). Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự chuyển sang Lịch sử.")
     with tk_r, toolbar():
-        if st.button("↻ Làm mới", key="btn_f5_act", help="Đọc lại dữ liệu mới nhất"): clear_data_cache(); st.rerun()
+        pass   # ↻ Làm mới: 1 nút chung ở thanh đầu (15/11)
     _focus = st.session_state.get("_workflow_focus") or {}
     # UX B (06/11): bỏ khối cảnh báo lặp ở đầu Tracking – mọi cảnh báo nằm ở "Việc của tôi" (1 nơi duy nhất)
     _tk_labels = ["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ", "📜 LỊCH SỬ"]
@@ -18353,7 +18418,7 @@ if t6:
                                        key=f"dl_codes_{key}", help="Chỉ dùng NỘI BỘ – không gửi file này cho NCC", width="stretch")
                 _xl = df_edit.drop(columns=["id"]).copy()        # xuất đúng FORM (tiêu đề như mẫu) -> sửa xong import lại được
                 if "is_epe" in _xl.columns: _xl["is_epe"] = _xl["is_epe"].apply(lambda v: "Y" if is_true(v) else "")
-                st.download_button(f"⬇️ Xuất danh sách ra Excel", lambda d=_xl.rename(columns=dict(form)): xlsx_bytes({"Sheet1": d}), f"DANH_SACH_{key.upper()}.xlsx", key=f"dl_list_{key}", width="stretch")
+                st.download_button("⬇️ Xuất Excel", lambda d=_xl.rename(columns=dict(form)): xlsx_bytes({"Sheet1": d}), f"DANH_SACH_{key.upper()}.xlsx", key=f"dl_list_{key}", width="stretch")
                 if can("danger"):
                     st.button(f"⚠️ Reset – xóa toàn bộ {who}…", key=f"tool_reset_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "reset"),
                               help="Xóa sạch danh sách để import lại từ đầu (cần mật khẩu)")
@@ -18376,7 +18441,7 @@ if t6:
                     st.warning(f"Xóa TOÀN BỘ {len(rows):,} {who} để import lại từ đầu. Không hoàn tác được – tải bản sao lưu trước. "
                                "Mã kín đã cấp vẫn giữ trong sổ đăng ký (không cấp trùng cho mục khác).")
                     bk = io.BytesIO(); pd.DataFrame(rows).drop(columns=[c for c in ("id", "created_at") if rows and c in rows[0]]).to_excel(bk, index=False)
-                    st.download_button("⬇️ Tải bản sao lưu trước khi xóa", bk.getvalue(), f"SAO_LUU_{key.upper()}_{datetime.now():%Y%m%d_%H%M}.xlsx",
+                    st.download_button("⬇️ Tải sao lưu trước khi xóa", bk.getvalue(), f"SAO_LUU_{key.upper()}_{datetime.now():%Y%m%d_%H%M}.xlsx",
                                        key=f"dl_bk_{key}")
                     rc1, rc2 = st.columns([2, 1], vertical_alignment="bottom")
                     pw = rc1.text_input("Nhập mật khẩu của bạn để xác nhận", type="password", key=f"pw_reset_{key}")
@@ -18561,7 +18626,7 @@ if t6:
         m1.metric("Tổng mã hàng", len(df)); m2.metric("Tạo mới trong CRM, CHƯA có trong MISA", len(not_synced))
         m3.metric("Mã bí danh (mã khách/NCC)", len(fetch_all_rows("crm_item_aliases")))
 
-        q = st.text_input("🔍 Tìm mã / tên / specs (không cần dấu)", key="q_sku")
+        q = search_box("q_sku", "Mã / tên / specs")   # 15/11: gõ ở 🔍 chung
         view = df[["id"] + cols].copy()
         for c in ["sku", "item_name", "specs", "unit", "item_type", "source"]: view[c] = view[c].apply(safe_str)
         view["vat_pct"] = view["vat_pct"].apply(lambda v: float(vat_opt(v)) if safe_str(v) != "" else None)
@@ -18695,7 +18760,7 @@ if t6:
         if len(not_synced):
             _misa_df = pd.DataFrame({"Mã hàng": not_synced["sku"], "Tên hàng": not_synced["item_name"], "Quy cách": not_synced["specs"],
                           "ĐVT": not_synced["unit"], "Tính chất": not_synced["item_type"], "Thuế suất GTGT (%)": not_synced["vat_pct"]})
-            st.download_button(f"📤 Xuất {len(not_synced)} mã mới cho kế toán đưa vào MISA", lambda d=_misa_df: xlsx_bytes({"Sheet1": d}), "MA_HANG_MOI_CHO_MISA.xlsx",
+            st.download_button(f"⬇️ Xuất Excel {len(not_synced)} mã mới cho MISA", lambda d=_misa_df: xlsx_bytes({"Sheet1": d}), "MA_HANG_MOI_CHO_MISA.xlsx",
                                help="Kế toán đối chiếu cột với mẫu import 'Vật tư hàng hóa' của MISA AMIS rồi import. Xong thì tick 'Đã có trong MISA'.")
 
     # ------------------------------------------------------------------ GIÁ CŨ (Google Sheet / Excel)
@@ -18894,7 +18959,7 @@ if t6:
                     with pd.ExcelWriter(out) as xw:
                         for k, v in an.items():
                             if len(v): v.to_excel(xw, sheet_name=re.sub(r"[^\w ]", "", norm_key(k))[:30] or "loi", index=False)
-                    st.download_button("📥 Tải báo cáo lỗi sổ kho (gửi kế toán)", out.getvalue(), f"LOI_SO_KHO_MISA_{safe_fname(as_of)}.xlsx")
+                    st.download_button("⬇️ Xuất Excel lỗi sổ kho (gửi kế toán)", out.getvalue(), f"LOI_SO_KHO_MISA_{safe_fname(as_of)}.xlsx")
                 rec, miss, nosku = stock_reconcile(dft, fetch_all_rows("db_customer_orders"), fetch_all_rows("db_supplier_orders"),
                                                    fetch_all_rows("crm_tracking"), build_alias_index())
                 short = rec[rec["Thiếu"] > 0]
@@ -19030,7 +19095,7 @@ if t6:
                     # 3. Search Box (Requirement)
                     col_search, col_dummy = st.columns([1, 2])
                     with col_search:
-                        search_term = st.text_input("🔎 Tìm kiếm (Tên, HS Code, Part Number...)", key="search_import_master")
+                        search_term = search_box("search_import_master", "Tên, HS Code, Part Number")   # 15/11: gõ ở 🔍 chung
                 
                     if search_term:
                         # Lọc dữ liệu trên các cột quan trọng
@@ -19761,7 +19826,7 @@ if t_docs:
             f_t = st.multiselect("Loại", list(DOC_TYPES), key="doc_f_type", placeholder="Mọi loại", label_visibility="collapsed", width=260)
             f_e = st.selectbox("Pháp nhân", [""] + ENTITIES, key="doc_f_ent", format_func=lambda x: x or "Mọi pháp nhân", label_visibility="collapsed", width=160)
             _years = sorted({str(d.year) for d in (parse_date(r.get("doc_date")) for r in _live) if d}, reverse=True)
-            f_y = st.selectbox("Năm", [""] + _years, key="doc_f_year", format_func=lambda x: x or "Mọi năm", label_visibility="collapsed", width=130)
+            f_y = st.selectbox("Năm", [""] + _years, key="doc_f_year", format_func=lambda x: x or "Năm: Tất cả", label_visibility="collapsed", width=130)
         _view = doc_filter(_live, f_q, f_t, f_e, f_y)
         if not _view: st.caption("Chưa có chứng từ nào khớp." if _live else "Chưa có chứng từ. Thêm ở 📁 Chứng từ › 📤 Thêm.")
         else:
@@ -20072,7 +20137,7 @@ if t_users:
         f1, f2, f3 = st.columns(3)
         fu = f1.selectbox("Người dùng", ["Tất cả"] + sorted({safe_str(l.get("username")) for l in logs}), key="aud_user")
         ft = f2.selectbox("Bảng", ["Tất cả"] + sorted({safe_str(l.get("tbl")) for l in logs if safe_str(l.get("tbl"))}), key="aud_tbl")
-        fq = f3.text_input("Tìm trong nội dung", key="aud_q")
+        with f3: fq = search_box("aud_q", "Nội dung nhật ký")   # 15/11: gõ ở 🔍 chung
         rows = [l for l in logs if (fu == "Tất cả" or safe_str(l.get("username")) == fu) and (ft == "Tất cả" or safe_str(l.get("tbl")) == ft)
                 and (not fq or norm_key(fq) in norm_key(f"{l.get('action')} {l.get('detail')}"))]
         st.dataframe(pd.DataFrame([{"Lúc": l.get("ts"), "Người": l.get("username"), "Vai trò": l.get("role"), "Thao tác": l.get("action"),
@@ -20095,6 +20160,6 @@ if t_users:
                     if t == "crm_users" and "pw_hash" in df_b.columns: df_b = df_b.drop(columns=["pw_hash"])   # không xuất mật khẩu băm
                     df_b.to_excel(xw, sheet_name=t[:31], index=False); n_rows += len(df_b)
             audit("sao lưu dữ liệu", "", f"{n_rows} dòng")
-            st.download_button(f"⬇️ Tải bản sao lưu ({n_rows:,} dòng)", out.getvalue(), f"CRM_BACKUP_{datetime.now():%Y%m%d_%H%M}.xlsx", key="dl_backup")
+            st.download_button(f"⬇️ Tải sao lưu ({n_rows:,} dòng)", out.getvalue(), f"CRM_BACKUP_{datetime.now():%Y%m%d_%H%M}.xlsx", key="dl_backup")
 
 
