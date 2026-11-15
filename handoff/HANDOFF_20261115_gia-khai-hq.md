@@ -28,3 +28,12 @@ Chọn/tìm PO → tự tính giá mua khai HQ = 95% giá mua PO. 2 mức lãi: 
 - `erp_customs_valuation.quick_rows` + `render_quick`: chọn PO NCC (gõ được cả PO khách/tên khách), ô % (mặc định 95), bảng giá mua/giá khai RMB + VND, ⬇ Xuất Excel (`spreadsheet_bytes`, thêm cột Buying unit price + Declaration unit VND). Không ghi DB.
 - Lô đã lưu (Formula Bar, duyệt, phiên bản) giữ nguyên, ẩn sau công tắc "Lô đã lưu".
 - Test: tests/test_customs_quick.py (AppTest chọn PO, đổi % 95→80, đọc lại file Excel). Lỗi 404 anh gặp = Streamlit Cloud khởi động lại sau deploy, không phải lỗi code.
+
+## Đợt 3 (15/11 19:30) – Lưu giá khai → Net Profit (end-to-end)
+Luồng: Tracking › Bảng giá khai nhập khẩu → chọn PO → chỉnh % → **💾 Lưu giá khai** → Net Profit mọi tab dùng số đã lưu → **⬇ Xuất Excel** gửi khai HQ.
+- Bỏ giá khai RMB. Bảng nội bộ: giá mua unit/total RMB, unit/total VND, giá khai HQ unit/total VND.
+- Excel (`customs_sheet_bytes`): chỉ thông tin khai HQ (mô tả, part/model/brand, specs, xuất xứ, HS, SL, ĐVT, đơn giá + thành tiền khai VND, invoice, kiện, kg). Không có giá mua.
+- `save_quick`: lô `HQ-<PO NCC>` (APPROVED, version tăng mỗi lần lưu), dòng ghi đè theo dòng PO NCC, `declaration_unit` = giá khai VND, `reference_unit` = giá mua VND, `formula` = `=BUY_VND*x%`; audit trước/sau ở crm_customs_valuation_audit. Không cần SQL mới (bảng có từ 20261108).
+- `erp_customs_profit.saved_rates(lines)` = Σ khai / Σ mua VND theo PO khách; `with_hq(..., rates)`, `cost_report(..., hq_rates)`, `render_po(..., rates)`; streamlit `_hq_rates()` đọc qua fetch_all_rows (cache). PO chưa lưu: tạm tính 95% và ghi rõ "Chưa lưu".
+- Test: tests/test_customs_quick.py (lưu 90% rồi 80% không nhân đôi, audit before, Net Chi phí = Dashboard = 80%, AppTest nút Lưu, Excel không có giá mua). 4007 PASS.
+- Còn mở: thuế NK/VAT NK chưa tính lại theo trị giá khai; khi có tờ khai ECUS thật, lãi thực vẫn theo po_profit_actual.
