@@ -11,7 +11,7 @@ if not getattr(c, "_seeded", False):
     h = lambda pw, salt="s4lt", it=1000: f"pbkdf2${it}${salt}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), it).hex()}"
     for u in db["crm_users"]:
         if u["username"] == "audit_gd": u["pw_hash"] = h("pw123")
-    for po in ("AN-1", "AN-2"):
+    for po in ("AN-1", "AN-2", "4500123456-HANSOL-VINA-2026-PO-0001-REV2"):
         db.setdefault("db_customer_orders", []).extend({"id": 7000 + len(db["db_customer_orders"]), "customer": "KH AN", "po_number": po,
             "order_date": "2026-11-11", "item_code": f"IT{i}", "item_name": f"Hàng {i}", "qty": 1, "unit_price": 1000000} for i in range(2))
     def rpc(self):
