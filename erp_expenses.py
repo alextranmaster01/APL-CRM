@@ -4,6 +4,7 @@ from datetime import date, datetime
 import re
 import hashlib
 import json
+import erp_customs_profit as HQ
 
 CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Khác']
 ADDITIONAL = 'Chi bổ sung'
@@ -278,7 +279,7 @@ def cost_report(hist, expenses, customers=None, year=None):
         g = groups.setdefault((key(h.get('customer')), key(h.get('quote_no'))),
                               {'customer': str(h.get('customer') or '').strip(), 'po': str(h.get('quote_no') or '').strip(), 'rows': []})
         g['rows'].append(h)
-    labels = ['Doanh thu'] + [l for l, _ in PO_PARTS] + ['Hoàn lại (payback)', 'Lãi PO']
+    labels = ['Doanh thu'] + [l for l, _ in PO_PARTS] + ['Hoàn lại (payback)', 'Lãi PO', 'Lãi lý thuyết']
     total = {l: Decimal(0) for l in labels}
     po_rows, missing = [], []
     for g in groups.values():
@@ -302,6 +303,10 @@ def cost_report(hist, expenses, customers=None, year=None):
             if sums['Doanh thu'] <= 0: reason = 'Chưa có giá bán'
             elif abs(calc - sums['Lãi PO']) > 2: reason = 'Công thức chi phí PO lệch'
             elif None in saved or abs(sum(saved) - sums['Lãi PO']) > 2: reason = 'Lãi đã lưu lệch bảng chi phí'
+        if not reason:   # 15/11: Net Profit theo giá mua khai HQ (erp_customs_profit); giữ lãi lý thuyết để so
+            hq_g = sum((HQ.gap(i.get(HQ.BUY)) for i in items), Decimal(0))
+            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] += hq_g; sums['Tiền mua NCC'] -= hq_g
+            items = [HQ.hq_item(i) for i in items]
         row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
         else:
@@ -319,7 +324,7 @@ def cost_report(hist, expenses, customers=None, year=None):
     cost = po_cost + scopes[ADDITIONAL] - ship
     net = total['Doanh thu'] - cost
     complete = not missing and not ship_error
-    return dict(total=total, po_rows=po_rows, missing=missing, scopes=scopes, groups=by_group, ship_delta=ship, extra=split_additional(exp, year),
+    return dict(net_theory=net - total['Lãi PO'] + total['Lãi lý thuyết'], total=total, po_rows=po_rows, missing=missing, scopes=scopes, groups=by_group, ship_delta=ship, extra=split_additional(exp, year),
                 ship_error=ship_error, po_cost=po_cost, cost=cost, net=net, complete=complete,
                 final=complete and not scopes[PENDING], n_po=len(po_rows))
 
@@ -399,23 +404,24 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         m1.metric('Doanh thu', f"{_vnd(t['Doanh thu'])} VND", f"{money_short(t['Doanh thu'])} · {rep['n_po'] - len(rep['missing'])}/{rep['n_po']} PO đủ dữ liệu", delta_color='off', delta_arrow='off')
         m2.metric('Tổng chi phí phải trả', f"{_vnd(rep['cost'])} VND" if rep['complete'] else 'Chưa đủ',
                   money_short(rep['cost']) if rep['complete'] else f"tạm tính {_vnd(rep['cost'])} VND", delta_color='off', delta_arrow='off')
-        m3.metric('Net Profit', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
-                  money_short(rep['net']) if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off', delta_arrow='off',
-                  help='Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
+        m3.metric('Net Profit (giá khai HQ)', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
+                  f"Lý thuyết {_vnd(rep['net_theory'])} VND" if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off', delta_arrow='off',
+                  help=f'Giá mua NCC tính theo giá khai hải quan = {HQ.HQ_RATE:.0%} giá mua PO. Lý thuyết = giá mua PO đầy đủ. Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
         if rep['missing']:
             st.warning(f"{len(rep['missing'])} PO chưa đủ dữ liệu chi phí nên chưa cộng vào tổng (không tự tính 0). Xem thẻ Theo PO.")
         if rep['ship_error']: st.warning(rep['ship_error'])
         if rep['scopes'][PENDING]:
             st.info(f"Còn {_vnd(rep['scopes'][PENDING])} VND chờ đối soát: Net Profit chưa chốt.")
-        lines = [(l, t[l], 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
+        lines = [(l + (' (giá khai HQ)' if l == 'Tiền mua NCC' else ''), t[l], 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
         lines += [('Điều chỉnh vận chuyển thực tế', -rep['ship_delta'], 'Bill thực thay số tạm tính'),
                   ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
                   ('Chi phí phát sinh · đơn hàng', rep['extra'][FOR_PO], 'Chia xuống item theo trị giá, trừ lãi PO'),
                   ('Chi phí phát sinh · riêng khách', rep['extra'][FOR_CUS], 'Không gắn PO, trừ lãi khách'),
                   ('Chi phí chung công ty', rep['extra'][FOR_CO], 'Trừ Net Profit tháng'),
-                  ('TỔNG CHI PHÍ PHẢI TRẢ', rep['cost'], ''), ('NET PROFIT', rep['net'], 'Doanh thu − Tổng chi phí')]
+                  ('TỔNG CHI PHÍ PHẢI TRẢ', rep['cost'], ''), ('NET PROFIT (giá khai HQ)', rep['net'], 'Doanh thu − Tổng chi phí'),
+                  ('Net Profit lý thuyết', rep['net_theory'], f'Giá mua PO đầy đủ (HQ khai {HQ.HQ_RATE:.0%})')]
         with st.expander('Cách tính tổng chi phí → Net Profit', expanded=False):
-            st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT')]),
+            st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT (giá khai HQ)', 'Net Profit lý thuyết')]),
                          hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
         # 15/11: thẻ Thực chi & ghi nhận tháng (erp_cost_match). Mở từ Việc của tôi -> thẻ này đứng đầu (mở đúng chỗ xử lý).
         names_ = ['Chi phí theo khách hàng', '💸 Thực chi & ghi nhận tháng', 'Sổ chi phí phát sinh', 'Nhập chi phí'] if match else \

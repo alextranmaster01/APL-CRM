@@ -1,6 +1,7 @@
 """Chi phí rev2: chi phí chuẩn từ PO + chi phát sinh → tổng chi phí phải trả → Net Profit, không trừ trùng."""
 import json, random, unittest
 from decimal import Decimal as D
+from erp_customs_profit import with_hq
 from erp_expenses import cost_report, normalize, ADDITIONAL, PENDING, INCLUDED, ACTUAL_SHIP
 
 def item(total, buy, gap, end, buyer, mgmt, tax=0, vat=0, ship=0, pay=0):
@@ -26,7 +27,8 @@ class CostReport(unittest.TestCase):
     def test_standard_parts_from_each_po(self):
         r = cost_report(self.hist, [])
         t = r['total']
-        self.assertEqual((t['Tiền mua NCC'], t['GAP'], t['End user'], t['Buyer'], t['Quản lý']), (1900, 150, 40, 25, 35))
+        self.assertEqual((t['Tiền mua NCC'], t['GAP'], t['End user'], t['Buyer'], t['Quản lý']), (1805, 150, 40, 25, 35))   # mua NCC = giá khai HQ 95%
+        self.assertEqual(r['net'] - r['net_theory'], 95)
         self.assertTrue(r['complete'])
         self.assertEqual(r['net'], t['Lãi PO'])                       # không có chi phát sinh: Net = Σ lãi PO
         self.assertEqual(r['cost'] + r['net'], t['Doanh thu'])
@@ -74,9 +76,9 @@ class CostReport(unittest.TestCase):
                 hist += po(f'C{p % 2}', f'P{p}', [item(*(rnd.randint(0, 10**6) for _ in range(6)), ship=rnd.randint(0, 9999), pay=rnd.randint(0, 99)) for _ in range(rnd.randint(1, 3))])
             for _ in range(rnd.randint(0, 3)): exps.append(exp(f'C{rnd.randint(0, 1)}', rnd.randint(0, 10**5), rnd.choice([ADDITIONAL, PENDING, INCLUDED])))
             r = cost_report(hist, exps)
-            dash = sum(D(str(h['profit_vnd'])) for h in hist) - sum(D(e['amount']) for e in exps if e['scope'] == ADDITIONAL)
+            dash = sum(D(str(h['profit_vnd'])) for h in with_hq(hist)) - sum(D(e['amount']) for e in exps if e['scope'] == ADDITIONAL)
             if r['total']['Doanh thu'] > 0 and r['complete']:
-                self.assertEqual(r['net'], dash)
+                self.assertEqual(r['net'], dash); self.assertEqual(r['net_theory'], dash - sum(D(str(h['profit_vnd'])) for h in with_hq(hist)) + sum(D(str(h['profit_vnd'])) for h in hist))
                 self.assertEqual(r['cost'] + r['net'], r['total']['Doanh thu'])
 
 if __name__ == '__main__': unittest.main()
