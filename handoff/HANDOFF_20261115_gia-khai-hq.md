@@ -1,0 +1,24 @@
+# HANDOFF 15/11 – Giá khai hải quan 95% + 2 mức lãi (thread "Sửa tab Hải quan")
+
+## Mục tiêu (anh Alex)
+Chọn/tìm PO → tự tính giá mua khai HQ = 95% giá mua PO. 2 mức lãi: lý thuyết (công thức thường) và theo HQ. Net Profit = theo giá mua khai HQ, áp mọi tab liên động cho khớp số.
+
+## Đã làm
+- `erp_customs_profit.py` (mới, hàm gốc, chỉ đọc): `HQ_RATE=0.95`, `gap`, `hq_item`, `with_hq(hist)` (profit_vnd = lãi HQ, profit_theory_vnd = lý thuyết; phần chênh cả PO cộng vào dòng có full_data), `po_view`, `render_po`.
+- Tracking › Giao nhận: mục đầu "🧮 Giá khai hải quan & 2 mức lãi theo PO" (chỉ hiện khi có quyền see_cost + see_price): gõ số PO/khách → 4 KPI + bảng item (Giá mua PO, Giá mua khai HQ, Lãi lý thuyết, Lãi theo HQ).
+- `erp_expenses.cost_report`: sau khi kiểm công thức (vẫn kiểm theo số gốc), Tiền mua NCC = giá khai HQ, Lãi PO = lãi HQ, thêm `Lãi lý thuyết` + `net_theory`. KPI "Net Profit (giá khai HQ)" kèm "Lý thuyết …"; bảng Cách tính có 2 dòng Net.
+- `streamlit_app._hq_hist` bọc crm_shared_history ở: Quản lý PO (`_po_groups_compute`), lãi theo tháng/khách (`exec_summary`), KPI Lợi nhuận gộp (`render_kpi_cards`), Dashboard (db_hist), Trang chủ v4 (_v4_history).
+
+## KHÔNG đổi (cố ý)
+- `po_profit_actual` / Đối soát thực chi (erp_cost_match): là tiền thực trả NCC + tờ khai thật, không phải giá khai giả định.
+- Thuế NK/VAT NK giữ nguyên số trong bảng chi phí PO (không tự giảm 5%). Nếu anh muốn thuế tính theo trị giá khai → sửa `hq_item` + cost_report.
+- Sửa PO / báo giá vẫn hiện lãi lý thuyết (đó là công thức gốc). Bảng giá khai nhập khẩu (lô, Formula Bar) giữ nguyên.
+
+## Test
+- tests/test_customs_profit.py (95%, Hải quan = Chi phí = Dashboard cùng 1 số, NaN, AppTest panel). tests/test_expense_cost_report.py cập nhật theo HQ.
+- `pytest tests-erp tests tests-audit`: 4003 PASS (test ancestor BACKUP_SHA bỏ qua vì clone shallow).
+- Hiệu năng: không thêm lần gọi DB mới ngoài mục Hải quan khi mở (1 fetch_all_rows có cache).
+- tests-erp/test_sti_reference_visual_100.py: thêm _hq_hist, _po_groups_compute, exec_summary, render_kpi_cards.
+
+## Lần sau
+- Đổi tỉ lệ: sửa `HQ_RATE` 1 chỗ. Muốn % riêng từng PO → cần cột lưu, chưa làm.

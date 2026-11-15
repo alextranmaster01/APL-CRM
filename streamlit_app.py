@@ -9380,7 +9380,7 @@ def _po_groups_compute():
     orders = fetch_all_rows("db_customer_orders"); archives = fetch_all_rows("crm_po_archive"); customers = fetch_all_rows("crm_customers")
     stock = kho_sales_orders(fetch_all_rows("crm_purchases"), orders, customers, archives)
     return po_register_groups(orders, fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"), fetch_all_rows("crm_po_follow"),
-                              fetch_all_rows("crm_payments"), fetch_all_rows("crm_shared_history"), stock, sales_periods(load_sales_assignments()[0]))
+                              fetch_all_rows("crm_payments"), _hq_hist(fetch_all_rows("crm_shared_history")), stock, sales_periods(load_sales_assignments()[0]))
 
 @st.cache_data(ttl=60, max_entries=8, show_spinner=False)
 def _po_groups_snapshot(versions, bucket):
@@ -9835,7 +9835,7 @@ def exec_summary(today=None):
     for o in fetch_all_rows("db_customer_orders"):
         d = parse_date(o.get("order_date"))
         if d: rev[(f"{d:%Y-%m}", safe_str(o.get("customer")))] = rev.get((f"{d:%Y-%m}", safe_str(o.get("customer"))), 0) + to_float(o.get("total_price"))
-    for h in fetch_all_rows("crm_shared_history"):
+    for h in _hq_hist(fetch_all_rows("crm_shared_history")):
         d = parse_date(h.get("date"))
         if d: pro[(f"{d:%Y-%m}", safe_str(h.get("customer")))] = pro.get((f"{d:%Y-%m}", safe_str(h.get("customer"))), 0) + to_float(h.get("profit_vnd"))
     agg = lambda m, f: {k: sum(v for kk, v in m.items() if f(kk) == k) for k in {f(kk) for kk in m}}
@@ -11758,6 +11758,12 @@ def item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines=(), e
     from erp_expenses import actual_shipping, allocate_shipping
     return allocate_shipping(out, actual_shipping(expenses, customer, po))
 
+def _hq_hist(rows):
+    """15/11: lãi PO theo giá mua khai HQ (erp_customs_profit.with_hq) cho mọi tab tổng hợp Net Profit; None giữ None."""
+    if rows is None: return None
+    from erp_customs_profit import with_hq
+    return with_hq(rows)
+
 def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False, decl_lines=(), expenses=()):
     """Lãi 1 PO khách: dự kiến (bảng chi phí PO) và THỰC = dự kiến + (dự kiến − thực) của giá mua, thuế NK, cước, VAT (chỉ DN chế xuất).
     Số thực lấy từ item_landed_cost (một nguồn: giá vốn từng item = tổng lãi PO). Chỉ thay khi đã có dữ liệu: giá mua khi có sổ trả NCC,
@@ -13186,7 +13192,7 @@ if _nav == "Trung tâm công việc":
 
     _v4_customer_orders = _v4_rows("db_customer_orders") if (
         can("see_price") or "Quản lý PO" in NAV_PAGES) else None
-    _v4_history = _v4_rows("crm_shared_history") if can("see_cost") and can("see_price") else None
+    _v4_history = _hq_hist(_v4_rows("crm_shared_history")) if can("see_cost") and can("see_price") else None
     _v4_payments = _v4_rows("crm_payments") if can("see_price") else None
     _v4_supplier_pay = supplier_pay_rows() if can("pay_supplier") else None
     _v4_targets = None
@@ -13374,7 +13380,7 @@ def render_kpi_cards():
             from erp_expenses import read_rows as read_company_expenses
             exp = company_expenses()
         except Exception as e: exp_err = str(e)[:120]
-    gp = K.gross_profit(fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_shared_history"), d0, d1, cmatch=customer_match, **H) if see_price and see_cost else None
+    gp = K.gross_profit(fetch_all_rows("db_customer_orders"), _hq_hist(fetch_all_rows("crm_shared_history")), d0, d1, cmatch=customer_match, **H) if see_price and see_cost else None
     cf = K.cash_flow(pays, sp, exp, d0, d1, is_paid=is_paid_row, done_status=SUP_PAY_DONE, **H) if see_price and see_pay else None
     ar = K.receivable(receivable_aging(pays), [n for n, *_ in AGING_BUCKETS] + [AGING_NO_DUE]) if see_price else None
     ap = K.payable(sp, done_status=SUP_PAY_DONE, **H) if see_pay else None
@@ -13436,6 +13442,7 @@ if t1:
     db_cust_po = load_data("db_customer_orders")
     db_supp_po = load_data("db_supplier_orders")
     db_hist = load_data("crm_shared_history")
+    if not db_hist.empty: db_hist = pd.DataFrame(_hq_hist(db_hist.to_dict("records")))   # Net Profit theo giá khai HQ
     db_items = load_data("crm_purchases")
     USE_KHO = st.session_state.get("dash_kho", True)   # + doanh số từ Kho hàng (PO KH chưa lưu trong app)
     _cust_rows = db_cust_po.to_dict("records") if not db_cust_po.empty else []
@@ -18140,6 +18147,12 @@ if t5:
                              expanded=_customs_focus or bool(st.session_state.get("ship_selected"))):
             render_shipments()
         if "Invoice(HQ)" in _role_pages:
+            if can("see_cost") and can("see_price") and _erp_section_fold("🧮 Giá khai hải quan & 2 mức lãi theo PO", "tracking_hq_price"):
+                try:
+                    import erp_customs_profit as _hqp, erp_expenses as _exm
+                    _hqp.render_po(st, pd, fetch_all_rows("crm_shared_history"), money_cfg=lambda c: _exm._money_cfg(st, c))
+                except Exception as _hq_err:
+                    st.error("Không tính được giá khai HQ: " + str(_hq_err)[:200])
             if _erp_section_fold("📑 Tờ khai hải quan (ECUS)", "tracking_ecus",
                                  expanded=_customs_focus):
                 render_customs_decl()
