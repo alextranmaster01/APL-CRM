@@ -34,10 +34,12 @@ with sync_playwright() as pw:
     grids = lambda: p.locator("[data-testid=stDataFrame]:visible")
     check("Bảng theo khách hiện sẵn, chỉ 1 bảng", grids().count() == 1, grids().count())
     def click_row(g, i):
-        g.scroll_into_view_if_needed(); p.wait_for_timeout(300); bb = g.bounding_box(); x, y = bb["x"] + 18, bb["y"] + 36 + 36 * i + 18
+        g.scroll_into_view_if_needed(); p.wait_for_timeout(300); bb = g.bounding_box(); x, y = bb["x"] + 22, bb["y"] + 36 + 36 * i + 18
         p.mouse.move(x, y); p.wait_for_timeout(800); p.mouse.click(x, y); wait(p, 2500)
     p.screenshot(path=out + "2a_bang_khach.png")
     click_row(grids().nth(0), 0)   # AJAX (trị giá lớn nhất)
+    nrow = lambda g: int(g.locator("[role=grid]").first.get_attribute("aria-rowcount") or 0) - 1
+    check("Tick AJAX → bảng khách chỉ còn đúng 1 dòng AJAX (khách khác ẩn)", nrow(grids().nth(0)) == 1 and "AJAX" in grids().nth(0).evaluate("g => g.textContent"), nrow(grids().nth(0)))
     check("Bấm khách → 2 mục xổ xuống thu gọn, chưa mở bảng PO", grids().count() == 1 and panel.get_by_text("AJAX · 2 PO").count() > 0, grids().count())
     expand(p, "Chi phí PO")
     check("Mở mục Chi phí PO → hiện bảng PO của khách", grids().count() == 2, grids().count())
@@ -49,6 +51,7 @@ with sync_playwright() as pw:
     p.screenshot(path=out + "2b_khach_po_item.png")
     click_row(grids().nth(0), 0)   # bỏ tick khách
     check("Bỏ tick khách → ẩn cả bảng PO + item", grids().count() == 1, grids().count())
+    check("Bỏ tick → bảng khách hiện lại đủ 3 khách", nrow(grids().nth(0)) == 3, nrow(grids().nth(0)))
     click_row(grids().nth(0), 0)   # tick lại
     if grids().count() == 1: expand(p, "Chi phí PO")
     check("Tick lại → chỉ bảng PO (item cũ không tự hiện)", grids().count() == 2, grids().count())
@@ -115,8 +118,13 @@ with sync_playwright() as pw:
     net4 = metric(p, "Net Profit"); check("Chi phí riêng khách −300,000 → Net giảm đúng", net4 == "42,780,320 VND", net4)
     cus = TXT(grids().nth(0)); check("Bảng khách: cột Chi phí riêng khách = 300,000", "Chi phí riêng khách" in cus and "300000" in cus, cus[:160])
     p.screenshot(path=out + "5_chi_phi_khach.png")
-    p.get_by_role("button", name="✖ Đóng").filter(visible=True).first.click(); wait(p, 2000)   # đóng khách -> chỉ còn mục chung công ty
-    check("Bấm Đóng → ẩn mục Chi phí PO / khách hàng", p.locator("[data-testid=stExpander] summary").filter(has_text="Chi phí PO").filter(visible=True).count() == 0)
+    nbtn = p.get_by_role("button", name="✖ Bỏ chọn (Esc)").filter(visible=True).count()
+    check("Đang chọn khách → có nút Bỏ chọn (Esc)", nbtn >= 1, nbtn)
+    p.mouse.click(1300, 120); p.keyboard.press("Escape"); wait(p, 2500)   # Esc = bỏ chọn (nút Bỏ chọn trong cùng)
+    for _ in range(3):   # Esc lần lượt từ bảng trong cùng ra ngoài
+        if not p.get_by_role("button", name="✖ Bỏ chọn (Esc)").filter(visible=True).count(): break
+        p.keyboard.press("Escape"); wait(p, 2500)
+    check("Esc → hiện lại cả bảng, ẩn mục Chi phí PO / khách hàng", p.locator("[data-testid=stExpander] summary").filter(has_text="Chi phí PO").filter(visible=True).count() == 0)
     expand(p, "Chi phí chung công ty")
     save_inline("Thuê văn phòng tháng 11", 1000000)
     net5 = metric(p, "Net Profit"); check("Chi phí chung −1,000,000 → Net giảm đúng", net5 == "41,780,320 VND", net5)
