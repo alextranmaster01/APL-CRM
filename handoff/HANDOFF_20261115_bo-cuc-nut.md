@@ -22,3 +22,7 @@
 ## Còn / lưu ý
 - Tab Chi phí: chờ PR #264 (Đối soát chi phí) merge rồi sắp phần đầu theo action_bar (Năm + Lọc khách trái; nút phải).
 - Dashboard chưa đổi (bố cục riêng kiểu thẻ).
+
+## Đợt 2 – tab Chi phí (nhánh claude/bo-cuc-chi-phi, nối sau PR #264)
+- erp_expenses.render: `st.header` → tiêu đề crm-sec + ⓘ; hàng Năm/Lọc khách (st.columns lệch, chữ xuống dòng) → thanh `crm_bar_chi_phi` TRÁI: "Năm: …" 150px · Lọc khách hàng · ô chọn khách 360px. Key widget giữ nguyên (expense_year, expense_cus_on, expense_cus).
+- Test: pytest 3999 pass, apptest_chi_phi_rev2 FAIL 0, e2e_thanh_hanh_dong ĐẠT. Ảnh audit/bo_cuc_nut_20261115/chi_phi_truoc_sau.png.

@@ -367,7 +367,11 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     """Một màn: lọc (năm, khách ẩn/hiện) → tổng chi phí phải trả + Net Profit → 3 thẻ: Theo PO · Theo khách hàng · Nhập chi phí."""
     import io
     import base64
-    st.header('Chi phí')
+    # Quy tắc bố cục (docs/QUY_TAC_BO_CUC.md): tiêu đề 1 hàng (chữ giải thích vào ⓘ) → 1 thanh hành động: TRÁI = Năm · Lọc khách
+    st.markdown('<div class="crm-sec"><span class="crm-eyebrow">TÀI CHÍNH · CHI PHÍ</span><h2>Chi phí <span class="crm-help" title="'
+                'Tổng chi phí phải trả = chi phí chuẩn từng PO (mua NCC, GAP, End user, Buyer, quản lý…) + chi phí phát sinh trong sổ. '
+                'Net Profit = Doanh thu − Tổng chi phí. Thẻ: Chi phí theo khách hàng · Thực chi & ghi nhận tháng · Sổ chi phí phát sinh · Nhập chi phí.">ⓘ</span></h2></div>',
+                unsafe_allow_html=True)
     try: saved = read_rows(client)
     except Exception:
         st.error('Chưa đọc được sổ chi phí. Vui lòng làm mới và kiểm tra kết nối; lợi nhuận chưa thể chốt khi thiếu sổ chi phí.')
@@ -377,12 +381,14 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     names = sorted({str(r.get('customer') or '').strip() for r in list(saved) + hist} - {''}, key=str.casefold)
     years = sorted({str(r.get('expense_date') or '')[:4] for r in saved} | {str(h.get('date') or '')[:4] for h in hist}
                    - {''}, reverse=True)
-    c_year, c_tog, c_pick = st.columns([1, 1.2, 4], vertical_alignment='bottom')
-    year = c_year.selectbox('Năm', ['Tất cả'] + [y for y in years if y.isdigit()], key='expense_year')
+    with st.container(key='crm_bar_chi_phi', horizontal=True, vertical_alignment='center', gap='small'):
+        with st.container(key='crm_barl_chi_phi', horizontal=True, vertical_alignment='center', gap='small', width='content'):
+            year = st.selectbox('Năm', ['Tất cả'] + [y for y in years if y.isdigit()], key='expense_year', label_visibility='collapsed',
+                                format_func=lambda y: f'Năm: {y}', width=150)
+            show = st.toggle('Lọc khách hàng', key='expense_cus_on', help='Bật để chọn khách; tắt = toàn công ty', width='content')
+            customers_pick = st.multiselect('Khách hàng', names, key='expense_cus', placeholder='Chọn hoặc gõ tên khách…',
+                                            label_visibility='collapsed', width=360) if show else []
     year = None if year == 'Tất cả' else year
-    show = c_tog.toggle('Lọc khách hàng', key='expense_cus_on', help='Bật để chọn khách; tắt = toàn công ty')
-    customers_pick = c_pick.multiselect('Khách hàng', names, key='expense_cus', placeholder='Bấm để chọn hoặc gõ tên khách…',
-                                        label_visibility='collapsed') if show else []
     key = lambda v: str(v or '').strip().casefold()
     filtered = [r for r in saved if (not customers_pick or key(r['customer']) in {key(c) for c in customers_pick})
                 and (not year or str(r['expense_date'])[:4] == year)]
