@@ -18156,7 +18156,7 @@ if t5:
             if _erp_section_fold("📑 Tờ khai hải quan (ECUS)", "tracking_ecus",
                                  expanded=_customs_focus):
                 render_customs_decl()
-            if _erp_section_fold("📦 Bảng giá khai nhập khẩu · Formula Bar / PO / Excel",
+            if _erp_section_fold("📦 Bảng giá khai nhập khẩu · chọn PO → % → Excel",
                                  "tracking_customs_valuation"):
                 try:
                     from erp_customs_valuation import render as render_customs_valuation

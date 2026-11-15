@@ -22,3 +22,9 @@ Chọn/tìm PO → tự tính giá mua khai HQ = 95% giá mua PO. 2 mức lãi: 
 
 ## Lần sau
 - Đổi tỉ lệ: sửa `HQ_RATE` 1 chỗ. Muốn % riêng từng PO → cần cột lưu, chưa làm.
+
+## Đợt 2 (15/11 18:45) – Bảng giá khai nhập khẩu
+- Anh Alex: ấn PO → tự ra item; gõ % → giá khai tự hiện; xuất Excel gửi bộ phận.
+- `erp_customs_valuation.quick_rows` + `render_quick`: chọn PO NCC (gõ được cả PO khách/tên khách), ô % (mặc định 95), bảng giá mua/giá khai RMB + VND, ⬇ Xuất Excel (`spreadsheet_bytes`, thêm cột Buying unit price + Declaration unit VND). Không ghi DB.
+- Lô đã lưu (Formula Bar, duyệt, phiên bản) giữ nguyên, ẩn sau công tắc "Lô đã lưu".
+- Test: tests/test_customs_quick.py (AppTest chọn PO, đổi % 95→80, đọc lại file Excel). Lỗi 404 anh gặp = Streamlit Cloud khởi động lại sau deploy, không phải lỗi code.
