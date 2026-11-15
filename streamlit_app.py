@@ -11758,11 +11758,17 @@ def item_landed_cost(po, customer, sup_orders, sup_pays, decls, decl_lines=(), e
     from erp_expenses import actual_shipping, allocate_shipping
     return allocate_shipping(out, actual_shipping(expenses, customer, po))
 
+def _hq_rates():
+    """Tỉ lệ khai HQ đã lưu theo PO khách (crm_customs_valuation_lines, đọc qua cache)."""
+    from erp_customs_profit import saved_rates
+    try: return saved_rates(fetch_all_rows("crm_customs_valuation_lines"))
+    except Exception: return {}
+
 def _hq_hist(rows):
-    """15/11: lãi PO theo giá mua khai HQ (erp_customs_profit.with_hq) cho mọi tab tổng hợp Net Profit; None giữ None."""
+    """15/11: lãi PO theo giá mua khai HQ ĐÃ LƯU (chưa lưu: tạm tính 95%) cho mọi tab tổng hợp Net Profit; None giữ None."""
     if rows is None: return None
     from erp_customs_profit import with_hq
-    return with_hq(rows)
+    return with_hq(rows, rates=_hq_rates())
 
 def po_profit_actual(po, customer, hist, sup_orders, sup_pays, decls, epe=False, decl_lines=(), expenses=()):
     """Lãi 1 PO khách: dự kiến (bảng chi phí PO) và THỰC = dự kiến + (dự kiến − thực) của giá mua, thuế NK, cước, VAT (chỉ DN chế xuất).
@@ -13091,7 +13097,7 @@ if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
     _exp_profit = can("see_cost") and can("see_price")   # Kế toán: chỉ sổ chi phí, không giá vốn/lãi
     render_company_expenses(st, pd, supabase, db_insert, clear_data_cache,
         safe_str((st.session_state.get("auth_user") or {}).get("username")), vn_now().date(),
-        hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit,
+        hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit, hq_rates=_hq_rates() if _exp_profit else None,
         customers=[safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers")],
         pos=[(r.get("customer"), r.get("po_number")) for r in fetch_all_rows("db_customer_orders")],
         match=cost_match_ctx() if _exp_profit else None)
@@ -18150,7 +18156,7 @@ if t5:
             if can("see_cost") and can("see_price") and _erp_section_fold("🧮 Giá khai hải quan & 2 mức lãi theo PO", "tracking_hq_price"):
                 try:
                     import erp_customs_profit as _hqp, erp_expenses as _exm
-                    _hqp.render_po(st, pd, fetch_all_rows("crm_shared_history"), money_cfg=lambda c: _exm._money_cfg(st, c))
+                    _hqp.render_po(st, pd, fetch_all_rows("crm_shared_history"), money_cfg=lambda c: _exm._money_cfg(st, c), rates=_hq_rates())
                 except Exception as _hq_err:
                     st.error("Không tính được giá khai HQ: " + str(_hq_err)[:200])
             if _erp_section_fold("📑 Tờ khai hải quan (ECUS)", "tracking_ecus",
