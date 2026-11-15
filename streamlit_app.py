@@ -18153,20 +18153,14 @@ if t5:
                              expanded=_customs_focus or bool(st.session_state.get("ship_selected"))):
             render_shipments()
         if "Invoice(HQ)" in _role_pages:
-            if can("see_cost") and can("see_price") and _erp_section_fold("🧮 Giá khai hải quan & 2 mức lãi theo PO", "tracking_hq_price"):
-                try:
-                    import erp_customs_profit as _hqp, erp_expenses as _exm
-                    _hqp.render_po(st, pd, fetch_all_rows("crm_shared_history"), money_cfg=lambda c: _exm._money_cfg(st, c), rates=_hq_rates())
-                except Exception as _hq_err:
-                    st.error("Không tính được giá khai HQ: " + str(_hq_err)[:200])
             if _erp_section_fold("📑 Tờ khai hải quan (ECUS)", "tracking_ecus",
                                  expanded=_customs_focus):
                 render_customs_decl()
-            if _erp_section_fold("📦 Bảng giá khai nhập khẩu · chọn PO → % → Excel",
+            if _erp_section_fold("🧮 Giá khai hải quan · chọn PO → % → 2 mức lãi → Lưu → Excel",
                                  "tracking_customs_valuation"):
                 try:
                     from erp_customs_valuation import render as render_customs_valuation
-                    render_customs_valuation(st, fetch_all_rows, db_insert, db_update, st.session_state.get("auth_user"))
+                    render_customs_valuation(st, fetch_all_rows, db_insert, db_update, st.session_state.get("auth_user"), show_profit=can("see_cost") and can("see_price"))
                 except Exception as _val_err:
                     st.error("Không mở được bảng giá Hải quan: " + str(_val_err)[:200])
         if _erp_section_fold("🧪 Kiểm tra chất lượng (QC)", "tracking_qc", expanded=_focus.get("kind") == "qc"):

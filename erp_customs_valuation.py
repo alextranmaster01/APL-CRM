@@ -224,7 +224,22 @@ def save_quick(fetch_rows, insert, update, actor, rows, pct):
     return code
 
 
-def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, actor="unknown"):
+def _profit_preview(st, hist, rows, pct):
+    """2 mức lãi của PO khách theo đúng % đang nhập (xem trước khi lưu)."""
+    import erp_customs_profit as H
+    r=Decimal(str(pct))/100
+    for cus,cpo in sorted({(x["customer"],x["customer_po"]) for x in rows if x["customer_po"]}):
+        _,t=H.po_view(hist,cus,cpo,rate=r)
+        if not t or not any(t.values()):
+            st.caption(f"PO khách {cpo}: chưa có bảng chi phí (báo giá → PO) nên chưa tính được lãi.");continue
+        c=st.columns(4)
+        c[0].metric(f"PO khách {cpo} · Doanh thu",f"{t['Trị giá bán']:,.0f}")
+        c[1].metric(f"Giá mua khai HQ ({pct:.0f}%)",f"{t['Giá mua khai HQ']:,.0f}",f"Giá mua PO {t['Giá mua PO']:,.0f}",delta_color="off",delta_arrow="off")
+        c[2].metric("Lãi lý thuyết",f"{t['Lãi lý thuyết']:,.0f}")
+        c[3].metric("Lãi theo HQ (Net Profit)",f"{t['Lãi theo HQ']:,.0f}",f"+{t['Lãi theo HQ']-t['Lãi lý thuyết']:,.0f}",delta_arrow="off")
+
+
+def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, actor="unknown", hist=None):
     """Chọn PO → item tự hiện → gõ % → giá khai VND → 💾 Lưu (tính Net Profit) / ⬇ Xuất Excel gửi khai hải quan."""
     k=lambda v:str(v or "").strip().casefold()
     opts={}
@@ -254,6 +269,7 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
                  for c in df.columns if "Giá" in c or "Total" in c})
     miss=sum(r["reference_unit"] is None for r in rows)
     if miss: st.warning(f"{miss} item chưa có giá mua VND trong PO NCC nên chưa tính được giá khai. Sửa PO NCC trước khi lưu.")
+    if hist is not None: _profit_preview(st,hist,rows,pct)
     b=saved.get(k(rows[0]["supplier_po"]))
     st.caption(f"{len(rows)} item · Tổng khai {df['Total khai HQ (VND)'].sum():,.0f} VND · "
                +(f"Đã lưu ({b.get('notes')}, phiên bản {b.get('version')}) – Net Profit đang dùng số đã lưu." if b
@@ -268,7 +284,7 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
     a2.download_button("⬇ Xuất Excel",customs_sheet_bytes(rows),file_name=f"Khai_HQ_{re.sub(r'[^A-Za-z0-9_-]+','_',name)}.xlsx",
                        key="cv_quick_xlsx",width="stretch",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
-def render(st, fetch_rows, insert, update, user):
+def render(st, fetch_rows, insert, update, user, show_profit=False):
     """Integrated inside the existing authorized Invoice(HQ)/Tracking tab."""
     import pandas as pd
     try:
@@ -280,7 +296,7 @@ def render(st, fetch_rows, insert, update, user):
     if not isinstance(batches,list) or not isinstance(sources,list):
         st.error("Nguồn dữ liệu chưa sẵn sàng.");return
     actor=str((user or {}).get("username") or (user or {}).get("full_name") or "unknown")
-    render_quick(st,pd,sources,fetch_rows,insert,update,actor)
+    render_quick(st,pd,sources,fetch_rows,insert,update,actor,hist=fetch_rows("crm_shared_history") if show_profit else None)
     if not st.toggle("Lô đã lưu (lưu công thức, duyệt, phiên bản)",key="cv_show_batches"):return
     bleft,bright=st.columns([3,1])
     with bleft:
