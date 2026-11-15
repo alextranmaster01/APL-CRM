@@ -47,7 +47,7 @@ def test_lh05_row_with_progress_target_opens_form_any_action():
 def test_lh06_missing_docs_row_goes_to_po_filtered_doc_tab():
     ss = _route("Bổ sung")
     assert ss["_pending_nav"] == "Hóa đơn & Chứng từ" and ss["_workflow_focus"]["group"] == "doc_review"
-    assert 'with st.form("f_doc_focus_add"' in SRC and "doc_link_po([_fr[\"PO\"]]" in SRC
+    assert '_doc_fill(_fr, "f_doc_focus_add")' in SRC and 'with st.form(fkey' in SRC and "doc_link_po([_fr[\"PO\"]]" in SRC
 
 
 def test_lh07_po_dialog_no_dead_end_when_only_payment_exists():
