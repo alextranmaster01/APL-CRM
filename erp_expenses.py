@@ -260,13 +260,16 @@ def _money(value):
     return n if n.is_finite() else None
 
 def _items(rows):
-    items = []
+    items, seen = [], set()
     for h in rows:
         config = h.get('config_data') or {}
         try:
             while isinstance(config, str): config = json.loads(config or '{}')
         except ValueError: return None
-        items.extend((config or {}).get('full_data') or [])
+        fd = (config or {}).get('full_data') or []
+        sig = json.dumps(fd, sort_keys=True, default=str)
+        if sig in seen: continue   # 16/11: nhiều dòng cùng PO lưu cùng 1 bảng full_data -> chỉ lấy 1 lần
+        seen.add(sig); items.extend(fd)
     return items
 
 def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):

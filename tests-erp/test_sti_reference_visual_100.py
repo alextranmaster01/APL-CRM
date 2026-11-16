@@ -228,10 +228,9 @@ def test_100_role_safe_reference_ui_regressions(case):
     assert 'key="card_dash_sales_trend"' in SOURCE
     assert 'key="card_dash_order_status"' in SOURCE
     assert 'key="card_dash_top_customers"' in SOURCE
-    assert 'key="card_dash_recent_orders"' in SOURCE
-    assert 'key="card_dash_tracking"' in SOURCE
-    assert 'key="card_dash_activity"' in SOURCE
-    assert '] if page in NAV_PAGES]' in SOURCE
+    # 16/11 anh Alex: Dashboard 3 tab con vừa 1 màn hình; PO gần đây / hoạt động / nút tắt bỏ (trùng tab Giao dịch theo kỳ, 🔔, thanh trái)
+    assert 'subtabs("Dashboard", DASH_TABS, "dash_tab")' in SOURCE and '"dash_tab"' in SOURCE.split("URL_KEEP = {", 1)[1].split("}", 1)[0]
+    assert 'key="dash_ship_row"' in SOURCE
     assert 'if SEE_PRICE and not rev.empty:' in SOURCE
     assert 'if "Tracking" in NAV_PAGES:' in SOURCE
 

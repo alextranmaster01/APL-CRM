@@ -76,7 +76,7 @@ class DashboardNavigationTests(unittest.TestCase):
                 self.assertIn(name, DASH)
                 self.assertIn(f'_dashboard_fold("', DASH)
                 self.assertIn(f', "{key}"):', DASH)
-        self.assertEqual(DASH.count('if _dashboard_fold("'), 3)
+        self.assertEqual(DASH.count('if _dashboard_fold("'), 4)   # 16/11: + 01 Mục tiêu doanh số (gọn 1 màn hình)
 
     def test_fold_is_lazily_rendered_and_uses_streamlit_session_state(self):
         fn = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == "_dashboard_fold")
