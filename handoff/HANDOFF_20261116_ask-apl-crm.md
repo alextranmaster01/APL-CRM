@@ -35,3 +35,8 @@ Backup: /mnt/project-files/backup/main_7f21f44_truoc-tro-ly-hoi/ (streamlit_app.
 - Robot chụp: `tests-audit/e2e_ask_apl/chup_anh_huong_dan.py` (server serve.py 8596; serve.py thêm PO AN-1 chờ xuất HĐ). Đổi giao diện → chạy lại robot (không tốn AI); nút đổi tên thì sửa nhãn trong robot (vd #276 đổi "Apply cấu hình chi phí" → "✓ Apply chi phí").
 - Test: test_help_ai 20 PASS (ảnh tồn tại <200KB, không lọt vào chữ gửi Gemini, ảnh đúng mục Gemini chọn); e2e_ask 18/18; pytest toàn bộ 4065 PASS (2 lỗi sẵn như main: ancestor cần full history; test_customs_quick chỉ lỗi khi chạy cả bộ).
 - Lưu ý: kill server test bằng `pkill -f "[s]treamlit run"` (không tự giết shell).
+
+## Đợt 3 (16/11 chiều) – lỗi "The read operation timed out"
+- Nguyên nhân: model Flash mới có chế độ suy nghĩ → trả lời quá 25s.
+- Sửa `erp_help_ai.py`: `_think()` tắt suy nghĩ (2.5: thinkingBudget 0; 3.x/latest: thinkingLevel minimal), model không nhận → `_post` tự gửi lại không kèm. Timeout 40s (kết nối 8s), quá chậm thì dừng ngay (không thử model khác) và báo "Gemini trả lời quá chậm". Nhớ model chạy được (`_GOOD`) và model 404 (`_DEAD`) theo tiến trình. maxOutputTokens 1024.
+- Test: tests/test_help_ai.py 22 PASS (thêm test_thinking_off_retry_and_timeout), e2e tests-audit/e2e_ask_apl ALL PASS.

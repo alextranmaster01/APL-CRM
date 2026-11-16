@@ -59,8 +59,18 @@ PROMPT = ("Bạn là trợ lý hướng dẫn dùng phần mềm APL CRM (công 
           "và gợi ý hỏi Giám đốc/Admin. Hai dòng cuối cùng ghi đúng dạng 'MỤC: <tiêu đề>' (phần sau dấu | của mục '## <khoá trang> | <tiêu đề>' "
           "hợp nhất, chép y nguyên) và 'TAB: <khoá trang>' của mục đó (không có thì 'MỤC: -' và 'TAB: -').\n\nHƯỚNG DẪN:\n")
 
+def _think(model):
+    """Tắt/giảm 'suy nghĩ' cho nhanh (anh Alex 16/11: bị ngắt 25s). 2.x: budget 0; 3.x/latest: mức thấp nhất."""
+    if re.search(r"2\.5", model): return {"thinkingBudget": 0}
+    return {"thinkingLevel": "minimal" if "flash" in model else "low"}
+
 def _post(key, model, body, timeout):
-    r = httpx.post(API.format(model), headers={"x-goog-api-key": key}, json=body, timeout=timeout)
+    """None = model không có (404). Tham số suy nghĩ không hợp model (400) → gửi lại không kèm."""
+    for cfg in (_think(model), None):
+        b = {**body, "generationConfig": {**body["generationConfig"], **({"thinkingConfig": cfg} if cfg else {})}}
+        r = httpx.post(API.format(model), headers={"x-goog-api-key": key}, json=b, timeout=timeout)
+        if r.status_code == 400 and cfg and "API key" not in r.text and "think" in r.text.lower(): continue
+        break
     if r.status_code == 404: return None
     if r.status_code >= 400:   # giữ lời Google để báo lý do (không chứa key)
         try: msg = r.json().get("error", {}).get("message", "")
@@ -84,20 +94,27 @@ def flash_models(_key, kh=""):
     ver = lambda n: tuple(float(x) for x in re.findall(r"\d+(?:\.\d+)?", n)[:1] or [0])
     return sorted(ok, key=lambda n: (ver(n), "lite" not in n, "latest" in n), reverse=True)
 
+_GOOD, _DEAD = [], set()   # model chạy được gần nhất / model 404 (sống theo tiến trình)
+
 @st.cache_data(show_spinner=False, ttl=7 * 86400, max_entries=300)
-def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=25):
+def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
     """Câu hỏi giống nhau dùng lại câu trả lời (đỡ gọi API). -> (chữ, khoá trang | None, tiêu đề mục | None). Lỗi → ném lỗi cho nơi gọi tự fallback."""
+    timeout = timeout or httpx.Timeout(40, connect=8)
     body = {"system_instruction": {"parts": [{"text": PROMPT + guide_txt}]},
             "contents": [{"role": "user", "parts": [{"text": f"(Đang ở tab: {page_now})\n{q}"}]}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048}}
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024}}
     txt = None
-    for m in ([model] if model else []) + list(MODELS):
-        txt = _post(_key, m, body, timeout)
-        if txt is not None: break
-    if txt is None:   # tên đặt sẵn không còn (404) → hỏi Google danh sách model rồi thử bản Flash mới nhất
-        for m in flash_models(_key, _key[-4:])[:3]:
-            txt = _post(_key, m, body, timeout)
-            if txt is not None: break
+    def _try(ms):
+        nonlocal txt
+        for m in ms:
+            if m in _DEAD: continue
+            try: txt = _post(_key, m, body, timeout)
+            except httpx.TimeoutException: raise RuntimeError("timeout: Gemini trả lời quá chậm")   # không thử tiếp, đỡ chờ lâu
+            if txt is not None: _GOOD[:] = [m]; return True
+            _DEAD.add(m)   # 404 → nhớ, lần sau bỏ qua
+        return False
+    if not _try(dict.fromkeys(([model] if model else []) + _GOOD[:1] + list(MODELS))):
+        _try(flash_models(_key, _key[-4:])[:3])   # tên đặt sẵn không còn → hỏi Google danh sách model
     if txt is None: raise RuntimeError("Không có model Gemini nào dùng được")
     tags = {}
     def _tag(mm):
@@ -131,6 +148,7 @@ def why(err):
     if "API key not valid" in e or e.startswith("400"): return "key Gemini sai – dán lại đúng key trong Secrets rồi Reboot app"
     if e.startswith("429"): return "Gemini hết hạn mức miễn phí, thử lại sau ít phút"
     if e.startswith("403"): return "key Gemini bị chặn hoặc chưa bật Gemini API cho project của key"
+    if e.startswith("timeout"): return "Gemini trả lời quá chậm, thử hỏi lại"
     if "model" in e.lower(): return "không có model Gemini dùng được"
     return "không kết nối được Gemini (" + e[:80] + ")"
 
