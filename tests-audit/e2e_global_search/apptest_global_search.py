@@ -45,21 +45,17 @@ def button(at,key):return next(b for b in at.button if b.key==key)
 for page in ('Dashboard','Báo giá','Quản lý PO','Kho hàng','Master data','Tracking','Dự án','Hóa đơn & Chứng từ','Giao nhận & sửa chữa'):
  at=new(page);clean(at)
  at.text_input(key='gsearch').set_value('CYLINDER').run();clean(at)
- text=captions(at)
+ text='\n'.join(str(v) for d in at.dataframe if 'Nguồn' in d.value.columns for v in d.value['Nguồn'])
  for group in ('Danh mục item','Báo giá','PO khách','Kho hàng','Tracking'):
-  assert f'🔎 {group} (' in text,(page,group,text[-1000:])
+  assert f'🔎 {group}' in text,(page,group,text[-1000:])
  print('PASS specs searches across unopened sources from',page,flush=True)
 
 at=new('Dashboard')
 at.text_input(key='gsearch').set_value('HEV999').run();clean(at)
-assert any('SKU-9' in b.label for b in at.button)
-quote=next(b for b in at.button if (b.key or '').startswith('gs_record_') and 'BG-9' in b.label)
-quote.click().run();clean(at)
-button(at,'gs_record_open').click().run();clean(at)
-assert at.session_state['main_nav']=='Báo giá'
-assert at.session_state['gsearch']=='BG-9'
-assert at.session_state['qh_qno']=='BG-9'
-print('PASS alias search -> preview -> open correct quote history',flush=True)
+assert any('SKU-9' in str(d.value) for d in at.dataframe)
+assert any('BG-9' in str(d.value) for d in at.dataframe)
+assert not any((b.key or '').startswith('gs_record_') for b in at.button)
+print('PASS alias search returns quotation rows in result tables',flush=True)
 
 at=new('Báo giá')
 at.text_input(key='gsearch').set_value('CYLINDER').run();clean(at)

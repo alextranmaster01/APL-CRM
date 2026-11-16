@@ -10093,51 +10093,106 @@ def item_trade_history(q, groups, purchases=(), pick=None):
     return items, buys, sells
 
 def render_item_history(q):
-    """Khối 📦 Lịch sử mua bán trong 🔍: giá mua gần nhất + NCC, đã bán cho ai/giá/PO (bấm mở hồ sơ PO). Quyền: giá mua see_cost, giá bán see_price."""
+    """All matching items and their purchase/sales history, in full-width tables."""
+    from erp_item_search_tables import tables, summaries
+    import hashlib
     groups = [g for g in cached_po_groups() if CURRENT_USER["role"] != "Sales" or not MY_CUSTOMERS or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS)]
     cost, price = can("see_cost"), can("see_price")
-    purch = fetch_all_rows("crm_purchases") if cost else ()
-    sk = f"gs_item_{norm_key(q)[:24]}"
-    items, buys, sells = item_trade_history(q, groups, purch, st.session_state.get(sk))
-    if not items: return
-    st.markdown("**📦 Lịch sử mua bán**")
-    if len(items) > 1: st.radio("Item", [k for k, _ in items], format_func=dict(items).get, key=sk, label_visibility="collapsed")
-    if not cost: buys = []
-    f = lambda v: f"{v:,.0f}"
-    d = lambda x: x.strftime("%d/%m/%Y") if x and x != datetime.min.date() else ""
-    head = []
-    if buys: b = buys[0]; head.append(f"Giá mua gần nhất **{f(b['Giá mua'])}** · {_esc(b['NCC'] or '?')} · {d(b['Ngày'])}")
-    if sells:
-        head.append(f"Đã bán **{len(sells)}** lần cho **{len({norm_key(s['Khách']) for s in sells})}** khách"
-                    + (f" · giá gần nhất **{f(sells[0]['Đơn giá'])}**" if price else ""))
-    st.markdown("  \n".join(head) or "Chưa có lịch sử mua/bán item này.")
-    if sells:
-        df = pd.DataFrame([{"Ngày": d(s["Ngày"]), "Khách": s["Khách"], "PO khách": s["PO khách"], "SL": s["SL"], **({"Đơn giá": s["Đơn giá"]} if price else {})} for s in sells[:50]])
-        st.dataframe(df, hide_index=True, width="stretch", height=min(35 * len(df) + 38, 250), column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Đơn giá")})
-        ops = list(dict.fromkeys(s["PO khách"] for s in sells if not s["_kho"]))[:5]
-        for i, p in enumerate(ops): st.button(f"📄 Mở PO {p}", key=f"gs_ih_{i}", width="stretch", on_click=_gs_pick, args=("po", p))
-    if buys:
-        with st.expander(f"Giá mua ({len(buys)} lần)"):
-            st.dataframe(pd.DataFrame([{**b, "Ngày": d(b["Ngày"])} for b in buys[:50]]), hide_index=True, width="stretch",
-                         height=min(35 * min(len(buys), 50) + 38, 250), column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Giá mua")})
+    def visible(row):
+        customer = safe_str(row.get("customer") or row.get("partner"))
+        return CURRENT_USER["role"] != "Sales" or not MY_CUSTOMERS or not customer or any(customer_match(c, customer) for c in MY_CUSTOMERS)
+    purchases = [r for r in fetch_all_rows("crm_purchases") if visible(r)] if "Kho hàng" in NAV_PAGES else []
+    masters = fetch_all_rows("crm_items") if "Master data" in NAV_PAGES else []
+    aliases = [r for r in fetch_all_rows("crm_item_aliases") if visible(r)] if "Master data" in NAV_PAGES else []
+    quotes = [r for r in fetch_all_rows("crm_quotations_log") if visible(r)] if "Báo giá" in NAV_PAGES else []
+    def amount(value):
+        return None if value is None or safe_str(value).strip() == "" else to_float(value)
+    items, sold, bought = tables(q, groups, purchases, masters, aliases, quotes,
+                                see_cost=cost, see_price=price, parse_day=parse_date, parse_number=amount)
+    if not items: return False
+    summary = summaries(items, sold, bought, see_cost=cost)
+    st.markdown(f"**📦 {len(items)} item phù hợp**")
+    st.caption("Chọn một item để xem PO đã bán, khách hàng, ngày PO và lịch sử giá mua.")
+    config = {c: st.column_config.NumberColumn(format="localized") for c in ("SL", "Giá bán (VND)", "Giá mua (VND)")}
+    config["Giá mua gần nhất (VND)"] = st.column_config.NumberColumn(format="localized", help="Giá mua tham chiếu gần nhất có ngày mua; không phải giá vốn của từng PO bán. Chọn item để xem NCC và ngày mua.")
+    config.update({c: st.column_config.DateColumn(format="DD/MM/YYYY") for c in ("Ngày bán", "Ngày mua", "Ngày PO gần nhất")})
+    columns = [c for c in ("Mã item", "Tên item", "Specs", "Giá mua gần nhất (VND)", "Số PO bán", "Số khách", "Ngày PO gần nhất") if c in summary[0]]
+    table_key = "gs_item_summary_" + hashlib.sha1((q+repr(items)).encode()).hexdigest()[:16]
+    ids = [r["_item"] for r in summary]
+    st.dataframe(pd.DataFrame(summary)[columns], hide_index=True, width="stretch", height=min(520, 38+35*len(summary)),
+                 column_config=config, selection_mode=ROW_PICK, key=table_key,
+                 on_select=lambda k=table_key, values=ids, query=q: _gs_item_pick(k, values, query))
+    selected = st.session_state.get("_gs_item_selected") or {}
+    ident = selected.get("item") if selected.get("query") == q else None
+    if ident not in ids: return True
+    item = next(i for i in items if i["_item"] == ident)
+    st.markdown(f"**Chi tiết: {_esc(item['Mã item'])} · {_esc(item['Tên item'])} · {_esc(item['Specs'])}**")
+    history_tabs = st.tabs(["PO đã bán"] + (["Lịch sử giá mua"] if cost else []))
+    with history_tabs[0]:
+        rows = [r for r in sold if r["_item"] == ident and r["PO khách"]]
+        if rows:
+            columns = [c for c in ("PO khách", "Khách hàng", "Ngày bán", "SL", "Giá bán (VND)") if c in rows[0]]
+            st.dataframe(pd.DataFrame(rows)[columns].rename(columns={"Ngày bán":"Ngày PO khách"}), hide_index=True, width="stretch",
+                         column_config={**config, "Ngày PO khách":st.column_config.DateColumn(format="DD/MM/YYYY")})
+        else: st.caption("Item này chưa có lịch sử PO bán được lưu.")
+    if cost:
+        with history_tabs[1]:
+            rows = [r for r in bought if r["_item"] == ident]
+            if rows:
+                columns = ["Ngày mua", "NCC", "PO NCC", "PO khách", "Giá mua (VND)", "Nguồn giá"]
+                st.dataframe(pd.DataFrame(rows)[columns], hide_index=True, width="stretch", column_config=config)
+                st.caption("Giá theo từng lần mua. Giá gần nhất ở bảng tổng quan chỉ dùng để tham chiếu.")
+            else: st.caption("Chưa có lịch sử giá mua của item này.")
+    return True
 
-def render_gsearch():
-    """Ô 🔍 chung thanh đầu (anh Alex 15/11): bình thường chỉ là icon, bấm mới bung; gõ là lọc tab đang mở + gợi ý chia nhóm."""
-    q = safe_str(st.session_state.get("gsearch"))
-    with st.popover(f"🔍 {q[:14]}" if q else "🔍"):   # 15/11 anh Alex: không tooltip hướng dẫn
-        st.text_input("Tìm", key="gsearch", placeholder="Tên, item, specs, code, PO, khách, serial…", label_visibility="collapsed", on_change=_gsearch_go)
-        if not q: return
-        render_item_history(q)
+
+def _gs_item_pick(key, ids, query):
+    index = sel_row(st.session_state.get(key, {}))
+    st.session_state["_gs_item_selected"] = {"query":query, "item":ids[index]} if index is not None and 0 <= index < len(ids) else {}
+
+
+def _gs_table_pick(key, records):
+    index = sel_row(st.session_state.get(key, {}))
+    if index is not None and 0 <= index < len(records):
+        _, kind, value = records[index]
+        _gs_pick(kind, value)
+
+
+def render_gsearch_results(q):
+    """Full-width result tables below the header; the popover only accepts input."""
+    import hashlib
+    if not safe_str(q).strip(): return
+    with st.container(border=True, key="global_search_results"):
+        title, clear = st.columns([5, 1])
+        title.markdown(f"### Kết quả tìm kiếm: {_esc(q)}")
+        clear.button("✕ Xóa tìm", key="gs_table_clear", on_click=search_clear,
+                     args=tuple((st.session_state.get("_page_search_keys") or {}).get(st.session_state.get("main_nav"), {})))
+        has_items = render_item_history(q)
         hits = gsearch_hits(q)
         if not hits: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem."); return
-        st.caption("Tìm trên toàn bộ nguồn dữ liệu được phép xem, ở mọi tab.")
-        show_all = st.checkbox("Xem tất cả kết quả", key="gs_show_all")
-        for group_index, (grp, rows) in enumerate(hits.items()):
-            st.markdown(f"**{grp} ({len(rows)})**")
-            shown = rows if show_all else rows[:6]
-            for i, (lab, kind, val) in enumerate(shown):
-                st.button(lab[:220], key=f"gs_{kind}_{group_index}_{i}", width="stretch", on_click=_gs_pick, args=(kind, val))
-            if len(shown) < len(rows): st.caption(f"Đang hiện {len(shown)}/{len(rows)} · chọn Xem tất cả kết quả để xem đủ.")
+        records = [(group, record) for group, rows in hits.items() for record in rows]
+        with st.expander(f"Dữ liệu liên quan ({len(records)})", expanded=not has_items):
+            view=[]
+            choices=[]
+            for group, (label, kind, value) in records:
+                r = value.get("row", {}) if kind == "record" else {}
+                view.append({"Nguồn":group, "Thông tin":label, "Mã item":r.get("sku") or r.get("item_code") or r.get("alias_code") or "",
+                             "Tên item":r.get("item_name", ""), "Specs":r.get("specs", ""),
+                             "PO / báo giá":r.get("po_number") or r.get("po_no") or r.get("quote_no") or "",
+                             "Khách":r.get("customer") or r.get("partner") or ""})
+                choices.append((label, kind, value))
+            signature = hashlib.sha1((q+repr(records)).encode()).hexdigest()[:16]
+            table_key = f"gs_related_table_{signature}"
+            st.dataframe(pd.DataFrame(view), hide_index=True, width="stretch", selection_mode=ROW_PICK,
+                         key=table_key, on_select=lambda k=table_key, r=choices: _gs_table_pick(k, r))
+
+
+def render_gsearch():
+    """One shared search input; results are rendered below the header as tables."""
+    q = safe_str(st.session_state.get("gsearch"))
+    with st.popover(f"🔍 {q[:14]}" if q else "🔍"):
+        st.text_input("Tìm", key="gsearch", placeholder="Tên, item, specs, code, PO, khách, serial…", label_visibility="collapsed", on_change=_gsearch_go)
+        if q: st.caption("Kết quả dạng bảng ở bên dưới thanh đầu trang.")
 # UX 06/11: thanh "Việc cần làm" – vào từ cảnh báo chỉ thấy 1 việc + 3 bước, không nhiễu
 FOCUS_STEPS = {
     "tracking": ("Trang Tracking › tab 📦 THEO DÕI", ["Tìm số PO ở ô lọc", "Đổi trạng thái / ETA (Delivered cần ảnh)", "Bấm Lưu"]),
@@ -13660,6 +13715,7 @@ with st.container(key="crm_header"):
                 st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 HELP.render(NAV_PAGES, NAV_LABELS, _nav)   # 16/11 nút nổi ✨ How to use góc dưới phải (erp_help_ai)
+render_gsearch_results(safe_str(st.session_state.get("gsearch")))
 if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
 if st.session_state.get("_gs_record"): gsearch_record_dialog(st.session_state.pop("_gs_record"))
 render_focus_bar()
