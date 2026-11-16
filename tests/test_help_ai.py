@@ -85,3 +85,23 @@ def test_secret_found_inside_section_and_reason(monkeypatch):
     H.ask_gemini.clear()
     monkeypatch.setattr(H.httpx, "post", lambda *a, **k: R(400, {"error": {"message": "API key not valid."}}))
     a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and "key Gemini sai" in a["err"]
+
+
+def test_unknown_model_names_fall_back_to_listed_flash(monkeypatch):
+    """Google bỏ tên model đặt sẵn (404) → hỏi danh sách model, dùng bản Flash mới nhất (bỏ image/tts/preview)."""
+    H.ask_gemini.clear(); H.flash_models.clear(); urls = []
+    listing = {"models": [{"name": "models/gemini-3.0-flash", "supportedGenerationMethods": ["generateContent"]},
+                          {"name": "models/gemini-3.0-flash-image", "supportedGenerationMethods": ["generateContent"]},
+                          {"name": "models/gemini-3.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
+                          {"name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"]},
+                          {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]}]}
+    def post(url, headers, json, timeout):
+        urls.append(url)
+        if "gemini-3.0-flash:" in url: return R(200, {"candidates": [{"content": {"parts": [{"text": "1. Bấm\nMỤC: Kho hàng và giá mua kho\nTAB: Kho hàng"}]}}]})
+        return R(404, {})
+    monkeypatch.setattr(H.httpx, "post", post)
+    monkeypatch.setattr(H.httpx, "get", lambda *a, **k: R(200, listing))
+    monkeypatch.setattr(H, "_secret", lambda n: "KEY1" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("tồn kho", "")
+    assert a["src"] == "ai" and a["page"] == "Kho hàng" and "gemini-3.0-flash:" in urls[-1], urls
+    assert H.flash_models("KEY1", "KEY1")[0] == "gemini-3.0-flash"
