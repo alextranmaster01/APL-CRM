@@ -16792,7 +16792,12 @@ if t3:
                        "vào cột Hình ảnh của form, form không có cột ảnh thì thêm cột 'Image'")
         if st.session_state.get("_q_ap_warn"):   # giữ nhắc AP qua rerun sau khi lưu
             st.warning(st.session_state.pop("_q_ap_warn"))
-        if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))):
+        # 16/11 anh Alex: báo giá Torex có file trên Drive (đã XUẤT) nhưng không có trong Lịch sử vì chưa bấm 💾 LƯU.
+        # Từ nay XUẤT = tự LƯU LỊCH SỬ trước (bản sửa đổi -R1… nếu đổi, không đổi thì giữ bản cũ), lưu được rồi mới xuất file / lên Drive.
+        if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", help="Tự lưu Lịch sử báo giá trước rồi mới xuất file + lưu Google Drive",
+                        disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))):
+            st.session_state.update(_q_autosave=True, _q_export_next=True)
+        if st.session_state.pop("_q_export_go", False):
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
             _qa_rows = st.session_state.quote_df.to_dict("records"); _qa = qa_cfg()
@@ -16892,7 +16897,9 @@ if t3:
         if _same_q and not _q_other_cust:
             st.caption(f"ℹ️ Báo giá {quote_no.strip()} đã lưu trước đó" + (f" (bởi {', '.join(_q_other_user)})" if _q_other_user else "") +
                        " – lưu lại sẽ tạo BẢN SỬA ĐỔI mới (…-R1, -R2…), bản cũ giữ nguyên (lịch sử không ghi đè).")
-        if c_sv.button("💾 LƯU LỊCH SỬ (QUAN TRỌNG)", type="primary", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))):
+        _q_auto, _q_then_export = st.session_state.pop("_q_autosave", False), st.session_state.pop("_q_export_next", False)
+        if c_sv.button("💾 LƯU LỊCH SỬ (QUAN TRỌNG)", type="primary", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))) or _q_auto:
+            if _q_auto: st.caption("📤 Xuất báo giá: đang lưu Lịch sử báo giá trước…")
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
             if not cust_name: st.error("Chọn khách!")
@@ -17000,9 +17007,11 @@ if t3:
                     if QA.needs_approval(_q_rows, _qa):
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
+                    if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
                     st.rerun()
                 except _QuoteUnchanged as e:
                     st.session_state["_quote_saved_msg"]=f"Không có thay đổi so với bản {e}; kiểm tra giá mua mới cần lưu."
+                    if _q_then_export: st.session_state["_q_export_go"] = True   # đã có trong lịch sử -> xuất luôn
                     st.session_state["_q_newbuy_open"]=True;st.rerun()
                 except _QuoteNoTaken as e:
                     st.error(f"Số báo giá {quote_no.strip()} vừa được người khác lưu cho khách {e} – bấm '🔢 Số tự động' để lấy số mới rồi lưu lại.")
