@@ -20,6 +20,10 @@ def app():
             exec(compile(mod, "streamlit_app.py", "exec"), ns)
         except BaseException as e:   # st.stop / thiếu secrets / UI
             SKIPPED.append((node.lineno, type(e).__name__))
+    try:   # form đăng nhập cấp module dừng giữa chừng (st.stop) → main còn ngữ cảnh form → AppTest chạy sau trong cùng bộ lỗi "button can't be used in st.form"
+        import streamlit as _st
+        if getattr(_st._main, "_form_data", None): _st._main._form_data = None
+    except Exception: pass
     ns.setdefault("supabase", None)
     ns.setdefault("CURRENT_USER", None)  # no authenticated UI is executed by this loader
     class _App(types.SimpleNamespace):

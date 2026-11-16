@@ -22,7 +22,8 @@ Phần khai hải quan: tự check tên hàng ứng với mã HS nào, thuế NK
 
 ## Test
 - tests/test_hs_suggest.py 9 PASS (ưu tiên nguồn, payload, parse, cache, lưu/thiếu cột, AppTest hỏi lại→lưu, AI lỗi → dùng mã đã khai, cột Mã HS + Excel).
-- Toàn bộ tests + tests-erp + tests-audit/test_*: 4069 PASS (test_sti_reference_visual_100 cần fetch sâu, giống trước).
+- Toàn bộ tests + tests-erp + tests-audit/test_*: 4077 PASS (gồm test_sti_reference_visual_100 + test_customs_quick chạy chung bộ).
+- Sửa lỗi test có sẵn: tests-audit/_load.py nạp streamlit_app để lại ngữ cảnh form đăng nhập trên st._main → AppTest chạy sau (test_customs_quick, test_hs_suggest) lỗi "button can't be used in st.form" khi chạy chung bộ. Nay _load xoá ngữ cảnh đó.
 - e2e tests-audit/e2e_goi_y_hs (serve.py cổng 8594 Gemini giả + e2e_goi_y_hs.py): 12/12 PASS. Ảnh: project-files audit/goi_y_hs_20261116/.
 
 ## Lần sau
