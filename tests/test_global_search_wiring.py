@@ -1,0 +1,48 @@
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+import unittest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from erp_global_search import key, SOURCES
+
+class SearchWiringTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = Path(__file__).resolve().parents[1] / 'streamlit_app.py'
+        tree=ast.parse(path.read_text(encoding='utf-8'))
+        names={'_gs_business_hits','gsearch_hits','_gs_pick','_gs_open_record'}
+        cls.nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
+    def setUp(self):
+        self.db={'crm_items':[{'sku':'SKU-9','specs':'CYLINDER'}],
+                 'crm_quotations_log':[{'quote_no':'Q-9','item_code':'SKU-9','customer':'A'}]}
+        self.state={'main_nav':'Dashboard','gsearch':'CYLINDER'}
+        self.ns={'st':SimpleNamespace(session_state=self.state),
+                 'CURRENT_USER':{'role':'Admin'},'MY_CUSTOMERS':[],
+                 'NAV_PAGES':{p for _,_,p in SOURCES},'can':lambda p:True,
+                 'safe_str':lambda v: '' if v is None else str(v),
+                 'norm_key':key,'po_key':key,'_gs_groups':lambda:[],
+                 'fetch_all_rows':lambda t:self.db.get(t,[]),'global_search':lambda q:[],
+                 'customer_match':lambda a,b:key(a)==key(b)}
+        exec(compile(ast.Module(self.nodes,[]),'streamlit_app.py','exec'),self.ns)
+    def test_header_finds_unopened_sources_from_every_active_page(self):
+        for page in self.ns['NAV_PAGES']:
+            self.state['main_nav']=page
+            hits=self.ns['gsearch_hits']('CYLINDER')
+            self.assertIn('🔎 Danh mục item',hits)
+            self.assertIn('🔎 Báo giá',hits)
+    def test_click_preview_then_open_quote_uses_exact_identifier(self):
+        hit=self.ns['gsearch_hits']('CYLINDER')['🔎 Báo giá'][0]
+        _,kind,value=hit
+        self.ns['_gs_pick'](kind,value)
+        self.assertEqual(self.state['_gs_record']['row']['quote_no'],'Q-9')
+        self.ns['_gs_open_record'](value)
+        self.assertEqual(self.state['_pending_nav'],'Báo giá')
+        self.assertEqual(self.state['_panel_q'],'history')
+        self.assertEqual(self.state['gsearch'],'Q-9')
+    def test_sales_hidden_customer_cannot_seed_related_results(self):
+        self.ns['CURRENT_USER']={'role':'Sales'}
+        self.ns['MY_CUSTOMERS']=['B']
+        self.assertNotIn('Báo giá',self.ns['_gs_business_hits']('CYLINDER'))
+
+if __name__ == '__main__':unittest.main()

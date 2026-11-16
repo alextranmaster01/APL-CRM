@@ -1235,6 +1235,14 @@ def search_box(key, placeholder="Tìm…", width=240):
     """15/11 anh Alex: mọi tab dùng CHUNG 1 ô 🔍 ở thanh đầu. Ở tab không vẽ ô nhập nữa: gõ ở 🔍 thì chữ đổ vào đây,
     có chữ thì hiện chip "🔍 chữ ✕" (bấm ✕ bỏ lọc). Trả về chữ đang lọc như ô cũ."""
     st.session_state.setdefault("_page_search_keys", {}).setdefault(st.session_state.get("main_nav"), {})[key] = placeholder
+    # Panels can register after the header search callback has already run.
+    # Apply that search when the panel opens, including previously saved filters.
+    revision = st.session_state.get("_gsearch_revision", 0)
+    applied = st.session_state.setdefault("_gsearch_applied", {})
+    if (st.session_state.get("_gsearch_page") == st.session_state.get("main_nav")
+            and applied.get(key, 0) < revision):
+        st.session_state[key] = safe_str(st.session_state.get("gsearch"))
+        applied[key] = revision
     q = safe_str(st.session_state.get(key))
     if q: st.button(f"🔍 {q[:30]}  ✕", key=f"{key}__x", help="Đang lọc theo chữ này · bấm để bỏ lọc", on_click=search_clear, args=(key,))
     return q
@@ -9954,22 +9962,69 @@ def po_open(q):
 def _gsearch_go():
     """Gõ ở 🔍 chung: lọc luôn danh sách của tab đang mở (mọi ô lọc tab đó đã đăng ký qua search_box)."""
     q = safe_str(st.session_state.get("gsearch"))
+    st.session_state["_gsearch_page"] = st.session_state.get("main_nav")
+    st.session_state["_gsearch_revision"] = st.session_state.get("_gsearch_revision", 0) + 1
     for k in (st.session_state.get("_page_search_keys") or {}).get(st.session_state.get("main_nav"), {}): st.session_state[k] = q
 
 GS_TARGET = {"cust": ("Quản lý PO", "_po_kw_next"), "item": ("Kho hàng", "search_pur"), "serial": ("Giao nhận & sửa chữa", "repair_search")}
 def _gs_pick(kind, val):
     """Bấm 1 kết quả ở 🔍: PO/PO NCC/HĐ → mở hồ sơ PO (có nút làm tiếp); khách/mã hàng/serial → mở đúng tab đã lọc sẵn."""
+    if kind == "record":
+        st.session_state["_gs_record"] = val
+        return
     st.session_state["gsearch"] = ""
+    st.session_state.pop("_gsearch_page", None)
     if kind == "po": po_open(val); return
     page, key = GS_TARGET[kind]
     st.session_state[key] = val
     if kind == "cust": st.session_state["_po_filters_reset_next"] = True
     st.session_state["_pending_nav"] = page
 
+def _gs_business_hits(q):
+    from erp_global_search import search
+    scoped = CURRENT_USER["role"] == "Sales" and bool(MY_CUSTOMERS)
+    shared = {"crm_items", "crm_item_aliases", "crm_suppliers", "crm_import_data", "crm_misa_stock"}
+    def visible(table, row):
+        if not scoped: return True
+        customer = safe_str(row.get("customer") or row.get("customer_name") or row.get("partner"))
+        if table == "crm_customers": customer = safe_str(row.get("short_name"))
+        if customer: return any(customer_match(c, customer) for c in MY_CUSTOMERS)
+        if table in shared: return True
+        # Customer-less rows cannot safely be attributed by a potentially reused PO.
+        return False
+    return search(q, fetch_all_rows, NAV_PAGES, visible=visible, pay_supplier=can("pay_supplier"))
+
+
+def _gs_open_record(hit):
+    page, row = hit["page"], hit["row"]
+    # Open the result using its own identifier, even when found via an alias.
+    query = next((safe_str(row.get(f)) for f in
+                  ("quote_no", "po_number", "po_no", "sku", "item_code", "alias_code", "serial_no", "project_code")
+                  if safe_str(row.get(f))), hit["query"])
+    st.session_state["gsearch"] = query
+    st.session_state["_gsearch_page"] = page
+    st.session_state["_gsearch_revision"] = st.session_state.get("_gsearch_revision", 0) + 1
+    for k in (st.session_state.get("_page_search_keys") or {}).get(page, {}): st.session_state[k] = query
+    if page == "Báo giá":
+        st.session_state["_panel_q"] = "history"
+        for k in ("qh_cust", "qh_year", "qh_month"): st.session_state[k] = "(Tất cả)"
+    st.session_state["_pending_nav"] = page
+
+
+@st.dialog("🔎 Kết quả tìm kiếm", width="large")
+def gsearch_record_dialog(hit):
+    from erp_global_search import values
+    st.markdown(f"**{_esc(hit['label'])}**")
+    st.caption(hit["page"])
+    st.dataframe(pd.DataFrame([{"Thông tin": k, "Giá trị": " · ".join(values(v))}
+                              for k, v in hit["row"].items()]), hide_index=True, width="stretch")
+    st.button(f"Mở {hit['page']}", key="gs_record_open", type="primary", on_click=_gs_open_record, args=(hit,))
+
+
 def gsearch_hits(q, per=6):
-    """Kết quả ô 🔍 chia nhóm, chỉ đọc bảng đã cache (không gọi DB thêm). {nhóm: [(nhãn, loại, giá trị)]}"""
+    """Kết quả mọi nguồn được cấp quyền, dùng cache phân trang của fetch_all_rows."""
     Q, out = norm_key(q), {}
-    if len(Q) < 2: return out
+    if not Q: return out
     gs = _gs_groups(); allowed = {po_key(g["number"]) for g in gs}
     U = safe_str(q).upper()
     po = [g for g in gs if Q in norm_key(g["number"])][:per] or global_search(q)[:per]
@@ -9991,6 +10046,8 @@ def gsearch_hits(q, per=6):
     if "Giao nhận & sửa chữa" in NAV_PAGES:
         out["🔧 Serial / phiếu"] = [(f"{safe_str(r.get('serial_no')) or safe_str(r.get('job_key'))} · {safe_str(r.get('item_name'))} · {safe_str(r.get('customer'))}"[:70], "serial", safe_str(r.get("serial_no")) or safe_str(r.get("job_key")))
                                    for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived") and (Q in norm_key(r.get("serial_no")) or Q in norm_key(r.get("job_key")))][:per]
+    for label, records in _gs_business_hits(q).items():
+        out[f"🔎 {label}"] = [(h["label"], "record", h) for h in records]
     return {k: v for k, v in out.items() if v}
 
 ITEM_CODE_JUNK = {"", "na", "none", "null", "nan", "0"}
@@ -10068,15 +10125,19 @@ def render_gsearch():
     """Ô 🔍 chung thanh đầu (anh Alex 15/11): bình thường chỉ là icon, bấm mới bung; gõ là lọc tab đang mở + gợi ý chia nhóm."""
     q = safe_str(st.session_state.get("gsearch"))
     with st.popover(f"🔍 {q[:14]}" if q else "🔍"):   # 15/11 anh Alex: không tooltip hướng dẫn
-        st.text_input("Tìm", key="gsearch", placeholder="Gõ số PO, khách, mã hàng…", label_visibility="collapsed", on_change=_gsearch_go)
+        st.text_input("Tìm", key="gsearch", placeholder="Tên, item, specs, code, PO, khách, serial…", label_visibility="collapsed", on_change=_gsearch_go)
         if not q: return
         render_item_history(q)
         hits = gsearch_hits(q)
-        if not hits: st.caption("Không thấy kết quả ở tab khác."); return
-        for grp, rows in hits.items():
-            st.markdown(f"**{grp}**")
-            for i, (lab, kind, val) in enumerate(rows):
-                st.button(lab, key=f"gs_{kind}_{grp[:2]}_{i}", width="stretch", on_click=_gs_pick, args=(kind, val))
+        if not hits: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem."); return
+        st.caption("Tìm trên toàn bộ nguồn dữ liệu được phép xem, ở mọi tab.")
+        show_all = st.checkbox("Xem tất cả kết quả", key="gs_show_all")
+        for group_index, (grp, rows) in enumerate(hits.items()):
+            st.markdown(f"**{grp} ({len(rows)})**")
+            shown = rows if show_all else rows[:6]
+            for i, (lab, kind, val) in enumerate(shown):
+                st.button(lab[:220], key=f"gs_{kind}_{group_index}_{i}", width="stretch", on_click=_gs_pick, args=(kind, val))
+            if len(shown) < len(rows): st.caption(f"Đang hiện {len(shown)}/{len(rows)} · chọn Xem tất cả kết quả để xem đủ.")
 # UX 06/11: thanh "Việc cần làm" – vào từ cảnh báo chỉ thấy 1 việc + 3 bước, không nhiễu
 FOCUS_STEPS = {
     "tracking": ("Trang Tracking › tab 📦 THEO DÕI", ["Tìm số PO ở ô lọc", "Đổi trạng thái / ETA (Delivered cần ảnh)", "Bấm Lưu"]),
@@ -13541,7 +13602,7 @@ url_keep_sync(_nav); tab_keeper()
 if st.session_state.get("_v4_last_page") != _nav:
     st.session_state["_v4_menu_open"] = False
     st.session_state["_v4_last_page"] = _nav
-    st.session_state["gsearch"] = ""   # sang tab khác: ô 🔍 trống, không mang chữ tab cũ
+    if safe_str(st.session_state.get("gsearch")): _gsearch_go()   # ô chung giữ từ khóa khi đổi tab
 # R1: top navigation and native sidebar are sufficient; remove redundant hamburger.
 _menu_open = False
 st.session_state["_v4_menu_open"] = False
@@ -13600,6 +13661,7 @@ with st.container(key="crm_header"):
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 HELP.render(NAV_PAGES, NAV_LABELS, _nav)   # 16/11 nút nổi ✨ How to use góc dưới phải (erp_help_ai)
 if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
+if st.session_state.get("_gs_record"): gsearch_record_dialog(st.session_state.pop("_gs_record"))
 render_focus_bar()
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
