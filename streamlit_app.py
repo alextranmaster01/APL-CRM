@@ -14358,10 +14358,10 @@ if t1:
             if SEE_COST and SEE_PRICE:
                 # 16/11 anh Alex chọn: số chính = theo giá mua thật (bảng chi phí PO); theo giá khai HQ ở dòng phụ
                 kpi(c3, "Lợi nhuận sau phí", fmt_short(profit_th) if profit_th is not None else "—",
-                    f"Theo giá mua thật · theo giá khai HQ {fmt_short(profit_total)}" if profit_th is not None else "Chưa đủ dữ liệu chi phí",
+                    f"Theo báo giá (lãi thật) · sổ sách theo giá khai HQ {fmt_short(profit_total)}" if profit_th is not None else "Chưa đủ dữ liệu chi phí",
                     "good" if profit_th is not None and profit_th > 0 else "bad" if profit_th is not None and profit_th < 0 else "")
                 kpi(c4, "Biên lợi nhuận", f"{margin_th:.1f}%" if margin_th is not None else "—",
-                    f"Theo giá mua thật · theo giá khai HQ {margin_pct:.1f}% · trên {fmt_short(margin_base)}" if margin_th is not None else "Chưa có doanh số và lợi nhuận cùng nguồn",
+                    f"Theo báo giá (lãi thật) · sổ sách theo giá khai HQ {margin_pct:.1f}% · trên {fmt_short(margin_base)}" if margin_th is not None else "Chưa có doanh số và lợi nhuận cùng nguồn",
                     "good" if margin_th is not None and margin_th >= 15 else "warn" if margin_th is not None and margin_th >= 10 else "bad" if margin_th is not None else "")
                 if kho_rev:
                     note("ⓘ Biên lợi nhuận là ước tính trên các dòng có doanh số và lợi nhuận trong bảng chi phí, "

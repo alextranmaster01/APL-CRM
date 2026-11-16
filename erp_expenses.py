@@ -251,6 +251,8 @@ PO_PARTS = [('Tiền mua NCC', 'Total buying price(VND)'), ('GAP', 'GAP'), ('End
             ('Buyer', 'Buyer(%)'), ('Quản lý', 'Management fee(%)'), ('Thuế NK', 'Import tax(%)'),
             ('VAT NK', 'VAT'), ('Vận chuyển tạm tính', 'Transportation')]
 STANDARD = [label for label, _ in PO_PARTS[:5]]
+# 16/11 anh Alex: lãi sổ sách (giá khai HQ) = giá bán − giá khai − thuế NK theo khai; các khoản dưới KHÔNG được coi là chi phí sổ sách.
+BOOK_EXCLUDED = ['GAP', 'End user', 'Buyer', 'Quản lý', 'VAT NK', 'Vận chuyển tạm tính']
 
 def _money(value):
     """Decimal, or None when the cell is missing/blank/invalid (never silently 0)."""
@@ -312,6 +314,8 @@ def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):
             dec = [HQ.declared(i, hq_r, t) for i, t in zip(items, tx)]
             sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] += sum((HQ.gap(i, hq_r, t) for i, t in zip(items, tx)), Decimal(0))
             sums['Tiền mua NCC'] = sum((d for d, _ in dec), Decimal(0)); sums['Thuế NK'] = sum((t for _, t in dec), Decimal(0))
+            for l in BOOK_EXCLUDED: sums[l] = Decimal(0)   # 16/11 anh Alex: không phải chi phí trên sổ sách
+            sums['Hoàn lại (payback)'] = Decimal(0)
             items = [HQ.hq_item(i, hq_r, t) for i, t in zip(items, tx)]
         row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
@@ -418,7 +422,8 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         if rep['ship_error']: st.warning(rep['ship_error'])
         if rep['scopes'][PENDING]:
             st.info(f"Còn {_vnd(rep['scopes'][PENDING])} VND chờ đối soát: Net Profit chưa chốt.")
-        lines = [(l + (' (giá khai HQ)' if l in ('Tiền mua NCC', 'Thuế NK') else ''), t[l], 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
+        lines = [(l + (' (giá khai HQ)' if l in ('Tiền mua NCC', 'Thuế NK') else ''), t[l], 'Không phải chi phí sổ sách (chỉ có ở lãi theo báo giá)' if l in BOOK_EXCLUDED
+                  else 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
         lines += [('Điều chỉnh vận chuyển thực tế', -rep['ship_delta'], 'Bill thực thay số tạm tính'),
                   ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
                   ('Chi phí phát sinh · đơn hàng', rep['extra'][FOR_PO], 'Chia xuống item theo trị giá, trừ lãi PO'),

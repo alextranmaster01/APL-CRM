@@ -34,3 +34,12 @@ def test_distinct_full_data_per_row_still_summed():
 def test_po_view_not_multiplied():
     rows, tot = H.po_view(ROWS, "NEXGA-AJAX", "VTN00001451")
     assert len(rows) == 2 and tot["Trị giá bán"] == 21600000
+
+
+def test_book_profit_excludes_enduser_buyer_gap():
+    """16/11 anh Alex: lãi sổ sách = giá bán − giá khai − thuế NK theo khai, ≈ 5% (không trừ End user/Buyer/GAP...)."""
+    it = {"Item code": "X", "Total price(VND)": 100000000, "Total buying price(VND)": 50000000, "Import tax(%)": 5000000,
+          "End user(%)": 20000000, "Profit(VND)": 25000000}
+    dv, dt = H.declared(it)                               # 100tr × (95% − 10%) = 85tr, thuế 8,5tr
+    assert (dv, dt) == (Decimal("85000000.00"), Decimal("8500000.0000"))
+    assert H.hq_item(it)["Profit(VND)"] == Decimal(100000000) - dv - dt == Decimal("6500000")
