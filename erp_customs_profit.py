@@ -26,26 +26,32 @@ def full_data(row):
 SALE, TAX = 'Total price(VND)', 'Import tax(%)'
 
 
-def declared(item, rate=HQ_RATE):
-    """16/11 anh Alex: giá nhập khai = giá bán × (rate − t), rate = 1 − %profit, t = thuế NK%/giá mua của item.
+def tax_rate(item):
+    """Thuế NK % mặc định của 1 dòng = thuế NK / giá mua (bảng chi phí PO)."""
+    buy, tax = _d(item.get(BUY)), _d(item.get(TAX))
+    return tax / buy if buy else Decimal(0)
+
+
+def declared(item, rate=HQ_RATE, t=None):
+    """16/11 anh Alex (file Excel): giá khai = giá bán × (rate − t), rate = 1 − %profit; t = thuế NK % (sửa được từng dòng, mặc định tax_rate).
     Trả (giá nhập khai, thuế NK tính trên giá khai)."""
-    buy, tax, sale = _d(item.get(BUY)), _d(item.get(TAX)), _d(item.get(SALE))
-    t = tax / buy if buy else Decimal(0)
+    sale = _d(item.get(SALE))
+    t = tax_rate(item) if t is None else Decimal(str(t))
     dv = max(sale * (Decimal(str(rate)) - t), Decimal(0))
     return dv, dv * t
 
 
-def gap(item, rate=HQ_RATE):
+def gap(item, rate=HQ_RATE, t=None):
     """Lãi HQ − lãi lý thuyết = (giá mua + thuế NK theo PO) − (giá khai + thuế NK theo giá khai)."""
-    dv, dt = declared(item, rate)
+    dv, dt = declared(item, rate, t)
     return _d(item.get(BUY)) + _d(item.get(TAX)) - dv - dt
 
 
-def hq_item(item, rate=HQ_RATE):
+def hq_item(item, rate=HQ_RATE, t=None):
     """Bản sao 1 dòng full_data: giá mua/thuế NK = theo giá khai, lãi = lãi HQ; giữ 'Lãi lý thuyết'."""
-    dv, dt = declared(item, rate)
+    dv, dt = declared(item, rate, t)
     out = dict(item, **{'Lãi lý thuyết': _d(item.get('Profit(VND)')), 'Giá mua khai HQ': dv, 'Thuế NK khai HQ': dt})
-    if item.get('Profit(VND)') not in (None, ''): out['Profit(VND)'] = _d(item.get('Profit(VND)')) + gap(item, rate)
+    if item.get('Profit(VND)') not in (None, ''): out['Profit(VND)'] = _d(item.get('Profit(VND)')) + gap(item, rate, t)
     return out
 
 
@@ -53,13 +59,22 @@ def _k(v): return str(v or '').strip().casefold()
 
 
 def saved_rates(lines):
-    """% khai HQ ĐÃ LƯU theo PO khách (formula '=SALE*(1-p%-T)', p = % profit ở crm_customs_valuation_lines). PO chưa lưu -> HQ_RATE (tạm tính)."""
+    """% khai HQ ĐÃ LƯU (crm_customs_valuation_lines.formula '=SALE*(1-p%-t%)'): key (khách, PO khách) -> 1 − p;
+    key (khách, PO khách, mã hàng) -> t đã sửa của dòng. PO chưa lưu -> HQ_RATE + thuế theo bảng chi phí (tạm tính)."""
     import re
     out = {}
     for l in lines or []:
-        m = re.match(r'=SALE\*\(1-([0-9.]+)%-T\)', str(l.get('formula') or ''))
-        if m: out[(_k(l.get('customer')), _k(l.get('customer_po')))] = 1 - Decimal(m.group(1)) / 100
+        m = re.match(r'=SALE\*\(1-([0-9.]+)%-([0-9.]+%|T)\)', str(l.get('formula') or ''))
+        if not m: continue
+        key = (_k(l.get('customer')), _k(l.get('customer_po')))
+        out[key] = 1 - Decimal(m.group(1)) / 100
+        if m.group(2) != 'T': out[key + (_k(l.get('item_code')),)] = Decimal(m.group(2)[:-1]) / 100
     return out
+
+
+def tax_for(rates, customer, po, item):
+    """Thuế NK % đã lưu cho dòng (None = dùng thuế bảng chi phí PO)."""
+    return (rates or {}).get((_k(customer), _k(po), _k(item.get('Item code'))))
 
 
 def rate_for(rates, customer, po):
@@ -73,7 +88,7 @@ def with_hq(hist, rate=HQ_RATE, rates=None):
     for h in hist or []:
         r = dict(h); r['profit_theory_vnd'] = h.get('profit_vnd')
         rt = (rates or {}).get((_k(h.get('customer')), _k(h.get('quote_no'))), rate)
-        g = sum((gap(i, rt) for i in full_data(h)), Decimal(0))
+        g = sum((gap(i, rt, tax_for(rates, h.get('customer'), h.get('quote_no'), i)) for i in full_data(h)), Decimal(0))
         if g and h.get('profit_vnd') is not None and h.get('profit_vnd') == h.get('profit_vnd'):   # bỏ None/NaN
             r['profit_vnd'] = float(_d(h.get('profit_vnd')) + g)
         out.append(r)
@@ -84,10 +99,10 @@ ITEM_VIEW = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", '
              (BUY, 'Giá mua PO'), (TAX, 'Thuế NK PO'), ('Giá mua khai HQ', 'Giá mua khai HQ'), ('Thuế NK khai HQ', 'Thuế NK khai HQ'), ('Lãi lý thuyết', 'Lãi lý thuyết'), ('Profit(VND)', 'Lãi theo HQ')]
 
 
-def po_view(hist, customer, po, rate=HQ_RATE):
+def po_view(hist, customer, po, rate=HQ_RATE, taxes=None):
     """Bảng item 1 PO khách: giá mua PO → giá khai HQ (rate) + 2 mức lãi. Trả (rows, tổng)."""
     k = lambda v: str(v or '').strip().casefold()
-    items = [hq_item(i, rate) for h in hist if k(h.get('customer')) == k(customer) and k(h.get('quote_no')) == k(po) for i in full_data(h)]
+    items = [hq_item(i, rate, (taxes or {}).get(k(i.get('Item code')))) for h in hist if k(h.get('customer')) == k(customer) and k(h.get('quote_no')) == k(po) for i in full_data(h)]
     rows = [{lab: (float(_d(i.get(col))) if lab not in ('Mã hàng', 'Tên hàng') else str(i.get(col) or '')) for col, lab in ITEM_VIEW} for i in items]
     tot = {lab: sum(r[lab] for r in rows) for _, lab in ITEM_VIEW[2:]}
     return rows, tot

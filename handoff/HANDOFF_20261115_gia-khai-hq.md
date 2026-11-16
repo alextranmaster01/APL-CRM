@@ -50,3 +50,9 @@ Ví dụ test: bán 100tr, mua 80tr, thuế 8tr (10%), 5% profit → khai 85tr, 
 
 ## Đợt 7 (16/11 9:05) – CHỐT theo file Excel anh Alex
 Giá khai = đơn giá PO (giá bán) × ((100 − %profit)% − thuế NK%). Ví dụ Excel: 333.000 × (95% − 3%) = 306.360. Quay lại công thức đợt 5 (PR #280), bỏ /(1+t) của PR #281 (revert). Test: tests/test_customs_profit.py::test_excel_example_333000_3pct.
+
+## Đợt 8 (16/11 9:40) – % profit + thuế NK % sửa được
+- Ô "% profit" (mặc định 5) + bảng nhỏ "✎ Thuế NK % từng dòng" (data_editor dữ liệu cố định theo base để Streamlit không xoá số sửa khi bảng giá tính lại; key `cv_quick_ed_<po>`).
+- Mặc định thuế = thuế NK/giá mua (bảng chi phí PO) hoặc số đã lưu lần trước. Lưu formula `=SALE*(1-p%-t%)` từng dòng.
+- `saved_rates` trả thêm key (khách, PO khách, mã hàng) -> t; `tax_for`; declared/gap/hq_item/po_view/cost_report/with_hq nhận t → Net Profit mọi tab theo thuế đã sửa.
+- Test: tests/test_customs_quick.py::EditTax (550.000 × (95% − 3%), lưu, Chi phí = Dashboard).
