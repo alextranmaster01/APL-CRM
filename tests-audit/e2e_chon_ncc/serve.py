@@ -12,6 +12,10 @@ if not getattr(c, "_seeded", False):
         raise Exception(f"rpc {self.name} không có trong bản giả")
     fake.RPC.execute = rpc
     db["crm_suppliers"] = [{"id": 1 + i, "supp_code": f"S{i}", "short_name": n} for i, n in enumerate(("HUAWEI TECH", "SHENZHEN ABC", "OMRON VN"))]
-    db["crm_customs_names"] = [{"item_key": "c:abc1", "item_code": "ABC-1", "item_name": "Cảm biến", "customs_name": "Proximity sensor"}]
+    db["crm_customs_names"] = [{"item_key": "c:abc1", "item_code": "ABC-1", "item_name": "Cảm biến", "customs_name": "Proximity sensor", "vat_name": "Cảm biến tiệm cận"}]
+    db.setdefault("db_customer_orders", []).append({"id": 801, "customer": "KH AN", "po_number": "AN-1", "order_date": "2026-11-10", "item_code": "ABC-1",
+                                                    "item_name": "Cảm biến", "qty": 2, "unit_price": 500000, "total_price": 1000000})
+    db.setdefault("crm_payments", []).append({"id": 901, "partner": "KH AN", "po_no": "AN-1", "type": "KH", "payment_status": "Đợi xuất hóa đơn",
+                                              "amount": 1000000, "delivered_date": "2026-11-12"})
     db.setdefault("crm_purchases", []).append({"id": 99, "no": "1", "item_code": "ABC-1", "item_name": "Cảm biến", "specs": "X1", "qty": 1, "buying_price_rmb": 10, "exchange_rate": 3500, "buying_price_vnd": 35000, "supplier_name": "Keyence Kho"})
 runpy.run_path(os.environ.get("APP", R + "/streamlit_app.py"), run_name="__main__")
