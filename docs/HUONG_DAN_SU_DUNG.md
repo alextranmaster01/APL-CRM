@@ -104,6 +104,7 @@ Nhận hàng: 📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết) hoặc 💾 Lư
 🚛 Kiện hàng & HQ: hàng nhập khẩu chọn tờ khai → gắn tờ khai với PO → Lưu (bước Hàng về/HQ của hàng nhập khẩu chỉ xong khi đã nhận hàng + gắn tờ khai). Invoice(HQ) nằm ở đây.
 🧪 QC: chọn Đạt / Lỗi từng dòng, nhập SL lỗi → Lưu QC.
 Bảng giá khai nhập khẩu: chọn PO → nhập % → ⬇ Xuất Excel, không cần tạo lô. Giá khai HQ dùng tính Net Profit mọi tab.
+🔎 Gợi ý mã HS & thuế NK (Tracking › Giao nhận): chọn hoặc gõ món hàng → app hiện mã HS đã khai trước đây (đã lưu theo mã hàng, tờ khai ECUS, IMPORT DATA) → bấm ✨ Hỏi AI mã HS & thuế; AI chưa chắc sẽ hỏi lại (chất liệu, công dụng…), gõ trả lời rồi bấm ✨ Trả lời & hỏi lại AI → kiểm Mã HS, Thuế NK % → 💾 Lưu cho mã hàng. Mã HS đã lưu tự hiện ở Bảng giá khai nhập khẩu và file Excel khai HQ.
 ![① Tab 🚛 KIỆN HÀNG & HQ: kiện hàng, tờ khai, giá khai nhập khẩu, QC](hai_quan.jpg)
 
 ## Giao nhận & sửa chữa | Sửa chữa & bảo hành
