@@ -4183,7 +4183,7 @@ CAT_COL = "Loại hàng"
 # (has_logo, customs_method) -> Kiện hàng / Invoice(HQ) lấy làm mặc định "Đơn vị khai báo" (cùng 1 danh sách).
 LOGO_COL, DECL_COL = "Logo", "Khai báo"
 LOGO_OPTS = ["Có logo", "Không logo"]
-CUSTOMS_PROVIDERS = ["DHL", "OZ", "SH", "HABA", "HANKYU", "Other"]
+CUSTOMS_PROVIDERS = ["DHL", "OZ", "SH", "HABA", "HANKYU", "TT/AA", "FMA", "Local", "Other"]
 def po_missing_logo_decl(rows):
     """Số dòng PO chưa chọn Logo / Khai báo (rows = list dict hoặc DataFrame)."""
     rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
