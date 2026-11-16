@@ -8,7 +8,8 @@ import streamlit as st
 
 GUIDE = Path(__file__).with_name("docs") / "HUONG_DAN_SU_DUNG.md"
 IMG_DIR = Path(__file__).with_name("static") / "huong_dan"   # ảnh chụp bằng tests-audit/e2e_ask_apl/chup_anh_huong_dan.py
-MODELS = ("gemini-flash-latest", "gemini-2.5-flash")   # model đầu không còn → thử model sau
+MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite",
+          "gemini-flash-latest", "gemini-2.5-flash")
 API = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
 MAX_Q = 300
 _STOP = {"lam", "sao", "the", "nao", "cach", "o", "dau", "toi", "muon", "can", "duoc", "khong", "co", "va", "cho", "cua", "la", "de", "thi",
@@ -49,14 +50,18 @@ def search(q, secs, k=2):
     out = []
     for x, (pw, tw, btxt), f in zip(secs, docs, full):
         bset = set(btxt.split())
-        sc = sum(idf[w] * (2 * (w in pw) + 3 * (w in tw) + (w in bset)) for w in qw) + sum(p in btxt for p in pairs)
+        title_text = " ".join(_words(x["title"]))
+        # Vietnamese compounds such as 'thanh toán' must outrank an isolated
+        # 'thanh' in 'thanh đầu app'. Apply to every topic, not one FAQ.
+        sc = sum(idf[w] * (2 * (w in pw) + 3 * (w in tw) + (w in bset)) for w in qw) + 4 * sum(p in btxt or p in title_text for p in pairs)
         if sc: out.append((sc, x))
     return [x for _, x in sorted(out, key=lambda t: -t[0])[:k]]
 
 PROMPT = ("Bạn là trợ lý hướng dẫn dùng phần mềm APL CRM (công ty bán máy móc tự động hoá, bán dẫn). "
           "Chỉ dựa vào HƯỚNG DẪN bên dưới. Trả lời tiếng Việt, ngắn gọn (tối đa 120 từ), dạng các bước đánh số 1. 2. 3., "
-          "ghi rõ tab › tab con › tên nút. Không bịa nút hay tab không có trong hướng dẫn; không biết thì nói chưa có trong hướng dẫn "
-          "và gợi ý hỏi Giám đốc/Admin. Hai dòng cuối cùng ghi đúng dạng 'MỤC: <tiêu đề>' (phần sau dấu | của mục '## <khoá trang> | <tiêu đề>' "
+          "ghi rõ tab › tab con › tên nút. Không bịa nút hay tab không có trong hướng dẫn; không biết thì nói chưa có trong hướng dẫn và gợi ý hỏi Giám đốc/Admin. "
+          "Chưa rõ đối tượng hoặc thao tác thì hỏi một câu làm rõ, không trả hướng dẫn của một trang không liên quan. "
+          "Hai dòng cuối cùng ghi đúng dạng 'MỤC: <tiêu đề>' (phần sau dấu | của mục '## <khoá trang> | <tiêu đề>' "
           "hợp nhất, chép y nguyên) và 'TAB: <khoá trang>' của mục đó (không có thì 'MỤC: -' và 'TAB: -').\n\nHƯỚNG DẪN:\n")
 
 def _think(model):
@@ -85,7 +90,7 @@ def _post(key, model, body, timeout):
     if r.status_code >= 400:   # giữ lời Google để báo lý do (không chứa key)
         try: msg = r.json().get("error", {}).get("message", "")
         except Exception: msg = ""
-        raise RuntimeError(f"{r.status_code} {msg}"[:200])
+        raise RuntimeError(f"{r.status_code} {msg.replace(key, '<REDACTED>')}"[:200])
     return "".join(p.get("text", "") for p in (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", []))
 
 @st.cache_data(show_spinner=False, ttl=86400)
@@ -129,7 +134,7 @@ def model_diagnostics():
     except httpx.TimeoutException: return {"status": "timeout"}
     except Exception: return {"status": "connection_failed"}
 
-_GOOD, _DEAD = [], set()   # model chạy được gần nhất / model 404 (sống theo tiến trình)
+_GOOD, _DEAD = [], set()   # last working model / observed 404s (diagnostics only)
 
 @st.cache_data(show_spinner=False, ttl=7 * 86400, max_entries=300)
 def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
@@ -147,7 +152,9 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
         while pending and len(seen) < 8:
             m = pending.pop(0)
             m = str(m).strip().removeprefix("models/")
-            if m in _DEAD or m in seen: continue
+            # A prior 404 is not permanent: aliases, API permissions and service
+            # availability can change between questions. Only dedupe this request.
+            if m in seen: continue
             remaining = deadline - time.monotonic()
             if remaining <= 1: raise httpx.ReadTimeout("Gemini request budget exhausted")
             seen.add(m)
@@ -160,13 +167,16 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
             except httpx.TimeoutException as exc:
                 timed_out += 1
                 last_timeout = exc
-                if m in _GOOD: _GOOD.remove(m)
+                _GOOD[:] = [name for name in _GOOD if name != m]
                 if timed_out >= 2: raise
                 # One recovery only; do not make the user repeat the same question.
                 recovery = next((n for n in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest") if n not in seen), None)
                 if recovery: pending.insert(0, recovery)
                 continue
-            if txt is not None: _GOOD[:] = [m]; return True
+            if txt is not None:
+                _DEAD.discard(m)
+                _GOOD[:] = [m]
+                return True
             _DEAD.add(m)   # 404 → nhớ, lần sau bỏ qua
             replacement = _REPLACEMENTS.get(m)
             if replacement and replacement not in seen: pending.insert(0, replacement)
@@ -212,7 +222,8 @@ def why(err):
     if e.startswith("429"): return "Gemini hết hạn mức miễn phí, thử lại sau ít phút"
     if e.startswith("403"): return "key Gemini bị chặn hoặc chưa bật Gemini API cho project của key"
     if e.startswith("timeout"): return "Gemini trả lời quá chậm, thử hỏi lại"
-    if "model" in e.lower(): return "không có model Gemini dùng được"
+    if e.startswith(("500", "502", "503", "504")): return "dịch vụ Gemini tạm thời lỗi hoặc quá tải; đang hiển thị hướng dẫn có sẵn"
+    if "Không có model Gemini" in e: return "không có model Gemini dùng được"
     return "không kết nối được Gemini (" + e[:80] + ")"
 
 def answer(q, page_now=""):

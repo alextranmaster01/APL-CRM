@@ -119,6 +119,25 @@ def test_retired_model_follows_google_replacement_even_if_not_in_listing(monkeyp
         return Response(404, {'error': {'message': 'This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features.'}})
     monkeypatch.setattr(H.httpx, 'post', post)
     monkeypatch.setattr(H, 'flash_models', lambda *a: [])
-    assert H.ask_gemini('retired model', '', 'guide', 'fake')[0] == '1. Bấm'
+    assert H.ask_gemini('retired model', '', 'guide', 'fake', model='gemini-2.5-flash')[0] == '1. Bấm'
     assert len(calls) == 2 and 'gemini-3.5-flash-lite:' in calls[-1]
+
+
+def test_old_404_cache_cannot_disable_later_questions(monkeypatch):
+    H._DEAD.update([*H.MODELS, 'gemini-3.5-flash-lite'])
+    monkeypatch.setattr(H, 'flash_models', lambda *a: ['gemini-3.5-flash-lite'])
+    calls = []
+    def post(key, model, body, timeout):
+        calls.append(model)
+        return '1. Mở Thanh toán & xuất HĐ.\nMỤC: Xuất hóa đơn và thu tiền khách\nTAB: Hóa đơn & Chứng từ'
+    monkeypatch.setattr(H, '_post', post)
+    result = H.ask_gemini('quá hạn thanh toán cần làm gì?', '', 'guide', 'fake')
+    assert result[1] == 'Hóa đơn & Chứng từ' and calls
+
+
+def test_overdue_payment_does_not_return_header_instructions(monkeypatch):
+    monkeypatch.setattr(H, '_secret', lambda name: '')
+    result = H.answer('quá hạn thanh toán cần làm gì?')
+    assert result['page'] in ('Hóa đơn & Chứng từ', 'Việc hôm nay')
+    assert 'Thanh đầu app' not in result['text']
 

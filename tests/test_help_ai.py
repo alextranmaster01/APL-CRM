@@ -56,13 +56,13 @@ def test_gemini_payload_and_parse(monkeypatch):
     H.ask_gemini.clear(); H._GOOD.clear(); H._DEAD.clear(); sent = []
     def post(url, headers, json, timeout):
         sent.append((url, headers, json))
-        if "flash-latest" in url: return R(404, {})
+        if f"/models/{H.MODELS[0]}:" in url: return R(404, {})
         return R(200, {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC\nMỤC: Đặt hàng nhà cung cấp (PO NCC)\nTAB: Quản lý PO"}]}}]})
     monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K123" if n == "GEMINI_API_KEY" else "")
     a = H.answer("Làm sao đặt NCC?", "Việc của tôi")
     assert {k: a[k] for k in ("text", "page", "src")} == {"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC", "page": "Quản lý PO", "src": "ai"}
     assert [Path(f).name for f, _ in a["imgs"]] == ["dat_ncc_1.jpg", "dat_ncc_2.jpg"]   # ảnh đúng mục Gemini chọn
-    assert [u.split("/models/")[1] for u, *_ in sent] == ["gemini-flash-latest:generateContent", "gemini-2.5-flash:generateContent"]
+    assert [u.split("/models/")[1] for u, *_ in sent] == [f"{m}:generateContent" for m in H.MODELS[:2]]
     url, hd, body = sent[-1]
     assert hd == {"x-goog-api-key": "K123"} and "K123" not in url   # key không nằm trên URL
     assert body["contents"][0]["parts"][0]["text"] == "(Đang ở tab: Việc của tôi)\nLàm sao đặt NCC?"
