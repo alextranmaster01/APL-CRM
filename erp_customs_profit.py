@@ -1,5 +1,5 @@
 """2 mức lãi. Lý thuyết = profit_vnd (bảng chi phí PO).
-16/11 anh Alex: theo HQ: giá mua khai + thuế NK = HQ_RATE × giá bán (% sửa được) → giá khai = rate × bán / (1 + t), t = thuế NK / giá mua của item.
+16/11 anh Alex: giá nhập khai = giá bán − 5% profit − thuế NK% (của giá bán) = bán × (HQ_RATE − t); HQ_RATE = 1 − %profit (sửa được).
 Net Profit mọi tab lấy theo HQ. 1 hàm gốc, chỉ đọc. VAT NK, chi phí khác giữ nguyên bảng chi phí PO."""
 import json
 from decimal import Decimal, InvalidOperation
@@ -27,16 +27,18 @@ SALE, TAX = 'Total price(VND)', 'Import tax(%)'
 
 
 def declared(item, rate=HQ_RATE):
-    """(giá mua khai, thuế NK theo giá khai) của 1 dòng full_data: khai + thuế = rate × giá bán."""
-    buy, tax, cap = _d(item.get(BUY)), _d(item.get(TAX)), Decimal(str(rate)) * _d(item.get(SALE))
+    """16/11 anh Alex: giá nhập khai = giá bán × (rate − t), rate = 1 − %profit, t = thuế NK%/giá mua của item.
+    Trả (giá nhập khai, thuế NK tính trên giá khai)."""
+    buy, tax, sale = _d(item.get(BUY)), _d(item.get(TAX)), _d(item.get(SALE))
     t = tax / buy if buy else Decimal(0)
-    dv = cap / (1 + t)
-    return dv, cap - dv
+    dv = max(sale * (Decimal(str(rate)) - t), Decimal(0))
+    return dv, dv * t
 
 
 def gap(item, rate=HQ_RATE):
-    """Lãi HQ − lãi lý thuyết = (giá mua + thuế NK theo PO) − rate × giá bán."""
-    return _d(item.get(BUY)) + _d(item.get(TAX)) - Decimal(str(rate)) * _d(item.get(SALE))
+    """Lãi HQ − lãi lý thuyết = (giá mua + thuế NK theo PO) − (giá khai + thuế NK theo giá khai)."""
+    dv, dt = declared(item, rate)
+    return _d(item.get(BUY)) + _d(item.get(TAX)) - dv - dt
 
 
 def hq_item(item, rate=HQ_RATE):
@@ -51,12 +53,12 @@ def _k(v): return str(v or '').strip().casefold()
 
 
 def saved_rates(lines):
-    """% khai HQ ĐÃ LƯU theo PO khách (formula '=SALE*x%/(1+T)' ở crm_customs_valuation_lines). PO chưa lưu -> HQ_RATE (tạm tính)."""
+    """% khai HQ ĐÃ LƯU theo PO khách (formula '=SALE*(1-p%-T)', p = % profit ở crm_customs_valuation_lines). PO chưa lưu -> HQ_RATE (tạm tính)."""
     import re
     out = {}
     for l in lines or []:
-        m = re.match(r'=SALE\*([0-9.]+)%', str(l.get('formula') or ''))
-        if m: out[(_k(l.get('customer')), _k(l.get('customer_po')))] = Decimal(m.group(1)) / 100
+        m = re.match(r'=SALE\*\(1-([0-9.]+)%-T\)', str(l.get('formula') or ''))
+        if m: out[(_k(l.get('customer')), _k(l.get('customer_po')))] = 1 - Decimal(m.group(1)) / 100
     return out
 
 

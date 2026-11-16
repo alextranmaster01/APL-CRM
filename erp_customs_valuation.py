@@ -176,7 +176,7 @@ def quick_rows(sources, po, pct, hist=()):
         if it is not None and D(it.get("Q'ty")):
             dv=float((H.declared(it,r)[0]/D(it.get("Q'ty"))).quantize(Decimal("1"),ROUND_HALF_UP))
         row.update(reference_unit=float(vnd) if vnd is not None else None,fx_rate=float(D(src.get("exchange_rate"))) if D(src.get("exchange_rate")) is not None else None,
-                   declaration_unit=dv,declaration_currency="VND",formula=f"=SALE*{float(pct):g}%/(1+T)")
+                   declaration_unit=dv,declaration_currency="VND",formula=f"=SALE*(1-{100-float(pct):g}%-T)")
         out.append(row)
     return out
 
@@ -241,7 +241,7 @@ def _profit_preview(st, hist, rows, pct):
             st.caption(f"PO khách {cpo}: chưa có bảng chi phí (báo giá → PO) nên chưa tính được lãi.");continue
         c=st.columns(4)
         c[0].metric(f"PO khách {cpo} · Doanh thu",f"{t['Trị giá bán']:,.0f}")
-        c[1].metric(f"Khai + thuế NK ({pct:.0f}% giá bán)",f"{t['Giá mua khai HQ']+t['Thuế NK khai HQ']:,.0f}",f"Khai {t['Giá mua khai HQ']:,.0f} · thuế {t['Thuế NK khai HQ']:,.0f}",delta_color="off",delta_arrow="off")
+        c[1].metric(f"Giá nhập khai ({100-pct:g}% profit)",f"{t['Giá mua khai HQ']:,.0f}",f"Thuế NK theo giá khai {t['Thuế NK khai HQ']:,.0f}",delta_color="off",delta_arrow="off")
         c[2].metric("Lãi lý thuyết",f"{t['Lãi lý thuyết']:,.0f}")
         c[3].metric("Lãi theo HQ (Net Profit)",f"{t['Lãi theo HQ']:,.0f}",f"{t['Lãi theo HQ']-t['Lãi lý thuyết']:+,.0f} so lý thuyết",delta_arrow="off")
 
@@ -262,10 +262,11 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
     c1,c2=st.columns([4,1])
     po=c1.selectbox("PO",sorted(opts,key=lambda x:opts[x],reverse=True),index=None,format_func=opts.get,key="cv_quick_po",
                     placeholder="Gõ số PO NCC / PO khách / tên khách…",label_visibility="collapsed")
-    pct=c2.number_input("% giá mua",min_value=1.0,max_value=200.0,value=95.0,step=1.0,key="cv_quick_pct",format="%.0f",
-                        help="Giá mua khai + thuế NK = % × giá bán (bảng chi phí PO khách)")
+    prof=c2.number_input("% profit",min_value=0.0,max_value=90.0,value=5.0,step=0.5,key="cv_quick_pct",format="%g",
+                        help="Giá nhập khai = giá bán − % profit − thuế NK% (bảng chi phí PO khách)")
+    pct=100-prof
     if not po:
-        st.caption("Bước tiếp: chọn PO ▸ chỉnh % (giá khai + thuế NK = % giá bán) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
+        st.caption("Bước tiếp: chọn PO ▸ chỉnh % profit (giá nhập khai = giá bán − % profit − thuế NK%) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
     rows=quick_rows(sources,po,pct,hist)
     if not rows:st.info("PO này chưa có item có số lượng.");return
     for r in rows: r["customs_name"]=customs_name(r["item_code"],r["item_name"]) if customs_name else ""   # 16/11: tên khai HQ từ bảng gốc
