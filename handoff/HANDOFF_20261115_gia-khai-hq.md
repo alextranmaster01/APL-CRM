@@ -47,3 +47,7 @@ Lãi HQ = lãi lý thuyết + (giá mua + thuế NK theo PO) − (giá khai + th
 Lưu: formula `=SALE*(1-p%-T)`; `saved_rates` đọc p. Bản lưu cũ (`=BUY_VND*…`) bỏ qua → tạm tính 5%, cần Lưu lại.
 `quick_rows(..., hist)` lấy giá bán + thuế theo (khách, PO khách, mã hàng); thiếu bảng chi phí → không tính, cảnh báo, khoá Lưu.
 Ví dụ test: bán 100tr, mua 80tr, thuế 8tr (10%), 5% profit → khai 85tr, thuế 8,5tr, lãi HQ = lý thuyết − 5,5tr.
+
+## Đợt 6 (16/11 9:00) – Chốt cuối
+Anh Alex: sau thuế NK, profit trên sổ sách HQ đúng p% giá bán. Giá khai = bán × (1 − p) / (1 + t); thuế khai = khai × t; khai + thuế = (1 − p) × bán.
+Lãi HQ = lý thuyết + (mua + thuế PO) − (1 − p) × bán. Ví dụ bán 100tr, thuế 10%, p 5% → khai 86.363.636, thuế 8.636.364, profit HQ 5tr. Formula lưu vẫn `=SALE*(1-p%-T)` (chỉ để đọc p). PR đợt 6.

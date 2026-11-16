@@ -1,5 +1,5 @@
 """2 mức lãi. Lý thuyết = profit_vnd (bảng chi phí PO).
-16/11 anh Alex: giá nhập khai = giá bán − 5% profit − thuế NK% (của giá bán) = bán × (HQ_RATE − t); HQ_RATE = 1 − %profit (sửa được).
+16/11 anh Alex: sau thuế NK, profit sổ sách HQ = %profit × giá bán → giá khai = bán × (1 − %profit) / (1 + thuế NK%); HQ_RATE = 1 − %profit (sửa được).
 Net Profit mọi tab lấy theo HQ. 1 hàm gốc, chỉ đọc. VAT NK, chi phí khác giữ nguyên bảng chi phí PO."""
 import json
 from decimal import Decimal, InvalidOperation
@@ -27,18 +27,18 @@ SALE, TAX = 'Total price(VND)', 'Import tax(%)'
 
 
 def declared(item, rate=HQ_RATE):
-    """16/11 anh Alex: giá nhập khai = giá bán × (rate − t), rate = 1 − %profit, t = thuế NK%/giá mua của item.
+    """16/11 anh Alex chốt: sau thuế NK, profit trên sổ sách HQ đúng p% giá bán (rate = 1 − p):
+    giá khai + thuế NK (= khai × t) = rate × giá bán → giá khai = rate × bán / (1 + t), t = thuế NK/giá mua của item.
     Trả (giá nhập khai, thuế NK tính trên giá khai)."""
     buy, tax, sale = _d(item.get(BUY)), _d(item.get(TAX)), _d(item.get(SALE))
     t = tax / buy if buy else Decimal(0)
-    dv = max(sale * (Decimal(str(rate)) - t), Decimal(0))
+    dv = Decimal(str(rate)) * sale / (1 + t)
     return dv, dv * t
 
 
 def gap(item, rate=HQ_RATE):
-    """Lãi HQ − lãi lý thuyết = (giá mua + thuế NK theo PO) − (giá khai + thuế NK theo giá khai)."""
-    dv, dt = declared(item, rate)
-    return _d(item.get(BUY)) + _d(item.get(TAX)) - dv - dt
+    """Lãi HQ − lãi lý thuyết = (giá mua + thuế NK theo PO) − (giá khai + thuế khai) = (mua + thuế PO) − rate × giá bán."""
+    return _d(item.get(BUY)) + _d(item.get(TAX)) - Decimal(str(rate)) * _d(item.get(SALE))
 
 
 def hq_item(item, rate=HQ_RATE):
