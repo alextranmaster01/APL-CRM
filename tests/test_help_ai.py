@@ -117,9 +117,24 @@ def test_thinking_off_retry_and_timeout(monkeypatch):
     monkeypatch.setattr(H.httpx, "post", post)
     monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
     assert H.answer("xuất hóa đơn", "")["src"] == "ai"
-    assert sent == [{"thinkingLevel": "minimal"}, None]
+    assert sent == [{"thinkingBudget": 0}, None]
+    assert H._think("gemini-3.5-flash-lite") == {"thinkingLevel": "minimal"}
     assert H._think("gemini-2.5-flash") == {"thinkingBudget": 0}
     H.ask_gemini.clear()
     def slow(*a, **k): raise H.httpx.ReadTimeout("The read operation timed out")
     monkeypatch.setattr(H.httpx, "post", slow)
     a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and "quá chậm" in a["err"]
+
+
+def test_gemini_says_no_info_but_guide_has_it(monkeypatch):
+    """Anh Alex 16/11: hỏi 'chưa có biên bản giao hàng cần làm gì?' → Gemini nói 'Chưa có trong hướng dẫn' dù có mục → hiện mục đó.
+    Mục khớp từ khoá được đưa lên đầu prompt cho Gemini."""
+    H.ask_gemini.clear(); H._GOOD.clear(); H._DEAD.clear(); sent = []
+    def post(url, headers, json, timeout):
+        sent.append(json["system_instruction"]["parts"][0]["text"])
+        return R(200, {"candidates": [{"content": {"parts": [{"text": "Chưa có trong hướng dẫn. Bạn vui lòng hỏi Giám đốc hoặc Admin.\nMỤC: -\nTAB: -"}]}}]})
+    monkeypatch.setattr(H.httpx, "post", post)
+    monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("chưa có biên bản giao hàng cần làm gì?", "")
+    assert a["src"] == "kw" and a["page"] == "Tracking" and "biên bản" in a["text"] and not a["err"] and a["imgs"]
+    assert "MỤC LIÊN QUAN NHẤT" in sent[0] and sent[0].index("Giao hàng cho khách và biên bản giao") < sent[0].index("TOÀN BỘ HƯỚNG DẪN")
