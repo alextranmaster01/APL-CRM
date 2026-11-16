@@ -9723,9 +9723,10 @@ def placing_level(text):
     if not m: return "todo"
     return "done" if m[1] == m[2] and "chưa phủ" not in text else "doing"
 
-# 16/11 anh Alex: trạng thái PO = ô màu ngắn (thang màu) thay cột chữ "Đang ở tab". (nhãn, màu, tab đang xử lý)
-PO_STAGE_SCALE = [("Đặt NCC", "#3b82f6", "Quản lý PO"), ("Hàng về", "#eab308", "Tracking"), ("Giao khách", "#f97316", "Tracking"),
-                  ("Thu tiền", "#a855f7", "Hóa đơn"), ("Hoàn tất", "#22c55e", "✅ Hoàn tất"), ("Chỉ doanh số", "#94a3b8", "chưa theo dõi")]
+# 16/11 anh Alex: màu trạng thái PO đậm, sắc nét (thang màu khối nổi 3D). (nhãn, màu đậm, màu sáng, tab đang xử lý)
+PO_STAGE_SCALE = [("Đặt NCC", "#1d4ed8", "#60a5fa", "Quản lý PO"), ("Hàng về", "#0e7490", "#22d3ee", "Tracking"),
+                  ("Giao khách", "#c2410c", "#fb923c", "Tracking"), ("Thu tiền", "#7e22ce", "#c084fc", "Hóa đơn"),
+                  ("Hoàn tất", "#15803d", "#4ade80", "✅ Hoàn tất"), ("Chỉ doanh số", "#475569", "#94a3b8", "chưa theo dõi")]
 PO_STAGE_ICON = {"Đặt NCC": "🟦", "Hàng về": "🟨", "Giao khách": "🟧", "Thu tiền": "🟪", "Hoàn tất": "🟩", "Chỉ doanh số": "⬜"}
 
 def po_where(g, closed=False):
@@ -9739,11 +9740,12 @@ def po_where(g, closed=False):
     return f"{PO_STAGE_ICON[k]} {k}"
 
 def po_stage_legend():
-    """Thang màu 1 dòng trên bảng PO: màu = công đoạn, chữ nhỏ = tab đang xử lý."""
-    chips = "".join(f'<span style="display:inline-flex;align-items:center;gap:4px;margin-right:12px;white-space:nowrap">'
-                    f'<span style="width:12px;height:12px;border-radius:3px;background:{c}"></span><b>{n}</b>'
-                    f'<span style="opacity:.6">· {t}</span></span>' for n, c, t in PO_STAGE_SCALE)
-    st.markdown(f'<div style="font-size:.8rem;display:flex;flex-wrap:wrap;row-gap:4px;margin:2px 0 6px">{chips}</div>', unsafe_allow_html=True)
+    """Thang màu khối nổi (gradient + bóng) trên bảng PO: màu = công đoạn, chữ nhỏ = tab đang xử lý."""
+    chips = "".join(f'<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;white-space:nowrap;'
+                    f'color:#fff;font-weight:700;background:linear-gradient(180deg,{lt} 0%,{dk} 100%);'
+                    f'box-shadow:0 2px 6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45);border:1px solid {dk}">{n}'
+                    f'<span style="font-weight:500;opacity:.85">· {t}</span></span>' for n, dk, lt, t in PO_STAGE_SCALE)
+    st.markdown(f'<div style="font-size:.78rem;display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px">{chips}</div>', unsafe_allow_html=True)
 
 def po_timeline(g, outcomes, docs, sup_pays=None):
     """8 bước 1 PO khách (+ Trả NCC khi có sup_pays) -> [(bước, trạng thái chữ, mức: done/doing/todo/na, trang để xử lý)]."""
@@ -13546,9 +13548,9 @@ def render_po_register(bar=None):
         st.session_state["_po_action_panel"] = ""
     _df = pd.DataFrame(table)
     if "_stage" in _df:   # 16/11 anh Alex: CẢ DÒNG PO tô màu theo công đoạn (thang màu ở trên), không tốn cột chữ
-        _bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, _ in PO_STAGE_SCALE}
+        _bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, *_ in PO_STAGE_SCALE}
         _st = list(_df.pop("_stage"))
-        _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}4d" if _st[r.name] in _bg else ""] * len(r), axis=1)
+        _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}d9;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
     st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
                  width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
     selected = st.session_state.get("_po_reg_selected")
