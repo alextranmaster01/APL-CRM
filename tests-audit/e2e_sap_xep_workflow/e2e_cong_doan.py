@@ -1,4 +1,4 @@
-"""15/11 Mỗi tab = 1 công đoạn: Quản lý PO mặc định chỉ hiện PO còn việc ở đây (chưa đặt đủ NCC); AN-3 đã đặt đủ NCC → ẩn, bật công tắc mới hiện.
+"""15/11 Mỗi tab = 1 công đoạn: Quản lý PO mặc định chỉ hiện PO còn việc ở đây (chưa đặt đủ NCC); 16/11: mặc định hiện đủ, bật công tắc mới chỉ còn PO chưa đặt đủ NCC.
 Hàng nhập khẩu (NCC giá RMB) tính cả tờ khai trong bước Hàng về / HQ. Server: serve.py cổng 8597."""
 import os
 from playwright.sync_api import sync_playwright
@@ -17,12 +17,14 @@ with sync_playwright() as pw:
     main = lambda: p.locator("[data-testid=stMain]").inner_text()
     p.goto(U + "/?s=tok-audit_gd"); wait(p, 8000)
     nav("Quản lý PO")
-    check("Mặc định chỉ 2 PO còn việc ở Quản lý PO (AN-3 đã đặt đủ NCC bị ẩn)", "2 PO · Tổng giá trị" in main(), main()[:300])
-    tg = p.locator(".st-key-po_reg_all_stage")
-    check("Có công tắc 'Hiện cả 1 PO đã đặt đủ NCC'", tg.count() == 1 and "Hiện cả 1 PO đã đặt đủ NCC" in tg.inner_text())
+    # 16/11 anh Alex: mặc định HIỆN ĐỦ mọi PO đã lưu (ẩn PO đã đặt đủ NCC làm tưởng mất PO); công tắc mới lọc
+    check("Mặc định hiện đủ 3 PO (cả AN-3 đã đặt đủ NCC)", "3 PO · Tổng giá trị" in main(), main()[:300])
+    tg = p.locator(".st-key-po_reg_only_stage")
+    check("Có công tắc 'Chỉ PO chưa đặt đủ NCC (2)'", tg.count() == 1 and "Chỉ PO chưa đặt đủ NCC (2)" in tg.inner_text())
     p.screenshot(path=OUT + "9_cong_doan_mac_dinh.png")
     tg.locator("label").first.click(); wait(p, 3000)
-    check("Bật công tắc → hiện đủ 3 PO", "3 PO · Tổng giá trị" in main())
+    check("Bật công tắc → chỉ còn 2 PO", "2 PO · Tổng giá trị" in main())
+    tg.locator("label").first.click(); wait(p, 3000)
     pills = lambda: p.locator(".st-key-flow_reg [data-testid=stButtonGroup] button")
     for r in range(3):
         df = p.locator("[data-testid=stDataFrame]").first; bx = df.bounding_box(); p.mouse.click(bx["x"] + 18, bx["y"] + 35 * (r + 1) + 17); wait(p, 3000)

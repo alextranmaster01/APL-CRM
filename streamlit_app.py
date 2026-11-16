@@ -1412,7 +1412,7 @@ def _list_backups(scopes):
     """Danh sách bản chụp cho ô Khôi phục: cache theo phiên bản bảng crm_data_backups (recovery_invalidate tăng sau xoá/khôi phục)."""
     # 16/11 tăng tốc: 1 lần đọc chung mọi ô (trước: mỗi phạm vi 1 lần, Master data 6 lần/lần mở), lọc phạm vi trong bộ nhớ
     rows = cached_query("backups:all", ("crm_data_backups",), lambda: _raw_supabase.table("crm_data_backups")
-                        .select("id,created_at,actor,scope,restored_at").is_("restored_at", "null").order("created_at", desc=True).limit(2000).execute().data or [])
+                        .select("id,created_at,actor,scope,restored_at,identity:plan->identity").is_("restored_at", "null").order("created_at", desc=True).limit(2000).execute().data or [])
     sc = set(scopes)
     return [dict(r) for r in rows if r.get("scope") in sc][:100]
 
@@ -13413,9 +13413,10 @@ def render_po_register(bar=None):
             _n_else = len(visible) - len(_here)
             if _n_else:
                 with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_stage_bar"):
-                    _all = st.toggle(f"Hiện cả {_n_else} PO đã đặt đủ NCC (đang ở Tracking / Hóa đơn)", key="po_reg_all_stage",
-                                     help="Mặc định chỉ hiện PO còn việc ở công đoạn này: chưa tạo / chưa xác nhận đủ PO NCC. Gõ số PO ở 🔍 thì luôn tìm ra.")
-                if not _all: visible = _here
+                    # 16/11 anh Alex: ẩn mặc định PO đã đặt đủ NCC làm anh tưởng mất PO (4P HP) → mặc định HIỆN ĐỦ, bật công tắc mới lọc
+                    _only = st.toggle(f"Chỉ PO chưa đặt đủ NCC ({len(_here)})", key="po_reg_only_stage",
+                                      help=f"Ẩn {_n_else} PO đã đặt đủ NCC (đang ở Tracking / Hóa đơn). Mặc định hiện mọi PO đã lưu.")
+                if _only: visible = _here
     _kwpo = keyword.split("·")[0].strip()   # dán nguyên nhãn cảnh báo "PO · Đối tác" vẫn tìm được
     if not visible and _kwpo and _kwpo != keyword.strip():
         visible = po_register_filter(groups, _kwpo, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
@@ -13570,15 +13571,20 @@ def render_po_register(bar=None):
 def deleted_po_rows():
     """Danh sách PO đã xoá (1 bảng): bản chụp xoá PO (crm_data_backups, cache) + lưu trữ cũ (crm_po_archive). Không gọi DB thêm."""
     out = []
-    try: snaps = _list_backups(("customer_po", "supplier_po"))
+    try: snaps = _list_backups(("customer_po", "supplier_po", "po"))
     except Exception: snaps = []
+    reset = {}
+    if any(b.get("scope") == "po" for b in snaps):  # 16/11: bản chụp "Reset tab" PO cũng hiện ở Đã xoá (trước #298 bị bỏ sót → tưởng PO mất)
+        try: reset = {r["id"]: r.get("orders") or [] for r in cached_query("backups:po_reset", ("crm_data_backups",), lambda: _raw_supabase.table("crm_data_backups")
+                      .select("id,orders:plan->deletes->db_customer_orders").eq("scope", "po").is_("restored_at", "null").limit(20).execute().data or [])}
+        except Exception: reset = {}
     for b in snaps:
         ident = b.get("identity") or (b.get("plan") or {}).get("identity") or {}
-        orders = [o for o in (ident.get("orders") or [ident]) if isinstance(o, dict)]
+        orders = [o for o in (reset.get(b.get("id")) if b.get("scope") == "po" else (ident.get("orders") or [ident])) or [] if isinstance(o, dict)]
         ncc = b.get("scope") == "supplier_po"
         out.append({"Số PO": ", ".join(dict.fromkeys(safe_str(o.get("po_number")) for o in orders if safe_str(o.get("po_number")))) or "-",
                     "Khách hàng": ", ".join(dict.fromkeys(safe_str(o.get("customer")) for o in orders if safe_str(o.get("customer")))),
-                    "Loại": "PO NCC" if ncc else "PO khách",
+                    "Loại": "PO NCC" if ncc else ("Reset tab PO" if b.get("scope") == "po" else "PO khách"),
                     "NCC / PO khách": ", ".join(dict.fromkeys(f"{safe_str(o.get('supplier'))} · {safe_str(o.get('customer_po'))}" for o in orders)) if ncc else "",
                     "Ngày xoá": safe_str(b.get("created_at"))[:16].replace("T", " "), "Người xoá": safe_str(b.get("actor")), "_id": ("snap", b.get("id"))})
     for r in fetch_all_rows("crm_po_archive"):
