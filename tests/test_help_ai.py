@@ -47,13 +47,13 @@ def test_no_key_falls_back(monkeypatch):
     assert H.answer("xyzqw", "")["src"] == "none"
 
 class R:
-    def __init__(s, code, js): s.status_code, s._js = code, js
+    def __init__(s, code, js): s.status_code, s._js, s.text = code, js, str(js)
     def json(s): return s._js
     def raise_for_status(s):
         if s.status_code >= 400: raise RuntimeError(s.status_code)
 
 def test_gemini_payload_and_parse(monkeypatch):
-    H.ask_gemini.clear(); sent = []
+    H.ask_gemini.clear(); H._GOOD.clear(); H._DEAD.clear(); sent = []
     def post(url, headers, json, timeout):
         sent.append((url, headers, json))
         if "flash-latest" in url: return R(404, {})
@@ -70,7 +70,7 @@ def test_gemini_payload_and_parse(monkeypatch):
     n = len(sent); H.answer("Làm sao đặt NCC?", "Việc của tôi"); assert len(sent) == n   # câu hỏi lặp lại: không gọi API lần 2
 
 def test_gemini_error_falls_back(monkeypatch):
-    H.ask_gemini.clear()
+    H.ask_gemini.clear(); H._GOOD.clear(); H._DEAD.clear()
     monkeypatch.setattr(H.httpx, "post", lambda *a, **k: R(429, {}))
     monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
     a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and a["page"] == "Hóa đơn & Chứng từ"
@@ -82,14 +82,14 @@ def test_secret_found_inside_section_and_reason(monkeypatch):
     assert H._secret("GEMINI_API_KEY") == "K9"
     assert "key Gemini sai" in H.why("400 API key not valid. Please pass a valid API key.")
     assert "hết hạn mức" in H.why("429 Resource exhausted")
-    H.ask_gemini.clear()
+    H.ask_gemini.clear(); H._GOOD.clear(); H._DEAD.clear()
     monkeypatch.setattr(H.httpx, "post", lambda *a, **k: R(400, {"error": {"message": "API key not valid."}}))
     a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and "key Gemini sai" in a["err"]
 
 
 def test_unknown_model_names_fall_back_to_listed_flash(monkeypatch):
     """Google bỏ tên model đặt sẵn (404) → hỏi danh sách model, dùng bản Flash mới nhất (bỏ image/tts/preview)."""
-    H.ask_gemini.clear(); H.flash_models.clear(); urls = []
+    H.ask_gemini.clear(); H._GOOD.clear(); H._DEAD.clear(); H.flash_models.clear(); urls = []
     listing = {"models": [{"name": "models/gemini-3.0-flash", "supportedGenerationMethods": ["generateContent"]},
                           {"name": "models/gemini-3.0-flash-image", "supportedGenerationMethods": ["generateContent"]},
                           {"name": "models/gemini-3.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
@@ -105,3 +105,21 @@ def test_unknown_model_names_fall_back_to_listed_flash(monkeypatch):
     a = H.answer("tồn kho", "")
     assert a["src"] == "ai" and a["page"] == "Kho hàng" and "gemini-3.0-flash:" in urls[-1], urls
     assert H.flash_models("KEY1", "KEY1")[0] == "gemini-3.0-flash"
+
+
+def test_thinking_off_retry_and_timeout(monkeypatch):
+    """Anh Alex 16/11 'read operation timed out': tắt suy nghĩ cho nhanh; model không nhận tham số → gửi lại không kèm; quá chậm → báo rõ."""
+    H.ask_gemini.clear(); H._GOOD.clear(); H._DEAD.clear(); sent = []
+    ok = R(200, {"candidates": [{"content": {"parts": [{"text": "1. Bấm\nMỤC: -\nTAB: -"}]}}]})
+    def post(url, headers, json, timeout):
+        sent.append(json["generationConfig"].get("thinkingConfig"))
+        return R(400, {"error": {"message": "thinking_level is not supported"}}) if sent[-1] else ok
+    monkeypatch.setattr(H.httpx, "post", post)
+    monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    assert H.answer("xuất hóa đơn", "")["src"] == "ai"
+    assert sent == [{"thinkingLevel": "minimal"}, None]
+    assert H._think("gemini-2.5-flash") == {"thinkingBudget": 0}
+    H.ask_gemini.clear()
+    def slow(*a, **k): raise H.httpx.ReadTimeout("The read operation timed out")
+    monkeypatch.setattr(H.httpx, "post", slow)
+    a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and "quá chậm" in a["err"]
