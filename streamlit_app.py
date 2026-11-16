@@ -8951,6 +8951,34 @@ def quote_buy_comparison(row, purchases):
     exists = any(round(kho_buy_vnd(s)) == round(buy) and (not supplier or not safe_str(s.get("supplier_name")) or norm_key(s.get("supplier_name")) == supplier) for s in priced)
     return reference, kho_buy_vnd(reference) if reference else 0.0, exists
 
+def quote_stock_plan(rows, purchases, rate=0):
+    """16/11 anh Alex: LƯU báo giá = lưu luôn giá mua vào Kho. -> (new, no_ncc, same)
+    new: [(row, rmb, tỷ giá, giá VND)] giá mua chưa có trong kho (hàng mới / NCC mới / giá mới) -> thêm dòng kho mới, giá cũ giữ làm lịch sử.
+    no_ncc: số No dòng có giá mới nhưng chưa điền NCC. same: dòng giá + NCC đã có y hệt trong kho."""
+    new, no_ncc, same = [], [], []
+    for r in rows:
+        rmb, rate_, buy = quote_buy_for_stock(r, rate)
+        if round(buy) <= 0: continue
+        if quote_buy_comparison(r, purchases)[2]: same.append(r)
+        elif not safe_str(r.get("Supplier")): no_ncc.append(safe_str(r.get("No")))
+        else: new.append((r, rmb, rate_, round(buy)))
+    return new, no_ncc, same
+
+def quote_same_stock_rows(rows, purchases, rate=0):
+    """Dòng kho do Báo giá tạo ('Giá NCC mới…') trùng giá + NCC với bảng -> id để GHI ĐÈ ngày giá. Dòng kho từ PO thật không đụng."""
+    ids = []
+    for r in rows:
+        buy = round(quote_buy_for_stock(r, rate)[2]); sup = norm_key(r.get("Supplier"))
+        if buy <= 0: continue
+        codes = {norm_key(r.get(c)) for c in ("Item code", "Item code 2", "SKU")} - {""}
+        for s in purchases:
+            if not safe_str(s.get("note")).startswith("Giá NCC mới") or round(kho_buy_vnd(s)) != buy: continue
+            if sup and norm_key(s.get("supplier_name")) not in ("", sup): continue
+            same_item = bool(codes & {norm_key(s.get(c)) for c in ("item_code", "hev_code", "imv_code", "sku")}) or (
+                bool(safe_str(r.get("Item name"))) and norm_key(r.get("Item name")) == norm_key(s.get("item_name")) and norm_key(r.get("Specs")) == norm_key(s.get("specs")))
+            if same_item and s.get("id") is not None: ids.append(s["id"])
+    return sorted(set(ids), key=str)
+
 def quote_calculate(df, params):
     """Profit workbook equations, with live price formulas and full precision.
 
@@ -15526,7 +15554,7 @@ if t3:
             k = (round(kho_buy_vnd(h)),to_float(h.get("buying_price_rmb")),safe_str(h.get("supplier_name")).upper())
             if k not in by or pick_latest_buy([by[k], h]) is h: by[k] = h
         if not by: return []
-        return sorted(by.values(), key=lambda h: (kho_row_date(h) or datetime.min.date(), safe_str(h.get("created_at")), to_float(h.get("id"))), reverse=True)[:6]
+        return sorted(by.values(), key=lambda h: (kho_row_date(h) or datetime.min.date(), safe_str(h.get("created_at")), to_float(h.get("id"))), reverse=True)[:12]   # 16/11: đủ các NCC / mốc giá để chọn
 
     def note_buy_options(index, code, name, specs, codes, customer, warning):
         """Nhiều giá mua khác nhau -> nhớ các lựa chọn, cảnh báo để người làm báo giá CHỌN giá (khung '⚖️ Chọn giá mua')."""
@@ -16973,9 +17001,7 @@ if t3:
 
         # Giá mua mới (tự điền trong bảng, vd tìm được NCC rẻ hơn) -> THÊM 1 dòng giá vào kho (ngày hôm nay); giá cũ giữ nguyên làm lịch sử
         if st.session_state.get("_quote_saved_msg"): st.toast(st.session_state.pop("_quote_saved_msg"),icon="✅")
-        if c_exp.button("💲 Lưu giá mua mới vào kho", key="btn_q_newbuy", disabled=not cust_name,
-                        help="So giá mua trong bảng với kho: hàng mới / rẻ hơn / đắt hơn -> tick để thêm giá mới (ngày hôm nay) vào kho"):
-            st.session_state["_q_newbuy_open"] = not st.session_state.get("_q_newbuy_open")
+        # 16/11 anh Alex: bỏ nút riêng – LƯU báo giá tự lưu giá mua vào Kho; khung dưới chỉ mở khi còn dòng thiếu NCC
         if st.session_state.get("_q_newbuy_open"):
             with st.container(key="card_q_newbuy"):
                 st.info("Bạn có muốn lưu giá mua mới này vào kho không? Chỉ các dòng đã tick mới được lưu; giá cũ giữ nguyên lịch sử.")
@@ -17042,6 +17068,28 @@ if t3:
             st.caption(f"ℹ️ Báo giá {quote_no.strip()} đã lưu trước đó" + (f" (bởi {', '.join(_q_other_user)})" if _q_other_user else "") +
                        " – lưu lại sẽ tạo BẢN SỬA ĐỔI mới (…-R1, -R2…), bản cũ giữ nguyên (lịch sử không ghi đè).")
         _q_auto, _q_then_export = st.session_state.pop("_q_autosave", False), st.session_state.pop("_q_export_next", False)
+        def _q_save_stock(rows, qno):
+            """16/11 anh Alex: LƯU báo giá = lưu luôn giá mua vào Kho (hàng mới / NCC mới / giá mới -> thêm dòng, giá cũ giữ lịch sử). -> (số dòng, No thiếu NCC)"""
+            fresh = _read_table("crm_purchases")
+            new, no_ncc, _ = quote_stock_plan(rows, fresh, params.get("rate", 0))
+            if not new: return 0, no_ncc
+            orders = fetch_all_rows("db_customer_orders") + [p for p in fresh if safe_str(p.get("po_no")) and not safe_str(p.get("note")).startswith("Giá NCC mới")]
+            aliases = fetch_all_rows("crm_item_aliases")
+            note = f"Giá NCC mới {vn_now():%d/%m/%Y} – BG {qno} ({_me})"
+            payloads = {}
+            for r, rmb, rate_, buy in new:
+                code, name, specs = safe_str(r.get("Item code")), safe_str(r.get("Item name")), safe_str(r.get("Specs"))
+                rec = {"item_code": code or name, "item_name": name, "specs": specs, "sku": safe_str(r.get("SKU")).upper(),
+                       "buying_price_rmb": rmb if rmb > 0 and rate_ > 0 else 0.0, "exchange_rate": rate_ if rmb > 0 and rate_ > 0 else 0.0,
+                       "buying_price_vnd": float(buy), "leadtime": safe_str(r.get("Leadtime")), "supplier_name": safe_str(r.get("Supplier")), "note": note,
+                       **quote_purchase_context(r, cust_name, orders, aliases)}
+                payloads[kho_sig(rec)] = rec
+            db_insert("crm_purchases", list(payloads.values())); _bump("crm_purchases"); clear_data_cache()
+            audit("lưu giá mua từ báo giá", "crm_purchases", f"{cust_name} · {qno} · {len(payloads)} dòng")
+            return len(payloads), no_ncc
+        def _q_stock_msg(n, no_ncc):
+            return ((f" 💲 Đã lưu {n} giá mua mới vào Kho." if n else "")
+                    + (f" ⚠️ Dòng {', '.join(no_ncc)} chưa có NCC nên chưa lưu giá vào Kho – điền NCC ở khung bên dưới." if no_ncc else ""))
         if c_sv.button("💾 LƯU LỊCH SỬ (QUAN TRỌNG)", type="primary", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))) or _q_auto:
             if _q_auto: st.caption("📤 Xuất báo giá: đang lưu Lịch sử báo giá trước…")
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
@@ -17109,6 +17157,7 @@ if t3:
                         old = prev != "new"
                         db_insert("crm_quotations_log", recs)
                     customs_save(_q_rows)   # tên khai HQ -> bảng gốc, PO / Kho / Invoice(HQ) dùng lại
+                    _n_kho, _no_ncc = _q_save_stock(_q_rows, save_no)
                     if save_no != quote_no.strip(): st.session_state["_pending_q_no"] = save_no
                     _stock_origin = st.session_state.get("_quote_kho_origin")
                     if _stock_origin:
@@ -17142,10 +17191,11 @@ if t3:
                     path_list_hist = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper()]
                     lnk, _ = upload_to_drive_structured(xlsx_buffer, path_list_hist, f"HIST_{safe_fname(save_no)}_{safe_fname(cust_name)}_{int(time.time())}.xlsx")
                     st.session_state["_q_match_msg"] = (f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + (f" – BẢN SỬA ĐỔI, giữ nguyên bản {prev}" if old else "") + "!"
-                               + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "")
+                               + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "") + _q_stock_msg(_n_kho, _no_ncc)
                                + (f"  \n📂 [Folder Lịch Sử]({lnk})" if lnk else ""))
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
-                    st.session_state["_q_newbuy_open"] = True
+                    st.session_state["_q_newbuy_open"] = bool(_no_ncc)   # chỉ mở khung kho khi còn dòng thiếu NCC
+                    st.session_state.pop("_q_overwrite_ask", None)
                     st.session_state["_quote_saved_msg"] = f"Đã lưu báo giá {save_no}."
                     _qa = qa_cfg()
                     if QA.needs_approval(_q_rows, _qa):
@@ -17154,13 +17204,48 @@ if t3:
                     if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
                     st.rerun()
                 except _QuoteUnchanged as e:
-                    st.session_state["_quote_saved_msg"]=f"Không có thay đổi so với bản {e}; kiểm tra giá mua mới cần lưu."
-                    if _q_then_export: st.session_state["_q_export_go"] = True   # đã có trong lịch sử -> xuất luôn
-                    st.session_state["_q_newbuy_open"]=True;st.rerun()
+                    _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))
+                    st.session_state["_q_newbuy_open"] = bool(_no_ncc)
+                    if _q_then_export: st.session_state["_q_export_go"] = True   # đã có trong lịch sử -> xuất luôn, không hỏi
+                    elif _n_kho or _no_ncc: st.session_state["_q_match_msg"] = f"ℹ️ Lịch sử báo giá không đổi (bản {e})." + _q_stock_msg(_n_kho, _no_ncc)
+                    else:   # 16/11 anh Alex: giá mua + NCC giữ nguyên, lịch sử y hệt -> HỎI có ghi đè không
+                        st.session_state["_q_overwrite_ask"] = {"prev": str(e), "cust": cust_name, "sig": hash(st.session_state.quote_df.to_json())}
+                    st.rerun()
                 except _QuoteNoTaken as e:
                     st.error(f"Số báo giá {quote_no.strip()} vừa được người khác lưu cho khách {e} – bấm '🔢 Số tự động' để lấy số mới rồi lưu lại.")
                 except Exception as e:
                     st.error(f"Lỗi lưu DB: {e}")
+
+        _ow = st.session_state.get("_q_overwrite_ask")
+        if _ow and (_ow["cust"] != cust_name or _ow["sig"] != hash(st.session_state.quote_df.to_json())):
+            st.session_state.pop("_q_overwrite_ask", None); _ow = None      # bảng đã sửa / đổi khách -> câu hỏi cũ hết hiệu lực
+        if _ow:
+            with st.container(key="card_q_overwrite", border=True):
+                st.warning(f"⚠️ Báo giá **{_ow['prev']}** và giá mua / NCC trong Kho **đã tồn tại, không có gì khác biệt**. Có cần ghi đè không?  \n"
+                           "Ghi đè = cập nhật ngày báo giá và ngày giá mua trong Kho thành hôm nay; không ghi đè = không lưu gì thêm.")
+                _owb = st.container(horizontal=True, gap="small")
+                if _owb.button("✅ Ghi đè", type="primary", key="btn_q_overwrite_yes"):
+                    _rows_ow = [r for r in st.session_state.quote_df.to_dict("records") if not quote_line_junk(r)]
+                    _hist = [h for h in _read_table("crm_quotations_log") if safe_str(h.get("quote_no")) == _ow["prev"] and h.get("id") is not None
+                             and safe_str(h.get("customer")).strip().lower() == cust_name.strip().lower() and not safe_str(h.get("history_id")).startswith("IMP-")]
+                    _kids = quote_same_stock_rows(_rows_ow, _read_table("crm_purchases"), params.get("rate", 0))
+                    _today, _now = vn_now().strftime("%Y-%m-%d"), vn_now().strftime("%Y-%m-%dT%H:%M:%S")
+                    try:
+                        _hids = [h["id"] for h in _hist]
+                        for a in range(0, len(_hids), 200):
+                            supabase.table("crm_quotations_log").update({"date": _today, "created_by": _me}).in_("id", _hids[a:a + 200]).execute()
+                        for a in range(0, len(_kids), 200):
+                            supabase.table("crm_purchases").update({"created_at": _now, "note": f"Giá NCC mới {vn_now():%d/%m/%Y} – BG {_ow['prev']} ({_me}) · ghi đè"}).in_("id", _kids[a:a + 200]).execute()
+                        _bump("crm_quotations_log"); _bump("crm_purchases"); clear_data_cache()
+                        audit("ghi đè báo giá không đổi", "crm_quotations_log", f"{cust_name} · {_ow['prev']} · {len(_hids)} dòng lịch sử · {len(_kids)} giá kho",
+                              before={"date": sorted({safe_str(h.get("date")) for h in _hist}), "kho_ids": _kids}, after={"date": _today})
+                        st.session_state.pop("_q_overwrite_ask", None)
+                        st.session_state["_quote_saved_msg"] = f"Đã ghi đè báo giá {_ow['prev']} ({len(_hids)} dòng) + {len(_kids)} giá mua Kho: ngày {vn_now():%d/%m/%Y}."
+                        st.rerun()
+                    except Exception as e: st.error(f"Lỗi ghi đè: {e}")
+                if _owb.button("Không lưu", key="btn_q_overwrite_no"):
+                    st.session_state.pop("_q_overwrite_ask", None)
+                    st.session_state["_quote_saved_msg"] = "Không lưu gì thêm – dữ liệu đã có sẵn."; st.rerun()
 
     # --- TỰ ĐỘNG LƯU NHÁP: đang làm dở mà F5 / tắt trình duyệt / mất mạng không mất báo giá ---
     if not st.session_state.quote_df.empty:

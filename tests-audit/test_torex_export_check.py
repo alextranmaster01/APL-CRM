@@ -73,7 +73,8 @@ def flow():
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
         _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), db_insert=insert,
         customs_save=Mock(), learn_aliases=Mock(return_value=0), upload_to_drive_structured=upload,
-        delete_draft=Mock(), qa_cfg=lambda: {'enabled':False})
+        delete_draft=Mock(), qa_cfg=lambda: {'enabled':False},
+        _q_save_stock=lambda rows, qno: (0, []), _q_stock_msg=lambda n, miss: '')   # 16/11: lưu giá Kho test riêng ở e2e_luu_bg_kho
     return ns, db, events
 
 SAVE = node_with('LƯU LỊCH SỬ (QUAN TRỌNG)')
