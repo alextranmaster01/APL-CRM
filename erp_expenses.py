@@ -408,7 +408,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
                   money_short(rep['cost']) if rep['complete'] else f"tạm tính {_vnd(rep['cost'])} VND", delta_color='off', delta_arrow='off')
         m3.metric('Net Profit (giá khai HQ)', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
                   f"Lý thuyết {_vnd(rep['net_theory'])} VND" if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off', delta_arrow='off',
-                  help=f'Giá mua NCC tính theo giá khai hải quan ĐÃ LƯU từng PO (Tracking › Bảng giá khai nhập khẩu); PO chưa lưu tạm tính: giá nhập khai = giá bán − {1-HQ.HQ_RATE:.0%} profit − thuế NK%. Lý thuyết = giá mua + thuế NK theo bảng chi phí PO. Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
+                  help=f'Giá mua NCC tính theo giá khai hải quan ĐÃ LƯU từng PO (Tracking › Bảng giá khai nhập khẩu); PO chưa lưu tạm tính: giá khai + thuế NK = giá bán − {1-HQ.HQ_RATE:.0%} profit. Lý thuyết = giá mua + thuế NK theo bảng chi phí PO. Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
         if rep['missing']:
             st.warning(f"{len(rep['missing'])} PO chưa đủ dữ liệu chi phí nên chưa cộng vào tổng (không tự tính 0). Xem thẻ Theo PO.")
         if rep['ship_error']: st.warning(rep['ship_error'])
