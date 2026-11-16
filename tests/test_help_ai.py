@@ -9,6 +9,18 @@ ALL_PAGES = json.loads(re.search(r"^ALL_PAGES = (\[.*?\])", (ROOT / "streamlit_a
 
 def secs(): return H.guide()[1]
 
+def test_images_exist_and_not_sent_to_gemini():
+    """Mọi dòng ảnh trỏ đúng file trong static/huong_dan; ảnh không nằm trong chữ gửi Gemini; ảnh nhỏ (<200KB)."""
+    raw = (ROOT / "docs" / "HUONG_DAN_SU_DUNG.md").read_text(encoding="utf-8")
+    raw = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    files = re.findall(r"^!\[.*?\]\((.+?)\)\s*$", raw, re.M)
+    assert len(files) >= 25
+    for f in files:
+        p = ROOT / "static" / "huong_dan" / f
+        assert p.is_file() and p.stat().st_size < 200_000, f
+    assert ".jpg" not in H.guide()[0]
+    assert sum(len(x["imgs"]) for x in secs()) == len(files)
+
 def test_guide_sections_use_real_pages():
     s = secs(); assert len(s) >= 15
     assert {x["page"] for x in s} - {"-"} <= set(ALL_PAGES)
@@ -45,10 +57,11 @@ def test_gemini_payload_and_parse(monkeypatch):
     def post(url, headers, json, timeout):
         sent.append((url, headers, json))
         if "flash-latest" in url: return R(404, {})
-        return R(200, {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC\nTAB: Quản lý PO"}]}}]})
+        return R(200, {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC\nMỤC: Đặt hàng nhà cung cấp (PO NCC)\nTAB: Quản lý PO"}]}}]})
     monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K123" if n == "GEMINI_API_KEY" else "")
     a = H.answer("Làm sao đặt NCC?", "Việc của tôi")
-    assert a == {"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC", "page": "Quản lý PO", "src": "ai"}
+    assert {k: a[k] for k in ("text", "page", "src")} == {"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC", "page": "Quản lý PO", "src": "ai"}
+    assert [Path(f).name for f, _ in a["imgs"]] == ["dat_ncc_1.jpg", "dat_ncc_2.jpg"]   # ảnh đúng mục Gemini chọn
     assert [u.split("/models/")[1] for u, *_ in sent] == ["gemini-flash-latest:generateContent", "gemini-2.5-flash:generateContent"]
     url, hd, body = sent[-1]
     assert hd == {"x-goog-api-key": "K123"} and "K123" not in url   # key không nằm trên URL

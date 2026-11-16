@@ -27,3 +27,11 @@ Backup: /mnt/project-files/backup/main_7f21f44_truoc-tro-ly-hoi/ (streamlit_app.
 - Thêm/sửa tab hoặc nút → sửa mục tương ứng trong docs/HUONG_DAN_SU_DUNG.md (Gemini chỉ biết những gì ghi ở đây).
 - Bản miễn phí Gemini: Google được dùng dữ liệu gửi lên → không bao giờ đưa dữ liệu DB vào prompt.
 - Chưa test với Gemini thật (chưa có key): khi anh thêm key, hỏi thử 1 câu; lỗi thì app tự quay về tìm từ khoá, không văng.
+
+## Đợt 2 (16/11, PR #284 + PR ảnh)
+- Anh Alex: đổi tên nút → **✨ How to use**; mỗi lần mở là hộp trống (ô hỏi key mới `help_q{_help_open}`, xoá `_help_ans`; cache API vẫn giữ).
+- Gemini thật chưa chạy lần thử đầu (trả lời bằng từ khoá): `_secret` nay tìm `GEMINI_API_KEY` cả trong các mục `[..]` Secrets; lỗi Google hiện lý do dưới câu trả lời (`why`: key sai / hết hạn mức / bị chặn / không kết nối). CHỜ anh thử lại sau Reboot để biết lý do nếu còn lỗi.
+- Ảnh thật từng bước: `static/huong_dan/*.jpg` (27 ảnh, ~1.4MB, dữ liệu GIẢ, khoanh đỏ + số thứ tự bấm, bỏ menu trái). Dòng `![chú thích](tên.jpg)` trong mục hướng dẫn; ảnh KHÔNG gửi lên Gemini. Gemini trả thêm dòng `MỤC: <tiêu đề>` → app hiện ảnh của đúng mục (từ khoá: ảnh mục khớp nhất). Hộp hỏi `st.dialog(width="large")`.
+- Robot chụp: `tests-audit/e2e_ask_apl/chup_anh_huong_dan.py` (server serve.py 8596; serve.py thêm PO AN-1 chờ xuất HĐ). Đổi giao diện → chạy lại robot (không tốn AI); nút đổi tên thì sửa nhãn trong robot (vd #276 đổi "Apply cấu hình chi phí" → "✓ Apply chi phí").
+- Test: test_help_ai 20 PASS (ảnh tồn tại <200KB, không lọt vào chữ gửi Gemini, ảnh đúng mục Gemini chọn); e2e_ask 18/18; pytest toàn bộ 4065 PASS (2 lỗi sẵn như main: ancestor cần full history; test_customs_quick chỉ lỗi khi chạy cả bộ).
+- Lưu ý: kill server test bằng `pkill -f "[s]treamlit run"` (không tự giết shell).
