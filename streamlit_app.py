@@ -1425,11 +1425,22 @@ try:
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaIoBaseUpload, MediaIoBaseDownload
-    from openpyxl import load_workbook, Workbook
+    from openpyxl import Workbook
     from openpyxl.styles import Border, Side, Alignment, Font
 except ImportError:
     st.error("⚠️ Thiếu thư viện. Vui lòng chạy lệnh: pip install streamlit pandas supabase google-api-python-client google-auth-oauthlib openpyxl altair")
     st.stop()
+
+def load_workbook(*a, **k):
+    """16/11: read_only tin kích thước ghi trong file ('A1:C3' do WPS/MISA/web xuất sai) -> mất cột/dòng khi import (NCC chỉ còn 1 dòng).
+    Bỏ kích thước đó để đọc ĐỦ mọi dòng, mọi cột (pandas.read_excel cũng làm vậy). Dùng chung mọi import Excel."""
+    from openpyxl import load_workbook as _xl_load
+    wb = _xl_load(*a, **k)
+    if k.get("read_only"):
+        for _ws in wb.worksheets:
+            try: _ws.reset_dimensions()
+            except Exception: pass
+    return wb
 
 # CONNECT SERVER
 try:
@@ -6164,39 +6175,89 @@ PARTNER_FORM_KH = [("no", "No"), ("cust_code", "cust_code"), ("short_name", "sho
 PARTNER_FORM_NCC = [(("supp_code" if f == "cust_code" else f), (("supp_code" if f == "cust_code" else h))) for f, h in PARTNER_FORM_KH
                     if f not in ("province", "is_epe")]
 PARTNER_HEAD = {"no": ["no", "stt"], "cust_code": ["custcode", "customercode", "makin", "makinkhachhang"],
-                "supp_code": ["suppcode", "suppliercode", "makin", "makinncc"], "short_name": ["shortname", "tenviettat", "tenvt", "viettat"],
-                "eng_name": ["engname", "tentienganh", "englishname", "companyname", "tenvietthuong"], "vn_name": ["vnname", "tentiengviet", "tencongty"],
+                "supp_code": ["suppcode", "suppliercode", "makin", "makinncc"], "short_name": ["shortname", "tenviettat", "tenvt", "viettat", "abbreviation"],
+                "eng_name": ["engname", "tentienganh", "englishname", "companyname", "tencongtytienganh", "tenvietthuong", "suppliername", "customername", "company"],
+                "vn_name": ["vnname", "tentiengviet", "tencongtytiengviet", "tencongty", "tennhacungcap", "tenncc", "tenkhachhang", "tendoituong"],
                 "address_1": ["address", "address1", "diachi", "diachi1"],
                 "address_2": ["address2", "diachi2", "diachitiengviet", "diachitiengtrung"],
                 "contact_person": ["contactperson", "nguoilienhe", "contact"], "director": ["director", "giamdoc"],
-                "phone": ["phone", "dienthoai", "sdt", "tel", "sodienthoai"], "fax": ["fax"], "tax_code": ["taxcode", "mst", "masothue"],
+                "phone": ["phone", "dienthoai", "sdt", "tel", "sodienthoai", "mobile"], "fax": ["fax"],
+                "tax_code": ["taxcode", "mst", "masothue", "masothuecccdchuho"],
                 "province": ["province", "tinhthanh", "tinhthanhpho", "tinh"], "payment_term": ["paymentterm", "thanhtoan", "dieukhoanthanhtoan"],
-                "misa_code": ["misacode", "mamisa"], "is_epe": ["isepe", "chexuat", "dnchexuat"], "destination": ["destination", "noigiao"]}
+                "misa_code": ["misacode", "mamisa", "manhacungcap", "makhachhang", "madoituong"], "is_epe": ["isepe", "chexuat", "dnchexuat"],
+                "destination": ["destination", "noigiao"]}
+# Cột chỉ có TÊN (không có cột tên viết tắt, vd file MISA / file NCC 'Supplier'): lấy tên làm gốc rồi tự gợi ý tên viết tắt.
+PARTNER_LABEL = {"no": "No", "cust_code": "Mã kín", "supp_code": "Mã kín", "short_name": "Tên viết tắt", "eng_name": "Tên tiếng Anh",
+                 "vn_name": "Tên tiếng Việt", "address_1": "Địa chỉ", "address_2": "Địa chỉ 2", "contact_person": "Người liên hệ", "director": "Giám đốc",
+                 "phone": "Điện thoại", "fax": "Fax", "tax_code": "MST", "province": "Tỉnh/thành", "payment_term": "Thanh toán", "misa_code": "Mã MISA",
+                 "is_epe": "Chế xuất", "destination": "Nơi giao", "_name": "Tên NCC/khách (dùng làm tên viết tắt khi trống)"}
+PARTNER_NAME_ONLY = ["supplier", "nhacungcap", "ncc", "customer", "khachhang", "name", "ten", "doitac"]
+PARTNER_JUNK = {"", "na", "none", "null", "nan", "0", "total", "tong", "tongcong", "subtotal"}   # 'N/A', '-', 'Tổng cộng'… không phải đối tác
+
+def _partner_map(cells, fields):
+    norm = hdr_keys(cells)
+    mm, used = {}, set()
+    for f in fields:          # khớp đúng tên trước, rồi tiêu đề BẮT ĐẦU bằng tên ('Tên viết tắt của đối tác (1)')
+        j = next((j for k in PARTNER_HEAD[f] for j, hs in enumerate(norm) if k in hs and j not in used), None)
+        if j is None:
+            j = next((j for k in PARTNER_HEAD[f] if len(k) >= 5 for j, hs in enumerate(norm)
+                      if j not in used and any(h.startswith(k) for h in hs)), None)
+        if j is not None: mm[f] = j; used.add(j)
+    j = next((j for k in PARTNER_NAME_ONLY for j, hs in enumerate(norm) if k in hs and j not in used), None)
+    if j is not None: mm["_name"] = j      # cột 'Supplier' / 'NCC': tên dùng trên PO/Kho -> làm tên viết tắt khi cột short_name trống/N/A
+    return mm
+
+IMPORT_DATA_HEAD = [("no", "No", ["no", "stt"]), ("name_in_forwarder", "Name Forwarder", ["nameforwarder", "nameinforwarder", "forwarder", "tenforwarder"]),
+                    ("name_in_supplier", "Name Supplier", ["namesupplier", "nameinsupplier", "supplier", "tenncc"]),
+                    ("name_in_customer", "Name Customer", ["namecustomer", "nameincustomer", "customer", "tenkhach"]),
+                    ("qty", "Qty", ["qty", "quantity", "soluong"]), ("uom", "UoM", ["uom", "unit", "dvt"]),
+                    ("import_price_usd", "Price", ["price", "importprice", "importpriceusd", "dongia"]),
+                    ("import_tax_percent", "Tax", ["tax", "importtax", "importtaxpercent", "thuenk", "thue"]),
+                    ("hscode", "HSCode", ["hscode", "hs", "mahs"]), ("clearance_custom_info", "Info", ["info", "clearancecustominfo", "ghichu", "note"])]
+
+def read_import_data(data):
+    """File IMPORT DATA -> ([dòng theo cột DB], [cột thiếu]). Ghép theo tên tiêu đề (dòng đầu), không theo thứ tự."""
+    df = pd.read_excel(io.BytesIO(data), dtype=str).fillna("")
+    norm = hdr_keys(list(df.columns))
+    m, used = {}, set()
+    for f, _, keys in IMPORT_DATA_HEAD:
+        j = next((j for k in keys for j, hs in enumerate(norm) if k in hs and j not in used), None)
+        if j is not None: m[f] = j; used.add(j)
+    miss = [h for f, h, _ in IMPORT_DATA_HEAD if f not in m and f not in ("no", "clearance_custom_info", "uom")]
+    if miss: return [], miss
+    rows = [{f: safe_str(r[j]) for f, j in m.items()} for r in df.itertuples(index=False)]
+    return [r for r in rows if any(v for k, v in r.items() if k != "no")], []
 
 def read_partner_file(data, kind="KH"):
-    """Đọc danh sách khách / NCC THEO TÊN CỘT (sheet đầu, tiêu đề trong 10 dòng đầu). Bắt buộc có cột short_name.
-    Trả (records, info). Thiếu tiêu đề -> ValueError nói rõ cần cột gì."""
-    wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True); ws = wb.worksheets[0]
-    raw = [list(r) for r in ws.iter_rows(values_only=True)]; wb.close()
+    """Đọc danh sách khách / NCC THEO TÊN CỘT (Anh/Việt/Trung, sheet có tiêu đề rõ nhất, tiêu đề trong 15 dòng đầu).
+    Không có cột tên viết tắt -> tự gợi ý từ tên công ty. Trả (records, info{header_row, map, sheet, headers, skipped})."""
+    wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     fields = [f for f in PARTNER_HEAD if not (kind == "KH" and f == "supp_code") and not (kind != "KH" and f in ("cust_code", "province", "is_epe"))]
-    hi, m = None, {}
-    for i, r in enumerate(raw[:10]):
-        norm = [{norm_key(s), norm_key(re.sub(r"\(.*?\)", "", s))} - {""} for s in map(safe_str, r)]
-        mm, used = {}, set()
-        for f in fields:          # khớp đúng tên trước, rồi tiêu đề BẮT ĐẦU bằng tên ('Tên viết tắt của đối tác (1)')
-            j = next((j for k in PARTNER_HEAD[f] for j, hs in enumerate(norm) if k in hs and j not in used), None)
-            if j is None:
-                j = next((j for k in PARTNER_HEAD[f] if len(k) >= 5 for j, hs in enumerate(norm)
-                          if j not in used and any(h.startswith(k) for h in hs)), None)
-            if j is not None: mm[f] = j; used.add(j)
-        if "short_name" in mm and len(mm) >= 2: hi, m = i, mm; break
-    if hi is None:
+    best = None
+    for ws in wb.worksheets:
+        if ws.sheet_state != "visible": continue
+        raw = [list(r) for r in ws.iter_rows(values_only=True)]
+        for i, r in enumerate(raw[:15]):
+            mm = _partner_map(r, fields)
+            if not ({"short_name", "eng_name", "vn_name", "_name"} & set(mm)) or len(mm) < 2: continue
+            if best is None or len(mm) > len(best[2]): best = (ws.title, i, mm, raw)
+    wb.close()
+    if best is None:
         form = PARTNER_FORM_KH if kind == "KH" else PARTNER_FORM_NCC
-        raise ValueError("Không thấy cột 'short_name' (Tên viết tắt) trong 10 dòng đầu. Form chuẩn: " + ", ".join(h for _, h in form))
-    recs = []
-    for r in raw[hi + 1:]:
+        raise ValueError("Không thấy cột Tên viết tắt / Tên công ty trong 15 dòng đầu. Form chuẩn: " + ", ".join(h for _, h in form))
+    sheet, hi, m, raw = best
+    recs, skipped = [], []
+    for n, r in enumerate(raw[hi + 1:], start=hi + 2):
         d = {f: safe_str(r[j]) if j < len(r) else "" for f, j in m.items()}
-        if not d.get("short_name"): continue
+        d = {f: ("" if f != "no" and norm_key(v) in PARTNER_JUNK and v.strip() not in ("0",) else v) for f, v in d.items()}   # ô 'N/A' = trống
+        name = d.pop("_name", "")
+        if not any(v for f, v in d.items() if f != "no") and not name: continue
+        if not d.get("short_name"):
+            if name: d["short_name"] = name[:60]                      # giữ NGUYÊN tên như trên PO/Kho ('01 AP TC SOURCE') để còn nối dữ liệu
+            elif d.get("eng_name") or d.get("vn_name"): d["short_name"] = derive_short_name(d.get("eng_name") or d.get("vn_name"))[:40]
+            else: skipped.append((n, "không có tên (ô trống / N/A)")); continue
+            d["_auto_short"] = True
+        elif name and not (d.get("eng_name") or d.get("vn_name")): d["eng_name"] = name
         if "no" in d and re.fullmatch(r"\d+\.0", d["no"]): d["no"] = d["no"][:-2]
         for f in ("tax_code", "misa_code", "phone", "payment_term"):
             if re.fullmatch(r"\d+\.0", d.get(f, "")): d[f] = d[f][:-2]
@@ -6204,8 +6265,8 @@ def read_partner_file(data, kind="KH"):
         if d.get("province"): d["province"] = detect_province(d["province"]) or d["province"]     # 'Bac Ninh, Vietnam' -> 'Bắc Ninh'
         if "cust_code" in d: d["cust_code"] = d["cust_code"].upper().replace(" ", "")
         if "supp_code" in d: d["supp_code"] = d["supp_code"].upper().replace(" ", "")
-        recs.append(d)
-    return recs, {"header_row": hi + 1, "map": m}
+        d["_row"] = n; recs.append(d)
+    return recs, {"header_row": hi + 1, "map": m, "sheet": sheet, "headers": [safe_str(c) for c in raw[hi]], "skipped": skipped}
 
 # ============================== BÁO GIÁ: BẢN SỬA ĐỔI (Rev) + KẾT QUẢ TRÚNG / TRƯỢT ==============================
 # Lịch sử KHÔNG sửa (quy tắc user): lưu lại 1 báo giá đã có mà nội dung đổi -> bản mới ABC-R1, ABC-R2…; bản cũ giữ nguyên.
@@ -6996,7 +7057,10 @@ def _norm_header(v):
     return norm_key(v)
 
 # Tiêu đề tiếng Trung -> từ khóa tiếng Anh (anh Alex 16/11: nhận cột Số lượng bằng Anh/Việt/Trung). Dài trước ngắn.
-_CJK_HDR = [("物料编码", "itemcode"), ("物料編碼", "itemcode"), ("零件号", "partno"), ("零件號", "partno"), ("料号", "partno"), ("料號", "partno"),
+_CJK_HDR = [("公司名称", "companyname"), ("公司名稱", "companyname"), ("供应商名称", "suppliername"), ("供應商名稱", "suppliername"),   # danh sách NCC/khách
+            ("联系人", "contactperson"), ("聯絡人", "contactperson"), ("电话", "phone"), ("電話", "phone"), ("地址", "address"),
+            ("税号", "taxcode"), ("稅號", "taxcode"), ("付款条件", "paymentterm"), ("付款條件", "paymentterm"), ("付款方式", "paymentterm"),
+            ("物料编码", "itemcode"), ("物料編碼", "itemcode"), ("零件号", "partno"), ("零件號", "partno"), ("料号", "partno"), ("料號", "partno"),
             ("编码", "itemcode"), ("編碼", "itemcode"), ("编号", "itemcode"), ("編號", "itemcode"),
             ("物料名称", "itemname"), ("物料名稱", "itemname"), ("产品名称", "itemname"), ("產品名稱", "itemname"), ("名称", "itemname"),
             ("名稱", "itemname"), ("品名", "itemname"), ("规格型号", "specs"), ("規格型號", "specs"), ("规格", "specs"), ("規格", "specs"),
@@ -9122,7 +9186,7 @@ def quote_read_file(fobj):
         for ws in wb:
             if ws.sheet_state != "visible": continue
             header, mapping = None, {}
-            for cells in ws.iter_rows(max_row=min(ws.max_row, 40)):
+            for cells in ws.iter_rows(max_row=40):
                 found = {c.column: aliases[norm_key(_cjk_hdr(c.value))] for c in cells if norm_key(_cjk_hdr(c.value)) in aliases}
                 profit_headers = len(found) >= 8 or any(norm_key(c.value) in ("partnumbercode", "tenhangmuc") for c in cells)
                 if profit_headers and "Q'ty" in found.values() and ("Item code" in found.values() or "Item name" in found.values()):
@@ -19299,63 +19363,76 @@ if t6:
                 st.rerun()
             except Exception as e: st.error(f"Lỗi lưu: {e}")
 
+    def partner_import_plan(recs, old_rows, kind, code_col, reg):
+        """Kế hoạch import (chưa ghi gì): khớp tên viết tắt theo norm_key ('AP-FUJI' = 'ap fuji'); ô TRỐNG trong file giữ dữ liệu cũ.
+        Trả (thêm mới, [(id, payload, tên)], lỗi, mã kín mới)."""
+        seen = {}
+        for r in recs: seen[norm_key(r["short_name"])] = r                 # trùng tên trong file: giữ dòng cuối
+        existing = {}
+        for r in old_rows: existing.setdefault(norm_key(r.get("short_name")), r)
+        owners = {safe_str(r.get(code_col)).upper(): norm_key(r.get("short_name")) for r in old_rows if safe_str(r.get(code_col))}
+        regk = {c: norm_key(o) for c, o in reg.items()}
+        errs, new_codes, in_file, adds, ups = [], [], {}, [], []
+        for r in seen.values():
+            rec = {k: v for k, v in r.items() if not k.startswith("_")}
+            me, c, old = norm_key(rec["short_name"]), rec.get(code_col, ""), existing.get(norm_key(rec["short_name"]))
+            if c:
+                if not PARTNER_CODE_RE[kind].fullmatch(c): errs.append(f"Dòng {r['_row']} {rec['short_name']}: mã '{c}' sai định dạng")
+                elif owners.get(c, me) != me or regk.get(c, me) != me or in_file.get(c, me) != me:
+                    errs.append(f"Dòng {r['_row']} {rec['short_name']}: mã '{c}' đã dùng cho {owners.get(c) or reg.get(c) or in_file.get(c)}")
+                else:
+                    in_file[c] = me
+                    if c not in reg: new_codes.append((c, rec["short_name"]))
+            if rec.get("payment_term") and rec["payment_term"] != safe_str((old or {}).get("payment_term")) and pay_term_error(rec["payment_term"]):
+                errs.append(f"Dòng {r['_row']} {rec['short_name']}: {pay_term_error(rec['payment_term'])}")
+            if old is None: adds.append(rec); continue
+            pay = {k: v for k, v in rec.items() if k != "short_name" and safe_str(v) != "" and safe_str(v) != safe_str(old.get(k))}
+            if pay: ups.append((old.get("id"), pay, safe_str(old.get("short_name"))))
+        return adds, ups, errs, new_codes
+
     def render_partner_import(table, title, key):
         kind = "KH" if table == "crm_customers" else "NCC"
         form = PARTNER_FORM_KH if kind == "KH" else PARTNER_FORM_NCC
         code_col = "cust_code" if kind == "KH" else "supp_code"
-        note("Form chuẩn: " + " · ".join(h for _, h in form) + ". Ghép cột THEO TÊN (đổi thứ tự cột không sao; thiếu cột nào thì bỏ qua cột đó). "
-                   "Trùng short_name = cập nhật, chưa có = thêm mới. Mã kín trong file đã cấp cho mục khác -> báo lỗi, không ghi gì.")
-        up = st.file_uploader(f"Upload Excel {title}", type=["xlsx"], key=f"up_{key}_master")
+        note("Ghép cột THEO TÊN (Anh/Việt/Trung, đổi thứ tự không sao). Trùng tên viết tắt = cập nhật (ô trống giữ dữ liệu cũ), chưa có = thêm mới. "
+             "Không có cột tên viết tắt thì app tự gợi ý từ tên công ty. Xem trước rồi mới ghi.")
+        up = st.file_uploader(f"Upload Excel {title}", type=["xlsx", "xlsm"], key=f"up_{key}_master")
+        if not up: return
+        try: recs, info = read_partner_file(up.getvalue(), kind)
+        except ValueError as e: st.error(f"❌ {e}"); return
+        except Exception as e: st.error(f"Không đọc được file: {e}"); return
         replace_all = st.checkbox("Xóa TOÀN BỘ dữ liệu cũ trước khi import", key=f"repl_{key}") if can("danger") else False
+        old_rows = [] if replace_all else fetch_all_rows(table)
+        reg = {safe_str(r.get("code")).upper(): safe_str(r.get("owner")) for r in fetch_all_rows("crm_code_registry") if safe_str(r.get("kind")) == kind}
+        adds, ups, errs, new_codes = partner_import_plan(recs, old_rows, kind, code_col, reg)
+        lab = PARTNER_LABEL
+        st.caption(f"Sheet **{info['sheet']}**, tiêu đề dòng {info['header_row']}. Ghép cột: "
+                   + " · ".join(f"'{info['headers'][j]}' → {lab.get(f, f)}" for f, j in sorted(info["map"].items(), key=lambda x: x[1])))
+        miss = [lab.get(f, h) for f, h in form if f not in info["map"]]
+        auto = sum(1 for r in recs if r.get("_auto_short"))
+        st.markdown(f"Sẽ **thêm mới {len(adds)}**, **cập nhật {len(ups)}**"
+                    + (f", bỏ qua {len(info['skipped'])} dòng ({'; '.join(f'dòng {n}: {w}' for n, w in info['skipped'][:5])})" if info["skipped"] else "")
+                    + (f". {auto} tên viết tắt lấy từ cột tên NCC / tên công ty (sửa lại trên bảng nếu cần)" if auto else "")
+                    + (f". File không có cột: {', '.join(miss)} (giữ nguyên dữ liệu cũ)" if miss else "") + ".")
+        prev = pd.DataFrame([{lab.get(k, k): v for k, v in r.items() if not k.startswith("_")} for r in recs[:10]])
+        if len(prev): st.dataframe(prev, hide_index=True, width="stretch")
+        if errs: st.error("❌ Chưa import – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errs[:30])); return
+        if not adds and not ups and not replace_all: st.info("File không có gì mới so với danh sách hiện tại."); return
         pw = st.text_input("Mật khẩu của bạn (xác nhận xóa toàn bộ)", type="password", key=f"pw_{key}") if replace_all else ""
-        if up and st.button("🚀 Import", key=f"imp_{key}", type="primary"):
+        if st.button(f"🚀 Import ({len(adds)} mới, {len(ups)} cập nhật)", key=f"imp_{key}", type="primary"):
+            if replace_all and not verify_password(pw): st.error("Sai mật khẩu – không xóa dữ liệu cũ."); return
             try:
-                recs, info = read_partner_file(up.getvalue(), kind)
-                seen = {}
-                for r in recs: seen[r["short_name"].upper()] = r                # trùng tên trong file: giữ dòng cuối
-                recs = list(seen.values())
-                if not recs: st.warning("File không có dòng nào có short_name (Tên viết tắt)!"); return
-                if replace_all and not verify_password(pw): st.error("Sai mật khẩu – không xóa dữ liệu cũ."); return
-                old_rows = [] if replace_all else fetch_all_rows(table)
-                existing = {safe_str(r.get("short_name")).upper(): r for r in old_rows}
-                # Mã kín: không được trùng mục KHÁC (trong CRM hoặc sổ đăng ký), định dạng phải đúng
-                owners = {safe_str(r.get(code_col)).upper(): safe_str(r.get("short_name")).upper() for r in old_rows if safe_str(r.get(code_col))}
-                reg = {safe_str(r.get("code")).upper(): safe_str(r.get("owner")).upper() for r in fetch_all_rows("crm_code_registry")
-                       if safe_str(r.get("kind")) == kind}
-                errs, new_codes, in_file = [], [], {}
-                for r in recs:
-                    c = r.get(code_col, "")
-                    if not c: continue
-                    me = r["short_name"].upper()
-                    if not PARTNER_CODE_RE[kind].fullmatch(c): errs.append(f"{r['short_name']}: mã '{c}' sai định dạng")
-                    elif owners.get(c, me) != me or reg.get(c, me) != me or in_file.get(c, me) != me:
-                        errs.append(f"{r['short_name']}: mã '{c}' đã dùng cho {owners.get(c) or reg.get(c) or in_file.get(c)}")
-                    else:
-                        in_file[c] = me
-                        if c not in reg: new_codes.append((c, r["short_name"]))
-                for r in recs:
-                    old_t = safe_str(existing.get(r["short_name"].upper(), {}).get("payment_term"))
-                    if "payment_term" in r and r["payment_term"] != old_t and pay_term_error(r["payment_term"]):
-                        errs.append(f"{r['short_name']}: {pay_term_error(r['payment_term'])}")
-                if errs:
-                    st.error("❌ Chưa import – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errs[:30])); return
-                if replace_all: supabase.table(table).delete().neq("id", 0).execute()
-                n_up, new_recs = 0, []
-                for rec in recs:
-                    old = existing.get(rec["short_name"].upper())
-                    if old is not None:
-                        if any(safe_str(rec[k]) != safe_str(old.get(k)) for k in rec):   # chỉ ghi dòng có thay đổi
-                            db_update(table, rec, "id", old.get("id")); n_up += 1
-                    else: new_recs.append(rec)
-                for k in range(0, len(new_recs), 100): db_insert(table, new_recs[k:k + 100])
+                old_ids = [r.get("id") for r in fetch_all_rows(table)] if replace_all else []
+                bad = db_insert_each(table, adds) if adds else []          # ghi mới TRƯỚC, xong mới xoá cũ -> lỗi giữa chừng không mất dữ liệu
+                if bad: st.error(f"❌ {len(bad)} dòng không ghi được: " + "; ".join(f"{safe_str(r.get('short_name'))}: {e}" for r, e in bad[:5])); return
+                for k in range(0, len(old_ids), 200): supabase.table(table).delete().in_("id", old_ids[k:k + 200]).execute()
+                if replace_all: audit("reset danh sách", table, f"xóa {len(old_ids)} dòng, import {len(adds)} dòng từ file")
+                for i, pay, _ in ups: db_update(table, pay, "id", i)
                 if new_codes: db_insert("crm_code_registry", [{"code": c, "kind": kind, "owner": w} for c, w in new_codes])
-                miss = [h for f, h in form if f not in info["map"]]
-                st.session_state[f"_msg_{key}"] = f"Import xong: thêm mới {len(new_recs)}, cập nhật {n_up}." + \
-                    (f" File không có cột: {', '.join(miss)} (giữ nguyên dữ liệu cũ của các cột này)." if miss else "")
+                st.session_state[f"_msg_{key}"] = f"Import xong: thêm mới {len(adds)}, cập nhật {len(ups)}."
                 st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1
                 st.session_state.pop(f"_panel_{key}", None)
                 st.rerun()
-            except ValueError as e: st.error(f"❌ {e}")
             except Exception as e: st.error(f"Lỗi Import: {e}")
 
     # ------------------------------------------------------------------ MÃ HÀNG (SKU)
@@ -19873,40 +19950,19 @@ if t6:
             _ok_imp = del_ok("import_data", len(fetch_all_rows("crm_import_data")) if up_i else 0, "dòng IMPORT DATA cũ (thay bằng file mới)")
             if up_i and st.button("🚀 CẬP NHẬT IMPORT DATA") and del_pass(_ok_imp):
                 try:
-                    # 1. Read Excel
-                    df = pd.read_excel(up_i, dtype=str).fillna("")
-                
-                    # 2. Mapping Columns (Force mapping by index to match DB schema exactly)
-                    target_cols = [
-                        "no", "name_in_forwarder", "name_in_supplier", "name_in_customer", 
-                        "qty", "uom", "import_price_usd", "import_tax_percent", 
-                        "hscode", "clearance_custom_info"
-                    ]
-                
-                    if len(df.columns) < 10:
-                        st.error("File Excel không đủ 10 cột dữ liệu yêu cầu.")
+                    # 16/11: ghép THEO TÊN CỘT (trước: lấy 10 cột đầu theo thứ tự -> lệch cột là loạn dữ liệu); ghi mới xong mới xoá cũ
+                    data, miss = read_import_data(up_i.getvalue())
+                    if miss: st.error("❌ Không nhận ra cột: " + ", ".join(miss) + ". Tiêu đề cần có: " + ", ".join(h for _, h, _ in IMPORT_DATA_HEAD))
+                    elif not data: st.warning("File rỗng!")
                     else:
-                        # Lấy 10 cột đầu tiên và gán tên chuẩn DB
-                        df = df.iloc[:, :10]
-                        df.columns = target_cols
-                    
-                        data = df.to_dict('records')
-                    
-                        if data:
-                            # 3. Clear Old Data
-                            supabase.table("crm_import_data").delete().neq("id", 0).execute()
-                        
-                            # 4. Insert New Data (Chunking)
-                            chunk_size = 100
-                            for k in range(0, len(data), chunk_size):
-                                batch = data[k:k+chunk_size]
-                                supabase.table("crm_import_data").insert(batch).execute()
-                            
+                        old_ids = [r.get("id") for r in fetch_all_rows("crm_import_data")]
+                        bad = db_insert_each("crm_import_data", data)
+                        if bad: st.error(f"❌ {len(bad)} dòng không ghi được (chưa xoá dữ liệu cũ): " + "; ".join(e for _, e in bad[:3]))
+                        else:
+                            for k in range(0, len(old_ids), 200): supabase.table("crm_import_data").delete().in_("id", old_ids[k:k + 200]).execute()
                             st.toast(f"Đã import thành công {len(data)} dòng dữ liệu!", icon="✅")
                             time.sleep(1)
                             st.rerun()
-                        else:
-                            st.warning("File rỗng!")
                 except Exception as e:
                     st.error(f"Lỗi Import: {e}")
 # =============================================================================

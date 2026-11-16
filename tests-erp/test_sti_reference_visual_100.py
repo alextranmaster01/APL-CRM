@@ -59,6 +59,9 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
+    # 16/11 import danh sách NCC/khách + IMPORT DATA: đọc đủ cột khi file khai sai kích thước (load_workbook), ghép theo tên, xem trước,
+    # ô trống giữ dữ liệu cũ – tests-audit/test_o_import_ncc.py
+    "load_workbook", "_partner_map", "read_partner_file", "read_import_data",
     # 16/11 nhập Excel: tiêu đề Anh/Việt/Trung dùng chung (hdr_keys), ô số giữ nguyên số (1.125 không thành 1125) – tests-audit/test_n_import_headers.py
     "_cjk_hdr", "hdr_keys", "qty_col_loose", "_map_header_row", "table_to_po_lines", "_xl_rows", "read_po_file", "_kho_map",
     "_map_hist_header", "_follow_map", "quote_read_file",
