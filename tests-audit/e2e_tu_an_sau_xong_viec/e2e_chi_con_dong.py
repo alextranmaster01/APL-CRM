@@ -44,4 +44,4 @@ with sync_playwright() as pw:
         check(f"{page}: bấm lại dòng đang chọn (bỏ tick) → hiện lại cả bảng", rows(g()) == n0, rows(g()))
     check("Không lỗi trang", p.locator("[data-testid=stException]").count() == 0)
     b.close()
-print("FAIL", len(bad), bad); raise SystemExit(1 if bad else 0)
+print("KẾT QUẢ:", f"FAIL {len(bad)} {bad}" if bad else "PASS hết"); raise SystemExit(1 if bad else 0)

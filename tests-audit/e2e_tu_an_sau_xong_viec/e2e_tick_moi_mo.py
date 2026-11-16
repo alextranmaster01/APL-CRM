@@ -22,10 +22,11 @@ with sync_playwright() as pw:
     p.get_by_role("button", name="Hóa đơn & Chứng").first.click(); wait(p)
     p.get_by_role("tab", name="Trả NCC").first.click(); wait(p)
     gfind(p, "NCC-AN-1", wait)
+    p.get_by_role("tab", name="Trả NCC").first.click(); wait(p)   # 16/11: 🔍 hiện bảng kết quả chung phía trên, mở lại đúng tab con
     t = p.inner_text("body")
     res["tra_ncc_tim_1_khong_mo"] = "Đợt đang xử lý" not in t and "Nhấn một dòng" in t
     p.screenshot(path=out + "tick_1_tra_ncc_chua_tick.png")
-    g = p.locator("[data-testid=stDataFrame]:visible").filter(has_text="NCC-AN-1").first
+    g = p.locator("[class*='st-key-suppay_choose_row'] [data-testid=stDataFrame]").first
     tick(p, g); res["tra_ncc_tick_mo"] = "Đợt đang xử lý: NCC-AN-1" in p.inner_text("body")
     p.screenshot(path=out + "tick_2_tra_ncc_da_tick.png")
     tick(p, g); res["tra_ncc_bo_tick_an"] = "Đợt đang xử lý" not in p.inner_text("body")
@@ -34,7 +35,7 @@ with sync_playwright() as pw:
     gfind(p, "AN-1", wait)
     res["po_go_dung_so_khong_mo"] = p.get_by_role("button", name="Sửa PO khách").count() == 0
     p.screenshot(path=out + "tick_3_po_chua_tick.png")
-    g = p.locator("[data-testid=stDataFrame]:visible").filter(has_text="AN-1").first
+    g = p.locator("[class*='st-key-po_register_table'] [data-testid=stDataFrame]").first
     tick(p, g); res["po_tick_mo"] = p.get_by_role("button", name="Sửa PO khách").count() > 0
     p.screenshot(path=out + "tick_4_po_da_tick.png")
     tick(p, g); res["po_bo_tick_an"] = p.get_by_role("button", name="Sửa PO khách").count() == 0
