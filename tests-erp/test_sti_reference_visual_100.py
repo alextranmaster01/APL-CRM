@@ -169,6 +169,8 @@ DATA_CHANGES_20261106 = {
     # 15/11 sắp xếp tab theo workflow: Tracking bỏ Lịch sử → Hóa đơn ✅ Đã thu xong + Quản lý PO ✅ Hoàn tất (handoff/HANDOFF_20261115_sap-xep-workflow.md)
     "render_paid_done", "render_bbgh", "po_master", "po_dossier",
     # 15/11 thanh tiến độ 8 bước dùng chung (erp_po_flow, tests/test_po_flow.py)
+    # 16/11 ô NCC bấm chọn / gõ lọc + English name for customs 1 bảng gốc (handoff/HANDOFF_20261116_chon-ncc-ten-hq.md)
+    "supplier_options", "customs_key", "customs_names", "customs_name_of", "customs_fill", "customs_save",
     "po_flow_data", "po_flow_save", "po_kinds", "po_flow_of", "_flow_go", "po_flow_bar", "po_items_peek", "render_my_work",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
