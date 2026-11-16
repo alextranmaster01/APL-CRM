@@ -51,7 +51,7 @@ def render_box(st,client,actor,verify,invalidate,key,scope,label,identity=None,b
         with st.expander('↩ Khôi phục từ backup'):render_restore(st,client,actor,verify,invalidate,key,(scope,),list_backups)
 
 def list_backups_raw(client,scopes):
-    return client.table('crm_data_backups').select('id,created_at,actor,scope,restored_at').is_('restored_at','null').in_('scope',list(scopes)).order('created_at',desc=True).limit(100).execute().data or []
+    return client.table('crm_data_backups').select('id,created_at,actor,scope,restored_at,identity:plan->identity').is_('restored_at','null').in_('scope',list(scopes)).order('created_at',desc=True).limit(100).execute().data or []
 
 def render_restore(st,client,actor,verify,invalidate,key,scopes,list_backups=None):
     # list_backups: bản đọc có cache (popover/expander chạy MỖI lần bấm -> không đọc thẳng DB mỗi lần, 14/11)
@@ -74,7 +74,7 @@ def render_restore(st,client,actor,verify,invalidate,key,scopes,list_backups=Non
 def quick_delete(st,client,actor,verify,invalidate,key,scope,label,identity,button='🗑 Xoá PO'):
     """Tick/chọn đơn -> nút nhỏ -> mật khẩu -> xoá liên đới + tự lưu bản chụp (cùng planner/RPC với Reset)."""
     with st.popover(button,help='Xoá '+label+' và toàn bộ dữ liệu liên quan'):
-        st.markdown('**Xoá '+label+'?** Xoá cả dữ liệu liên quan (PO NCC, tracking, thanh toán, chứng từ…). Tự lưu bản chụp, khôi phục ở Quản lý PO › Lưu trữ.')
+        st.markdown('**Xoá '+label+'?** Xoá cả dữ liệu liên quan (PO NCC, tracking, thanh toán, chứng từ…). Tự lưu bản chụp, khôi phục ở Quản lý PO › 🗑 Đã xoá.')
         password=st.text_input('Mật khẩu của bạn',type='password',key=key+'_qpw')
         if st.button('🗑 Xoá',key=key+'_qdel',type='primary'):
             if not verify(password):st.error('Sai mật khẩu – chưa xoá.');return

@@ -101,7 +101,8 @@ DATA_CHANGES_20261106 = {
     "kho_overwrite_plan", "kho_overwrite_rows", "_missing_column",   # 06/11: nút Import & GHI ĐÈ kho ghi đè thật (test_d_integrity KO*)
     "is_auto_lost", "outcome_state", "outcome_label", "quote_result", "win_rate_table", "record_quote_wins", "quote_followups",   # 06/11 d50: không tự đánh trượt, chờ quá hạn = trượt (test_d_integrity QW004-006)
     "quote_line_junk", "quote_log_junk", "_db_lease_acquire", "_db_lease_release", "_quote_save_lock", "_po_save_lock",   # 08/11 rà dữ liệu thật: bỏ dòng Total, khoá lưu qua DB (tests-audit/test_j_real_data_fixes.py)
-    "supplier_po_pay_guard", "customer_po_pay_guard", "clear_po_outputs", "render_po_manager",   # 08/11 chặn sửa/lưu trữ PO đã trả / đã xuất HĐ (tests-audit/test_k_supplier_pay_guard.py)
+    "supplier_po_pay_guard", "customer_po_pay_guard", "clear_po_outputs", "render_po_manager", "deleted_po_rows",   # 16/11 Đã xoá: 1 bảng, không ô tìm riêng
+      # 08/11 chặn sửa/lưu trữ PO đã trả / đã xuất HĐ (tests-audit/test_k_supplier_pay_guard.py)
     "read_misa_book", "_inv_key", "misa_reconcile_sales", "misa_reconcile_ar", "misa_reconcile_purchases", "render_misa_reconcile",   # 08/11 đưa PR #162 (main) vào staging trước khi lên main
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
     "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)

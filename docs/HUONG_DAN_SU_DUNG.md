@@ -63,7 +63,7 @@ Báo giá lãi dưới ngưỡng phải Giám đốc duyệt trước khi xuất
 ## Quản lý PO | Nhập và sửa PO khách
 Quản lý PO có tab con: PO khách · PO NCC · ✅ Hoàn tất · 🗑 Đã xoá.
 Tạo PO khách: nên đi từ báo giá trúng (Báo giá › Lịch sử › Chuyển sang Quản lý PO) để giữ giá mua; hoặc ＋ PO mới / tải file PO khách (📥 Tải form PO chuẩn để điền) → kiểm item, SL, giá, ngày giao → 💾 Lưu.
-Sửa PO: tick PO → ✏️ Sửa PO khách; thẻ CHI PHÍ có ô % chi phí cả PO → 💾 Lưu chi phí (không ảnh hưởng PO NCC). Đổi số PO: tick PO → ⋯ › ✏️ Đổi số PO (tự đồng bộ mọi liên kết). Xoá PO: tick → 🗑 Xoá PO → mật khẩu.
+Sửa PO: tick PO → ✏️ Sửa PO khách; thẻ CHI PHÍ có ô % chi phí cả PO → 💾 Lưu chi phí (không ảnh hưởng PO NCC). Đổi số PO: tick PO → 🔢 Đổi số PO (tự đồng bộ mọi liên kết). Xoá PO: tick → 🗑 Xoá PO → mật khẩu.
 Danh sách PO khách mặc định chỉ hiện PO còn việc ở bước này (chưa đặt đủ NCC); bật "Hiện cả PO đã đặt đủ NCC" hoặc gõ số PO ở 🔍 để thấy hết. Cột Hoàn tất: ✅ Đủ / 🟡 x/n bước.
 Hồ sơ PO (tick PO): 📦 Item, 🧭 Các bước, 🕘 Lịch sử, hóa đơn & thu tiền. Có bảng Tuổi nợ phải thu, Phiếu thu (thu một phần, cấn trừ nhiều hóa đơn → 💾 Ghi phiếu thu).
 ![① Tab con PO khách / PO NCC / Hoàn tất / Đã xoá · ② ☰ Nhập PO mới](po_khach_1.jpg)
@@ -162,7 +162,7 @@ Tự đổi mật khẩu: 👤 trên thanh đầu.
 
 ## - | Câu hỏi hay gặp
 Không thấy PO vừa nhập? Bấm ↻ trên thanh đầu, hoặc gõ số PO ở 🔍 (danh sách PO khách ẩn PO đã đặt đủ NCC và PO đã hoàn tất).
-Nhập sai số PO? Quản lý PO › tick PO › ⋯ › Đổi số PO. Xoá nhầm PO? Quản lý PO › 🗑 Đã xoá › khôi phục.
+Nhập sai số PO? Quản lý PO › tick PO › 🔢 Đổi số PO. Xoá nhầm PO? Quản lý PO › 🗑 Đã xoá › tick PO › mật khẩu › ↩ Khôi phục PO (tìm bằng 🔍 trên thanh đầu, không có ô tìm riêng).
 Cảnh báo không mất? Cảnh báo chỉ mất khi làm thao tác thật (đặt NCC, lưu chứng từ, ghi thu tiền…). Nếu bước không cần làm: ⋯ Bỏ qua bước.
 Lãi khác nhau giữa các tab? Mọi tab dùng chung giá mua khai HQ + chi phí chuẩn PO; kiểm ở Dashboard › 🔩 Giá vốn từng item.
 Không tải được file / Drive lỗi? Xem cảnh báo ☁️ trên 🔔 hoặc Hóa đơn & Chứng từ › Kiểm tra lại kết nối Google Drive.
