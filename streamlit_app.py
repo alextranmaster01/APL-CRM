@@ -10278,6 +10278,7 @@ def can(perm, role=None):
 
 # T05 duyệt báo giá lãi thấp: logic ở quote_approval.py. Chưa chạy sql/20261113_duyet_bao_gia.sql -> TẮT, app như cũ.
 import quote_approval as QA
+import erp_help_ai as HELP   # 16/11 ✨ Ask APL CRM (hỏi cách dùng): Gemini Flash / tìm từ khoá trong docs/HUONG_DAN_SU_DUNG.md
 QA.APPROVE_ROLES = PERMS["approve_quote"]
 
 def qa_cfg():
@@ -13290,6 +13291,7 @@ with st.container(key="crm_header"):
             if "Người dùng" in NAV_PAGES and _nav != "Người dùng" and st.button("👥 Người dùng & thông báo", key="btn_go_users"):
                 st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
+HELP.render(NAV_PAGES, NAV_LABELS, _nav)   # 16/11 nút nổi ✨ Ask APL CRM góc dưới phải (erp_help_ai)
 if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
 render_focus_bar()
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.

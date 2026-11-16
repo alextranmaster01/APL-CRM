@@ -1,0 +1,139 @@
+"""❓ Hỏi cách dùng (16/11 anh Alex): trả lời từ docs/HUONG_DAN_SU_DUNG.md.
+Có GEMINI_API_KEY (Streamlit Secrets) → hỏi Gemini Flash qua HTTP; không có key / lỗi mạng → tìm từ khoá trong file hướng dẫn.
+CHỈ gửi câu hỏi + file hướng dẫn lên Gemini (bản miễn phí Google được dùng dữ liệu): không gửi khách, giá, PO hay dữ liệu DB."""
+import math, re, unicodedata
+from pathlib import Path
+import httpx
+import streamlit as st
+
+GUIDE = Path(__file__).with_name("docs") / "HUONG_DAN_SU_DUNG.md"
+MODELS = ("gemini-flash-latest", "gemini-2.5-flash")   # model đầu không còn → thử model sau
+API = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
+MAX_Q = 300
+_STOP = {"lam", "sao", "the", "nao", "cach", "o", "dau", "toi", "muon", "can", "duoc", "khong", "co", "va", "cho", "cua", "la", "de", "thi",
+         "mot", "nhung", "cac", "nay", "do", "khi", "gi", "bao", "nhieu", "minh", "em", "anh", "chi", "ban", "hoi", "voi", "tren", "trong"}
+
+def fold(s):
+    s = unicodedata.normalize("NFD", str(s or "").lower().replace("đ", "d"))
+    return "".join(c for c in s if unicodedata.category(c) != "Mn")
+
+def _words(s):
+    return [w for w in re.findall(r"[a-z0-9]+", fold(s)) if len(w) > 1 and w not in _STOP]
+
+@st.cache_data(show_spinner=False)
+def load_guide(path=str(GUIDE), mtime=0.0):
+    """-> (toàn văn, [{page, title, text}]). Cache theo mtime: sửa file hướng dẫn là tự đọc lại."""
+    raw = Path(path).read_text(encoding="utf-8")
+    raw = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    secs = []
+    for m in re.finditer(r"^## *([^|\n]+?) *\| *(.+?)\n(.*?)(?=^## |\Z)", raw, flags=re.M | re.S):
+        secs.append({"page": m[1].strip(), "title": m[2].strip(), "text": m[3].strip()})
+    return raw.strip(), secs
+
+def guide():
+    try: return load_guide(str(GUIDE), GUIDE.stat().st_mtime)
+    except Exception: return "", []
+
+def search(q, secs, k=2):
+    """Tìm mục hợp nhất: từ trùng (bỏ dấu) nhân độ hiếm (từ có ở ít mục nặng hơn); tên trang ×2, tiêu đề ×3, thân ×1; cặp từ liền nhau +1."""
+    qw = list(dict.fromkeys(_words(q)))
+    if not qw: return []
+    docs = [(set(_words(x["page"])), set(_words(x["title"])), " ".join(_words(x["text"]))) for x in secs]
+    full = [p | t | set(b.split()) for p, t, b in docs]
+    idf = {w: math.log(1 + len(secs) / (1 + sum(w in f for f in full))) for w in qw}
+    pairs = [" ".join(p) for p in zip(qw, qw[1:])]
+    out = []
+    for x, (pw, tw, btxt), f in zip(secs, docs, full):
+        bset = set(btxt.split())
+        sc = sum(idf[w] * (2 * (w in pw) + 3 * (w in tw) + (w in bset)) for w in qw) + sum(p in btxt for p in pairs)
+        if sc: out.append((sc, x))
+    return [x for _, x in sorted(out, key=lambda t: -t[0])[:k]]
+
+PROMPT = ("Bạn là trợ lý hướng dẫn dùng phần mềm APL CRM (công ty bán máy móc tự động hoá, bán dẫn). "
+          "Chỉ dựa vào HƯỚNG DẪN bên dưới. Trả lời tiếng Việt, ngắn gọn (tối đa 120 từ), dạng các bước đánh số 1. 2. 3., "
+          "ghi rõ tab › tab con › tên nút. Không bịa nút hay tab không có trong hướng dẫn; không biết thì nói chưa có trong hướng dẫn "
+          "và gợi ý hỏi Giám đốc/Admin. Dòng cuối cùng ghi đúng dạng 'TAB: <khoá trang>' với khoá trang lấy từ tiêu đề mục '## <khoá trang> | ...' "
+          "hợp nhất (không có thì 'TAB: -').\n\nHƯỚNG DẪN:\n")
+
+def _post(key, model, body, timeout):
+    r = httpx.post(API.format(model), headers={"x-goog-api-key": key}, json=body, timeout=timeout)
+    if r.status_code == 404: return None
+    r.raise_for_status()
+    return "".join(p.get("text", "") for p in (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", []))
+
+@st.cache_data(show_spinner=False, ttl=7 * 86400, max_entries=300)
+def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=25):
+    """Câu hỏi giống nhau dùng lại câu trả lời (đỡ gọi API). -> (chữ, khoá trang | None). Lỗi → ném lỗi cho nơi gọi tự fallback."""
+    body = {"system_instruction": {"parts": [{"text": PROMPT + guide_txt}]},
+            "contents": [{"role": "user", "parts": [{"text": f"(Đang ở tab: {page_now})\n{q}"}]}],
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024}}
+    for m in ([model] if model else []) + list(MODELS):
+        txt = _post(_key, m, body, timeout)
+        if txt is not None: break
+    else: raise RuntimeError("Không có model Gemini nào dùng được")
+    m = re.search(r"\n?\s*TAB:\s*(.+?)\s*$", txt.strip())
+    page = m[1].strip(" *`'\"") if m else None
+    return (txt[:m.start()] if m else txt).strip(), (None if page in (None, "-") else page)
+
+def _page(hits):
+    """Mục chung ("-") không có tab → lấy tab của mục kế tiếp để vẫn có nút mở tab."""
+    if not hits: return None
+    if hits[0]["page"] != "-": return hits[0]["page"]
+    named = fold(hits[0]["text"])   # ưu tiên tab được nhắc tên trong mục chung đó
+    return next((h["page"] for h in hits if h["page"] != "-" and fold(h["page"]) in named), None) or \
+           next((h["page"] for h in hits if h["page"] != "-"), None)
+
+def _secret(name):
+    try: return str(st.secrets.get(name, "") or "").strip()
+    except Exception: return ""
+
+def answer(q, page_now=""):
+    """-> {text, page, src: 'ai'|'kw'|'none'}."""
+    q = (q or "").strip()[:MAX_Q]
+    txt, secs = guide()
+    hits = search(q, secs, 4)
+    key = _secret("GEMINI_API_KEY")
+    if key and txt:
+        try:
+            a, pg = ask_gemini(q, page_now, txt, key, _secret("GEMINI_MODEL"))
+            if a: return {"text": a, "page": pg or _page(hits), "src": "ai"}
+        except Exception: pass   # hết hạn mức / mạng lỗi → tìm từ khoá
+    if not hits: return {"text": "Chưa tìm thấy trong hướng dẫn. Thử gõ khác (vd: \"đặt hàng NCC\", \"xuất hóa đơn\") hoặc hỏi Giám đốc/Admin.", "page": None, "src": "none"}
+    h = hits[0]
+    return {"text": f"**{h['title']}**\n\n{h['text']}", "page": _page(hits), "src": "kw"}
+
+# Nút nổi góc dưới phải (anh Alex 16/11): bình thường mờ + thu về ✨, rê chuột / bấm thì hiện rõ chữ. Không nhảy (chỉ đổi mờ/rộng).
+CSS = """<style>
+.st-key-crm_ask_fab{position:fixed;right:18px;bottom:72px;z-index:999;width:auto!important}
+.st-key-crm_ask_fab button{border-radius:999px!important;height:44px;min-height:44px;min-width:44px;padding:0 12px;gap:0;white-space:nowrap;
+  opacity:.38;box-shadow:0 4px 16px rgba(0,0,0,.18);transition:opacity .2s}
+.st-key-crm_ask_fab button [data-testid=stMarkdownContainer]{max-width:0;overflow:hidden;transition:max-width .25s,margin .25s}
+.st-key-crm_ask_fab button p{white-space:nowrap;font-weight:600}
+.st-key-crm_ask_fab:hover button,.st-key-crm_ask_fab button:focus-visible{opacity:1}
+.st-key-crm_ask_fab:hover button [data-testid=stMarkdownContainer],.st-key-crm_ask_fab button:focus-visible [data-testid=stMarkdownContainer]{max-width:160px;margin-left:6px}
+@media print{.st-key-crm_ask_fab{display:none}}
+</style>"""
+
+@st.dialog("✨ Ask APL CRM")
+def _ask_dialog(nav_pages, labels, page_now):
+    """Hộp hỏi = fragment: bấm Hỏi chỉ chạy lại hộp này, không chạy lại cả app."""
+    with st.form("help_ask_f", border=False, enter_to_submit=True):
+        q = st.text_input("Hỏi", key="help_q", max_chars=MAX_Q, placeholder="Vd: Làm sao đặt hàng NCC?", label_visibility="collapsed")
+        if st.form_submit_button("Hỏi", type="primary") and q.strip():
+            with st.spinner("Đang tìm câu trả lời…"):
+                st.session_state["_help_ans"] = answer(q, labels.get(page_now, page_now))
+    a = st.session_state.get("_help_ans")
+    if not a:
+        st.caption("Hỏi cách dùng app bằng tiếng Việt. Không gõ tên khách, giá hay số liệu."); return
+    st.markdown(a["text"])
+    pg = a.get("page")
+    if pg in nav_pages and pg != page_now and st.button(f"➡ Mở tab {labels.get(pg, pg)}", key="help_go", type="primary"):
+        st.session_state["_pending_nav"] = pg; st.rerun()   # chạy lại cả app → hộp tự đóng, sang đúng tab
+    if a["src"] == "kw": st.caption("Tìm theo từ khoá trong hướng dẫn.")
+
+def render(nav_pages, labels=None, page_now=""):
+    """Nút nổi ✨ Ask APL CRM. Không gọi DB; chỉ gọi API khi bấm Hỏi."""
+    labels = labels or {}
+    st.markdown(CSS, unsafe_allow_html=True)
+    with st.container(key="crm_ask_fab"):
+        if st.button("Ask APL CRM", icon="✨", key="ask_fab_btn"): _ask_dialog(nav_pages, labels, page_now)
