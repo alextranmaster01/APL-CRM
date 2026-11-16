@@ -40,3 +40,10 @@ Luồng: Tracking › Bảng giá khai nhập khẩu → chọn PO → chỉnh %
 
 ## Đợt 4 (15/11 19:45) – Gộp 1 mục
 Anh Alex: "giá khai HQ theo 2 mức lãi" và "điền giá khai" phải là 1. Bỏ mục riêng 🧮 2 mức lãi; mục duy nhất "🧮 Giá khai hải quan · chọn PO → % → 2 mức lãi → Lưu → Excel": chọn PO → nhập % → bảng giá + 4 thẻ lãi (Doanh thu, Giá mua khai HQ, Lãi lý thuyết, Lãi theo HQ) theo đúng % đang gõ (`_profit_preview`, chỉ người có quyền giá vốn+giá bán) → 💾 Lưu → ⬇ Excel. `render(..., show_profit)`. `erp_customs_profit.render_po` không còn gọi (giữ cho test).
+
+## Đợt 5 (16/11) – Giá khai theo GIÁ BÁN (anh Alex sửa yêu cầu)
+Giá mua khai + thuế NK = X% × giá bán (X sửa được, mặc định 95). Giá khai = X% × bán / (1 + t), t = thuế NK / giá mua của item (bảng chi phí PO khách).
+Lãi HQ = lãi lý thuyết + (giá mua + thuế NK theo PO) − X% × giá bán. `erp_customs_profit.declared/gap(item, rate)`; cost_report thay Tiền mua NCC + Thuế NK bằng số theo giá khai.
+Lưu: formula `=SALE*X%/(1+T)`; `saved_rates` đọc X từ formula (bản lưu cũ `=BUY_VND*…` bỏ qua → tạm tính 95% giá bán, cần Lưu lại).
+`quick_rows(..., hist)` lấy giá bán + thuế theo (khách, PO khách, mã hàng); thiếu bảng chi phí → không tính, cảnh báo, khoá Lưu.
+Ví dụ test: bán 100tr, mua 80tr, thuế 8tr (10%), 95% → khai 86.363.636, thuế 8.636.364, lãi HQ = lý thuyết − 7tr.

@@ -27,8 +27,8 @@ class CostReport(unittest.TestCase):
     def test_standard_parts_from_each_po(self):
         r = cost_report(self.hist, [])
         t = r['total']
-        self.assertEqual((t['Tiền mua NCC'], t['GAP'], t['End user'], t['Buyer'], t['Quản lý']), (1805, 150, 40, 25, 35))   # mua NCC = giá khai HQ 95%
-        self.assertEqual(r['net'] - r['net_theory'], 95)
+        self.assertEqual((t['Tiền mua NCC'], t['GAP'], t['End user'], t['Buyer'], t['Quản lý']), (3325, 150, 40, 25, 35))   # giá khai + thuế NK (0) = 95% giá bán
+        self.assertEqual(r['net'] - r['net_theory'], 1900 - 3325)
         self.assertTrue(r['complete'])
         self.assertEqual(r['net'], t['Lãi PO'])                       # không có chi phát sinh: Net = Σ lãi PO
         self.assertEqual(r['cost'] + r['net'], t['Doanh thu'])

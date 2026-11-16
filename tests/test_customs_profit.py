@@ -1,43 +1,39 @@
-"""15/11 giá mua khai HQ = 95% giá mua PO; Net Profit theo HQ khớp giữa Hải quan (po_view), Chi phí (cost_report), Dashboard (with_hq)."""
+"""16/11 anh Alex: giá mua khai + thuế NK = 95% giá bán (% sửa được). Ví dụ: bán 100tr, mua 80tr, thuế NK PO 8tr (10%):
+khai = 95tr/1,1 = 86.363.636, thuế = 8.636.364; lãi HQ = lãi lý thuyết + (80+8) − 95 = lý thuyết − 7tr. Hải quan = Chi phí = Dashboard."""
 import json, unittest
 from decimal import Decimal as D
 import erp_customs_profit as H
 from erp_expenses import cost_report
 
-def hist():
-    it = [{'Item code': 'A1', 'Item name': 'Motor', "Q'ty": 2, 'Total price(VND)': 1000, 'Total buying price(VND)': 600, 'GAP': 0, 'End user(%)': 0,
-           'Buyer(%)': 0, 'Management fee(%)': 0, 'Import tax(%)': 0, 'VAT': 0, 'Transportation': 0, 'Payback(%)': 0, 'Profit(VND)': 400},
-          {'Item code': 'B2', 'Item name': 'Sensor', "Q'ty": 1, 'Total price(VND)': 500, 'Total buying price(VND)': 200, 'GAP': 0, 'End user(%)': 0,
-           'Buyer(%)': 0, 'Management fee(%)': 0, 'Import tax(%)': 0, 'VAT': 0, 'Transportation': 0, 'Payback(%)': 0, 'Profit(VND)': 300}]
-    return [{'customer': 'ACME', 'quote_no': 'PO1', 'date': '2026-11-01', 'profit_vnd': 400, 'total_price_vnd': 1000, 'config_data': json.dumps({'full_data': it})},
-            {'customer': 'ACME', 'quote_no': 'PO1', 'date': '2026-11-01', 'profit_vnd': 300, 'total_price_vnd': 500, 'config_data': '{}'}]
+def it(code, sale, buy, tax, qty=1):
+    return {'Item code': code, 'Item name': code, "Q'ty": qty, 'Total price(VND)': sale, 'Total buying price(VND)': buy, 'GAP': 0, 'End user(%)': 0,
+            'Buyer(%)': 0, 'Management fee(%)': 0, 'Import tax(%)': tax, 'VAT': 0, 'Transportation': 0, 'Payback(%)': 0, 'Profit(VND)': sale - buy - tax}
+
+def hist(items=None):
+    items = items or [it('A1', 100_000_000, 80_000_000, 8_000_000, 2)]
+    return [{'customer': 'ACME', 'quote_no': 'KH-9', 'date': '2026-11-01', 'profit_vnd': sum(i['Profit(VND)'] for i in items),
+             'total_price_vnd': sum(i['Total price(VND)'] for i in items), 'config_data': json.dumps({'full_data': items})}]
 
 class CustomsProfit(unittest.TestCase):
-    def test_po_view_95(self):
-        rows, t = H.po_view(hist(), 'acme', 'po1')
-        self.assertEqual([r['Giá mua khai HQ'] for r in rows], [570, 190])
-        self.assertEqual((t['Lãi lý thuyết'], t['Lãi theo HQ']), (700, 740))
+    def test_example_numbers(self):
+        dv, dt = H.declared(it('A1', 100_000_000, 80_000_000, 8_000_000))
+        self.assertEqual((round(dv), round(dt)), (86_363_636, 8_636_364))
+        self.assertEqual(H.gap(it('A1', 100_000_000, 80_000_000, 8_000_000)), -7_000_000)
 
-    def test_all_tabs_same_net(self):
-        net_dash = sum(D(str(h['profit_vnd'])) for h in H.with_hq(hist()))
-        r = cost_report(hist(), [])
-        self.assertEqual((r['net'], r['net_theory'], net_dash), (740, 700, 740))
-        self.assertEqual(H.po_view(hist(), 'ACME', 'PO1')[1]['Lãi theo HQ'], float(r['net']))
+    def test_rate_adjustable_and_all_tabs_same(self):
+        rates = {('acme', 'kh-9'): D('0.9')}
+        r = cost_report(hist(), [], hq_rates=rates)
+        dash = sum(D(str(h['profit_vnd'])) for h in H.with_hq(hist(), rates=rates))
+        _, t = H.po_view(hist(), 'acme', 'kh-9', rate=D('0.9'))
+        self.assertEqual((r['net_theory'], r['net']), (12_000_000, 10_000_000))
+        self.assertEqual(dash, r['net']); self.assertEqual(t['Lãi theo HQ'], float(r['net']))
+        self.assertAlmostEqual(float(r['total']['Tiền mua NCC'] + r['total']['Thuế NK']), 90_000_000, delta=1)
+
+    def test_saved_rate_from_formula(self):
+        self.assertEqual(H.saved_rates([{'customer': 'ACME', 'customer_po': 'KH-9', 'formula': '=SALE*92%/(1+T)'},
+                                        {'customer': 'X', 'customer_po': 'Y', 'formula': '=BUY*95%'}]), {('acme', 'kh-9'): D('0.92')})
 
     def test_no_cost_table_untouched(self):
         h = [{'profit_vnd': None, 'config_data': float('nan')}, {'profit_vnd': float('nan'), 'config_data': hist()[0]['config_data']}]
         out = H.with_hq(h)
         self.assertIsNone(out[0]['profit_vnd']); self.assertNotEqual(out[1]['profit_vnd'], out[1]['profit_vnd'])
-
-    def test_apptest_panel(self):
-        from streamlit.testing.v1 import AppTest
-        def app():
-            import json, streamlit as st, pandas as pd, erp_customs_profit as H
-            st.session_state.setdefault('hq_price_po', None)
-            H.render_po(st, pd, st.session_state['_h'])
-        at = AppTest.from_function(app); at.session_state['_h'] = hist(); at.run()
-        self.assertIn('Bước tiếp', at.caption[0].value); self.assertEqual(len(at.dataframe), 0)
-        at.selectbox[0].select(('ACME', 'PO1')).run()
-        self.assertFalse(at.exception)
-        self.assertEqual([m.value for m in at.metric], ['800', '760', '700', '740'])
-        self.assertEqual(len(at.dataframe), 1)

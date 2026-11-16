@@ -305,8 +305,9 @@ def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):
             elif None in saved or abs(sum(saved) - sums['Lãi PO']) > 2: reason = 'Lãi đã lưu lệch bảng chi phí'
         if not reason:   # 15/11: Net Profit theo giá mua khai HQ (erp_customs_profit); giữ lãi lý thuyết để so
             hq_r = HQ.rate_for(hq_rates, g['customer'], g['po'])
-            hq_g = sum((HQ.gap(i.get(HQ.BUY), hq_r) for i in items), Decimal(0))
-            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] += hq_g; sums['Tiền mua NCC'] -= hq_g
+            dec = [HQ.declared(i, hq_r) for i in items]
+            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] += sum((HQ.gap(i, hq_r) for i in items), Decimal(0))
+            sums['Tiền mua NCC'] = sum((d for d, _ in dec), Decimal(0)); sums['Thuế NK'] = sum((t for _, t in dec), Decimal(0))
             items = [HQ.hq_item(i, hq_r) for i in items]
         row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
@@ -407,20 +408,20 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
                   money_short(rep['cost']) if rep['complete'] else f"tạm tính {_vnd(rep['cost'])} VND", delta_color='off', delta_arrow='off')
         m3.metric('Net Profit (giá khai HQ)', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
                   f"Lý thuyết {_vnd(rep['net_theory'])} VND" if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off', delta_arrow='off',
-                  help=f'Giá mua NCC tính theo giá khai hải quan ĐÃ LƯU từng PO (Tracking › Bảng giá khai nhập khẩu); PO chưa lưu tạm tính {HQ.HQ_RATE:.0%} giá mua PO. Lý thuyết = giá mua PO đầy đủ. Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
+                  help=f'Giá mua NCC tính theo giá khai hải quan ĐÃ LƯU từng PO (Tracking › Bảng giá khai nhập khẩu); PO chưa lưu tạm tính: giá khai + thuế NK = {HQ.HQ_RATE:.0%} giá bán. Lý thuyết = giá mua + thuế NK theo bảng chi phí PO. Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
         if rep['missing']:
             st.warning(f"{len(rep['missing'])} PO chưa đủ dữ liệu chi phí nên chưa cộng vào tổng (không tự tính 0). Xem thẻ Theo PO.")
         if rep['ship_error']: st.warning(rep['ship_error'])
         if rep['scopes'][PENDING]:
             st.info(f"Còn {_vnd(rep['scopes'][PENDING])} VND chờ đối soát: Net Profit chưa chốt.")
-        lines = [(l + (' (giá khai HQ)' if l == 'Tiền mua NCC' else ''), t[l], 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
+        lines = [(l + (' (giá khai HQ)' if l in ('Tiền mua NCC', 'Thuế NK') else ''), t[l], 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
         lines += [('Điều chỉnh vận chuyển thực tế', -rep['ship_delta'], 'Bill thực thay số tạm tính'),
                   ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
                   ('Chi phí phát sinh · đơn hàng', rep['extra'][FOR_PO], 'Chia xuống item theo trị giá, trừ lãi PO'),
                   ('Chi phí phát sinh · riêng khách', rep['extra'][FOR_CUS], 'Không gắn PO, trừ lãi khách'),
                   ('Chi phí chung công ty', rep['extra'][FOR_CO], 'Trừ Net Profit tháng'),
                   ('TỔNG CHI PHÍ PHẢI TRẢ', rep['cost'], ''), ('NET PROFIT (giá khai HQ)', rep['net'], 'Doanh thu − Tổng chi phí'),
-                  ('Net Profit lý thuyết', rep['net_theory'], f'Giá mua PO đầy đủ (HQ khai {HQ.HQ_RATE:.0%})')]
+                  ('Net Profit lý thuyết', rep['net_theory'], 'Giá mua + thuế NK theo bảng chi phí PO')]
         with st.expander('Cách tính tổng chi phí → Net Profit', expanded=False):
             st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT (giá khai HQ)', 'Net Profit lý thuyết')]),
                          hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
