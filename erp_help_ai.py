@@ -68,16 +68,37 @@ def _post(key, model, body, timeout):
         raise RuntimeError(f"{r.status_code} {msg}"[:200])
     return "".join(p.get("text", "") for p in (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", []))
 
+@st.cache_data(show_spinner=False, ttl=86400)
+def flash_models(_key, kh=""):
+    """Google hay đổi/bỏ tên model → hỏi danh sách model của key (1 lần/ngày), lấy các bản Flash chat được, mới nhất trước.
+    kh = vài ký tự cuối key chỉ để đổi key là hỏi lại."""
+    r = httpx.get(API.rsplit("/models/", 1)[0] + "/models", headers={"x-goog-api-key": _key}, params={"pageSize": 1000}, timeout=20)
+    if r.status_code >= 400:
+        try: msg = r.json().get("error", {}).get("message", "")
+        except Exception: msg = ""
+        raise RuntimeError(f"{r.status_code} {msg}"[:200])
+    bad = ("image", "tts", "audio", "live", "embed", "vision", "exp", "preview", "thinking", "computer")
+    names = [m["name"].split("/", 1)[-1] for m in r.json().get("models", [])
+             if "generateContent" in (m.get("supportedGenerationMethods") or []) and "flash" in m.get("name", "")]
+    ok = [n for n in names if not any(b in n for b in bad)] or names
+    ver = lambda n: tuple(float(x) for x in re.findall(r"\d+(?:\.\d+)?", n)[:1] or [0])
+    return sorted(ok, key=lambda n: (ver(n), "lite" not in n, "latest" in n), reverse=True)
+
 @st.cache_data(show_spinner=False, ttl=7 * 86400, max_entries=300)
 def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=25):
     """Câu hỏi giống nhau dùng lại câu trả lời (đỡ gọi API). -> (chữ, khoá trang | None, tiêu đề mục | None). Lỗi → ném lỗi cho nơi gọi tự fallback."""
     body = {"system_instruction": {"parts": [{"text": PROMPT + guide_txt}]},
             "contents": [{"role": "user", "parts": [{"text": f"(Đang ở tab: {page_now})\n{q}"}]}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024}}
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048}}
+    txt = None
     for m in ([model] if model else []) + list(MODELS):
         txt = _post(_key, m, body, timeout)
         if txt is not None: break
-    else: raise RuntimeError("Không có model Gemini nào dùng được")
+    if txt is None:   # tên đặt sẵn không còn (404) → hỏi Google danh sách model rồi thử bản Flash mới nhất
+        for m in flash_models(_key, _key[-4:])[:3]:
+            txt = _post(_key, m, body, timeout)
+            if txt is not None: break
+    if txt is None: raise RuntimeError("Không có model Gemini nào dùng được")
     tags = {}
     def _tag(mm):
         tags[fold(mm[1])[:2]] = mm[2].strip(" *`'\"")
