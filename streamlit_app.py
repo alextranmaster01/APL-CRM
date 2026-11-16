@@ -10226,7 +10226,7 @@ def render_exec_panel():
 def render_po_profile(groups):
     with st.expander("📄 HỒ SƠ 1 PO · Mở khi cần kiểm tra", expanded=False):
         st.caption("Kiểm tra trạng thái PO từ báo giá đến thu tiền.")
-        mine = st.toggle("Chỉ khách của tôi", key="today_po_mine", value=bool(MY_CUSTOMERS), disabled=not MY_CUSTOMERS)
+        mine = st.toggle("Chỉ khách của tôi", key="today_po_mine", value=mine_default(), disabled=not MY_CUSTOMERS)
         pool = [g for g in groups if g["source"] != "Kho cũ" and (not mine or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS))]
         pool.sort(key=lambda g: (g["stage"] == "Closed", -(g["date"].toordinal() if g.get("date") else 0)))
         pick = po_pick_one("Tìm hồ sơ PO / mã hàng / quy cách", range(len(pool)), key="today_po_pick",
@@ -13171,7 +13171,8 @@ def render_po_register(bar=None):
     if mode == "PO khách":
         for g in visible:
             table.append({"Số PO": g["number"], "Khách hàng": g["customer"], "Ngày PO": g["date"],
-                "Sale": g["sales"] or "Chưa gán sale", "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
+                "Sale": g["sales"] or "Chưa gán sale", "Người lưu": ", ".join(sorted({safe_str(r.get("created_by")) for r in g["rows"] if safe_str(r.get("created_by"))})) or "-",
+                "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
                 "Đặt NCC": g["placing"], "Nhận từ NCC": g["receiving"], "Giao khách": g["delivery"],
                 "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"],
                 **({"Hoàn tất": (lambda x: "✅ Đủ" if x[0] >= x[1] else f"🟡 {x[0]}/{x[1]}")(PF.score(po_flow_of(g, flow=_flow)))} if done_mode else {})})
@@ -13389,6 +13390,9 @@ def _my_po_alerts_snapshot(username, versions, bucket):
     return my_po_alerts(username)
 
 MY_CUSTOMERS, _late, _soon = [], set(), set()
+def mine_default():
+    """16/11 anh Alex: Giám đốc/Admin mặc định xem dữ liệu của MỌI user/khách; chỉ Sales mặc định lọc 'Khách của tôi'."""
+    return bool(MY_CUSTOMERS) and safe_str((CURRENT_USER or {}).get("role")) not in ("Giám đốc", "Admin")
 try:
     MY_CUSTOMERS, _late, _soon = (_my_po_alerts_snapshot(CURRENT_USER["username"], table_versions(("crm_sales_assignments", "crm_po_follow",
         "db_customer_orders", "crm_purchases", "crm_tracking", "crm_customers")), int(time.time()//30)) if CACHE_TTL > 0 else my_po_alerts(CURRENT_USER["username"]))
@@ -15457,7 +15461,9 @@ if t3:
                   else: _dfh = _dfh_txt
                   if not _dfh.empty:
                       _sum = (_dfh.assign(_tot=_dfh.get("total_price_vnd", 0)).groupby(["date", "customer", "quote_no"], as_index=False)
-                              .agg(**{"Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
+                              .agg(**{"Người lưu": ("created_by" if "created_by" in _dfh.columns else "quote_no",
+                                                  lambda x: ", ".join(sorted({safe_str(v) for v in x if safe_str(v)})) if "created_by" in _dfh.columns else ""),
+                                     "Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
                               .sort_values("date", ascending=False))
                       _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
                       try: _oc_all = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
@@ -18573,7 +18579,7 @@ def render_po_follow():
     custs = sorted({safe_str(r.get("customer")) for r in rows if safe_str(r.get("customer"))}, key=str.lower)
     cust_f = v2.multiselect("Khách", custs, key="pf_cust", placeholder="Lọc theo khách…", label_visibility="collapsed")
     _mine = globals().get("MY_CUSTOMERS") or []
-    only_mine = st.toggle(f"👤 Khách của tôi ({len(_mine)} khách)", value=bool(_mine), key="pf_mine", disabled=not _mine,
+    only_mine = st.toggle(f"👤 Khách của tôi ({len(_mine)} khách)", value=mine_default(), key="pf_mine", disabled=not _mine,
                           help="Chỉ hiện PO của khách bạn đang phụ trách (gán ở Master data › Khách hàng › ⋯ › 👤 Gán Sales)") if _mine else False
     chosen_groups = [g for g in order_groups if (g["pending"] if view == "Chưa giao" else not g["pending"] if view == "Đã giao" else True)]
     _pf_bucket = st.session_state.get("_pf_bucket")
