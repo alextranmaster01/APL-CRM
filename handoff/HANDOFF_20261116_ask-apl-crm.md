@@ -40,3 +40,8 @@ Backup: /mnt/project-files/backup/main_7f21f44_truoc-tro-ly-hoi/ (streamlit_app.
 - Nguyên nhân: model Flash mới có chế độ suy nghĩ → trả lời quá 25s.
 - Sửa `erp_help_ai.py`: `_think()` tắt suy nghĩ (2.5: thinkingBudget 0; 3.x/latest: thinkingLevel minimal), model không nhận → `_post` tự gửi lại không kèm. Timeout 40s (kết nối 8s), quá chậm thì dừng ngay (không thử model khác) và báo "Gemini trả lời quá chậm". Nhớ model chạy được (`_GOOD`) và model 404 (`_DEAD`) theo tiến trình. maxOutputTokens 1024.
 - Test: tests/test_help_ai.py 22 PASS (thêm test_thinking_off_retry_and_timeout), e2e tests-audit/e2e_ask_apl ALL PASS.
+
+## Đợt 4 (16/11 tối) – Gemini trả "Chưa có trong hướng dẫn" dù có mục
+- Ca anh Alex: "chưa có biên bản giao hàng cần làm gì?" (mục Tracking | Giao hàng cho khách và biên bản giao có sẵn).
+- Sửa `erp_help_ai.py`: Flash trước lite (MODELS), 3 mục khớp từ khoá đưa lên đầu prompt ("MỤC LIÊN QUAN NHẤT"), prompt hiểu câu hỏi dạng tình huống; Gemini vẫn nói "chưa có" mà từ khoá tìm ra mục → hiện mục đó + ảnh (`_no_info`).
+- Test: tests 171 PASS (thêm test_gemini_says_no_info_but_guide_has_it), e2e_ask_apl ALL PASS.

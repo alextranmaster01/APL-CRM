@@ -8,8 +8,8 @@ import streamlit as st
 
 GUIDE = Path(__file__).with_name("docs") / "HUONG_DAN_SU_DUNG.md"
 IMG_DIR = Path(__file__).with_name("static") / "huong_dan"   # ảnh chụp bằng tests-audit/e2e_ask_apl/chup_anh_huong_dan.py
-MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite",
-          "gemini-flash-latest", "gemini-2.5-flash")
+# Flash trước (lite + suy nghĩ tối thiểu hay trả "chưa có trong hướng dẫn" dù có – anh Alex 16/11), lite để dự phòng
+MODELS = ("gemini-2.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 API = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
 MAX_Q = 300
 _STOP = {"lam", "sao", "the", "nao", "cach", "o", "dau", "toi", "muon", "can", "duoc", "khong", "co", "va", "cho", "cua", "la", "de", "thi",
@@ -60,6 +60,7 @@ def search(q, secs, k=2):
 PROMPT = ("Bạn là trợ lý hướng dẫn dùng phần mềm APL CRM (công ty bán máy móc tự động hoá, bán dẫn). "
           "Chỉ dựa vào HƯỚNG DẪN bên dưới. Trả lời tiếng Việt, ngắn gọn (tối đa 120 từ), dạng các bước đánh số 1. 2. 3., "
           "ghi rõ tab › tab con › tên nút. Không bịa nút hay tab không có trong hướng dẫn; không biết thì nói chưa có trong hướng dẫn và gợi ý hỏi Giám đốc/Admin. "
+          "Câu hỏi dạng tình huống (vd 'chưa có biên bản giao hàng', 'PO bị trễ') = hỏi cách làm việc đó: tìm mục liên quan và hướng dẫn. "
           "Chưa rõ đối tượng hoặc thao tác thì hỏi một câu làm rõ, không trả hướng dẫn của một trang không liên quan. "
           "Hai dòng cuối cùng ghi đúng dạng 'MỤC: <tiêu đề>' (phần sau dấu | của mục '## <khoá trang> | <tiêu đề>' "
           "hợp nhất, chép y nguyên) và 'TAB: <khoá trang>' của mục đó (không có thì 'MỤC: -' và 'TAB: -').\n\nHƯỚNG DẪN:\n")
@@ -226,6 +227,10 @@ def why(err):
     if "Không có model Gemini" in e: return "không có model Gemini dùng được"
     return "không kết nối được Gemini (" + e[:80] + ")"
 
+def _no_info(a):
+    f = fold(a or "")
+    return "chua co trong huong dan" in f or "khong co trong huong dan" in f
+
 def answer(q, page_now=""):
     """-> {text, page, src: 'ai'|'kw'|'none'}."""
     q = (q or "").strip()[:MAX_Q]
@@ -235,7 +240,10 @@ def answer(q, page_now=""):
     err = "" if key else "chưa thấy GEMINI_API_KEY trong Secrets"
     if key and txt:
         try:
-            a, pg, ti = ask_gemini(q, page_now, txt, key, _secret("GEMINI_MODEL"))
+            rel = "".join(f"## {h['page']} | {h['title']}\n{h['text']}\n\n" for h in hits[:3])
+            ctx = (f"MỤC LIÊN QUAN NHẤT (tìm theo từ khoá):\n{rel}TOÀN BỘ HƯỚNG DẪN:\n" if rel else "") + txt
+            a, pg, ti = ask_gemini(q, page_now, ctx, key, _secret("GEMINI_MODEL"))
+            if hits and _no_info(a): a = ""   # Gemini nói "chưa có" nhưng hướng dẫn có mục khớp → hiện mục đó
             sec = next((x for x in secs if ti and fold(ti) in (fold(x["title"]), fold(x["page"] + " | " + x["title"]))), None) or \
                   next((x for x in secs if ti and fold(ti)[:20] in fold(x["title"])), None) or (hits[0] if hits else None)
             if a: return {"text": a, "page": pg or (sec["page"] if sec and sec["page"] != "-" else _page(hits)), "src": "ai",
