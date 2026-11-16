@@ -25,3 +25,7 @@
 - Rà mọi `st.toggle`/lọc mặc định: sửa Hóa đơn › Theo PO "Chỉ PO còn thiếu (n)" mặc định TẮT (trước bật khi có PO thiếu → ẩn PO đủ chứng từ). e2e_xo_xuong PASS hết.
 - Giữ nguyên (có chủ đích, không phải mất dữ liệu): Sales mặc định "Khách của tôi" (GĐ/Admin xem hết – mine_default), dự án đã đóng / issue đã xong (bật để xem), Tracking ACTIVE (PO giao đủ ở ✅ Hoàn tất), ô tìm chung trả tối đa 30 PO khớp.
 - Không chụp được dữ liệu thật để chạy app (proxy chặn REST Supabase từ container và máy anh); đối chiếu bằng SQL chỉ đọc: main 11 PO khách, 4P HP 2 PO đều có PO NCC → trước bị ẩn, nay hiện.
+
+## Đợt 3 – cột "Đang ở tab" (anh Alex: PO chuyển công đoạn phải ghi rõ đã sang tab nào)
+- `po_where(g, closed)` (streamlit_app.py, cạnh po_timeline): chỉ dùng trường sẵn của nhóm PO (placing/receiving/delivery/stage) → "Quản lý PO · đặt NCC" / "→ Tracking · chờ hàng về" / "→ Tracking · giao khách" / "→ Hóa đơn & Chứng từ · thu tiền" / "✅ Hoàn tất". Cột thứ 2 bảng PO khách (cả ✅ Hoàn tất). Không thêm gọi DB.
+- Test: tests-audit/test_po_where.py, e2e_cong_doan ALL PASS (ảnh audit/po_dang_o_tab_20261116/).
