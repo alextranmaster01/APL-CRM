@@ -29,3 +29,8 @@
 ## Đợt 3 – trạng thái PO (ban đầu cột "Đang ở tab", 16/11 19:10 anh đổi sang Ô MÀU + thang màu: `PO_STAGE_SCALE`, `po_where` trả "🟨 Hàng về", `po_stage_legend()` trên bảng; 19:15 anh chốt: TÔ MÀU CẢ DÒNG PO (Styler nền màu 30%), bỏ cột chữ, cột ẩn `_stage`) (anh Alex: PO chuyển công đoạn phải ghi rõ đã sang tab nào)
 - `po_where(g, closed)` (streamlit_app.py, cạnh po_timeline): chỉ dùng trường sẵn của nhóm PO (placing/receiving/delivery/stage) → "Quản lý PO · đặt NCC" / "→ Tracking · chờ hàng về" / "→ Tracking · giao khách" / "→ Hóa đơn & Chứng từ · thu tiền" / "✅ Hoàn tất". Cột thứ 2 bảng PO khách (cả ✅ Hoàn tất). Không thêm gọi DB.
 - Test: tests-audit/test_po_where.py, e2e_cong_doan ALL PASS (ảnh audit/po_dang_o_tab_20261116/).
+
+## Đợt 4 – màu dòng mọi bảng PO (anh duyệt phạm vi 16/11 19:28: Quản lý PO, Tracking, Hóa đơn, Việc của tôi + PO NCC; Kho/Master data/Chi phí để trơn)
+- `po_stage_colors()` {po_key(PO khách + PO NCC con): màu} từ cached_po_groups; `po_stage_style(df, cols, legend)` trả Styler nền đậm chữ trắng + thang màu (legend=True mỗi bảng; chuỗi = 1 lần/nhóm, work_list dùng "work").
+- Gắn: work_list + bảng việc Việc của tôi (cột PO), Trả NCC (PO khách/PO NCC), Tracking ACTIVE (po_no), Hóa đơn › Theo PO (`erp_expenses._picked(style=)`), Quản lý PO › PO NCC (`_stage` riêng: chưa xác nhận = Đặt NCC, chưa nhận đủ = Hàng về, nhận đủ = theo PO khách gốc).
+- e2e có sẵn lỗi cũ (cả trên main, không do đợt này): e2e_tu_an_sau_xong_viec/e2e_tick_moi_mo.py + e2e_quan_ly_po.py timeout locator (bố cục đã đổi), e2e_chi_con_dong "FAIL 0 []". Đã báo coordinator.

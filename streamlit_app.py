@@ -9747,6 +9747,30 @@ def po_stage_legend():
                     f'<span style="font-weight:500;opacity:.85">· {t}</span></span>' for n, dk, lt, t in PO_STAGE_SCALE)
     st.markdown(f'<div style="font-size:.78rem;display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px">{chips}</div>', unsafe_allow_html=True)
 
+_STAGE_LEGEND_DONE = []   # file chạy lại mỗi lần bấm → thang màu chỉ hiện 1 lần / trang
+
+def po_stage_colors():
+    """{po_key(PO khách hoặc PO NCC con): màu công đoạn} – từ nhóm PO đã cache (không gọi DB thêm)."""
+    _flow = po_flow_data(); bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, *_ in PO_STAGE_SCALE}; out = {}
+    for g in cached_po_groups():
+        c = bg.get(po_where(g, g["stage"] == "Closed" or bool(PF.closed_info(_flow, g["customer"], g["number"]))))
+        if not c: continue
+        out.setdefault(po_key(g["number"]), c)
+        for r in g.get("suppliers") or []: out.setdefault(po_key(r.get("po_number")), c)
+    return out
+
+def po_stage_style(df, cols=("PO",), legend=True):
+    """legend: True = hiện thang màu ngay trên bảng; chuỗi = nhóm bảng chung 1 thang màu (chỉ hiện ở bảng đầu); False = không."""
+    try:
+        cols = [c for c in cols if c in df.columns]
+        if not cols or not len(df): return df
+        m = po_stage_colors()
+        rc = {i: next((m[k] for c in cols if (k := po_key(df.at[i, c])) in m), None) for i in df.index}
+        if not any(rc.values()): return df
+        if legend is True or (legend and legend not in _STAGE_LEGEND_DONE): _STAGE_LEGEND_DONE.append(legend); po_stage_legend()
+        return df.style.apply(lambda r: [f"background-color:{rc[r.name]}d9;color:#ffffff;font-weight:600" if rc.get(r.name) else ""] * len(r), axis=1)
+    except Exception: return df
+
 def po_timeline(g, outcomes, docs, sup_pays=None):
     """8 bước 1 PO khách (+ Trả NCC khi có sup_pays) -> [(bước, trạng thái chữ, mức: done/doing/todo/na, trang để xử lý)]."""
     num = safe_str(g["number"]).upper()
@@ -10455,7 +10479,7 @@ def work_list(title, rows, key):
     """Bảng việc: bấm 1 dòng -> mở hồ sơ PO."""
     if not rows: return
     st.markdown(f"**{title}: {len(rows)}**")
-    ev = st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", on_select="rerun", selection_mode=ROW_PICK, key=key,
+    ev = st.dataframe(po_stage_style(pd.DataFrame(rows), legend="work"), hide_index=True, width="stretch", on_select="rerun", selection_mode=ROW_PICK, key=key,
                       column_config={"__target_kind": None, "__target_id": None})
     sel = [] if (_selr := sel_row(ev)) is None else [_selr]
     if sel and st.session_state.get(f"_{key}_last") != sel[0]:
@@ -10633,7 +10657,7 @@ def render_my_work():
         rows = [r for r in items if r["lv"] == lv]
         if not rows: continue
         with st.expander(f"{_URG[lv]} · {len(rows)}", expanded=lv != "info"):
-            ev = st.dataframe(pd.DataFrame([{k: r[k] for k in ("PO", "Đối tác", "Việc", "Làm")} for r in rows]), hide_index=True, width="stretch",
+            ev = st.dataframe(po_stage_style(pd.DataFrame([{k: r[k] for k in ("PO", "Đối tác", "Việc", "Làm")} for r in rows])), hide_index=True, width="stretch",
                               on_select="rerun", selection_mode=ROW_PICK, key=f"mw_{lv}", height=min(36 * len(rows) + 40, 420))
             sel = [] if (_selr := sel_row(ev)) is None else [_selr]
             if sel and st.session_state.get(f"_mw_{lv}_last") != sel[0]:
@@ -11740,7 +11764,7 @@ def render_supplier_payments(one=False):
     } for r in todo])
     _ids = [r.get("id") for r in todo]
     table, _ids_v, _one = pick_view(table, _ids, st.session_state.get("_suppay_pick"), lambda: st.session_state.pop("_suppay_pick", None), "suppay")
-    event = st.dataframe(table, hide_index=True, width="stretch",
+    event = st.dataframe(po_stage_style(table if isinstance(table, pd.DataFrame) else pd.DataFrame(table), ("PO khách", "PO NCC")), hide_index=True, width="stretch",
         height=min(300, 38 + 35 * (len(table) + 1)), key="suppay_choose_row" + ("_one" if _one else ""),
         on_select="rerun", selection_mode=ROW_PICK,
         column_config={"ID": None, "VND dự kiến": st.column_config.NumberColumn(format="localized")})
@@ -13486,10 +13510,16 @@ def render_po_register(bar=None):
         for (parent, supplier, number), rows in sorted(sg.items()):
             tr = next((r for r in tracking if r.get("order_type") == "NCC" and po_register_key(r.get("partner"), r.get("po_no")) == po_register_key(supplier, number)), {})
             if ncc_states and ncc_state_label(tr) not in ncc_states: continue
-            table.append({"PO NCC": number, "Nhà cung cấp": supplier, "Loại hàng": PF.kind_of(supplier, rows, _flow, tr), "PO khách": rows[0].get("customer_po", ""),
+            _recv = bool(rows) and all(to_float(r.get("qty_received")) >= to_float(r.get("qty")) > 0 for r in rows)
+            _pg = next((x for x in groups if po_key(x["number"]) == po_key(rows[0].get("customer_po"))), None)
+            # 16/11 anh Alex: PO NCC cũng tô màu dòng: chưa xác nhận = Đặt NCC, chưa nhận đủ = Hàng về, nhận đủ = theo công đoạn PO khách gốc
+            _ncc_stage = ("🟦 Đặt NCC" if not tr.get("ordered_at") else "🟨 Hàng về" if not _recv
+                          else po_where(_pg, _is_done(_pg)) if _pg and po_where(_pg, _is_done(_pg)) not in ("🟦 Đặt NCC", "🟨 Hàng về") else "🟧 Giao khách")
+            table.append({"PO NCC": number, "_stage": _ncc_stage, "Nhà cung cấp": supplier, "Loại hàng": PF.kind_of(supplier, rows, _flow, tr), "PO khách": rows[0].get("customer_po", ""),
                 "Khách hàng": rows[0].get("customer", ""), "Số dòng": len(rows), "Giá mua (VND)": sum(to_float(r.get("total_vnd")) for r in rows),
                 "Giá mua (RMB)": sum(to_float(r.get("total_rmb")) for r in rows), "Đặt hàng": "Đã xác nhận" if tr.get("ordered_at") else "Chưa xác nhận", "Trạng thái nhận": ncc_state_label(tr)})
             identities.append((parent, number))
+        if table: po_stage_legend()
         st.caption(f"{len(table)} PO NCC · Tiền mua VND/RMB tách riêng; không cộng vào doanh số PO khách.")
     _oj = one_job() or (st.session_state.get("_workflow_focus") or {})
     if _oj.get("po") and table:   # CHẾ ĐỘ 1 VIỆC: chỉ PO liên quan việc đang xử lý (PO đó, PO khách gốc, PO NCC con)
@@ -19418,7 +19448,7 @@ if t5:
                     if _trk_one: _trk_unpick(); return   # bấm lại dòng đang chọn = bỏ tick -> hiện lại cả bảng
                     if sel_row(st.session_state.get(_trk_key, {})) is None:
                         st.session_state["_tracking_pending_grid_po"] = ""
-                _grid = st.dataframe(show, column_config={"proof_image": st.column_config.ImageColumn("Proof"),
+                _grid = st.dataframe(po_stage_style(show, ("po_no",)), column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
                              width="stretch", hide_index=True, height=_tracking_table_height,
                              on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key=_trk_key)
@@ -20936,7 +20966,8 @@ if t_docs:
                 _po_display = sorted(_po_display, key=lambda r: r["Còn thiếu"] == "✅ Đủ")
                 _po_display = [{"PO": r["PO"], "Còn thiếu": r["Còn thiếu"], **{k: v for k, v in r.items() if k not in ("PO", "Còn thiếu")}} for r in _po_display]
                 from erp_expenses import _picked
-                _pi = _picked(st, pd, pd.DataFrame(_po_display), "doc_po_tbl", [], "Tick 1 PO để bổ sung chứng từ còn thiếu ngay tại đây.")
+                _pi = _picked(st, pd, pd.DataFrame(_po_display), "doc_po_tbl", [], "Tick 1 PO để bổ sung chứng từ còn thiếu ngay tại đây.",
+                              style=lambda v: po_stage_style(v, ("PO",)))   # 16/11: màu dòng theo công đoạn như Quản lý PO
                 if _pi is not None and not _focus_po:
                     _fr = _po_display[_pi]
                     with st.expander(f"📎 Chứng từ còn thiếu · PO {_fr['PO']}", expanded=True):
