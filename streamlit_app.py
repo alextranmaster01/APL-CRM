@@ -9723,14 +9723,29 @@ def placing_level(text):
     if not m: return "todo"
     return "done" if m[1] == m[2] and "chưa phủ" not in text else "doing"
 
+# 16/11 anh Alex: màu trạng thái PO đậm, sắc nét (thang màu khối nổi 3D). (nhãn, màu đậm, màu sáng, tab đang xử lý)
+PO_STAGE_SCALE = [("Đặt NCC", "#1d4ed8", "#60a5fa", "Quản lý PO"), ("Hàng về", "#0e7490", "#22d3ee", "Tracking"),
+                  ("Giao khách", "#c2410c", "#fb923c", "Tracking"), ("Thu tiền", "#7e22ce", "#c084fc", "Hóa đơn"),
+                  ("Hoàn tất", "#15803d", "#4ade80", "✅ Hoàn tất"), ("Chỉ doanh số", "#475569", "#94a3b8", "chưa theo dõi")]
+PO_STAGE_ICON = {"Đặt NCC": "🟦", "Hàng về": "🟨", "Giao khách": "🟧", "Thu tiền": "🟪", "Hoàn tất": "🟩", "Chỉ doanh số": "⬜"}
+
 def po_where(g, closed=False):
-    """16/11 anh Alex: PO đã chuyển công đoạn phải ghi rõ ĐANG Ở TAB NÀO. Chỉ dùng trường sẵn của nhóm PO (không đọc DB, không dựng timeline)."""
-    if closed or g.get("stage") == "Closed": return "✅ Hoàn tất (Quản lý PO)"
-    if g.get("stage") == "Chỉ doanh số / chưa theo dõi": return "Quản lý PO · chỉ doanh số"
-    if placing_level(safe_str(g.get("placing"))) not in ("done", "na"): return "Quản lý PO · đặt NCC"
-    if g.get("receiving") in ("Chưa nhận", "Nhận một phần"): return "→ Tracking · chờ hàng về"
-    if g.get("delivery") != "Đã giao đủ": return "→ Tracking · giao khách"
-    return "→ Hóa đơn & Chứng từ · thu tiền"
+    """Công đoạn PO đang nằm → nhãn ngắn có ô màu ("🟨 Hàng về"). Chỉ dùng trường sẵn của nhóm PO (không đọc DB, không dựng timeline)."""
+    if closed or g.get("stage") == "Closed": k = "Hoàn tất"
+    elif g.get("stage") == "Chỉ doanh số / chưa theo dõi": k = "Chỉ doanh số"
+    elif placing_level(safe_str(g.get("placing"))) not in ("done", "na"): k = "Đặt NCC"
+    elif g.get("receiving") in ("Chưa nhận", "Nhận một phần"): k = "Hàng về"
+    elif g.get("delivery") != "Đã giao đủ": k = "Giao khách"
+    else: k = "Thu tiền"
+    return f"{PO_STAGE_ICON[k]} {k}"
+
+def po_stage_legend():
+    """Thang màu khối nổi (gradient + bóng) trên bảng PO: màu = công đoạn, chữ nhỏ = tab đang xử lý."""
+    chips = "".join(f'<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;white-space:nowrap;'
+                    f'color:#fff;font-weight:700;background:linear-gradient(180deg,{lt} 0%,{dk} 100%);'
+                    f'box-shadow:0 2px 6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45);border:1px solid {dk}">{n}'
+                    f'<span style="font-weight:500;opacity:.85">· {t}</span></span>' for n, dk, lt, t in PO_STAGE_SCALE)
+    st.markdown(f'<div style="font-size:.78rem;display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px">{chips}</div>', unsafe_allow_html=True)
 
 def po_timeline(g, outcomes, docs, sup_pays=None):
     """8 bước 1 PO khách (+ Trả NCC khi có sup_pays) -> [(bước, trạng thái chữ, mức: done/doing/todo/na, trang để xử lý)]."""
@@ -13439,18 +13454,19 @@ def render_po_register(bar=None):
     table, identities = [], []
     if mode == "PO khách":
         for g in visible:
-            table.append({"Số PO": g["number"], "Đang ở tab": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
+            table.append({"Số PO": g["number"], "_stage": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
                 "Sale": g["sales"] or "Chưa gán sale", "Người lưu": ", ".join(sorted({safe_str(r.get("created_by")) for r in g["rows"] if safe_str(r.get("created_by"))})) or "-",
                 "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
                 "Đặt NCC": g["placing"], "Nhận từ NCC": g["receiving"], "Giao khách": g["delivery"],
                 "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"],
                 **({"Hoàn tất": (lambda x: "✅ Đủ" if x[0] >= x[1] else f"🟡 {x[0]}/{x[1]}")(PF.score(po_flow_of(g, flow=_flow)))} if done_mode else {})})
             identities.append((g["key"], ""))
+        if table: po_stage_legend()
         if done_mode: table = [{"Số PO": r["Số PO"], "Hoàn tất": r["Hoàn tất"], **{k: v for k, v in r.items() if k not in ("Số PO", "Hoàn tất")}} for r in table]   # nhãn 🟡 x/8 ngay cạnh số PO
         st.caption(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
                    + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết."))
         if done_mode and table:
-            st.download_button("⬇ Xuất Excel", lambda d=pd.DataFrame(table): xlsx_bytes({"PO hoan tat": d}), f"PO_HOAN_TAT_{datetime.now():%Y%m%d}.xlsx", key="dl_po_done")
+            st.download_button("⬇ Xuất Excel", lambda d=pd.DataFrame(table).drop(columns="_stage", errors="ignore"): xlsx_bytes({"PO hoan tat": d}), f"PO_HOAN_TAT_{datetime.now():%Y%m%d}.xlsx", key="dl_po_done")
     else:
         allowed = {g["key"] for g in visible}
         sg = {}
@@ -13530,7 +13546,12 @@ def render_po_register(bar=None):
         st.session_state["_po_reg_selected"] = identities[selected[0]] if selected and 0 <= selected[0] < len(identities) else None
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
-    st.dataframe(pd.DataFrame(table), key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
+    _df = pd.DataFrame(table)
+    if "_stage" in _df:   # 16/11 anh Alex: CẢ DÒNG PO tô màu theo công đoạn (thang màu ở trên), không tốn cột chữ
+        _bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, *_ in PO_STAGE_SCALE}
+        _st = list(_df.pop("_stage"))
+        _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}d9;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
+    st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
                  width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
     selected = st.session_state.get("_po_reg_selected")
     chosen = next((g for g in visible if selected and g["key"] == selected[0]), None)
