@@ -1,5 +1,5 @@
-"""16/11 anh Alex chốt: sau thuế NK, profit sổ sách HQ đúng 5% giá bán. Ví dụ: bán 100tr, mua 80tr, thuế NK PO 8tr (10%):
-khai = 95tr/1,1 = 86.363.636, thuế 8.636.364, khai + thuế = 95tr → profit HQ 5tr; lãi HQ = lý thuyết + (80+8) − 95 = lý thuyết − 7tr."""
+"""16/11 anh Alex: giá nhập khai = giá bán − (5% profit + thuế NK%) (% profit sửa được). Ví dụ: bán 100tr, mua 80tr, thuế NK PO 8tr (10%):
+khai = 100 × (1 − 5% − 10%) = 85tr, thuế theo khai 8,5tr; lãi HQ = lý thuyết + (80+8) − (85+8,5) = lý thuyết − 5,5tr. Hải quan = Chi phí = Dashboard."""
 import json, unittest
 from decimal import Decimal as D
 import erp_customs_profit as H
@@ -17,17 +17,17 @@ def hist(items=None):
 class CustomsProfit(unittest.TestCase):
     def test_example_numbers(self):
         dv, dt = H.declared(it('A1', 100_000_000, 80_000_000, 8_000_000))
-        self.assertEqual((round(dv), round(dt)), (86_363_636, 8_636_364))
-        self.assertEqual(H.gap(it('A1', 100_000_000, 80_000_000, 8_000_000)), -7_000_000)
+        self.assertEqual((round(dv), round(dt)), (85_000_000, 8_500_000))
+        self.assertEqual(H.gap(it('A1', 100_000_000, 80_000_000, 8_000_000)), -5_500_000)
 
     def test_rate_adjustable_and_all_tabs_same(self):
         rates = {('acme', 'kh-9'): D('0.9')}
         r = cost_report(hist(), [], hq_rates=rates)
         dash = sum(D(str(h['profit_vnd'])) for h in H.with_hq(hist(), rates=rates))
         _, t = H.po_view(hist(), 'acme', 'kh-9', rate=D('0.9'))
-        self.assertEqual((r['net_theory'], r['net']), (12_000_000, 10_000_000))   # 10% profit HQ
+        self.assertEqual((r['net_theory'], r['net']), (12_000_000, 12_000_000))   # 10% profit: khai 80tr = giá mua
         self.assertEqual(dash, r['net']); self.assertEqual(t['Lãi theo HQ'], float(r['net']))
-        self.assertAlmostEqual(float(r['total']['Tiền mua NCC'] + r['total']['Thuế NK']), 90_000_000, delta=1)
+        self.assertAlmostEqual(float(r['total']['Tiền mua NCC'] + r['total']['Thuế NK']), 88_000_000, delta=1)
 
     def test_saved_rate_from_formula(self):
         self.assertEqual(H.saved_rates([{'customer': 'ACME', 'customer_po': 'KH-9', 'formula': '=SALE*(1-8%-T)'},

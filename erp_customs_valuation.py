@@ -263,10 +263,10 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
     po=c1.selectbox("PO",sorted(opts,key=lambda x:opts[x],reverse=True),index=None,format_func=opts.get,key="cv_quick_po",
                     placeholder="Gõ số PO NCC / PO khách / tên khách…",label_visibility="collapsed")
     prof=c2.number_input("% profit",min_value=0.0,max_value=90.0,value=5.0,step=0.5,key="cv_quick_pct",format="%g",
-                        help="Giá khai + thuế NK = giá bán − % profit → giá khai = giá bán × (1 − % profit) / (1 + thuế NK%)")
+                        help="Giá nhập khai = giá bán − % profit − thuế NK% (bảng chi phí PO khách)")
     pct=100-prof
     if not po:
-        st.caption("Bước tiếp: chọn PO ▸ chỉnh % profit (giá khai + thuế NK = giá bán − % profit) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
+        st.caption("Bước tiếp: chọn PO ▸ chỉnh % profit (giá nhập khai = giá bán − % profit − thuế NK%) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
     rows=quick_rows(sources,po,pct,hist)
     if not rows:st.info("PO này chưa có item có số lượng.");return
     for r in rows: r["customs_name"]=customs_name(r["item_code"],r["item_name"]) if customs_name else ""   # 16/11: tên khai HQ từ bảng gốc
