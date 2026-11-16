@@ -104,8 +104,18 @@ def model_diagnostics():
                       headers={"x-goog-api-key": key}, params={"pageSize": 1000}, timeout=5)
         if r.status_code != 200: return {"status": r.status_code}
         models = r.json().get("models", [])
-        return {"status": 200, "listed": len(models),
-                "chat_models": [m.get("name", "") for m in models if "generateContent" in (m.get("supportedGenerationMethods") or [])][:15]}
+        result = {"status": 200, "listed": len(models), "cached_unavailable": len(_DEAD),
+                  "chat_models": [m.get("name", "") for m in models if "generateContent" in (m.get("supportedGenerationMethods") or [])][:15]}
+        probe = httpx.post(API.format("gemini-2.5-flash-lite"), headers={"x-goog-api-key": key},
+                           json={"contents": [{"parts": [{"text": "Reply with one word: OK"}]}],
+                                 "generationConfig": {"maxOutputTokens": 64}}, timeout=10)
+        result["generate_status"] = probe.status_code
+        data = probe.json()
+        if probe.status_code != 200:
+            result["generate_error"] = str(data.get("error", {}).get("message", "")).replace(key, "<REDACTED>")[:240]
+        else:
+            result["output_present"] = bool((data.get("candidates") or [{}])[0].get("content", {}).get("parts"))
+        return result
     except httpx.TimeoutException: return {"status": "timeout"}
     except Exception: return {"status": "connection_failed"}
 
