@@ -16,7 +16,7 @@ def test_guide_sections_use_real_pages():
 
 MERGED = {"Báo cáo quản trị", "Invoice(HQ)", "Issue"}   # trang gộp vào trang khác (NAV_MERGED), hướng dẫn nằm ở trang chính
 def test_every_page_has_guide():
-    """Thêm tab mới mà quên viết hướng dẫn → đỏ (Ask APL CRM không trả lời được)."""
+    """Thêm tab mới mà quên viết hướng dẫn → đỏ (How to use không trả lời được)."""
     assert set(ALL_PAGES) - MERGED - {x["page"] for x in secs()} == set()
 
 @pytest.mark.parametrize("q,page", [

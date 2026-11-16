@@ -133,7 +133,7 @@ CSS = """<style>
 @media print{.st-key-crm_ask_fab{display:none}}
 </style>"""
 
-@st.dialog("✨ Ask APL CRM")
+@st.dialog("✨ How to use")
 def _ask_dialog(nav_pages, labels, page_now):
     """Hộp hỏi = fragment: bấm Hỏi chỉ chạy lại hộp này, không chạy lại cả app."""
     with st.form("help_ask_f", border=False, enter_to_submit=True):
@@ -151,11 +151,11 @@ def _ask_dialog(nav_pages, labels, page_now):
     if a["src"] != "ai": st.caption("Tìm theo từ khoá trong hướng dẫn" + (f" · Gemini chưa chạy: {a['err']}" if a.get("err") else "."))
 
 def render(nav_pages, labels=None, page_now=""):
-    """Nút nổi ✨ Ask APL CRM. Không gọi DB; chỉ gọi API khi bấm Hỏi."""
+    """Nút nổi ✨ How to use. Không gọi DB; chỉ gọi API khi bấm Hỏi."""
     labels = labels or {}
     st.markdown(CSS, unsafe_allow_html=True)
     with st.container(key="crm_ask_fab"):
-        if st.button("Ask APL CRM", icon="✨", key="ask_fab_btn"):
+        if st.button("How to use", icon="✨", key="ask_fab_btn"):
             # anh Alex 16/11: mỗi lần mở là hộp trống, không hiện lại câu hỏi/câu trả lời cũ (cache API vẫn giữ để đỡ gọi Gemini)
             st.session_state.pop("_help_ans", None)
             st.session_state["_help_open"] = st.session_state.get("_help_open", 0) + 1   # ô hỏi key mới → trống thật

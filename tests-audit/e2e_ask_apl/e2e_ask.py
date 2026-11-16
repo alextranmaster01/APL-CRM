@@ -1,5 +1,5 @@
-"""16/11 Ask APL CRM – test như người dùng thật. Server: serve.py cổng 8596 (Gemini giả) và 8595 (NO_GEMINI=1, Gemini lỗi).
-Bấm ✨ Ask APL CRM → gõ câu hỏi → Hỏi → câu trả lời + nút ➡ Mở tab → bấm mở đúng tab. Hộp hỏi dạng cửa sổ (st.dialog). Gemini chỉ nhận câu hỏi + hướng dẫn (không khách/PO/giá)."""
+"""16/11 How to use – test như người dùng thật. Server: serve.py cổng 8596 (Gemini giả) và 8595 (NO_GEMINI=1, Gemini lỗi).
+Bấm ✨ How to use → gõ câu hỏi → Hỏi → câu trả lời + nút ➡ Mở tab → bấm mở đúng tab. Hộp hỏi dạng cửa sổ (st.dialog). Gemini chỉ nhận câu hỏi + hướng dẫn (không khách/PO/giá)."""
 import os, json
 from playwright.sync_api import sync_playwright
 OUT = os.environ.get("OUT", "/tmp/"); bad = []

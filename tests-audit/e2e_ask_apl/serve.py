@@ -1,4 +1,4 @@
-"""16/11 Ask APL CRM: server giả = e2e_sap_xep_workflow/serve.py + Gemini giả (không gọi Google).
+"""16/11 How to use: server giả = e2e_sap_xep_workflow/serve.py + Gemini giả (không gọi Google).
 NO_GEMINI=1 → Gemini lỗi mạng (kiểm tự chuyển sang tìm từ khoá). Ghi mọi body gửi Gemini vào /tmp/gemini_sent.jsonl để kiểm không lộ dữ liệu.
 Chạy: .streamlit/secrets.toml giả có GEMINI_API_KEY; TZ=ICT-7 streamlit run tests-audit/e2e_ask_apl/serve.py --server.port 8596 --server.headless true"""
 import os, json, runpy, httpx

@@ -11,9 +11,9 @@ Bước không cần (vd hàng nội địa không có tờ khai, khách không 
 PO đã xong hết: ⋯ › 🔒 Đóng PO (bước tiền chưa xong thì không đóng được; bước còn thiếu chọn Cần bù / Không cần + lý do). Mở lại: ↩ Mở lại.
 PO giao đủ + thu đủ hoặc đã đóng tự sang Quản lý PO › ✅ Hoàn tất.
 
-## - | Thanh đầu app (↻ 🔍 🔔 👤), nút ✨ Ask APL CRM và menu trái
+## - | Thanh đầu app (↻ 🔍 🔔 👤), nút ✨ How to use và menu trái
 Menu trái: chọn trang (tab lớn). Thanh đầu: ↻ = đọc lại dữ liệu mới nhất (khi người khác vừa sửa). 🔍 = tìm chung: gõ số PO, PO NCC, tên khách, mã hàng; lọc ngay tab đang mở và gợi ý kết quả ở tab khác, bấm là mở đúng chỗ. Mỗi tab không có ô tìm riêng, chỉ dùng 🔍.
-✨ Ask APL CRM = nút nổi mờ ở góc dưới bên phải mọi trang, bấm vào để hỏi cách dùng app (trợ lý này). 🔔 = thông báo và cảnh báo (số đỏ = chưa xem); bấm 1 dòng là mở đúng việc; "✓ Đã xem hết" để số về 0.
+✨ How to use = nút nổi mờ ở góc dưới bên phải mọi trang, bấm vào để hỏi cách dùng app (trợ lý này). 🔔 = thông báo và cảnh báo (số đỏ = chưa xem); bấm 1 dòng là mở đúng việc; "✓ Đã xem hết" để số về 0.
 👤 = tài khoản: đổi mật khẩu, đăng xuất; Giám đốc/Admin có nút 👥 Người dùng & thông báo.
 F5 hoặc rớt mạng vẫn giữ nguyên trang và tab con đang mở. Điện thoại: menu trang ở ☰.
 
