@@ -9902,12 +9902,84 @@ def gsearch_hits(q, per=6):
                                    for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived") and (Q in norm_key(r.get("serial_no")) or Q in norm_key(r.get("job_key")))][:per]
     return {k: v for k, v in out.items() if v}
 
+ITEM_CODE_JUNK = {"", "na", "none", "null", "nan", "0"}
+def item_trade_history(q, groups, purchases=(), pick=None):
+    """🔍 1 item (anh Alex 16/11): giá mua (NCC) + đã bán cho khách nào, giá bao nhiêu, PO nào. Thuần, chỉ đọc dữ liệu đã cache.
+    -> (items [(khoá, nhãn)], buys, sells); buys/sells mới nhất trước."""
+    Q = norm_key(q)
+    if len(Q) < 3: return [], [], []
+    code = lambda r: "" if norm_key(r.get("item_code")) in ITEM_CODE_JUNK else norm_key(r.get("item_code"))
+    ik = lambda r: code(r) or norm_key(r.get("item_name"))
+    cand = {}
+    def see(r):
+        k, c = ik(r), code(r)
+        if not k: return
+        sc = 3 if c == Q else 2 if c.startswith(Q) else 1 if Q in c or Q in norm_key(r.get("item_name")) else 0
+        if sc:
+            v = cand.setdefault(k, [0, 0, f"{safe_str(r.get('item_code'))} · {safe_str(r.get('item_name'))}".strip(" ·")[:60]])
+            v[0] = max(v[0], sc); v[1] += 1
+    for g in groups:
+        for r in (g.get("rows") or []) + g["suppliers"]: see(r)
+    for r in purchases: see(r)
+    items = [(k, v[2]) for k, v in sorted(cand.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))][:6]
+    if not items: return [], [], []
+    key = pick if pick in dict(items) else items[0][0]
+    D = lambda s: parse_date(s) or datetime.min.date()
+    sells, buys = [], []
+    for g in groups:
+        for r in g.get("rows") or []:
+            if ik(r) == key:
+                sells.append({"Ngày": D(r.get("order_date")) if r.get("order_date") else (g.get("date") or datetime.min.date()), "Khách": g["customer"],
+                              "PO khách": g["number"], "SL": to_float(r.get("qty")), "Đơn giá": to_float(r.get("unit_price")), "_kho": g["source"] == "Kho cũ"})
+        for r in g["suppliers"]:
+            if ik(r) == key:
+                buys.append({"Ngày": D(r.get("order_date")), "NCC": safe_str(r.get("supplier")), "PO NCC": safe_str(r.get("po_number")),
+                             "PO khách": g["number"], "SL": to_float(r.get("qty")), "Giá mua": to_float(r.get("buying_price_vnd"))})
+    for r in purchases:
+        if ik(r) == key:
+            rmb, rate = to_float(r.get("buying_price_rmb")), to_float(r.get("exchange_rate"))
+            p = round(rmb * rate) if rmb > 0 and rate > 0 else to_float(r.get("buying_price_vnd"))
+            if p > 0: buys.append({"Ngày": D(r.get("po_date") or safe_str(r.get("created_at"))[:10]), "NCC": safe_str(r.get("supplier_name")), "PO NCC": "Bảng giá Kho",
+                                   "PO khách": safe_str(r.get("po_no")), "SL": to_float(r.get("qty")), "Giá mua": p})
+    for L in (sells, buys): L.sort(key=lambda x: x["Ngày"], reverse=True)
+    return items, buys, sells
+
+def render_item_history(q):
+    """Khối 📦 Lịch sử mua bán trong 🔍: giá mua gần nhất + NCC, đã bán cho ai/giá/PO (bấm mở hồ sơ PO). Quyền: giá mua see_cost, giá bán see_price."""
+    groups = [g for g in cached_po_groups() if CURRENT_USER["role"] != "Sales" or not MY_CUSTOMERS or any(customer_match(c, g["customer"]) for c in MY_CUSTOMERS)]
+    cost, price = can("see_cost"), can("see_price")
+    purch = fetch_all_rows("crm_purchases") if cost else ()
+    sk = f"gs_item_{norm_key(q)[:24]}"
+    items, buys, sells = item_trade_history(q, groups, purch, st.session_state.get(sk))
+    if not items: return
+    st.markdown("**📦 Lịch sử mua bán**")
+    if len(items) > 1: st.radio("Item", [k for k, _ in items], format_func=dict(items).get, key=sk, label_visibility="collapsed")
+    if not cost: buys = []
+    f = lambda v: f"{v:,.0f}"
+    d = lambda x: x.strftime("%d/%m/%Y") if x and x != datetime.min.date() else ""
+    head = []
+    if buys: b = buys[0]; head.append(f"Giá mua gần nhất **{f(b['Giá mua'])}** · {_esc(b['NCC'] or '?')} · {d(b['Ngày'])}")
+    if sells:
+        head.append(f"Đã bán **{len(sells)}** lần cho **{len({norm_key(s['Khách']) for s in sells})}** khách"
+                    + (f" · giá gần nhất **{f(sells[0]['Đơn giá'])}**" if price else ""))
+    st.markdown("  \n".join(head) or "Chưa có lịch sử mua/bán item này.")
+    if sells:
+        df = pd.DataFrame([{"Ngày": d(s["Ngày"]), "Khách": s["Khách"], "PO khách": s["PO khách"], "SL": s["SL"], **({"Đơn giá": s["Đơn giá"]} if price else {})} for s in sells[:50]])
+        st.dataframe(df, hide_index=True, width="stretch", height=min(35 * len(df) + 38, 250), column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Đơn giá")})
+        ops = list(dict.fromkeys(s["PO khách"] for s in sells if not s["_kho"]))[:5]
+        for i, p in enumerate(ops): st.button(f"📄 Mở PO {p}", key=f"gs_ih_{i}", width="stretch", on_click=_gs_pick, args=("po", p))
+    if buys:
+        with st.expander(f"Giá mua ({len(buys)} lần)"):
+            st.dataframe(pd.DataFrame([{**b, "Ngày": d(b["Ngày"])} for b in buys[:50]]), hide_index=True, width="stretch",
+                         height=min(35 * min(len(buys), 50) + 38, 250), column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Giá mua")})
+
 def render_gsearch():
     """Ô 🔍 chung thanh đầu (anh Alex 15/11): bình thường chỉ là icon, bấm mới bung; gõ là lọc tab đang mở + gợi ý chia nhóm."""
     q = safe_str(st.session_state.get("gsearch"))
     with st.popover(f"🔍 {q[:14]}" if q else "🔍"):   # 15/11 anh Alex: không tooltip hướng dẫn
         st.text_input("Tìm", key="gsearch", placeholder="Gõ số PO, khách, mã hàng…", label_visibility="collapsed", on_change=_gsearch_go)
         if not q: return
+        render_item_history(q)
         hits = gsearch_hits(q)
         if not hits: st.caption("Không thấy kết quả ở tab khác."); return
         for grp, rows in hits.items():

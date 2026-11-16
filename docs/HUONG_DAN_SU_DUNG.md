@@ -13,7 +13,7 @@ PO giao đủ + thu đủ hoặc đã đóng tự sang Quản lý PO › ✅ Ho�
 ![① Tick 1 PO trong bảng · ② Thanh 8 bước của PO đó: bấm 1 bước là mở đúng màn làm bước đó](po_khach_2.jpg)
 
 ## - | Thanh đầu app (↻ 🔍 🔔 👤), nút ✨ How to use và menu trái
-Menu trái: chọn trang (tab lớn). Thanh đầu: ↻ = đọc lại dữ liệu mới nhất (khi người khác vừa sửa). 🔍 = tìm chung: gõ số PO, PO NCC, tên khách, mã hàng; lọc ngay tab đang mở và gợi ý kết quả ở tab khác, bấm là mở đúng chỗ. Mỗi tab không có ô tìm riêng, chỉ dùng 🔍.
+Menu trái: chọn trang (tab lớn). Thanh đầu: ↻ = đọc lại dữ liệu mới nhất (khi người khác vừa sửa). 🔍 = tìm chung: gõ số PO, PO NCC, tên khách, mã hàng; lọc ngay tab đang mở và gợi ý kết quả ở tab khác, bấm là mở đúng chỗ. Mỗi tab không có ô tìm riêng, chỉ dùng 🔍. Gõ mã hàng hoặc tên hàng (từ 3 ký tự) ở 🔍 → khối 📦 Lịch sử mua bán hiện ngay: giá mua gần nhất + NCC (bấm "Giá mua (n lần)" xem hết các lần mua), đã bán bao nhiêu lần cho khách nào, giá bán, ở PO khách nào; bấm 📄 Mở PO để mở hồ sơ PO đó. Nhiều item khớp thì chọn item ở hàng đầu khối.
 ✨ How to use = nút nổi mờ ở góc dưới bên phải mọi trang, bấm vào để hỏi cách dùng app (trợ lý này). 🔔 = thông báo và cảnh báo (số đỏ = chưa xem); bấm 1 dòng là mở đúng việc; "✓ Đã xem hết" để số về 0.
 👤 = tài khoản: đổi mật khẩu, đăng xuất; Giám đốc/Admin có nút 👥 Người dùng & thông báo.
 F5 hoặc rớt mạng vẫn giữ nguyên trang và tab con đang mở. Điện thoại: menu trang ở ☰.
