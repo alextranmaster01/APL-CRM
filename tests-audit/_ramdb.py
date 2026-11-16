@@ -126,3 +126,17 @@ def create_client(*a, **k):
     global _CLIENT
     if _CLIENT is None: _CLIENT = Client()
     return _CLIENT
+
+
+def _fix_apptest_single_select():
+    """AppTest (Streamlit 1.52) coi mọi ButtonGroup là chọn nhiều: st.segmented_control/st.pills chọn 1 có giá trị str
+    -> lần chạy lại lặp từng ký tự ('content: "T" is not in list'). Trình duyệt thật không lỗi; chỉ vá bộ test."""
+    try: from streamlit.testing.v1.element_tree import ButtonGroup
+    except Exception: return
+    if getattr(ButtonGroup, "_single_ok", False): return
+    _val = ButtonGroup.value.fget
+    ButtonGroup.value = property(lambda self: (lambda v: [] if v is None else v if isinstance(v, (list, tuple)) else [v])(_val(self)))
+    ButtonGroup._single_ok = True
+
+
+_fix_apptest_single_select()
