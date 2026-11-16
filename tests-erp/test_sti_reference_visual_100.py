@@ -59,6 +59,9 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
+    # 16/11 nhập Excel: tiêu đề Anh/Việt/Trung dùng chung (hdr_keys), ô số giữ nguyên số (1.125 không thành 1125) – tests-audit/test_n_import_headers.py
+    "_cjk_hdr", "hdr_keys", "qty_col_loose", "_map_header_row", "table_to_po_lines", "_xl_rows", "read_po_file", "_kho_map",
+    "_map_hist_header", "_follow_map", "quote_read_file",
     # 15/11 Net Profit theo giá mua khai HQ 95% (erp_customs_profit.with_hq) cho Quản lý PO, Dashboard KPI, Báo cáo tháng
     "_hq_hist", "_hq_rates", "_po_groups_compute", "exec_summary", "render_kpi_cards",
     # 15/11 Đối soát thực chi ↔ dự kiến (erp_cost_match): hàm gốc + nối Việc của tôi / Báo cáo quản trị (Đã thu gồm phiếu thu)
