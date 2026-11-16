@@ -20,6 +20,10 @@ class CustomsProfit(unittest.TestCase):
         self.assertEqual((round(dv), round(dt)), (85_000_000, 8_500_000))
         self.assertEqual(H.gap(it('A1', 100_000_000, 80_000_000, 8_000_000)), -5_500_000)
 
+    def test_excel_example_333000_3pct(self):
+        dv, _ = H.declared(it('A1', 333_000, 100_000, 3_000))     # thuế NK 3%
+        self.assertEqual(round(dv), 306_360)                        # 333.000 × (95% − 3%)
+
     def test_rate_adjustable_and_all_tabs_same(self):
         rates = {('acme', 'kh-9'): D('0.9')}
         r = cost_report(hist(), [], hq_rates=rates)
