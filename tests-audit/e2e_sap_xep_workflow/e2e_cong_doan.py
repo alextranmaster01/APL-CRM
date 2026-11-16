@@ -19,7 +19,7 @@ with sync_playwright() as pw:
     nav("Quản lý PO")
     # 16/11 anh Alex: mặc định HIỆN ĐỦ mọi PO đã lưu (ẩn PO đã đặt đủ NCC làm tưởng mất PO); công tắc mới lọc
     check("Mặc định hiện đủ 3 PO (cả AN-3 đã đặt đủ NCC)", "3 PO · Tổng giá trị" in main(), main()[:300])
-    check("Bảng PO khách có cột 'Đang ở tab' (AN-3 → Tracking)", "Đang ở tab" in p.locator("[data-testid=stDataFrame]").first.inner_text() or p.get_by_text("Đang ở tab").count() > 0)
+    check("Có thang màu trạng thái trên bảng PO (Đặt NCC… Hoàn tất)", "Đặt NCC" in main() and "Thu tiền" in main() and "Hoàn tất" in main())
     tg = p.locator(".st-key-po_reg_only_stage")
     check("Có công tắc 'Chỉ PO chưa đặt đủ NCC (2)'", tg.count() == 1 and "Chỉ PO chưa đặt đủ NCC (2)" in tg.inner_text())
     p.screenshot(path=OUT + "9_cong_doan_mac_dinh.png")

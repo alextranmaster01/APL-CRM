@@ -9723,14 +9723,27 @@ def placing_level(text):
     if not m: return "todo"
     return "done" if m[1] == m[2] and "chưa phủ" not in text else "doing"
 
+# 16/11 anh Alex: trạng thái PO = ô màu ngắn (thang màu) thay cột chữ "Đang ở tab". (nhãn, màu, tab đang xử lý)
+PO_STAGE_SCALE = [("Đặt NCC", "#3b82f6", "Quản lý PO"), ("Hàng về", "#eab308", "Tracking"), ("Giao khách", "#f97316", "Tracking"),
+                  ("Thu tiền", "#a855f7", "Hóa đơn"), ("Hoàn tất", "#22c55e", "✅ Hoàn tất")]
+PO_STAGE_ICON = {"Đặt NCC": "🟦", "Hàng về": "🟨", "Giao khách": "🟧", "Thu tiền": "🟪", "Hoàn tất": "🟩", "Chỉ doanh số": "⬜"}
+
 def po_where(g, closed=False):
-    """16/11 anh Alex: PO đã chuyển công đoạn phải ghi rõ ĐANG Ở TAB NÀO. Chỉ dùng trường sẵn của nhóm PO (không đọc DB, không dựng timeline)."""
-    if closed or g.get("stage") == "Closed": return "✅ Hoàn tất (Quản lý PO)"
-    if g.get("stage") == "Chỉ doanh số / chưa theo dõi": return "Quản lý PO · chỉ doanh số"
-    if placing_level(safe_str(g.get("placing"))) not in ("done", "na"): return "Quản lý PO · đặt NCC"
-    if g.get("receiving") in ("Chưa nhận", "Nhận một phần"): return "→ Tracking · chờ hàng về"
-    if g.get("delivery") != "Đã giao đủ": return "→ Tracking · giao khách"
-    return "→ Hóa đơn & Chứng từ · thu tiền"
+    """Công đoạn PO đang nằm → nhãn ngắn có ô màu ("🟨 Hàng về"). Chỉ dùng trường sẵn của nhóm PO (không đọc DB, không dựng timeline)."""
+    if closed or g.get("stage") == "Closed": k = "Hoàn tất"
+    elif g.get("stage") == "Chỉ doanh số / chưa theo dõi": k = "Chỉ doanh số"
+    elif placing_level(safe_str(g.get("placing"))) not in ("done", "na"): k = "Đặt NCC"
+    elif g.get("receiving") in ("Chưa nhận", "Nhận một phần"): k = "Hàng về"
+    elif g.get("delivery") != "Đã giao đủ": k = "Giao khách"
+    else: k = "Thu tiền"
+    return f"{PO_STAGE_ICON[k]} {k}"
+
+def po_stage_legend():
+    """Thang màu 1 dòng trên bảng PO: màu = công đoạn, chữ nhỏ = tab đang xử lý."""
+    chips = "".join(f'<span style="display:inline-flex;align-items:center;gap:4px;margin-right:12px;white-space:nowrap">'
+                    f'<span style="width:12px;height:12px;border-radius:3px;background:{c}"></span><b>{n}</b>'
+                    f'<span style="opacity:.6">· {t}</span></span>' for n, c, t in PO_STAGE_SCALE)
+    st.markdown(f'<div style="font-size:.8rem;display:flex;flex-wrap:wrap;row-gap:4px;margin:2px 0 6px">{chips}</div>', unsafe_allow_html=True)
 
 def po_timeline(g, outcomes, docs, sup_pays=None):
     """8 bước 1 PO khách (+ Trả NCC khi có sup_pays) -> [(bước, trạng thái chữ, mức: done/doing/todo/na, trang để xử lý)]."""
@@ -13439,13 +13452,14 @@ def render_po_register(bar=None):
     table, identities = [], []
     if mode == "PO khách":
         for g in visible:
-            table.append({"Số PO": g["number"], "Đang ở tab": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
+            table.append({"Số PO": g["number"], "Trạng thái": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
                 "Sale": g["sales"] or "Chưa gán sale", "Người lưu": ", ".join(sorted({safe_str(r.get("created_by")) for r in g["rows"] if safe_str(r.get("created_by"))})) or "-",
                 "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
                 "Đặt NCC": g["placing"], "Nhận từ NCC": g["receiving"], "Giao khách": g["delivery"],
                 "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"],
                 **({"Hoàn tất": (lambda x: "✅ Đủ" if x[0] >= x[1] else f"🟡 {x[0]}/{x[1]}")(PF.score(po_flow_of(g, flow=_flow)))} if done_mode else {})})
             identities.append((g["key"], ""))
+        if table and not done_mode: po_stage_legend()
         if done_mode: table = [{"Số PO": r["Số PO"], "Hoàn tất": r["Hoàn tất"], **{k: v for k, v in r.items() if k not in ("Số PO", "Hoàn tất")}} for r in table]   # nhãn 🟡 x/8 ngay cạnh số PO
         st.caption(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
                    + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết."))
