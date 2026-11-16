@@ -1684,6 +1684,7 @@ def _money_before(table, op, args, raw):
 # T06 KHÓA KỲ (13/11/2026): chặn ghi chứng từ có ngày <= crm_settings.period_locked_until (luật trong erp_period_lock.py).
 # Chưa chạy sql/20261113_khoa_ky.sql / chưa đặt ngày -> không khóa (như cũ). Database cũng chặn bằng trigger.
 import erp_period_lock as _PL
+from erp_grid import grid_row   # 16/11 lưới chuẩn ô nhập: mọi form thẳng hàng
 
 @st.cache_data(show_spinner=False, ttl=30)
 def period_lock():
@@ -11097,34 +11098,33 @@ def render_repair_jobs():
         st.warning("Phiếu đã quá ngày dự kiến nhận về; cần kiểm tra với NCC.")
     editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
     if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
-    with st.form("repair_form_"+key):
-        a,b,c=st.columns(3)
+    with st.form("repair_form_"+key):   # 16/11: lưới chuẩn 4 cột đều (grid_row) -> mọi ô thẳng hàng
+        customers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers")} | {safe_str(original.get("customer"))}) - {""})
+        suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
+        a,b,c,d=grid_row()
         name=a.text_input("Name",value=safe_str(original.get("item_name")))
         specs=b.text_input("Specs",value=safe_str(original.get("specs")))
         serial=c.text_input("Serial No",value=safe_str(original.get("serial_no")) or ("" if selected or _exact else _q))
-        a,b,c,d=st.columns(4)
-        qty=a.number_input("Số lượng",min_value=0.001,value=to_float(original.get("qty")) or 1.0,step=1.0)
-        unit=b.text_input("Đơn vị tính",value=safe_str(original.get("unit")) or "EA")
-        customers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers")} | {safe_str(original.get("customer"))}) - {""})
-        suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
-        customer=c.selectbox("Khách hàng",customers,index=customers.index(safe_str(original.get("customer"))))
-        supplier=d.selectbox("Nhà cung cấp sửa",suppliers,index=suppliers.index(safe_str(original.get("supplier"))))
-        a,b,c=st.columns(3)
-        received=a.date_input("Ngày nhận từ khách",value=parse_date(original.get("received_on")) or vn_now().date(),format="DD/MM/YYYY")
-        sent=b.date_input("Ngày gửi đi sửa",value=parse_date(original.get("sent_on")),format="DD/MM/YYYY")
-        expected=c.date_input("Ngày dự kiến nhận về",value=parse_date(original.get("expected_return_on")),format="DD/MM/YYYY")
-        a,b,c=st.columns(3)
-        returned=a.date_input("Ngày thực tế nhận về",value=parse_date(original.get("returned_on")),format="DD/MM/YYYY")
+        qty=d.number_input("Số lượng",min_value=0.001,value=to_float(original.get("qty")) or 1.0,step=1.0)
+        a,b,c,d=grid_row()
+        unit=a.text_input("Đơn vị tính",value=safe_str(original.get("unit")) or "EA")
+        customer=b.selectbox("Khách hàng",customers,index=customers.index(safe_str(original.get("customer"))))
+        supplier=c.selectbox("Nhà cung cấp sửa",suppliers,index=suppliers.index(safe_str(original.get("supplier"))))
+        received=d.date_input("Ngày nhận từ khách",value=parse_date(original.get("received_on")) or vn_now().date(),format="DD/MM/YYYY")
+        a,b,c,d=grid_row()
+        sent=a.date_input("Ngày gửi đi sửa",value=parse_date(original.get("sent_on")),format="DD/MM/YYYY")
+        expected=b.date_input("Ngày dự kiến nhận về",value=parse_date(original.get("expected_return_on")),format="DD/MM/YYYY")
+        returned=c.date_input("Ngày thực tế nhận về",value=parse_date(original.get("returned_on")),format="DD/MM/YYYY")
         result_opts=["Chưa có kết quả","Sửa thành công","Không sửa được"]
-        result=b.selectbox("Kết quả sửa",result_opts,index=0 if original.get("repair_success") is None else (1 if is_true(original.get("repair_success")) else 2))
+        result=d.selectbox("Kết quả sửa",result_opts,index=0 if original.get("repair_success") is None else (1 if is_true(original.get("repair_success")) else 2))
+        a,b,c,d=grid_row(valign="bottom")
         cost=to_float(original.get("repair_cost"))
-        if can("see_cost"): cost=c.number_input("Giá sửa (VND)",min_value=0.0,value=cost,step=1000.0)
-        else: c.caption("🔒 Giá sửa chỉ hiển thị cho người có quyền xem chi phí.")
-        a,b,c=st.columns(3)
-        required=a.checkbox("Có bảo hành",value=is_true(original.get("warranty_required")))
-        months=b.number_input("Bảo hành (tháng)",min_value=0,max_value=120,value=int(to_float(original.get("warranty_months"))),step=1)
-        claim=c.date_input("Ngày yêu cầu bảo hành",value=parse_date(original.get("warranty_claim_on")),format="DD/MM/YYYY")
-        a,b=st.columns(2)
+        if can("see_cost"): cost=a.number_input("Giá sửa (VND)",min_value=0.0,value=cost,step=1000.0)
+        else: a.caption("🔒 Giá sửa chỉ hiển thị cho người có quyền xem chi phí.")
+        required=b.checkbox("Có bảo hành",value=is_true(original.get("warranty_required")))
+        months=c.number_input("Bảo hành (tháng)",min_value=0,max_value=120,value=int(to_float(original.get("warranty_months"))),step=1)
+        claim=d.date_input("Ngày yêu cầu bảo hành",value=parse_date(original.get("warranty_claim_on")),format="DD/MM/YYYY")
+        a,b=grid_row(1,1)
         delivered=a.date_input("Ngày gửi trả khách",value=parse_date(original.get("delivered_on")),format="DD/MM/YYYY")
         methods=["","Taxi","Xe ghép","CPN","Giao tận nơi","Lái xe công ty","Khác"]
         method=b.selectbox("Phương thức gửi khách",methods,index=methods.index(safe_str(original.get("delivery_method"))) if original.get("delivery_method") in methods else 0)
@@ -11785,13 +11785,13 @@ def render_supplier_payments(one=False):
                f"Ngoại tệ: {to_float(selected.get('amount_fc')):,.2f} {safe_str(selected.get('currency'))}. "
                "Ngay cả khi VND dự kiến trống, phải nhập VND thực tế trên sao kê.")
     with st.form(f"suppay_direct_{rid}"):
-        f1, f2 = st.columns(2, gap="small")
+        f1, f2 = grid_row(n=2)
         actual = f1.number_input("① VND THỰC TRẢ *", min_value=0.0, value=0.0,
             max_value=1000000000000000.0, step=1000.0, format="%.0f",
             help="VND thực tế ngân hàng đã chuyển; không nhập số RMB.")
         paid_day = f2.date_input("② NGÀY TRẢ THỰC TẾ *", value=None, max_value=today,
             format="DD/MM/YYYY")
-        f3, f4 = st.columns(2, gap="small")
+        f3, f4 = grid_row(n=2)
         due = f3.date_input("Hạn trả (nếu NCC dời lịch)",
             value=parse_date(selected.get("due_date")) or today, format="DD/MM/YYYY")
         ref = f4.text_input("③ Số UNC / mã giao dịch (nếu có)")
@@ -11974,12 +11974,12 @@ def render_fx_fund():
     for e in errs: st.warning("⚠️ " + e)
     sp = supplier_pay_rows() or []
     with st.form("fx_new", clear_on_submit=True):
-        f1, f2, f3, f4 = st.columns(4, gap="small")
+        f1, f2, f3, f4 = grid_row()
         dirn = f1.selectbox("Loại", ["in", "out"], format_func={"in": "Nhập (mua ngoại tệ)", "out": "Chi (trả NCC…)"}.get)
         cur = f2.selectbox("Tiền", ["RMB", "USD"])
         fc = f3.number_input("Số ngoại tệ *", min_value=0.0, step=100.0, format="%.2f")
         rate = f4.number_input("Tỷ giá mua thực tế (chỉ khi Nhập)", min_value=0.0, step=1.0, format="%.2f")
-        g1, g2, g3 = st.columns([1, 2, 2], gap="small")
+        g1, g2, g3 = grid_row(1, 2, 1)
         day = g1.date_input("Ngày *", value=vn_now().date(), format="DD/MM/YYYY")
         opts = {"": "—"} | {safe_str(p.get("id")): f"{safe_str(p.get('supplier_po'))} · {safe_str(p.get('stage'))} · {to_float(p.get('amount_fc')):,.2f} {safe_str(p.get('currency'))}"
                             for p in sp if fx_cur(p.get("currency")) not in ("", "VND")}
@@ -18545,12 +18545,12 @@ def render_receipts(pays, receipts):
                             disabled=["id", "PO", "Số HĐ", "Hạn TT", "Phải thu", "Đã thu", "Còn lại"],
                             column_config={"id": None, "Phải thu": money, "Đã thu": money, "Còn lại": money,
                                            "Thu lần này": st.column_config.NumberColumn("Thu lần này (VND)", min_value=0, format="localized")})
-        r1, r2, r3, r4 = st.columns(4, vertical_alignment="bottom")
+        r1, r2, r3, r4 = grid_row(valign="bottom")
         d = r1.date_input("Ngày thu", value=vn_now().date(), max_value=vn_now().date(), format="DD/MM/YYYY", key="rcp_date")
         cur = r2.selectbox("Tiền tệ", ["VND", "USD", "RMB", "EUR", "JPY"], key="rcp_cur")
         amt = r3.number_input(f"Số tiền thu ({cur})", min_value=0.0, step=1000.0 if cur == "VND" else 1.0, key="rcp_amt")
         rate = r4.number_input("Tỷ giá", min_value=0.0, value=1.0 if cur == "VND" else 0.0, disabled=cur == "VND", key=f"rcp_rate_{cur}")
-        m1, m2, m3 = st.columns([1, 1, 2], vertical_alignment="bottom")
+        m1, m2, m3 = grid_row(1, 1, 2, valign="bottom")
         method = m1.selectbox("Hình thức", RECEIPT_METHODS, key="rcp_method")
         use = m2.number_input("Dùng trả trước (VND)", min_value=0.0, max_value=float(max(bal, 0)), step=1000.0, key="rcp_use", disabled=bal <= 0)
         note = m3.text_input("Ghi chú", key="rcp_note")
@@ -18786,16 +18786,16 @@ def render_bbgh():
         st.session_state["_bb_src"] = _src; st.session_state["bb_ver"] = st.session_state.get("bb_ver", 0) + 1
         if po_entity(bb_po, _orders): st.session_state["bb_ent"] = po_entity(bb_po, _orders)
         st.session_state["_bb_lines"] = bbgh_lines_from_po(bb_po, _follow, _orders) if bb_po else [dict.fromkeys(BBGH_COLS, "") | {"SL": 0.0}]
-    e1, e2, e3 = st.columns(3)
+    e1, e2, e3 = grid_row(n=3)
     bb_ent = e1.selectbox("Pháp nhân giao *", [""] + ENTITIES, key="bb_ent")
     bb_date = e2.date_input("Ngày giao", value=vn_now().date(), format="DD/MM/YYYY", key="bb_date")
     bb_rcv = e3.text_input("Người nhận", value=safe_str(_cr.get("contact_person")), key=f"bb_rcv_{_src}")
-    f1, f2, f3 = st.columns([1.2, 1, 1.5])
+    f1, f2, f3 = grid_row(n=3)
     bb_seller = f1.text_input("Tên công ty bên giao", value=st.session_state.get(f"_bb_seller_{bb_ent}", bb_ent), key=f"bb_seller_{bb_ent}",
                               help="App nhớ theo pháp nhân trong phiên làm việc")
     bb_seller_addr = f2.text_input("Địa chỉ bên giao", value=st.session_state.get(f"_bb_saddr_{bb_ent}", ""), key=f"bb_saddr_{bb_ent}")
     bb_place = f3.text_input("Địa điểm giao", value=safe_str(_cr.get("address_1")), key=f"bb_place_{_src}")
-    g1, g2 = st.columns([1, 2])
+    g1, g2 = grid_row(1, 2, n=3)
     bb_phone = g1.text_input("Điện thoại người nhận", value=safe_str(_cr.get("phone")), key=f"bb_phone_{_src}")
     bb_note = g2.text_input("Ghi chú (tình trạng hàng, giao 1 phần…)", key="bb_note")
     ed_bb = st.data_editor(pd.DataFrame(st.session_state["_bb_lines"], columns=BBGH_COLS), num_rows="dynamic", hide_index=True, width="stretch",
@@ -19876,12 +19876,12 @@ if t6:
             st.session_state["_msg_sku"] = f"✅ Đã lưu {n} mã hàng."; st.session_state["ver_sku"] = st.session_state.get("ver_sku", 0) + 1; st.rerun()
 
         with st.expander("➕ TẠO MÃ HÀNG MỚI (khi hàng chưa có trong MISA)", expanded=False):
-            f1, f2, f3, f4 = st.columns([1, 3, 3, 1])
+            f1, f2, f3, f4 = grid_row(1, 3, 3, 1, n=8)
             n_type = f1.selectbox("Loại", list(SKU_PREFIX), key="new_sku_type")
             n_name = f2.text_input("Tên hàng chuẩn *", key="new_sku_name")
             n_specs = f3.text_input("Specs / Model", key="new_sku_specs")
             n_unit = f4.text_input("ĐVT", value="Cái", key="new_sku_unit")
-            g1, g2 = st.columns([1, 3])
+            g1, g2 = grid_row(1, 3, n=8)
             n_vat = g1.selectbox("VAT %", ["8", "10", "0"], key="new_sku_vat")
             code_preview = next_sku(SKU_PREFIX[n_type], [i.get("sku") for i in items] + [r.get("code") for r in fetch_all_rows("crm_code_registry") if r.get("kind") == "SKU"])
             g2.info(f"Mã sẽ cấp: **{code_preview}**")
@@ -20389,14 +20389,14 @@ if t7:
     def _new_prj_form(name0=""):   # 15/11: gõ tên chưa có ở ô tìm -> tạo dự án ngay tại chỗ (thay popover ➕ Dự án mới)
         with st.form("f_new_prj", clear_on_submit=True, border=True):
             n_name = st.text_input("Tên dự án *", value=name0)
-            a1, a2 = st.columns(2)
+            a1, a2 = grid_row(1, 2, n=3)
             n_code = a1.text_input("Mã dự án", placeholder="để trống = tự tạo PRJ-yymm-NN")
             n_cust = a2.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
-            a3, a4, a5 = st.columns(3)
+            a3, a4, a5 = grid_row(n=3)
             n_type = a3.selectbox("Loại", PRJ_TYPES)
             n_stage = a4.selectbox("Giai đoạn", PRJ_STAGES[:7])
             n_owner = a5.selectbox("Phụ trách", _people, accept_new_options=True)
-            a6, a7 = st.columns([2, 1])
+            a6, a7 = grid_row(2, 1, n=3)
             n_next = a6.text_input("Bước tiếp theo", placeholder="vd: Khảo sát hiện trạng máy")
             n_due = a7.date_input("Hạn", value=None, format="DD/MM/YYYY")
             n_img = st.file_uploader("Ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
@@ -20472,17 +20472,17 @@ if t7:
                 if safe_str(P.get("quote_refs")): st.caption(f"🧾 Báo giá: {safe_str(P.get('quote_refs'))}")
                 if safe_str(P.get("po_refs")): st.caption(f"📦 PO: {safe_str(P.get('po_refs'))}")
             with r, st.form(f"f_prj_edit_{sel}"):
-                b1, b2 = st.columns([2, 1])
+                b1, b2 = grid_row(2, 1, n=3)
                 e_name = b1.text_input("Tên dự án", safe_str(P.get("project_name")))
                 _co = _cust_opts if safe_str(P.get("customer_name")) in _cust_opts else _cust_opts + [safe_str(P.get("customer_name"))]
                 e_cust = b2.selectbox("Khách hàng", _co, index=_co.index(safe_str(P.get("customer_name"))), accept_new_options=True)
-                b3, b4, b5 = st.columns(3)
+                b3, b4, b5 = grid_row(n=3)
                 _t = safe_str(P.get("ptype"))
                 e_type = b3.selectbox("Loại", PRJ_TYPES, index=PRJ_TYPES.index(_t) if _t in PRJ_TYPES else len(PRJ_TYPES) - 1)
                 e_stage = b4.selectbox("Giai đoạn", PRJ_STAGES, index=PRJ_STAGES.index(prj_stage(P)))
                 _po = _people if safe_str(P.get("owner")) in _people else _people + [safe_str(P.get("owner"))]
                 e_owner = b5.selectbox("Phụ trách", _po, index=_po.index(safe_str(P.get("owner"))), accept_new_options=True)
-                b6, b7 = st.columns([2, 1])
+                b6, b7 = grid_row(2, 1, n=3)
                 e_next = b6.text_input("Bước tiếp theo", safe_str(P.get("next_action")))
                 e_due = b7.date_input("Hạn", value=parse_date(P.get("next_due")), format="DD/MM/YYYY")
                 e_close = st.text_input("Kết quả / lý do đóng (khi Thắng / Thua / Hoãn)", safe_str(P.get("close_note")))
@@ -20924,15 +20924,15 @@ if t_docs:
 
     with d_add:
         with st.form("f_doc_add", clear_on_submit=True):
-            a1, a2, a3 = st.columns(3)
+            a1, a2, a3 = grid_row(n=3)
             n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
             n_no = a2.text_input("Số chứng từ / số hoá đơn", help="Hoá đơn: bỏ trống -> lấy số HĐ đã nhập ở Hóa đơn & Chứng từ › Thanh toán của PO")
             n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY")
-            b1, b2, b3 = st.columns(3)
+            b1, b2, b3 = grid_row(n=3)
             n_ent = b1.selectbox("Pháp nhân *", [""] + ENTITIES)
             n_cus = b2.selectbox("Khách hàng *", _cust_opts, accept_new_options=True, help="Bỏ trống -> lấy khách của PO")
             n_po = b3.selectbox("PO", _po_opts, accept_new_options=True)
-            c1, c2 = st.columns([1, 2])
+            c1, c2 = grid_row(1, 2, n=3)
             n_amt = c1.number_input("Số tiền (VND)", min_value=0.0, step=1000.0, format="%.0f")
             n_note = c2.text_input("Ghi chú")
             n_files = st.file_uploader("File (PDF, ảnh, Word, Excel, XML hoá đơn điện tử…) *", accept_multiple_files=True, key="doc_up")
