@@ -8968,8 +8968,9 @@ def customs_names():
     if m.get("v") == v and (m.get("ok") or time.time() - m.get("t", 0) < 600): return m["map"]
     try:
         rows = _read_table_shared(CUSTOMS_TABLE, v) if CACHE_TTL > 0 else _read_table(CUSTOMS_TABLE)
-        m.update(v=v, ok=True, map={safe_str(r.get("item_key")): {f: safe_str(r.get(f)) for f in ITEM_NAME_FIELDS.values()} for r in rows
-                                    if any(safe_str(r.get(f)) for f in ITEM_NAME_FIELDS.values())})
+        _f = tuple(ITEM_NAME_FIELDS.values()) + ("hs_code", "import_tax_pct", "hs_note")   # 16/11: mã HS + thuế NK theo mã hàng (cùng bảng gốc)
+        m.update(v=v, ok=True, map={safe_str(r.get("item_key")): {f: safe_str(r.get(f)) for f in _f} for r in rows
+                                    if any(safe_str(r.get(f)) for f in _f)})
     except Exception: m.update(v=v, ok=False, t=time.time(), map={})
     return m["map"]
 
@@ -18788,9 +18789,18 @@ if t5:
                                  "tracking_customs_valuation"):
                 try:
                     from erp_customs_valuation import render as render_customs_valuation
-                    render_customs_valuation(st, fetch_all_rows, db_insert, db_update, st.session_state.get("auth_user"), show_profit=can("see_cost") and can("see_price"), customs_name=customs_name_of)
+                    render_customs_valuation(st, fetch_all_rows, db_insert, db_update, st.session_state.get("auth_user"), show_profit=can("see_cost") and can("see_price"), customs_name=customs_name_of,
+                                             hs_of=lambda c, n: customs_name_of(c, n, "hs_code"))
                 except Exception as _val_err:
                     st.error("Không mở được bảng giá Hải quan: " + str(_val_err)[:200])
+            if _erp_section_fold("🔎 Gợi ý mã HS & thuế NK · lịch sử đã khai → ✨ AI → Lưu theo mã hàng", "tracking_hs_suggest"):
+                try:
+                    import erp_hs_suggest as HS
+                    HS.render(st, fetch_all_rows("db_supplier_orders"), fetch_all_rows, customs_names, customs_key,
+                              lambda rec: (supabase.table(CUSTOMS_TABLE).upsert(rec, on_conflict="item_key").execute(), _bump(CUSTOMS_TABLE)),
+                              CURRENT_USER.get("username", "unknown"))
+                except Exception as _hs_err:
+                    st.error("Không mở được Gợi ý mã HS: " + str(_hs_err)[:200])
         if _erp_section_fold("🧪 Kiểm tra chất lượng (QC)", "tracking_qc", expanded=_focus.get("kind") == "qc"):
             render_qc()
     with t5_0:
