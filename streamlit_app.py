@@ -8705,10 +8705,10 @@ QUOTE_SHEET_LABELS = {
     "Buyer(%)": "Buyer (VND)", "Import tax(%)": "Import tax (VND)", "VAT": "VAT (VND)",
     "Transportation": "Transportation (VND)", "Management fee(%)": "Management fee (VND)",
     "Payback(%)": "Payback (VND)", "Profit(VND)": "Profit (VND)", "Profit(%)": "Profit (%)",
-    "Supplier": "NCC", "Leadtime": "Leadtime", "English name for customs": "English name for customs"}
+    "Supplier": "NCC", "Leadtime": "Leadtime", "English name for customs": "English name for customs", "Tên VAT": "Tên VAT"}
 QUOTE_PRICE_VARS = {"Q'ty": "QTY", "Buying price(RMB)": "RMB", "Exchange rate": "RATE",
                     "Buying price(VND)": "BUY", "AP price(VND)": "AP", "Unit price(VND)": "UNIT"}
-QUOTE_EDIT_FIELDS = ["Item code", "Item name", "Specs", "English name for customs", "Loại hàng", "ĐVT", "Supplier", "Leadtime", *QUOTE_PRICE_VARS]
+QUOTE_EDIT_FIELDS = ["Item code", "Item name", "Specs", "English name for customs", "Tên VAT", "Loại hàng", "ĐVT", "Supplier", "Leadtime", *QUOTE_PRICE_VARS]
 
 def quote_row_active(row):
     if any(safe_str(row.get(c)) for c in ("Item code", "Item name", "Specs", "SKU", "Supplier")): return True
@@ -8940,52 +8940,70 @@ def supplier_options(extra=()):
         if n and n != "TOTAL" and n.upper() not in up: out.append(n); up.add(n.upper())
     return out
 
-CUSTOMS_EN_COL, CUSTOMS_TABLE = "English name for customs", "crm_customs_names"
+CUSTOMS_EN_COL, VAT_NAME_COL, CUSTOMS_TABLE = "English name for customs", "Tên VAT", "crm_customs_names"
+ITEM_NAME_FIELDS = {CUSTOMS_EN_COL: "customs_name", VAT_NAME_COL: "vat_name"}   # cột trên bảng -> cột DB (1 bảng gốc theo mã hàng)
 
 def customs_key(code, name=""):
-    """Khóa 1 mặt hàng cho tên khai HQ: mã hàng (bỏ dấu/khoảng trắng), không có mã thì theo tên."""
+    """Khóa 1 mặt hàng cho tên khai HQ / tên VAT: mã hàng (bỏ dấu/khoảng trắng), không có mã thì theo tên."""
     k = norm_key(code)
     return f"c:{k}" if k else (f"n:{norm_key(name)}" if norm_key(name) else "")
 
 def customs_names():
-    """{khóa mặt hàng: English name for customs} – 1 BẢNG GỐC crm_customs_names, mọi tab đọc chung.
+    """{khóa mặt hàng: {"customs_name", "vat_name"}} – 1 BẢNG GỐC crm_customs_names, mọi tab đọc chung.
     Memo theo phiên bản bảng (0 lần gọi DB mỗi cú bấm). Bảng chưa tạo trên Supabase -> {} (không báo lỗi, thử lại sau 10 phút)."""
     m = _app_memo("customs_names"); v = _shared()["ver"][CUSTOMS_TABLE]
     if m.get("v") == v and (m.get("ok") or time.time() - m.get("t", 0) < 600): return m["map"]
     try:
         rows = _read_table_shared(CUSTOMS_TABLE, v) if CACHE_TTL > 0 else _read_table(CUSTOMS_TABLE)
-        m.update(v=v, ok=True, map={safe_str(r.get("item_key")): safe_str(r.get("customs_name")) for r in rows if safe_str(r.get("customs_name"))})
+        m.update(v=v, ok=True, map={safe_str(r.get("item_key")): {f: safe_str(r.get(f)) for f in ITEM_NAME_FIELDS.values()} for r in rows
+                                    if any(safe_str(r.get(f)) for f in ITEM_NAME_FIELDS.values())})
     except Exception: m.update(v=v, ok=False, t=time.time(), map={})
     return m["map"]
 
-def customs_name_of(code, name=""):
+def customs_name_of(code, name="", field="customs_name"):
+    """Tên theo mã hàng (field: customs_name = English name for customs, vat_name = Tên VAT xuất hoá đơn)."""
     names = customs_names()
-    return names.get(customs_key(code)) or names.get(customs_key("", name)) or ""
+    return (names.get(customs_key(code)) or {}).get(field) or (names.get(customs_key("", name)) or {}).get(field) or ""
+
+def vat_name_of(code, name=""):
+    return customs_name_of(code, name, "vat_name")
 
 def customs_fill(df, code_col="Item code", name_col="Item name"):
-    """Ô English name for customs trống -> lấy từ bảng gốc theo mã hàng (nhập 1 lần, chỗ khác tự hiện)."""
-    if CUSTOMS_EN_COL not in df.columns: df[CUSTOMS_EN_COL] = ""
+    """Ô English name for customs / Tên VAT trống -> lấy từ bảng gốc theo mã hàng (nhập 1 lần, chỗ khác tự hiện)."""
+    for col in ITEM_NAME_FIELDS:
+        if col not in df.columns: df[col] = ""
     if not customs_names() or df.empty: return df
-    cur = df[CUSTOMS_EN_COL].map(safe_str)
-    fill = [customs_name_of(r.get(code_col), r.get(name_col)) if not cur.iat[i] else cur.iat[i] for i, r in enumerate(df.to_dict("records"))]
-    df[CUSTOMS_EN_COL] = fill
+    recs = df.to_dict("records")
+    for col, f in ITEM_NAME_FIELDS.items():
+        cur = df[col].map(safe_str)
+        df[col] = [cur.iat[i] or customs_name_of(r.get(code_col), r.get(name_col), f) for i, r in enumerate(recs)]
     return df
 
 def customs_save(rows, code_col="Item code", name_col="Item name"):
-    """Ghi tên khai HQ đã nhập/sửa vào bảng gốc (chỉ dòng khác bản đang có). Lỗi (bảng chưa tạo) không chặn việc lưu báo giá/PO."""
+    """Ghi tên khai HQ / tên VAT đã nhập/sửa vào bảng gốc (chỉ dòng khác bản đang có, giữ nguyên trường không gõ).
+    Lỗi (bảng/cột chưa tạo) không chặn việc lưu báo giá/PO."""
     names, by = customs_names(), {}
     for r in rows:
-        en, k = safe_str(r.get(CUSTOMS_EN_COL)).strip(), customs_key(r.get(code_col), r.get(name_col))
-        if en and k and names.get(k) != en:
-            by[k] = {"item_key": k, "item_code": safe_str(r.get(code_col)), "item_name": safe_str(r.get(name_col))[:300], "customs_name": en[:500],
+        k = customs_key(r.get(code_col), r.get(name_col))
+        if not k: continue
+        old = names.get(k) or {}
+        new = {f: safe_str(r.get(col)).strip()[:500] or old.get(f, "") for col, f in ITEM_NAME_FIELDS.items()}
+        if any(new.values()) and any(new[f] != old.get(f, "") for f in new):
+            by[k] = {"item_key": k, "item_code": safe_str(r.get(code_col)), "item_name": safe_str(r.get(name_col))[:300], **new,
                      "updated_by": CURRENT_USER.get("username", ""), "updated_at": datetime.utcnow().isoformat()}
     if not by: return 0
-    try:
-        supabase.table(CUSTOMS_TABLE).upsert(list(by.values()), on_conflict="item_key").execute(); _bump(CUSTOMS_TABLE)
-        return len(by)
-    except Exception as e:
-        st.warning(f"Chưa lưu được English name for customs (bảng {CUSTOMS_TABLE} chưa tạo trên Supabase?): {str(e)[:120]}")
-        return 0
+    recs = list(by.values())
+    for attempt in range(2):
+        try:
+            supabase.table(CUSTOMS_TABLE).upsert(recs, on_conflict="item_key").execute(); _bump(CUSTOMS_TABLE)
+            return len(recs)
+        except Exception as e:
+            if attempt == 0 and _missing_column(e) == "vat_name":      # SQL cột Tên VAT chưa chạy: vẫn lưu English name
+                recs = [{k: v for k, v in r.items() if k != "vat_name"} for r in recs if r.get("customs_name")]
+                if recs: continue
+                return 0
+            st.warning(f"Chưa lưu được English name / Tên VAT (bảng {CUSTOMS_TABLE}): {str(e)[:120]}")
+            return 0
 
 def quote_rescue_paste(edited, shown):
     """Dán vùng Excel (Ctrl+V) đè lên dòng TOTAL của bảng -> giữ dữ liệu thành dòng mới (ô không dán = trống);
@@ -9308,7 +9326,7 @@ def render_shipments(customs=False):
             available=shipment_available(orders,lines)
             candidates=[o for o in orders if safe_str(o.get('po_number')) in selected and available.get(o['id'],0)>0]
             if candidates:
-                create_df=pd.DataFrame([{'Chọn':True,'id':o['id'],'PO NCC':o['po_number'],'PO khách':o.get('customer_po'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),CUSTOMS_EN_COL:customs_name_of(o.get('item_code'),o.get('item_name')),'Logo':o.get('has_logo'),'Khai báo (PO)':o.get('customs_method'),'Còn chưa chia kiện':available[o['id']],'SL trong kiện':available[o['id']]} for o in candidates])
+                create_df=pd.DataFrame([{'Chọn':True,'id':o['id'],'PO NCC':o['po_number'],'PO khách':o.get('customer_po'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),CUSTOMS_EN_COL:customs_name_of(o.get('item_code'),o.get('item_name')),VAT_NAME_COL:vat_name_of(o.get('item_code'),o.get('item_name')),'Logo':o.get('has_logo'),'Khai báo (PO)':o.get('customs_method'),'Còn chưa chia kiện':available[o['id']],'SL trong kiện':available[o['id']]} for o in candidates])
                 edited=st.data_editor(create_df,hide_index=True,width='stretch',disabled=[c for c in create_df if c not in ('Chọn','SL trong kiện')],column_config={'id':None},key='ship_create_items')
                 carrier=shipment_party('Kênh vận chuyển',['DHL','TT/AA','OZ','SH','Barom','Other'],'ship_new_carrier','DHL')
                 with st.form('ship_create_form'):
@@ -9352,7 +9370,7 @@ def render_shipments(customs=False):
     detail=[]
     for line in current:
         o=by_order.get(line['supplier_order_id'],{})
-        detail.append({'Chọn nhận':False,'id':line['id'],'PO khách':o.get('customer_po'),'PO NCC':o.get('po_number'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),CUSTOMS_EN_COL:customs_name_of(o.get('item_code'),o.get('item_name')),'Logo':o.get('has_logo'),'Khai báo (PO)':o.get('customs_method'),"Q'ty":line['qty'],'Đã nhận':line['received_qty'],'Tổng nhận sau cập nhật':line['received_qty'],'Ngày nhận gần nhất':line.get('received_on')})
+        detail.append({'Chọn nhận':False,'id':line['id'],'PO khách':o.get('customer_po'),'PO NCC':o.get('po_number'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),CUSTOMS_EN_COL:customs_name_of(o.get('item_code'),o.get('item_name')),VAT_NAME_COL:vat_name_of(o.get('item_code'),o.get('item_name')),'Logo':o.get('has_logo'),'Khai báo (PO)':o.get('customs_method'),"Q'ty":line['qty'],'Đã nhận':line['received_qty'],'Tổng nhận sau cập nhật':line['received_qty'],'Ngày nhận gần nhất':line.get('received_on')})
     all_received=st.checkbox('Nhận đủ tất cả item trong kiện',key=prefix+'_all_received')
     df=pd.DataFrame(detail)
     if all_received:
@@ -9360,7 +9378,7 @@ def render_shipments(customs=False):
     updated=st.data_editor(
         df,hide_index=True,width='stretch',
         height=min(520, max(190, 44 + len(detail) * 36)),
-        column_order=('Chọn nhận','Item code','Item name','Specs',CUSTOMS_EN_COL,"Q'ty",'Đã nhận',
+        column_order=('Chọn nhận','Item code','Item name','Specs',CUSTOMS_EN_COL,VAT_NAME_COL,"Q'ty",'Đã nhận',
                       'Tổng nhận sau cập nhật','PO khách','PO NCC','Logo',
                       'Khai báo (PO)','Ngày nhận gần nhất'),
         disabled=[c for c in df if c not in ('Chọn nhận','Tổng nhận sau cập nhật')],
@@ -13171,7 +13189,7 @@ def render_po_register(bar=None):
         po_flow_bar(chosen, "reg")
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
         if chosen["rows"]:
-            st.dataframe(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), hide_index=True, width="stretch")
+            st.dataframe(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), hide_index=True, width="stretch")
         linked = chosen["suppliers"]
         if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
         if linked:
@@ -13179,7 +13197,7 @@ def render_po_register(bar=None):
             st.markdown("**PO NCC liên kết · matching đặt / nhận / thiếu**")
             st.dataframe(po_ncc_matching({chosen["number"]}, linked, tracking), hide_index=True, width="stretch")
             with st.expander("Chi tiết từng dòng PO NCC", expanded=False):
-                st.dataframe(pd.DataFrame(linked).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in linked]}).reindex(columns=["po_number", "supplier", "item_code", "item_name", CUSTOMS_EN_COL, "qty", "qty_received", "eta"]), hide_index=True, width="stretch")
+                st.dataframe(pd.DataFrame(linked).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in linked], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in linked]}).reindex(columns=["po_number", "supplier", "item_code", "item_name", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "qty_received", "eta"]), hide_index=True, width="stretch")
         _pays = [p for p in fetch_all_rows("crm_payments") if po_key(p.get("po_no")) == po_key(chosen["number"])]
         if _pays:   # hóa đơn + thu tiền của PO (đọc từ bảng đã cache, không thêm gọi DB)
             st.markdown("**Hóa đơn · thu tiền**")
@@ -14771,10 +14789,11 @@ if t2:
                              ["Select", "_gop", "no", "sku", "hev_code", "po_date", "customer", "po_no", "supplier_name", "item_name", "specs", "qty",
                               "po_unit_price_vnd", "buying_price_rmb", "image_path"])
             # Keep legacy internal codes in storage, not in the visible grid.
-            leading_stock = ["no", "sku", "item_name", "customs_name", "hev_code"]
+            leading_stock = ["no", "sku", "item_name", "customs_name", "vat_name", "hev_code"]
             if customs_names():   # English name for customs: đọc từ bảng gốc (chỉ xem, sửa ở Báo giá / PO)
-                df_pur["customs_name"] = [next((v for v in (customs_name_of(r.get(c)) for c in ("item_code", "hev_code", "sku")) if v), "") or customs_name_of("", r.get("item_name"))
-                                          for r in df_pur.to_dict("records")]
+                for _f in ITEM_NAME_FIELDS.values():
+                    df_pur[_f] = [next((v for v in (customs_name_of(r.get(c), "", _f) for c in ("item_code", "hev_code", "sku")) if v), "") or customs_name_of("", r.get("item_name"), _f)
+                                  for r in df_pur.to_dict("records")]
             col_order = ["Select", "_gop", *leading_stock] + [
                 c for c in col_order if c not in {"Select", "_gop", "item_code", *leading_stock}]
             col_order = [c for c in col_order if c in df_pur.columns]
@@ -14786,6 +14805,7 @@ if t2:
                 "no": st.column_config.TextColumn("No.", width="small", help="Kéo / chép số xuống như Excel: số trùng hoặc ô trống tự đánh tiếp"),
                 "po_date": st.column_config.TextColumn("PO date", width="small", disabled=True, help="🔒 Lịch sử – không sửa"),
                 "customs_name": st.column_config.TextColumn(CUSTOMS_EN_COL, width="medium", disabled=True, help="Tên tiếng Anh khai HQ – nhập ở Báo giá / PO, mọi tab dùng chung"),
+                "vat_name": st.column_config.TextColumn(VAT_NAME_COL, width="medium", disabled=True, help="Tên tiếng Việt xuất hoá đơn VAT – nhập ở Báo giá / PO, mọi tab dùng chung"),
                 "customer": st.column_config.TextColumn("Customer", width="medium", disabled=True, help="🔒 Lịch sử – không sửa"),
                 "po_no": st.column_config.TextColumn("PO No", disabled=True, help="🔒 Lịch sử – không sửa"),
                 "po_unit_price_vnd": st.column_config.TextColumn("PO Unit Price (VND)", disabled=True, help="🔒 Lịch sử – không sửa"),
@@ -14961,6 +14981,12 @@ if t2:
 # --- TAB 3: BÁO GIÁ (GIỮ NGUYÊN NHƯ CŨ - CHỈ CHỈNH LẠI FORMAT CHUẨN) ---
 # =============================================================================
 if t3:
+    # 16/11 anh Alex: sang tab khác rồi quay lại KHÔNG mất lựa chọn đang làm (Streamlit xoá state của ô không hiện ở trang khác
+    # -> trước đây 'Import Excel' tự về 'Nhập tay' và bảng đang điền biến mất). Giữ bản sao, quay lại thì trả về.
+    _q_shadow = st.session_state.setdefault("_q_widget_keep", {})
+    for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct"):
+        if _k in st.session_state: _q_shadow[_k] = st.session_state[_k]
+        elif _k in _q_shadow: st.session_state[_k] = _q_shadow[_k]
     # --- A. CÁC HÀM HỖ TRỢ NỘI BỘ ---
     def local_parse_money(val):
         # Hiểu cả cách gõ VN: 500.000 / 1.234.567,5 / 12,5 / 500k / 1,5tr
@@ -15057,7 +15083,36 @@ if t3:
             try: supabase.table("crm_quote_drafts").delete().eq("draft_key", k).execute()
             except Exception: pass
 
-    drafts = sorted([d for d in fetch_all_rows("crm_quote_drafts") if d.get("quote_mode") == quote_mode and d.get("draft_key") != st.session_state.get(quote_draft_slot(quote_mode))],
+    def _open_draft(d, toast=""):
+        data = json.loads(d.get("data") or "{}")
+        st.session_state.quote_df = pd.DataFrame(data.get("rows", []))
+        quote_restore_costs(data)
+        if data.get("quote_no"): st.session_state["_pending_q_no"] = data["quote_no"]
+        for _k in ("entity", "warranty"):
+            if data.get(_k): st.session_state[f"_pending_q_{_k}"] = data[_k]
+        if data.get("customer"):
+            st.session_state["_pending_q_cust"] = data["customer"]; st.session_state["_q_cfg_cust"] = data["customer"]
+        if data.get("input_source") and data["input_source"] != st.session_state.get("q_input_source"):
+            st.session_state["_q_reset_source"] = data["input_source"]; st.session_state["_q_loaded_workspace"] = True
+        st.session_state[f"_draft_key_{quote_mode}_{data.get('input_source') or st.session_state.get('q_input_source', '✍️ Nhập tay')}"] = d["draft_key"]
+        st.session_state["_skip_draft_once"] = True
+        st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+        if toast: st.session_state["_q_match_msg"] = toast
+        st.rerun()
+
+    _all_drafts = fetch_all_rows("crm_quote_drafts")
+    # 16/11 anh Alex: F5 / mất mạng / phiên mới -> TỰ MỞ LẠI báo giá đang làm dở của chính mình (≤ 24h), không phải tìm trong 'Nháp'
+    if not st.session_state.get(f"_q_auto_restored_{quote_mode}"):
+        st.session_state[f"_q_auto_restored_{quote_mode}"] = True
+        if st.session_state.quote_df.empty:
+            _me_d, _cut = CURRENT_USER.get("username", ""), (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+            for d in sorted(_all_drafts, key=lambda d: safe_str(d.get("updated_at")), reverse=True):
+                if d.get("quote_mode") != quote_mode or safe_str(d.get("updated_at")) < _cut: continue
+                try: _dd = json.loads(d.get("data") or "{}")
+                except Exception: continue
+                if _dd.get("owner") == _me_d and _dd.get("rows"):
+                    _open_draft(d, f"↩️ Đã mở lại báo giá đang làm dở ({len(_dd['rows'])} dòng, lưu lúc {safe_str(d.get('updated_at'))[11:16]}) – không mất dữ liệu đã điền.")
+    drafts = sorted([d for d in _all_drafts if d.get("quote_mode") == quote_mode and d.get("draft_key") != st.session_state.get(quote_draft_slot(quote_mode))],
                     key=lambda d: safe_str(d.get("updated_at")), reverse=True)[:30]
     if drafts:
         with _slot_drafts, st.popover(f"📝 Nháp ({len(drafts)})", help="Báo giá đang làm dở (tự lưu) – mở lại khi lỡ tải lại trang"):
@@ -15068,18 +15123,7 @@ if t3:
             labels_d = {_lbl(d): d for d in drafts}
             pick = st.selectbox("Chọn bản nháp", list(labels_d), key="draft_pick")
             dc1, dc2 = st.columns(2)
-            if dc1.button("📂 Mở bản nháp", key="btn_open_draft"):
-                d = labels_d[pick]; data = json.loads(d.get("data") or "{}")
-                st.session_state.quote_df = pd.DataFrame(data.get("rows", []))
-                quote_restore_costs(data)
-                if data.get("quote_no"): st.session_state["_pending_q_no"] = data["quote_no"]
-                for _k in ("entity", "warranty"):
-                    if data.get(_k): st.session_state[f"_pending_q_{_k}"] = data[_k]
-                if data.get("customer"):
-                    st.session_state["_pending_q_cust"] = data["customer"]; st.session_state["_q_cfg_cust"] = data["customer"]
-                st.session_state[quote_draft_slot(quote_mode)] = d["draft_key"]
-                st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-                st.rerun()
+            if dc1.button("📂 Mở bản nháp", key="btn_open_draft"): _open_draft(labels_d[pick])
             if pw_button("🗑️ Xóa bản nháp này", "btn_del_draft", dc2):
                 supabase.table("crm_quote_drafts").delete().eq("draft_key", labels_d[pick]["draft_key"]).execute(); st.rerun()
 
@@ -15651,79 +15695,81 @@ if t3:
 
     apply_all_costs = False
     # Cấu hình chi phí + Công thức giá: 2 nút XỔ XUỐNG gọn 1 hàng bên phải (user 26/10, kiểu menu ☰) – tóm tắt phí hiện bên trái
-    _cfg_bar = st.expander("⚙️ Cấu hình chi phí · End user, Buyer, thuế, vận chuyển & công thức", expanded=True)
+    _cfg_bar = st.expander("⚙️ Cấu hình chi phí & Công thức giá", expanded=True)
     with _cfg_bar:
-        cols = st.columns(3) * 3
-        keys = ["end", "buy", "pay", "mgmt", "tax", "vat", "trans"]
-        labels = {"end": "END USER (%)", "buy": "BUYER (%)", "tax": "THUẾ NK (%)", "vat": "VAT tính chi phí (%)",
-                  "pay": "PAYBACK (%)", "mgmt": "QUẢN LÝ (%)", "trans": "VẬN CHUYỂN (VND/dòng)"}
-        params = {}
-        for i, k in enumerate(keys):
-            default_val = st.session_state.get(f"pct_{k}", "0")
-            if k == "vat":
-                # Chỉ để TỰ TÍNH giá & lợi nhuận (VAT đầu vào không lấy lại được = chi phí). Báo giá gửi khách luôn CHƯA gồm VAT.
-                if st.session_state.get("input_vat") not in VAT_OPTS: st.session_state["input_vat"] = vat_opt(default_val)
-                val = cols[i].selectbox(labels[k], VAT_OPTS, key="input_vat",
-                                        help="Mặc định cho dòng mới. Từng dòng chọn lại 0/8/10% ở cột 'VAT %' trong bảng. Khách chế xuất thường 8% hoặc 10%; khách thường 0%.")
-            else:
-                st.session_state.setdefault(f"input_{k}", str(default_val))
-                val = cols[i].text_input(labels[k], key=f"input_{k}")
-            st.session_state[f"pct_{k}"] = val
-            params[k] = local_parse_money(val)
-        r1, r2 = cols[7], cols[8]
-        st.session_state.setdefault("input_rate", str(st.session_state.get("pct_rate", "")))
-        rate_in = r1.text_input("TỶ GIÁ RMB (trống = theo kho)", key="input_rate")
-        st.session_state["pct_rate"] = rate_in
-        params["rate"] = local_parse_money(rate_in)
-        ROUND_OPTS = {"Không làm tròn": 0, "Làm tròn lên 100": 100, "Làm tròn lên 1.000": 1000, "Làm tròn lên 10.000": 10000}
-        round_step = ROUND_OPTS[r2.selectbox("Làm tròn GIÁ BÁN", list(ROUND_OPTS), key="q_round")]
-        r3, r4 = st.columns([1, 2])
-        st.session_state.setdefault("input_cit", str(st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}"))
-        cit_in = r3.text_input("THUẾ TNDN (%)", key="input_cit",
-                               help="Chỉ để ước tính LÃI SAU THUẾ – không ảnh hưởng giá bán")
-        st.session_state["pct_cit"] = cit_in
-        params["cit"] = local_parse_money(cit_in)
-        st.session_state.setdefault("q_nondeduct", list(NONDEDUCT_DEFAULT))
-        nondeduct = r4.multiselect("Chi KHÔNG hóa đơn (không trừ thuế)", list(NONDEDUCT_OPTS), key="q_nondeduct",
-                                   help="Các khoản này không được trừ khi tính thuế TNDN -> thuế tính trên cả phần đó")
-        qdf_ = st.session_state.quote_df
-        # Loại hàng (Machine / Spare part / Service...): mặc định cho dòng chưa chọn + nút áp cho tất cả; sửa từng dòng ở cột 'Loại hàng'
-        lc1, lc2 = st.columns([1, 1], vertical_alignment="bottom")
-        cat_default = lc1.selectbox("LOẠI HÀNG mặc định", PRODUCT_CATS, index=PRODUCT_CATS.index("Service" if is_service else "Spare part"),
-                                    key=f"q_cat_default_{quote_mode}", help="Dùng cho dòng chưa chọn loại. Mặt hàng đã báo trước đây tự lấy loại cũ.")
-        if not qdf_.empty and lc2.button(f"↻ Áp loại '{cat_default}' cho tất cả dòng", key="btn_cat_all"):
-            qdf_[CAT_COL] = cat_default
-            st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-            st.toast(f"Đã đặt loại hàng '{cat_default}' cho {len(qdf_)} dòng", icon="✅")
-        apply_all_costs = st.button("Apply cấu hình chi phí", key="q_apply_costs", type="primary",
-                                    help="Tính lại tiền cho tất cả dòng trong bảng đang làm.")
-        candidate_params = dict(params, round_step=round_step)
-        profile_key = f"_quote_cost_profile_{quote_mode}"
-        profile = st.session_state.get(profile_key)
-        restore_costs = st.session_state.pop("_q_restore_costs", False)
-        customer_changed = st.session_state.get("_q_cost_customer") != cust_name
-        if apply_all_costs or profile is None or restore_costs or customer_changed:
-            profile = {"params": candidate_params, "nondeduct": list(nondeduct)}
-            st.session_state[profile_key] = profile
-            st.session_state["_q_cost_customer"] = cust_name
-        if apply_all_costs and not qdf_.empty:
-            for k, col in {**LINE_PARAM_COLS, "tax": TAX_PCT_COL, "vat": "VAT %"}.items():
-                qdf_[col] = float(candidate_params[k])
-            if "Buying price(RMB)" in qdf_:
-                for idx, record in qdf_.iterrows():
-                    if candidate_params.get("rate", 0) > 0:
-                        if not safe_str(record.get("__rate_before_global")):
-                            qdf_.at[idx, "__rate_before_global"] = to_float(record.get("Exchange rate"))
-                        qdf_.at[idx, "Exchange rate"] = candidate_params["rate"]
-                    elif safe_str(record.get("__rate_before_global")):
-                        qdf_.at[idx, "Exchange rate"] = to_float(record.get("__rate_before_global"))
-            st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-        params = dict(profile["params"])
-        nondeduct = list(profile["nondeduct"])
-        round_step = params.get("round_step", 0)
-        st.session_state["_q_costs_active"] = params
-        if candidate_params != params:
-            st.caption("Có thay đổi chưa áp dụng — bấm Apply để tính lại.")
+        _cfg_left, _cfg_right = st.columns([3, 2], gap="large")   # 16/11 anh Alex: trái chi phí (ô nhỏ vừa số), phải Công thức giá
+        with _cfg_left:
+            cols = [c for _ in range(3) for c in st.columns(4, gap="small", vertical_alignment="bottom")]   # 4 ô/hàng: số ngắn, không cần ô to
+            keys = ["end", "buy", "pay", "mgmt", "tax", "vat", "trans"]
+            labels = {"end": "END USER (%)", "buy": "BUYER (%)", "tax": "THUẾ NK (%)", "vat": "VAT tính chi phí (%)",
+                      "pay": "PAYBACK (%)", "mgmt": "QUẢN LÝ (%)", "trans": "VẬN CHUYỂN (VND/dòng)"}
+            params = {}
+            for i, k in enumerate(keys):
+                default_val = st.session_state.get(f"pct_{k}", "0")
+                if k == "vat":
+                    # Chỉ để TỰ TÍNH giá & lợi nhuận (VAT đầu vào không lấy lại được = chi phí). Báo giá gửi khách luôn CHƯA gồm VAT.
+                    if st.session_state.get("input_vat") not in VAT_OPTS: st.session_state["input_vat"] = vat_opt(default_val)
+                    val = cols[i].selectbox(labels[k], VAT_OPTS, key="input_vat",
+                                            help="Mặc định cho dòng mới. Từng dòng chọn lại 0/8/10% ở cột 'VAT %' trong bảng. Khách chế xuất thường 8% hoặc 10%; khách thường 0%.")
+                else:
+                    st.session_state.setdefault(f"input_{k}", str(default_val))
+                    val = cols[i].text_input(labels[k], key=f"input_{k}")
+                st.session_state[f"pct_{k}"] = val
+                params[k] = local_parse_money(val)
+            r1, r2 = cols[7], cols[8]
+            st.session_state.setdefault("input_rate", str(st.session_state.get("pct_rate", "")))
+            rate_in = r1.text_input("TỶ GIÁ RMB", key="input_rate", help="Để trống = lấy tỷ giá theo kho")
+            st.session_state["pct_rate"] = rate_in
+            params["rate"] = local_parse_money(rate_in)
+            ROUND_OPTS = {"Không làm tròn": 0, "Làm tròn lên 100": 100, "Làm tròn lên 1.000": 1000, "Làm tròn lên 10.000": 10000}
+            round_step = ROUND_OPTS[r2.selectbox("Làm tròn GIÁ BÁN", list(ROUND_OPTS), key="q_round")]
+            r3 = cols[9]
+            st.session_state.setdefault("input_cit", str(st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}"))
+            cit_in = r3.text_input("THUẾ TNDN (%)", key="input_cit",
+                                   help="Chỉ để ước tính LÃI SAU THUẾ – không ảnh hưởng giá bán")
+            st.session_state["pct_cit"] = cit_in
+            params["cit"] = local_parse_money(cit_in)
+            st.session_state.setdefault("q_nondeduct", list(NONDEDUCT_DEFAULT))
+            nondeduct = st.multiselect("Chi KHÔNG hóa đơn (không trừ thuế)", list(NONDEDUCT_OPTS), key="q_nondeduct",
+                                       help="Các khoản này không được trừ khi tính thuế TNDN -> thuế tính trên cả phần đó")
+            qdf_ = st.session_state.quote_df
+            # Loại hàng (Machine / Spare part / Service...): mặc định cho dòng chưa chọn + nút áp cho tất cả; sửa từng dòng ở cột 'Loại hàng'
+            lc1, lc2 = cols[10], cols[11]
+            cat_default = lc1.selectbox("LOẠI HÀNG mặc định", PRODUCT_CATS, index=PRODUCT_CATS.index("Service" if is_service else "Spare part"),
+                                        key=f"q_cat_default_{quote_mode}", help="Dùng cho dòng chưa chọn loại. Mặt hàng đã báo trước đây tự lấy loại cũ.")
+            if not qdf_.empty and lc2.button("↻ Áp loại cho mọi dòng", key="btn_cat_all", help=f"Đặt loại hàng '{cat_default}' cho tất cả dòng", width="stretch"):
+                qdf_[CAT_COL] = cat_default
+                st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+                st.toast(f"Đã đặt loại hàng '{cat_default}' cho {len(qdf_)} dòng", icon="✅")
+            apply_all_costs = st.button("Apply cấu hình chi phí", key="q_apply_costs", type="primary",
+                                        help="Tính lại tiền cho tất cả dòng trong bảng đang làm.")
+            candidate_params = dict(params, round_step=round_step)
+            profile_key = f"_quote_cost_profile_{quote_mode}"
+            profile = st.session_state.get(profile_key)
+            restore_costs = st.session_state.pop("_q_restore_costs", False)
+            customer_changed = st.session_state.get("_q_cost_customer") != cust_name
+            if apply_all_costs or profile is None or restore_costs or customer_changed:
+                profile = {"params": candidate_params, "nondeduct": list(nondeduct)}
+                st.session_state[profile_key] = profile
+                st.session_state["_q_cost_customer"] = cust_name
+            if apply_all_costs and not qdf_.empty:
+                for k, col in {**LINE_PARAM_COLS, "tax": TAX_PCT_COL, "vat": "VAT %"}.items():
+                    qdf_[col] = float(candidate_params[k])
+                if "Buying price(RMB)" in qdf_:
+                    for idx, record in qdf_.iterrows():
+                        if candidate_params.get("rate", 0) > 0:
+                            if not safe_str(record.get("__rate_before_global")):
+                                qdf_.at[idx, "__rate_before_global"] = to_float(record.get("Exchange rate"))
+                            qdf_.at[idx, "Exchange rate"] = candidate_params["rate"]
+                        elif safe_str(record.get("__rate_before_global")):
+                            qdf_.at[idx, "Exchange rate"] = to_float(record.get("__rate_before_global"))
+                st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+            params = dict(profile["params"])
+            nondeduct = list(profile["nondeduct"])
+            round_step = params.get("round_step", 0)
+            st.session_state["_q_costs_active"] = params
+            if candidate_params != params:
+                st.caption("Có thay đổi chưa áp dụng — bấm Apply để tính lại.")
 
     import math
     def round_price(v):
@@ -15927,7 +15973,8 @@ if t3:
     FORMULA_HELP = ("Dùng BUY (giá mua VND), RMB (giá mua RMB), AP (giá AP); phép tính + − x * : / %, dấu phẩy thập phân. "
                     "VD: buy*1,1 · ap x 1.2 · RMB*3650*1.3 · (buy+50000)/0.9")
     # Nằm trong nút xổ xuống '🧮 Công thức giá' cạnh Cấu hình chi phí (user 26/10: gọn sang 1 bên); mỗi ô nhập + nút cùng 1 hàng
-    _pop_f = _cfg_bar.popover("🧮 Công thức giá", help="Công thức AP / giá bán, tính giá theo % lãi mục tiêu – áp cho tất cả dòng")
+    _pop_f = _cfg_right   # 16/11: Công thức giá hiện luôn bên phải Cấu hình chi phí (trước là nút xổ xuống bên dưới)
+    _pop_f.markdown("**🧮 Công thức giá** · áp cho tất cả dòng")
     c_form1, c_form2, c_form3 = _pop_f.container(), _pop_f.container(), _pop_f.container()
     with c_form1:
         _fi, _fb = st.columns([2.3, 1.5], vertical_alignment="bottom")
@@ -16371,12 +16418,15 @@ if t3:
         title, view = st.columns([4, 1])
         title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
-        compact = ["Select", "No", "Item code", "Item name", "Specs", CUSTOMS_EN_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
+        compact = ["Select", "No", "Item code", "Item name", "Specs", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
                    "AP price(VND)", "Unit price(VND)", "Supplier", "Total price(VND)",
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
-        visible = quote_first + [c for c in visible if c not in quote_first]
+        # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
+        hand = [c for c in ("Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)",
+                            "AP price(VND)", "Unit price(VND)", "Leadtime", CAT_COL) if c in visible]
+        visible = quote_first + hand + [c for c in visible if c not in quote_first and c not in hand]
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
             table_labels.update({"Supplier": "Nhà cung cấp", "Buying price(RMB)": "Giá mua (RMB)", "Buying price(VND)": "Giá vốn (VND)", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán",
@@ -16809,7 +16859,7 @@ if t3:
             draft_payload = json.dumps({"rows": json.loads(st.session_state.quote_df.to_json(orient="records", force_ascii=False)),
                                         "params": dict(params), "nondeduct": nondeduct, "input_source": q_input_source,
                                         "customer": cust_name, "quote_no": quote_no, "mode": quote_mode,
-                                        "entity": entity, "warranty": warranty}, ensure_ascii=False)
+                                        "entity": entity, "warranty": warranty, "owner": CURRENT_USER.get("username", "")}, ensure_ascii=False)
             h = hash(draft_payload)
             if st.session_state.pop("_skip_draft_once", False): st.session_state["_draft_saved_hash"] = h
             if st.session_state.get("_draft_saved_hash") != h:
@@ -16819,7 +16869,7 @@ if t3:
                 if exists: db_update("crm_quote_drafts", rec, "draft_key", rec["draft_key"])
                 else: db_insert("crm_quote_drafts", [rec])
                 st.session_state["_draft_saved_hash"] = h
-            st.caption(f"💾 Nháp tự động lưu lúc {datetime.now().strftime('%H:%M:%S')} – lỡ tải lại trang vẫn mở lại được ở mục 'BẢN NHÁP'.")
+            st.caption(f"💾 Nháp tự lưu lúc {datetime.now().strftime('%H:%M:%S')} – F5 / mất mạng: app tự mở lại đúng báo giá này, không mất dữ liệu đã điền.")
         except Exception as e:
             st.caption(f"(Chưa lưu được nháp: {str(e)[:120]})")
 import pandas as pd
@@ -17450,7 +17500,7 @@ if t4:
                      "AP price(VND)", "AP total price(VND)", "Unit price(VND)", "Báo giá nguồn", "Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", PO_CHECK_COL, "Total price(VND)", "GAP",
                      "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Management fee(%)", "Transportation", "Payback(%)",
                      "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"]
-        cols_show.insert(cols_show.index("SPECS") + 1, CUSTOMS_EN_COL)
+        cols_show[cols_show.index("SPECS") + 1:cols_show.index("SPECS") + 1] = [CUSTOMS_EN_COL, VAT_NAME_COL]
         for c in cols_show:
             if c not in st.session_state.po_main_df.columns: st.session_state.po_main_df[c] = ""
         customs_fill(st.session_state.po_main_df)
@@ -17502,6 +17552,7 @@ if t4:
             "Supplier": st.column_config.SelectboxColumn("Supplier", width="medium", options=supplier_options(st.session_state.po_main_df["Supplier"]),
                                                          help="Bấm ô để chọn NCC, gõ chữ để lọc"),
             "Leadtime": st.column_config.TextColumn("Leadtime", width="small"),
+            VAT_NAME_COL: st.column_config.TextColumn(VAT_NAME_COL, width="medium", help="Tên tiếng Việt xuất hoá đơn VAT – nhập 1 lần theo mã hàng, Hóa đơn / PO NCC / Kho dùng chung"),
             CUSTOMS_EN_COL: st.column_config.TextColumn(CUSTOMS_EN_COL, width="medium", help="Tên tiếng Anh chuẩn để khai hải quan – nhập 1 lần theo mã hàng, Báo giá / PO NCC / Kiện hàng / Invoice(HQ) dùng chung"),
             "Profit(%)": st.column_config.TextColumn("Profit(%)", disabled=True),
             "End user(%)": st.column_config.TextColumn("End User (Tiền)", width="small"),
@@ -17554,7 +17605,7 @@ if t4:
                 st.session_state.po_main_df["✅"] = [is_true(v) for v in df_new["✅"].tolist()]
             if CAT_COL in df_new.columns:   # loại hàng sửa tay (chữ, không cần tính lại)
                 st.session_state.po_main_df[CAT_COL] = [safe_str(v) for v in df_new[CAT_COL].tolist()]
-            for _c in (LOGO_COL, DECL_COL, CUSTOMS_EN_COL):
+            for _c in (LOGO_COL, DECL_COL, CUSTOMS_EN_COL, VAT_NAME_COL):
                 if _c in df_new.columns: st.session_state.po_main_df[_c] = [safe_str(v) for v in df_new[_c].tolist()]
             for i, row_n in df_new.iterrows():
                 row_o = st.session_state.po_main_df.iloc[i]
@@ -18117,6 +18168,20 @@ def render_payments(one=False):
         _inv_f = st.file_uploader("📎 File hoá đơn * (PDF / XML hoá đơn điện tử) – tự lưu vào Hóa đơn & Chứng từ", accept_multiple_files=True,
                                   key="inv_file_batch", disabled=not _wait)
         _pick = [int(r["id"]) for r in ed_w.to_dict("records") if is_true(r.get("Chọn")) and r.get("id") is not None]
+        # 16/11 anh Alex: hàng của các PO đã tick + TÊN VAT (tên tiếng Việt xuất hoá đơn, 1 bảng gốc theo mã hàng) -> xem + Excel đưa kế toán
+        _pos = {po_key(r.get("po_no")) for r in _rows if r.get("id") in _pick}
+        _hd_items = [o for o in fetch_all_rows("db_customer_orders") if _pos and po_key(o.get("po_number")) in _pos
+                     and safe_str(o.get("customer")).strip().casefold() == safe_str(_ic).strip().casefold()]
+        if _hd_items:
+            _hd = pd.DataFrame([{"PO": safe_str(o.get("po_number")), "Mã hàng": safe_str(o.get("item_code")), VAT_NAME_COL: vat_name_of(o.get("item_code"), o.get("item_name")),
+                                 "Tên hàng (PO)": safe_str(o.get("item_name")), "SL": to_float(o.get("qty")), "Đơn giá": to_float(o.get("unit_price")),
+                                 "Thành tiền": to_float(o.get("total_price"))} for o in _hd_items])
+            _miss_vat = int((_hd[VAT_NAME_COL] == "").sum())
+            with st.expander(f"📄 Hàng xuất hoá đơn – {len(_hd)} dòng" + (f" · ⚠️ {_miss_vat} dòng chưa có Tên VAT" if _miss_vat else " · đủ Tên VAT"), expanded=bool(_miss_vat)):
+                st.dataframe(_hd, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(c, format="localized") for c in ("SL", "Đơn giá", "Thành tiền")})
+                if _miss_vat: st.caption("Bước tiếp: điền Tên VAT ở Báo giá hoặc Quản lý PO › Sửa PO (nhập 1 lần theo mã hàng) ▸ quay lại đây tự hiện.")
+                st.download_button("⬇ Xuất Excel hàng xuất HĐ", lambda _hd=_hd: xlsx_bytes({"Hang xuat HD": _hd}), file_name=f"Hang_xuat_HD_{re.sub(r'[^A-Za-z0-9_-]+', '_', safe_str(_ic))}.xlsx",
+                                   key="inv_items_xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if i3.button(f"🧾 Xuất HĐ cho {len(_pick)} PO", key="btn_inv_batch", type="primary", disabled=not _pick):
             _pk = [r for r in _rows if r.get("id") in _pick]
             if not _inv_no.strip(): st.error("Nhập số hoá đơn.")
