@@ -89,10 +89,25 @@ def flash_models(_key, kh=""):
         raise RuntimeError(f"{r.status_code} {msg}"[:200])
     bad = ("image", "tts", "audio", "live", "embed", "vision", "exp", "preview", "thinking", "computer")
     names = [m["name"].split("/", 1)[-1] for m in r.json().get("models", [])
-             if "generateContent" in (m.get("supportedGenerationMethods") or []) and "flash" in m.get("name", "")]
+             if "generateContent" in (m.get("supportedGenerationMethods") or []) and "gemini" in m.get("name", "")]
     ok = [n for n in names if not any(b in n for b in bad)] or names
     ver = lambda n: tuple(float(x) for x in re.findall(r"\d+(?:\.\d+)?", n)[:1] or [0])
-    return sorted(ok, key=lambda n: ("lite" in n, ver(n), "latest" in n), reverse=True)
+    return sorted(ok, key=lambda n: ("flash" in n, "lite" in n, ver(n), "latest" in n), reverse=True)
+
+
+def model_diagnostics():
+    """Admin-only service metadata; never returns keys, headers, or customer data."""
+    key = _secret("GEMINI_API_KEY")
+    if not key: return {"status": "missing_key"}
+    try:
+        r = httpx.get(API.rsplit("/models/", 1)[0] + "/models",
+                      headers={"x-goog-api-key": key}, params={"pageSize": 1000}, timeout=5)
+        if r.status_code != 200: return {"status": r.status_code}
+        models = r.json().get("models", [])
+        return {"status": 200, "listed": len(models),
+                "chat_models": [m.get("name", "") for m in models if "generateContent" in (m.get("supportedGenerationMethods") or [])][:15]}
+    except httpx.TimeoutException: return {"status": "timeout"}
+    except Exception: return {"status": "connection_failed"}
 
 _GOOD, _DEAD = [], set()   # model chạy được gần nhất / model 404 (sống theo tiến trình)
 
@@ -111,6 +126,7 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
         pending = list(ms)
         while pending:
             m = pending.pop(0)
+            m = str(m).strip().removeprefix("models/")
             if m in _DEAD or m in seen: continue
             remaining = deadline - time.monotonic()
             if remaining <= 1: raise httpx.ReadTimeout("Gemini request budget exhausted")
@@ -224,6 +240,9 @@ def _ask_dialog(nav_pages, labels, page_now):
     if pg in nav_pages and pg != page_now and st.button(f"➡ Mở tab {labels.get(pg, pg)}", key="help_go", type="primary"):
         st.session_state["_pending_nav"] = pg; st.rerun()   # chạy lại cả app → hộp tự đóng, sang đúng tab
     if a["src"] != "ai": st.caption("Tìm theo từ khoá trong hướng dẫn" + (f" · Gemini chưa chạy: {a['err']}" if a.get("err") else "."))
+    if a["src"] != "ai" and "Người dùng" in nav_pages:
+        if st.button("Kiểm tra kết nối Gemini", key="help_check_gemini"):
+            st.json(model_diagnostics())
     for i, (path, cap) in enumerate(a.get("imgs") or [], 1):   # ảnh thật từng bước, số đỏ trên ảnh = thứ tự bấm
         st.image(path, caption=(f"Ảnh {i}: " if len(a["imgs"]) > 1 else "") + cap)
 
