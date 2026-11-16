@@ -9,7 +9,7 @@ import unittest
 
 SOURCE = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
 START = '    elif mode == "rename":\n'
-END = '    elif mode == "manage":'
+END = "\n# Dashboard PO editor đã loại bỏ"
 assert SOURCE.count(START) == 1 and SOURCE.count(END) >= 1
 part = SOURCE.split(START, 1)[1].split(END, 1)[0]
 render_source = "def render_po_rename():\n" + textwrap.indent(textwrap.dedent(part), "    ")

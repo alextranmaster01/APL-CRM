@@ -10,8 +10,14 @@ def wait(p, ms=2000):
     try: p.wait_for_function("!document.querySelector('[data-testid=stStatusWidget]')", timeout=60000)
     except Exception: pass
     p.wait_for_timeout(ms)
-def search(p, kw):
+def search(p, kw, tick=True):
     gfind(p, kw, wait)
+    if tick and kw: tick_row(p, "po_register_table")   # 15/11 #257: tìm ra chỉ lọc, tick dòng mới mở PO
+def tick_row(p, key):
+    g = p.locator(f"[class*='st-key-{key}'] [data-testid=stDataFrame]").first
+    if not g.count(): return
+    g.scroll_into_view_if_needed(); p.wait_for_timeout(300); bb = g.bounding_box()
+    p.mouse.click(bb["x"] + 160, bb["y"] + 36 + 17); wait(p)
 def xoa_btn(p): return p.get_by_role("button", name="🗑 Xoá PO")
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.environ.get("CHROME", "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome")); p = b.new_page(viewport={"width": 1500, "height": 1000})
@@ -21,13 +27,13 @@ with sync_playwright() as pw:
     res["chua_chon_khong_co_nut"] = xoa_btn(p).count() == 0
     search(p, "AN-1")
     res["chon_PO_hien_nut"] = xoa_btn(p).count() == 1
-    xoa_btn(p).first.click(); wait(p, 800)
-    pwbox = p.get_by_label("Mật khẩu của bạn").last
+    xoa_btn(p).first.click(); wait(p, 800); p.screenshot(path=out + "xoa0_popover.png")
+    pwbox = p.locator("input[type=password]:visible").last
     pwbox.fill("sai"); pwbox.press("Enter"); wait(p, 800)
     p.get_by_role("button", name="🗑 Xoá", exact=True).last.click(); wait(p)
     res["sai_mk_chua_xoa"] = p.get_by_text("Sai mật khẩu – chưa xoá.").count() > 0
     p.screenshot(path=out + "xoa1_sai_mk.png")
-    pwbox = p.get_by_label("Mật khẩu của bạn").last; pwbox.fill("pw123"); pwbox.press("Enter"); wait(p, 800)
+    pwbox = p.locator("input[type=password]:visible").last; pwbox.fill("pw123"); pwbox.press("Enter"); wait(p, 800)
     p.get_by_role("button", name="🗑 Xoá", exact=True).last.click(); wait(p, 3000)
     res["bao_da_xoa"] = p.get_by_text("Đã xoá PO AN-1").count() > 0
     p.screenshot(path=out + "xoa2_da_xoa.png", full_page=True)
@@ -36,9 +42,16 @@ with sync_playwright() as pw:
     search(p, "AN-2"); res["AN-2_van_con"] = xoa_btn(p).count() == 1
     search(p, "")
     p.get_by_text("🗑 Đã xoá", exact=True).first.click(); wait(p)
-    p.get_by_text("Khôi phục PO đã xoá (bản chụp)").first.click(); wait(p, 800)
-    p.get_by_label("Mật khẩu để khôi phục", exact=True).fill("pw123"); p.get_by_label("Mật khẩu để khôi phục", exact=True).press("Enter"); wait(p, 800)
-    p.get_by_role("button", name="↩ Khôi phục toàn bộ bản chụp").click(); wait(p, 3000)
+    # 16/11: Đã xoá = 1 bảng, KHÔNG ô tìm riêng; tick PO mới hiện mật khẩu + ↩ Khôi phục
+    res["da_xoa_khong_o_tim_rieng"] = p.get_by_text("Tìm khách hàng quản lý PO").count() == 0 and p.get_by_text("Tìm PO đã lưu trữ").count() == 0 and p.get_by_text("Tìm PO để sửa").count() == 0
+    res["chua_tick_chua_hien_khoi_phuc"] = p.get_by_role("button", name="↩ Khôi phục PO").count() == 0
+    p.screenshot(path=out + "da_xoa_1_bang.png", full_page=True)
+    tick_row(p, "po_del_table")
+    res["tick_hien_khoi_phuc"] = p.get_by_role("button", name="↩ Khôi phục PO").count() == 1
+    p.locator("input[type=password]:visible").last.fill("pw123"); p.locator("input[type=password]:visible").last.press("Enter"); wait(p, 800)
+    p.screenshot(path=out + "da_xoa_2_tick.png", full_page=True)
+    p.get_by_role("button", name="↩ Khôi phục PO").click(); wait(p, 3000)
+    res["sau_khoi_phuc_het_trong_da_xoa"] = p.get_by_text("Chưa có PO nào bị xoá").count() > 0
     p.get_by_text("PO khách", exact=True).first.click(); wait(p)
     search(p, "AN-1"); res["khoi_phuc_AN-1_ve"] = xoa_btn(p).count() == 1
     p.get_by_role("button", name="Tracking").first.click(); wait(p, 3000)

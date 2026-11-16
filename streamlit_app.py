@@ -12967,58 +12967,45 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         identity = (context["customer"], context["number"], supplier_po)
         if st.session_state.get("_po_tools_identity") != identity:
             st.session_state["_po_tools_identity"] = identity
-            if context["source"] == "PO đã lưu":
-                st.session_state["po_manage_customer"] = context["customer"]
-                st.session_state["po_manage_numbers"] = [context["number"]]
-                st.session_state["po_manage_all"] = False
             pairs = {(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders")}
             if identity[:2] in pairs: st.session_state["po_rename_pick"] = identity[:2]
             numbers = sorted({safe_str(r.get("po_number")) for r in context["suppliers"]})
             if numbers: st.session_state["po_supplier_pick"] = supplier_po or numbers[0]
     elif supplier_po:
         st.session_state["po_supplier_pick"] = supplier_po
-    # 2 thao tác chính + một nút NCC, còn đổi số và lưu trữ nằm trong Công cụ nâng cao.
-    # Không dùng 5 cột cùng hàng: màn hình điện thoại khó đọc và dễ bấm nhầm.
-    if context:
-        st.caption(f"Đang xử lý PO **{context['number']}** · {context['customer']}")
-        if st.button("✏️ Sửa PO khách", key="po_register_edit", width="stretch", disabled=context["source"] != "PO đã lưu"):
-            po_open_saved(context["customer"], context["number"])
-        if st.button("🔗 Mở hồ sơ PO liên quan", key="po_register_hub", width="stretch"):
-            st.session_state["_pending_unified_po"] = (context["customer"], context["number"])
-            st.session_state["_pending_nav"] = "Kho hàng"
-            st.rerun()
-        if st.button("🚚 Xem giao hàng", key="po_register_tracking", width="stretch"):
-            st.session_state["_pending_nav"] = "Tracking"
-            st.session_state["_po_tracking_customer"] = context["customer"]
-            st.session_state["_po_tracking_number"] = context["number"]
-            st.rerun()
-    if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions",
-                 width="stretch", disabled=bool(context and not context["suppliers"])):
-        st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
-    with st.expander("⋯ Công cụ hồ sơ PO: đổi số, lưu trữ/khôi phục", expanded=st.session_state.get("_po_action_panel") in ("rename", "manage")):
-        right, manage = st.columns(2, gap="small")
-        if right.button("✏️ Đổi số PO", key="po_rename_actions", width="stretch",
-                        disabled=bool(context and context["source"] != "PO đã lưu")):
-            st.session_state["_po_action_panel"] = "rename"
-        if manage.button("🗂 Lưu trữ/khôi phục PO", key="po_manage_actions", width="stretch",
-                         disabled=bool(context and context["source"] != "PO đã lưu")):
-            st.session_state["_po_action_panel"] = "manage"
+    # 16/11 anh Alex: KHÔNG ô tìm riêng trong thao tác. Chưa chọn PO (tìm bằng 🔍 + tick dòng) thì không hiện thao tác nào;
+    # chọn rồi thì mọi thao tác dùng đúng PO đó (không hỏi lại "Tìm PO…").
+    st.session_state["_po_ctx_pair"] = (context["customer"], context["number"]) if context else None
+    if not context and not supplier_po:
+        st.session_state["_po_action_panel"] = ""; return
+    _saved = bool(context and context["source"] == "PO đã lưu")
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_act_bar"):
+        if context:
+            if st.button("✏️ Sửa PO khách", key="po_register_edit", disabled=not _saved):
+                po_open_saved(context["customer"], context["number"])
+            if st.button("🔗 Hồ sơ PO liên quan", key="po_register_hub"):
+                st.session_state["_pending_unified_po"] = (context["customer"], context["number"])
+                st.session_state["_pending_nav"] = "Kho hàng"
+                st.rerun()
+            if st.button("🚚 Xem giao hàng", key="po_register_tracking"):
+                st.session_state["_pending_nav"] = "Tracking"
+                st.session_state["_po_tracking_customer"] = context["customer"]
+                st.session_state["_po_tracking_number"] = context["number"]
+                st.rerun()
+        if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
+            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
+        if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not _saved):
+            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
     mode = st.session_state.get("_po_action_panel")
     if mode == "supplier":
         orders = fetch_all_rows("db_supplier_orders")
         unique = {safe_str(r.get("po_number")):r for r in orders if safe_str(r.get("po_number"))}
-        if not unique: st.info("Chưa có PO NCC. Tải PO khách rồi bấm Đặt hàng NCC để tạo."); return
-        supplier_search = {}
-        for _r in orders: supplier_search.setdefault(safe_str(_r.get("po_number")), []).append(po_row_text(_r))
-        _fw = st.session_state.get("_focus_bar") or st.session_state.get("_workflow_focus") or {}
-        if _fw.get("kind") == "ncc_order" and _fw.get("po") and not context:
-            _fk = po_key(_fw["po"]); _own = [p for p in unique if po_key(p) == _fk]
-            if not _own:
-                st.info(f"PO NCC **{_esc(_fw['po'])}** chưa có nội dung đặt hàng nên chưa có gì để kiểm tra/xác nhận. Làm theo hướng dẫn ở trên (chọn PO khách gốc → 🏭 Đặt hàng NCC)."); return
-            unique = {p: unique[p] for p in _own}
-        po = po_pick_one("Tìm PO nhà cung cấp", sorted(unique), key="po_supplier_pick",
-            display=lambda p:f"{p} · {safe_str(unique[p].get('supplier'))} · KH {safe_str(unique[p].get('customer_po'))}",
-            index=lambda p:" ".join(supplier_search.get(p, [])))
+        mine = sorted({safe_str(r.get("po_number")) for r in context["suppliers"]} if context and not supplier_po else {supplier_po}) if (context or supplier_po) else []
+        mine = [p for p in mine if p in unique]
+        if not mine: st.info("PO này chưa có PO NCC. ✏️ Sửa PO khách → 🏭 Đặt hàng NCC để tạo."); return
+        if st.session_state.get("po_supplier_pick") not in mine: st.session_state.pop("po_supplier_pick", None)
+        po = mine[0] if len(mine) == 1 else st.radio("PO NCC", mine, horizontal=True, key="po_supplier_pick",
+            format_func=lambda p: f"{p} · {safe_str(unique[p].get('supplier'))}")
         if po is None: return
         tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po and r.get("order_type")=="NCC"),{})
         _lines = [r for r in orders if safe_str(r.get("po_number"))==po]
@@ -13047,7 +13034,7 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         def _rename_search(pair):
             if ren_idx[0] is None: ren_idx[0] = po_related_index(pairs, fetch_all_rows)
             return ren_idx[0].get((pair[0].upper(), pair[1].upper()), "")
-        ren_pair = po_pick_one("Tìm PO khách cần cập nhật", pairs, key="po_rename_pick",
+        ren_pair = st.session_state.get("_po_ctx_pair") or po_pick_one("Tìm PO khách cần cập nhật", pairs, key="po_rename_pick",
             display=lambda p:f"{p[0]} · {p[1]}", index=_rename_search)
         if ren_pair is None: return
         customer, old = ren_pair
@@ -13088,8 +13075,6 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 rename_customer_po(customer,old,new,reason=reason if served else None)   # tự ẩn PO vừa đổi (po_close_done)
                 st.toast("Đã đổi PO khách và đồng bộ liên kết trong giao dịch."); st.rerun()
             except Exception as e: st.error(f"Chưa đổi số PO: {rename_err(e)}")
-    elif mode == "manage":
-        render_po_manager()
 
 # Dashboard PO editor đã loại bỏ: mọi thao tác lưu trữ/khôi phục PO tập trung ở Quản lý PO.
 
@@ -13358,7 +13343,7 @@ def render_po_register(bar=None):
         month = _c3.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
     if mode == PO_DELETED:
         note("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
-        render_po_manager(); return
+        render_po_manager(keyword, customer, year, month); return
     with filt:
         st.session_state.setdefault("po_reg_sources", ["PO đã lưu"])     # không truyền default: tránh cảnh báo "created with a default value…"
         sources, stages, ncc_states = st.session_state["po_reg_sources"], [], []
@@ -13543,44 +13528,75 @@ def render_po_register(bar=None):
     render_po_workflow_actions(chosen, selected[1] if selected else "")
 
 
-def render_po_manager():
-    rows = fetch_all_rows("db_customer_orders")
-    customers = sorted({safe_str(r.get("customer")) for r in rows})
-    customer = po_pick_one("Tìm khách hàng quản lý PO", customers, key="po_manage_customer") or ""
-    numbers = sorted({safe_str(r.get("po_number")) for r in rows if safe_str(r.get("customer"))==customer})
-    all_po = st.checkbox("Chọn tất cả PO của khách này",key="po_manage_all")
-    mg_idx = [None]
-    def _manage_search(n):
-        if mg_idx[0] is None: mg_idx[0] = po_related_index([(customer, p) for p in numbers], fetch_all_rows)
-        return mg_idx[0].get((customer.upper(), n.upper()), "")
-    selected = po_pick_many("Tìm PO để sửa / lưu trữ", numbers, key="po_manage_numbers",
-        index=_manage_search)
-    selected = numbers if all_po else selected
-    if len(selected)==1 and st.button("📥 Mở PO để sửa toàn bộ",key="po_manage_edit"):
-        po_open_saved(customer, selected[0])
-    st.caption("Xoá PO: chọn PO ở danh sách PO khách / PO NCC → bấm 🗑 Xoá PO cạnh tên PO → nhập mật khẩu.")
+def deleted_po_rows():
+    """Danh sách PO đã xoá (1 bảng): bản chụp xoá PO (crm_data_backups, cache) + lưu trữ cũ (crm_po_archive). Không gọi DB thêm."""
+    out = []
+    try: snaps = _list_backups(("customer_po", "supplier_po"))
+    except Exception: snaps = []
+    for b in snaps:
+        ident = b.get("identity") or (b.get("plan") or {}).get("identity") or {}
+        orders = [o for o in (ident.get("orders") or [ident]) if isinstance(o, dict)]
+        ncc = b.get("scope") == "supplier_po"
+        out.append({"Số PO": ", ".join(dict.fromkeys(safe_str(o.get("po_number")) for o in orders if safe_str(o.get("po_number")))) or "-",
+                    "Khách hàng": ", ".join(dict.fromkeys(safe_str(o.get("customer")) for o in orders if safe_str(o.get("customer")))),
+                    "Loại": "PO NCC" if ncc else "PO khách",
+                    "NCC / PO khách": ", ".join(dict.fromkeys(f"{safe_str(o.get('supplier'))} · {safe_str(o.get('customer_po'))}" for o in orders)) if ncc else "",
+                    "Ngày xoá": safe_str(b.get("created_at"))[:16].replace("T", " "), "Người xoá": safe_str(b.get("actor")), "_id": ("snap", b.get("id"))})
+    for r in fetch_all_rows("crm_po_archive"):
+        if r.get("restored_at"): continue
+        out.append({"Số PO": ", ".join(safe_str(p) for p in (r.get("po_numbers") or [])) or "-", "Khách hàng": safe_str(r.get("customer")), "Loại": "Lưu trữ cũ",
+                    "NCC / PO khách": "", "Ngày xoá": safe_str(r.get("created_at"))[:16].replace("T", " "), "Người xoá": safe_str(r.get("created_by")), "_id": ("arc", r.get("id"))})
+    return sorted(out, key=lambda x: x["Ngày xoá"], reverse=True)
+
+def render_po_manager(keyword="", customer="Tất cả", year="Tất cả", month="Tất cả"):
+    """Tab 🗑 Đã xoá (anh Alex 16/11): KHÔNG ô tìm riêng – lọc bằng 🔍 chung + ⏷ Lọc; 1 bảng PO đã xoá; tick 1 PO mới hiện
+    ↩ Khôi phục (mật khẩu). Sửa / đổi số / xoá PO: chọn PO ở tab PO khách / PO NCC."""
+    rows = deleted_po_rows()
+    words = [norm_key(w) for w in safe_str(keyword).split() if norm_key(w)]
+    rows = [r for r in rows if (customer == "Tất cả" or norm_key(customer) in norm_key(r["Khách hàng"]))
+            and (year == "Tất cả" or r["Ngày xoá"][:4] == year) and (month == "Tất cả" or r["Ngày xoá"][5:7] == month)
+            and all(w in norm_key(" ".join(str(v) for k, v in r.items() if k != "_id")) for w in words)]
+    if not rows:
+        st.info("Không có PO đã xoá phù hợp." if (words or customer != "Tất cả" or year != "Tất cả" or month != "Tất cả")
+                else "Chưa có PO nào bị xoá. Xoá PO: tick PO ở tab PO khách / PO NCC → 🗑 Xoá PO."); return
+    st.caption(f"{len(rows)} PO đã xoá · tick 1 PO để khôi phục.")
+    ids = [r["_id"] for r in rows]
+    def _unpick():
+        st.session_state.pop("_po_del_pick", None); st.session_state["_po_del_ver"] = st.session_state.get("_po_del_ver", 0) + 1
+    _hide = {"_id"} | ({"NCC / PO khách"} if not any(r["NCC / PO khách"] for r in rows) else set())
+    table, ids, one = pick_view([{k: v for k, v in r.items() if k not in _hide} for r in rows], ids, st.session_state.get("_po_del_pick"), _unpick, "po_del")
+    wkey = f"po_del_table_{st.session_state.get('_po_del_ver', 0)}" + ("_one" if one else "")
+    def _choose():
+        i = sel_row(st.session_state.get(wkey, {}))
+        if one or i is None or not 0 <= i < len(ids): _unpick(); return
+        st.session_state["_po_del_pick"] = ids[i]
+    st.dataframe(pd.DataFrame(table), key=wkey, on_select=_choose, selection_mode=ROW_PICK, hide_index=True, width="stretch",
+                 height=min(430, max(110, 35 * (len(table) + 1) + 3)))
+    pick = st.session_state.get("_po_del_pick")
+    if not one or not pick: return
     if not can("danger"):   # khôi phục ghi lại PO + thanh toán vào sổ: cùng quyền với Xoá PO (Giám đốc / Admin)
-        st.caption("🔒 Khôi phục PO lưu trữ: chỉ Giám đốc / Admin."); return
-    with st.expander("↩ Khôi phục PO đã xoá (bản chụp)"):
-        from crm_recovery_ui import render_restore
-        render_restore(st, _raw_supabase, CURRENT_USER["username"], verify_password, recovery_invalidate, "po_restore_snap", ("customer_po", "supplier_po"), _list_backups)
-    pw=st.text_input("Mật khẩu để khôi phục bản lưu trữ cũ",type="password",key="po_manage_pw")
-    archived=[r for r in fetch_all_rows("crm_po_archive") if not r.get("restored_at")]
-    if archived:
-        aid=po_pick_one("Tìm PO đã lưu trữ",[r["id"] for r in archived],key="po_archive_pick",
-            display=lambda i:next(f"{r['customer']} · {', '.join(r['po_numbers'])}" for r in archived if r['id']==i))
-        if st.button("↩ Khôi phục PO",key="po_manage_restore",disabled=aid is None):
-            try:
-                if not verify_password(pw): raise ValueError("Mật khẩu chưa đúng.")
-                saved_archive = next(r for r in archived if r["id"] == aid)
-                snapshot = saved_archive.get("snapshot") or {}
-                if isinstance(snapshot, str): snapshot = json.loads(snapshot)
-                if snapshot.get("_dashboard_only"):
-                    _raw_supabase.table("crm_po_archive").update({"restored_at": datetime.now().isoformat()}).eq("id", aid).execute()
-                else:
-                    _raw_supabase.rpc("crm_restore_po",dict(p_id=aid)).execute()
-                po_invalidate_all(); st.toast("Đã khôi phục PO."); st.rerun()
-            except Exception as e: st.error(f"Chưa khôi phục: {e}")
+        st.caption("🔒 Khôi phục PO: chỉ Giám đốc / Admin."); return
+    with st.container(horizontal=True, vertical_alignment="bottom", gap="small", key="po_del_act"):
+        pw = st.text_input("Mật khẩu của bạn", type="password", key="po_manage_pw", width=260)
+        go = st.button("↩ Khôi phục PO", key="po_manage_restore", type="primary")
+    if not go: return
+    try:
+        if not verify_password(pw): raise ValueError("Mật khẩu chưa đúng.")
+        kind, aid = pick
+        if kind == "snap":
+            res = _raw_supabase.rpc("crm_recover_data", dict(p_action="restore", p_actor=CURRENT_USER["username"], p_id=aid)).execute().data
+            if not res or not res.get("restored"): raise ValueError("Chưa nhận được xác nhận khôi phục.")
+            recovery_invalidate()
+        else:
+            saved_archive = next(r for r in fetch_all_rows("crm_po_archive") if r.get("id") == aid)
+            snapshot = saved_archive.get("snapshot") or {}
+            if isinstance(snapshot, str): snapshot = json.loads(snapshot)
+            if snapshot.get("_dashboard_only"):
+                _raw_supabase.table("crm_po_archive").update({"restored_at": datetime.now().isoformat()}).eq("id", aid).execute()
+            else:
+                _raw_supabase.rpc("crm_restore_po", dict(p_id=aid)).execute()
+        po_invalidate_all(); st.session_state.pop("_po_del_pick", None); st.toast("Đã khôi phục PO."); st.rerun()
+    except Exception as e: st.error(f"Chưa khôi phục: {e}")
 
 # MENU CHÍNH: chỉ chạy trang đang mở (st.tabs chạy & render cả 7 tab mỗi lần bấm -> chậm, đọc DB thừa)
 CURRENT_USER = require_login()  # luôn xác minh lại tài khoản/role sau TTL, không bypass bằng session_state

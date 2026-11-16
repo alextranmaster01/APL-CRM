@@ -28,7 +28,7 @@ if not getattr(c, "_seeded", False):
                 ids = {str(r.get("id")) for r in rows}
                 snap[t] = [r for r in db.get(t, []) if str(r.get("id")) in ids]
                 db[t] = [r for r in db.get(t, []) if str(r.get("id")) not in ids]
-            db["crm_data_backups"].append({"id": a["p_id"], "created_at": "2026-11-14 11:00", "actor": a["p_actor"], "scope": plan["scope"], "restored_at": None, "snap": snap})
+            db["crm_data_backups"].append({"id": a["p_id"], "created_at": "2026-11-14 11:00", "actor": a["p_actor"], "scope": plan["scope"], "restored_at": None, "plan": {"identity": plan.get("identity")}, "snap": snap})
             return fake.Res({"id": a["p_id"]})
         if self.name == "crm_recover_data" and a["p_action"] == "restore":
             b = next(x for x in db["crm_data_backups"] if x["id"] == a["p_id"])

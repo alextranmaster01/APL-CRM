@@ -69,10 +69,16 @@ class Q:
         if self.lim is not None: hit = hit[: self.lim]
         if self.cols and self.cols != "*" and "(" not in self.cols:
             cs = [c.strip() for c in self.cols.split(",")]
+            js = {}   # PostgREST "alias:col->key" (đọc 1 khoá JSON)
+            for c in list(cs):
+                if "->" in c:
+                    a, path = c.split(":", 1) if ":" in c.split("->")[0] else (c.split("->")[-1], c)
+                    col, key = path.split("->", 1); js[a] = (col, key.strip("'>")); cs[cs.index(c)] = a
             for c in cs:
+                if c in js: continue
                 if hit and c not in hit[0] and c not in self.db.get("__cols__", {}).get(self.t, set()):
                     raise Exception(f'column {self.t}.{c} does not exist')
-            hit = [{c: r.get(c) for c in cs} for r in hit]
+            hit = [{c: ((r.get(js[c][0]) or {}).get(js[c][1]) if c in js else r.get(c)) for c in cs} for r in hit]
             if not hit and self.t in self.db.get("__cols__", {}) and any(c not in self.db["__cols__"][self.t] for c in cs):
                 raise Exception(f"column of {self.t} does not exist")
         data = copy.deepcopy(hit)
