@@ -39,3 +39,8 @@ Cùng lỗi nhân bản ở: `erp_expenses._items` (cost_report tab Chi phí), `
 Theo giá khai HQ (giá khai = giá bán × (95% − thuế%)), lãi gần như = 5% − các phí (End user, Buyer, quản lý, VAT, cước) nên âm (main −16%).
 Theo giá mua thật = +33,2%. Anh chọn Dashboard hiện số nào làm số chính (đã hỏi trong thread). Đổi: KPI c3/c4 trong khối `if _dt == DASH_TABS[0]`.
 Dữ liệu: nên lưu PO kiểu chuẩn (full_data chỉ ở dòng đầu) – code giờ chịu được cả 2 kiểu.
+
+## Đợt 2 (16/11 23:35) – anh Alex chọn số chính THEO GIÁ MUA THẬT
+KPI "Lợi nhuận sau phí"/"Biên lợi nhuận" Dashboard: số chính = `profit_th`/`margin_th` (bảng chi phí PO, cùng chi bổ sung), dòng phụ = theo giá khai HQ.
+Main: +33,2% (phụ −16%). Các màn khác (Chi phí, exec_summary, KPI lợi nhuận gộp) vẫn theo HQ như rule 15/11 – chưa đổi.
+e2e: biên chính 40,2% / phụ −18,2% (dữ liệu mô phỏng) PASS; 4152 PASS.
