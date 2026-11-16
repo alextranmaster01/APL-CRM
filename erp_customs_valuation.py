@@ -151,7 +151,7 @@ def clean_excel(value):
     return value
 
 
-CUSTOMS_COLS=[("No.",None),("Supplier","supplier"),("Item code","item_code"),("Description","item_name"),("Part number","part_number"),
+CUSTOMS_COLS=[("No.",None),("Supplier","supplier"),("Item code","item_code"),("Description","item_name"),("English name for customs","customs_name"),("Part number","part_number"),
     ("Model","model"),("Brand","brand"),("Specifications","specs"),("Material","material"),("Function / Usage","usage"),
     ("Condition","condition"),("Country of Origin","origin"),("HS Code","hs_code"),("Quantity","qty"),("Unit","uom"),
     ("Unit price (VND)","declaration_unit"),("Amount (VND)","_amount"),("Invoice number","invoice_no"),("AWB / Package","package_no"),
@@ -239,7 +239,7 @@ def _profit_preview(st, hist, rows, pct):
         c[3].metric("Lãi theo HQ (Net Profit)",f"{t['Lãi theo HQ']:,.0f}",f"+{t['Lãi theo HQ']-t['Lãi lý thuyết']:,.0f}",delta_arrow="off")
 
 
-def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, actor="unknown", hist=None):
+def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, actor="unknown", hist=None, customs_name=None):
     """Chọn PO → item tự hiện → gõ % → giá khai VND → 💾 Lưu (tính Net Profit) / ⬇ Xuất Excel gửi khai hải quan."""
     k=lambda v:str(v or "").strip().casefold()
     opts={}
@@ -261,7 +261,8 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
         st.caption("Bước tiếp: chọn PO ▸ chỉnh % ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
     rows=quick_rows(sources,po,pct)
     if not rows:st.info("PO này chưa có item có số lượng.");return
-    df=pd.DataFrame([{"PO NCC":r["supplier_po"],"PO khách":r["customer_po"],"Mã hàng":r["item_code"],"Tên hàng":r["item_name"],"SL":r["qty"],
+    for r in rows: r["customs_name"]=customs_name(r["item_code"],r["item_name"]) if customs_name else ""   # 16/11: tên khai HQ từ bảng gốc
+    df=pd.DataFrame([{"PO NCC":r["supplier_po"],"PO khách":r["customer_po"],"Mã hàng":r["item_code"],"Tên hàng":r["item_name"],"English name for customs":r["customs_name"],"SL":r["qty"],
                       "Giá mua unit (RMB)":r["buy_unit"],"Total (RMB)":(r["buy_unit"] or 0)*r["qty"],
                       "Giá mua unit (VND)":r["reference_unit"],"Total (VND)":(r["reference_unit"] or 0)*r["qty"],
                       "Giá khai HQ unit (VND)":r["declaration_unit"],"Total khai HQ (VND)":(r["declaration_unit"] or 0)*r["qty"]} for r in rows])
@@ -284,7 +285,7 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
     a2.download_button("⬇ Xuất Excel",customs_sheet_bytes(rows),file_name=f"Khai_HQ_{re.sub(r'[^A-Za-z0-9_-]+','_',name)}.xlsx",
                        key="cv_quick_xlsx",width="stretch",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
-def render(st, fetch_rows, insert, update, user, show_profit=False):
+def render(st, fetch_rows, insert, update, user, show_profit=False, customs_name=None):
     """Integrated inside the existing authorized Invoice(HQ)/Tracking tab."""
     import pandas as pd
     try:
@@ -296,7 +297,7 @@ def render(st, fetch_rows, insert, update, user, show_profit=False):
     if not isinstance(batches,list) or not isinstance(sources,list):
         st.error("Nguồn dữ liệu chưa sẵn sàng.");return
     actor=str((user or {}).get("username") or (user or {}).get("full_name") or "unknown")
-    render_quick(st,pd,sources,fetch_rows,insert,update,actor,hist=fetch_rows("crm_shared_history") if show_profit else None)
+    render_quick(st,pd,sources,fetch_rows,insert,update,actor,hist=fetch_rows("crm_shared_history") if show_profit else None,customs_name=customs_name)
     if not st.toggle("Lô đã lưu (lưu công thức, duyệt, phiên bản)",key="cv_show_batches"):return
     bleft,bright=st.columns([3,1])
     with bleft:
