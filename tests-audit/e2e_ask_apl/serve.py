@@ -13,4 +13,13 @@ def post(url, *a, **k):
     if os.environ.get("NO_GEMINI"): raise httpx.ConnectError("offline")
     return _R()
 httpx.post = post
+_run = runpy.run_path
+def run_path(path, *a, **k):   # trước khi chạy app: thêm AN-1 đã giao, chờ xuất HĐ (để ảnh hướng dẫn Thanh toán có dòng)
+    db = __import__("_ramdb").create_client().db if path.endswith("streamlit_app.py") else {}
+    if db and not any(r.get("id") == 9202 for r in db.get("crm_payments", [])):   # mỗi lần chạy lại chỉ thêm 1 lần
+        db.setdefault("crm_tracking", []).append({"id": 9102, "order_type": "KH", "partner": "KH AN", "po_no": "AN-1", "status": "Delivered", "eta": "2026-11-14"})
+        db.setdefault("crm_payments", []).append({"id": 9202, "po_no": "AN-1", "partner": "KH AN", "amount": 2000000, "invoice_no": "",
+            "payment_status": "Đợi xuất hóa đơn", "delivered_date": "14/11/2026", "eta_payment": "14/12/2026"})
+    return _run(path, *a, **k)
+runpy.run_path = run_path
 runpy.run_path(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_sap_xep_workflow", "serve.py"), run_name="__main__")

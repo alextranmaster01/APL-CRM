@@ -58,7 +58,10 @@ PROMPT = ("Bạn là trợ lý hướng dẫn dùng phần mềm APL CRM (công 
 def _post(key, model, body, timeout):
     r = httpx.post(API.format(model), headers={"x-goog-api-key": key}, json=body, timeout=timeout)
     if r.status_code == 404: return None
-    r.raise_for_status()
+    if r.status_code >= 400:   # giữ lời Google để báo lý do (không chứa key)
+        try: msg = r.json().get("error", {}).get("message", "")
+        except Exception: msg = ""
+        raise RuntimeError(f"{r.status_code} {msg}"[:200])
     return "".join(p.get("text", "") for p in (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", []))
 
 @st.cache_data(show_spinner=False, ttl=7 * 86400, max_entries=300)
@@ -84,8 +87,23 @@ def _page(hits):
            next((h["page"] for h in hits if h["page"] != "-"), None)
 
 def _secret(name):
-    try: return str(st.secrets.get(name, "") or "").strip()
+    """Tìm ở cấp ngoài cùng, không thấy thì tìm trong các mục [..] (dán key ở cuối file Secrets là rơi vào mục cuối)."""
+    try:
+        v = st.secrets.get(name, "")
+        if not v:
+            v = next((sec.get(name) for sec in st.secrets.values() if hasattr(sec, "get") and sec.get(name)), "")
+        return str(v or "").strip().strip('"').strip()
     except Exception: return ""
+
+def why(err):
+    """Lý do Gemini chưa chạy, bằng chữ dễ hiểu (hiện nhỏ dưới câu trả lời)."""
+    e = str(err)
+    if not e: return ""
+    if "API key not valid" in e or e.startswith("400"): return "key Gemini sai – dán lại đúng key trong Secrets rồi Reboot app"
+    if e.startswith("429"): return "Gemini hết hạn mức miễn phí, thử lại sau ít phút"
+    if e.startswith("403"): return "key Gemini bị chặn hoặc chưa bật Gemini API cho project của key"
+    if "model" in e.lower(): return "không có model Gemini dùng được"
+    return "không kết nối được Gemini (" + e[:80] + ")"
 
 def answer(q, page_now=""):
     """-> {text, page, src: 'ai'|'kw'|'none'}."""
@@ -93,14 +111,15 @@ def answer(q, page_now=""):
     txt, secs = guide()
     hits = search(q, secs, 4)
     key = _secret("GEMINI_API_KEY")
+    err = "" if key else "chưa thấy GEMINI_API_KEY trong Secrets"
     if key and txt:
         try:
             a, pg = ask_gemini(q, page_now, txt, key, _secret("GEMINI_MODEL"))
             if a: return {"text": a, "page": pg or _page(hits), "src": "ai"}
-        except Exception: pass   # hết hạn mức / mạng lỗi → tìm từ khoá
-    if not hits: return {"text": "Chưa tìm thấy trong hướng dẫn. Thử gõ khác (vd: \"đặt hàng NCC\", \"xuất hóa đơn\") hoặc hỏi Giám đốc/Admin.", "page": None, "src": "none"}
+        except Exception as e: err = why(e)   # hết hạn mức / mạng lỗi / key sai → tìm từ khoá + báo lý do
+    if not hits: return {"text": "Chưa tìm thấy trong hướng dẫn. Thử gõ khác (vd: \"đặt hàng NCC\", \"xuất hóa đơn\") hoặc hỏi Giám đốc/Admin.", "page": None, "src": "none", "err": err}
     h = hits[0]
-    return {"text": f"**{h['title']}**\n\n{h['text']}", "page": _page(hits), "src": "kw"}
+    return {"text": f"**{h['title']}**\n\n{h['text']}", "page": _page(hits), "src": "kw", "err": err}
 
 # Nút nổi góc dưới phải (anh Alex 16/11): bình thường mờ + thu về ✨, rê chuột / bấm thì hiện rõ chữ. Không nhảy (chỉ đổi mờ/rộng).
 CSS = """<style>
@@ -118,7 +137,7 @@ CSS = """<style>
 def _ask_dialog(nav_pages, labels, page_now):
     """Hộp hỏi = fragment: bấm Hỏi chỉ chạy lại hộp này, không chạy lại cả app."""
     with st.form("help_ask_f", border=False, enter_to_submit=True):
-        q = st.text_input("Hỏi", key="help_q", max_chars=MAX_Q, placeholder="Vd: Làm sao đặt hàng NCC?", label_visibility="collapsed")
+        q = st.text_input("Hỏi", key=f"help_q{st.session_state.get('_help_open', 0)}", max_chars=MAX_Q, placeholder="Vd: Làm sao đặt hàng NCC?", label_visibility="collapsed")
         if st.form_submit_button("Hỏi", type="primary") and q.strip():
             with st.spinner("Đang tìm câu trả lời…"):
                 st.session_state["_help_ans"] = answer(q, labels.get(page_now, page_now))
@@ -129,11 +148,15 @@ def _ask_dialog(nav_pages, labels, page_now):
     pg = a.get("page")
     if pg in nav_pages and pg != page_now and st.button(f"➡ Mở tab {labels.get(pg, pg)}", key="help_go", type="primary"):
         st.session_state["_pending_nav"] = pg; st.rerun()   # chạy lại cả app → hộp tự đóng, sang đúng tab
-    if a["src"] == "kw": st.caption("Tìm theo từ khoá trong hướng dẫn.")
+    if a["src"] != "ai": st.caption("Tìm theo từ khoá trong hướng dẫn" + (f" · Gemini chưa chạy: {a['err']}" if a.get("err") else "."))
 
 def render(nav_pages, labels=None, page_now=""):
     """Nút nổi ✨ Ask APL CRM. Không gọi DB; chỉ gọi API khi bấm Hỏi."""
     labels = labels or {}
     st.markdown(CSS, unsafe_allow_html=True)
     with st.container(key="crm_ask_fab"):
-        if st.button("Ask APL CRM", icon="✨", key="ask_fab_btn"): _ask_dialog(nav_pages, labels, page_now)
+        if st.button("Ask APL CRM", icon="✨", key="ask_fab_btn"):
+            # anh Alex 16/11: mỗi lần mở là hộp trống, không hiện lại câu hỏi/câu trả lời cũ (cache API vẫn giữ để đỡ gọi Gemini)
+            st.session_state.pop("_help_ans", None)
+            st.session_state["_help_open"] = st.session_state.get("_help_open", 0) + 1   # ô hỏi key mới → trống thật
+            _ask_dialog(nav_pages, labels, page_now)

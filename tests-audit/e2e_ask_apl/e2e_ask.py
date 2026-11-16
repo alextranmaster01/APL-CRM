@@ -51,6 +51,9 @@ with sync_playwright() as pw:
     n_call = lambda: sum(1 for _ in open("/tmp/gemini_sent.jsonl"))
     pop = ask(p, "Làm sao đặt hàng NCC?"); n1 = n_call()   # tab khác → hỏi lại (Gemini biết đang ở tab nào)
     p.keyboard.press("Escape"); wait(p, 800)
+    p.locator(FAB).first.click(); wait(p, 1200); d = p.locator("[data-testid=stDialog]").last
+    check("Mở lại: hộp trống, không còn câu hỏi/câu trả lời cũ", d.get_by_role("textbox").input_value() == "" and "Đặt hàng NCC" not in d.inner_text(), d.inner_text()[:120])
+    p.keyboard.press("Escape"); wait(p, 800)
     pop = ask(p, "Làm sao đặt hàng NCC?")
     check("Hỏi lại câu cũ cùng tab: dùng lại câu trả lời, không gọi API lần nữa", n1 == 2 and n_call() == 2, (n1, n_call()))
     check("Đang ở đúng tab thì không hiện nút mở tab", pop.get_by_role("button", name="➡ Mở tab Quản lý PO").count() == 0)
