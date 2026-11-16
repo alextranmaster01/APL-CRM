@@ -48,6 +48,5 @@ Lưu: formula `=SALE*(1-p%-T)`; `saved_rates` đọc p. Bản lưu cũ (`=BUY_VN
 `quick_rows(..., hist)` lấy giá bán + thuế theo (khách, PO khách, mã hàng); thiếu bảng chi phí → không tính, cảnh báo, khoá Lưu.
 Ví dụ test: bán 100tr, mua 80tr, thuế 8tr (10%), 5% profit → khai 85tr, thuế 8,5tr, lãi HQ = lý thuyết − 5,5tr.
 
-## Đợt 6 (16/11 9:00) – Chốt cuối
-Anh Alex: sau thuế NK, profit trên sổ sách HQ đúng p% giá bán. Giá khai = bán × (1 − p) / (1 + t); thuế khai = khai × t; khai + thuế = (1 − p) × bán.
-Lãi HQ = lý thuyết + (mua + thuế PO) − (1 − p) × bán. Ví dụ bán 100tr, thuế 10%, p 5% → khai 86.363.636, thuế 8.636.364, profit HQ 5tr. Formula lưu vẫn `=SALE*(1-p%-T)` (chỉ để đọc p). PR đợt 6.
+## Đợt 7 (16/11 9:05) – CHỐT theo file Excel anh Alex
+Giá khai = đơn giá PO (giá bán) × ((100 − %profit)% − thuế NK%). Ví dụ Excel: 333.000 × (95% − 3%) = 306.360. Quay lại công thức đợt 5 (PR #280), bỏ /(1+t) của PR #281 (revert). Test: tests/test_customs_profit.py::test_excel_example_333000_3pct.
