@@ -113,7 +113,7 @@ def create_quote(qno, cust, items, qty, pct, q_date):
     a.run(timeout=300)
     a = _click(a, key="btn_q_man_add")
     if any(b.key == "btn_buyopt_yes" for b in a.button): a = _click(a, key="btn_buyopt_yes")
-    a.session_state["target_pct"] = float(pct); a = _click(a, label="🎯 Tính giá theo % LN")
+    a.session_state["target_pct"] = float(pct); a = _click(a, label="🎯 Theo % lãi")
     a = _click(a, label="💾 LƯU LỊCH SỬ")
     rows = get("crm_quotations_log", f"quote_no=eq.{qno}&customer=eq.{cust}&select=id,history_id,full:config_data")
     if rows:

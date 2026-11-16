@@ -741,13 +741,23 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
 /* 16/11 anh Alex: khối Cấu hình chi phí & Công thức giá (Báo giá) gọn ~50%: chữ 12px, ô cao 30px, khoảng cách nhỏ – CHỈ trong khối này */
 .st-key-q_cfg_box { gap: 4px !important; }
 .st-key-q_cfg_box [data-testid="stVerticalBlock"] { gap: 4px !important; }
-.st-key-q_cfg_box [data-testid="stHorizontalBlock"] { gap: 6px !important; flex-wrap: nowrap !important; }
-.st-key-q_cfg_box [data-testid="stColumn"] { min-width: 0 !important; }
+.st-key-q_cfg_box [data-testid="stHorizontalBlock"] { gap: 0 !important; flex-wrap: nowrap !important; }
+.st-key-q_cfg_box [data-testid="stColumn"] { min-width: 0 !important; padding-right: 6px !important; box-sizing: border-box; }
 .st-key-q_cfg_box [data-testid="stWidgetLabel"], .st-key-q_cfg_box [data-testid="stWidgetLabel"] p { font-size: 11px !important; min-height: 0 !important; margin-bottom: 1px !important; line-height: 1.2 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-key-q_cfg_box input, .st-key-q_cfg_box [data-baseweb="select"] div, .st-key-q_cfg_box [data-testid="stMarkdownContainer"] p { font-size: 12px !important; }
 .st-key-q_cfg_box [data-baseweb="input"], .st-key-q_cfg_box [data-baseweb="base-input"], .st-key-q_cfg_box [data-baseweb="select"] > div { min-height: 30px !important; height: 30px !important; }
 .st-key-q_cfg_box input { padding: 2px 8px !important; height: 28px !important; }
-.st-key-q_cfg_box [data-baseweb="select"] > div { padding-top: 0 !important; padding-bottom: 0 !important; }
+.st-key-q_cfg_box [data-baseweb="select"] > div { padding-top: 0 !important; padding-bottom: 0 !important; padding-left: 6px !important; }
+.st-key-q_cfg_box [data-baseweb="select"] > div > div:first-child { flex-wrap: nowrap !important; overflow: hidden; padding-left: 0 !important; }
+.st-key-q_cfg_box [data-baseweb="select"] svg { width: 14px !important; height: 14px !important; }
+.st-key-q_cfg_box .stButton button p { white-space: nowrap !important; }
+.st-key-q_cfg_box [data-baseweb="tag"] span { max-width: none !important; }
+@media (max-width: 1250px) {
+  .st-key-q_cfg_box [data-baseweb="tag"] { padding: 0 4px !important; margin: 1px !important; }
+  .st-key-q_cfg_box [data-baseweb="tag"] [role="presentation"] { display: none !important; }
+  .st-key-q_cfg_box .stButton button { padding: 0 4px !important; }
+}
+.st-key-q_cfg_box [data-baseweb="select"] > div > div:last-child { padding-right: 2px !important; gap: 0 !important; }
 .st-key-q_cfg_box [data-baseweb="tag"] { height: 20px !important; font-size: 11px !important; margin: 1px 2px !important; }
 .st-key-q_cfg_box .stButton button, .st-key-q_cfg_box [data-testid="stNumberInput"] button { min-height: 30px !important; height: 30px !important; padding: 0 10px !important; font-size: 12px !important; }
 .st-key-q_cfg_box [data-testid="stNumberInputContainer"] { height: 30px !important; }
@@ -16054,9 +16064,16 @@ if t3:
     # Cấu hình chi phí + Công thức giá: 2 nút XỔ XUỐNG gọn 1 hàng bên phải (user 26/10, kiểu menu ☰) – tóm tắt phí hiện bên trái
     _cfg_bar = st.expander("⚙️ Cấu hình chi phí & Công thức giá", expanded=True)
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
-        _cfg_left, _cfg_right = st.columns([3.2, 1.3], gap="medium")   # 16/11 anh Alex: trái chi phí (ô nhỏ vừa số), phải Công thức giá
+        # 16/11 V2 anh Alex: LƯỚI thẳng hàng – trái 8 ô đơn vị (chi phí), phải Công thức giá + nút Apply cùng hàng.
+        # gap=None + padding cột (CSS .st-key-q_cfg_box) -> ô rộng 2 đơn vị = đúng 2 ô 1 đơn vị => mép trên/dưới thẳng nhau.
+        _F, _B = 2.6, 1.4
+        _r1 = st.columns([1] * 8 + [_F, _B], gap=None, vertical_alignment="bottom")
+        _r2 = st.columns([2, 1, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
+        _r3 = st.columns([3, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
+        _cfg_rows = [(_r1[8], _r1[9]), (_r2[4], _r2[5]), (_r3[3], _r3[4])]   # Công thức AP / Giá bán / % lãi
+        _cfg_left = st.container()
         with _cfg_left:
-            cols = list(st.columns(8, gap="small", vertical_alignment="bottom")) + list(st.columns([1.2, 0.8, 1.2, 1.1, 2.6, 1.3], gap="small", vertical_alignment="bottom"))   # 8 ô số/hàng
+            cols = list(_r1[:8]) + [_r2[0], _r2[1], _r2[2], _r3[1], _r2[3], _r3[2]]   # 0-7 ô số, 8 Làm tròn, 9 TNDN, 10 Loại hàng, 11 Áp mọi dòng, 12 Chi không HĐ, 13 Apply
             keys = ["end", "buy", "pay", "mgmt", "tax", "vat", "trans"]
             labels = {"end": "End user %", "buy": "Buyer %", "tax": "Thuế NK %", "vat": "VAT %",
                       "pay": "Payback %", "mgmt": "Quản lý %", "trans": "V.chuyển/dòng"}
@@ -16079,7 +16096,7 @@ if t3:
             st.session_state["pct_rate"] = rate_in
             params["rate"] = local_parse_money(rate_in)
             ROUND_OPTS = {"Không làm tròn": 0, "Làm tròn lên 100": 100, "Làm tròn lên 1.000": 1000, "Làm tròn lên 10.000": 10000}
-            round_step = ROUND_OPTS[r2.selectbox("Làm tròn giá", list(ROUND_OPTS), key="q_round")]
+            round_step = ROUND_OPTS[r2.selectbox("Làm tròn giá", list(ROUND_OPTS), key="q_round", format_func=lambda o: o.replace("Làm tròn lên", "Lên").replace("Không làm tròn", "Không"))]
             r3 = cols[9]
             st.session_state.setdefault("input_cit", str(st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}"))
             cit_in = r3.text_input("TNDN %", key="input_cit",
@@ -16330,12 +16347,11 @@ if t3:
     FORMULA_HELP = ("Dùng BUY (giá mua VND), RMB (giá mua RMB), AP (giá AP); phép tính + − x * : / %, dấu phẩy thập phân. "
                     "VD: buy*1,1 · ap x 1.2 · RMB*3650*1.3 · (buy+50000)/0.9")
     # Nằm trong nút xổ xuống '🧮 Công thức giá' cạnh Cấu hình chi phí (user 26/10: gọn sang 1 bên); mỗi ô nhập + nút cùng 1 hàng
-    _pop_f = _cfg_right   # 16/11: Công thức giá hiện luôn bên phải Cấu hình chi phí (trước là nút xổ xuống bên dưới)
-    _pop_f.markdown("**🧮 Công thức giá** (mọi dòng)")
-    c_form1, c_form2, c_form3 = _pop_f.container(), _pop_f.container(), _pop_f.container()
+    # 16/11 V2: Công thức giá nằm cùng hàng lưới Cấu hình chi phí (_cfg_rows), nhãn thẳng hàng nhãn bên trái
+    c_form1, c_form2, c_form3 = (r[0] for r in _cfg_rows)
     with c_form1:
-        _fi, _fb = st.columns([2.3, 1.5], vertical_alignment="bottom")
-        ap_f = _fi.text_input("Công thức AP", key="f_ap", placeholder="Công thức AP · vd BUY*1.1", label_visibility="collapsed", help=FORMULA_HELP)
+        _fi, _fb = _cfg_rows[0]
+        ap_f = _fi.text_input("🧮 AP (mọi dòng)", key="f_ap", placeholder="vd BUY*1.1", help=FORMULA_HELP)
         if _fb.button("Apply AP", width="stretch"):
             if "__formulas" not in st.session_state.quote_df: st.session_state.quote_df["__formulas"] = [{} for _ in range(len(st.session_state.quote_df))]
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
@@ -16360,8 +16376,8 @@ if t3:
                 st.rerun()
 
     with c_form2:
-        _fi, _fb = st.columns([2.3, 1.5], vertical_alignment="bottom")
-        unit_f = _fi.text_input("Công thức giá bán (Unit)", key="f_unit", placeholder="Công thức giá bán · vd AP*1.2", label_visibility="collapsed", help=FORMULA_HELP)
+        _fi, _fb = _cfg_rows[1]
+        unit_f = _fi.text_input("🧮 Giá bán (mọi dòng)", key="f_unit", placeholder="vd AP*1.2", help=FORMULA_HELP)
         if _fb.button("Apply Unit", width="stretch"):
             if "__formulas" not in st.session_state.quote_df: st.session_state.quote_df["__formulas"] = [{} for _ in range(len(st.session_state.quote_df))]
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
@@ -16389,10 +16405,10 @@ if t3:
 
     with c_form3:
         # % lợi nhuận mong muốn (workflow): tự tính giá để Profit(%) = mục tiêu
-        _fi, _fb = st.columns([1.5, 2.3], vertical_alignment="bottom")
+        _fi, _fb = _cfg_rows[2]
         target_pct = _fi.number_input("🎯 % lãi mục tiêu", min_value=0.0, max_value=90.0, value=15.0, step=1.0, key="target_pct",
                                       help="Tự tính giá để lãi trước thuế (đã gồm Payback) = % này. Dòng đã có giá bán: giữ giá bán, tính AP.")
-        if _fb.button("🎯 Tính giá theo % LN", width="stretch"):
+        if _fb.button("🎯 Theo % lãi", width="stretch", help="Tính giá theo % lãi mục tiêu cho mọi dòng"):
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
             else:
                 if "__formulas" in st.session_state.quote_df:
