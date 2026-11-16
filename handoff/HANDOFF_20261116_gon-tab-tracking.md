@@ -27,3 +27,9 @@
 ## Lưu ý
 - tests-audit/staging_full_chain_advance.py: nhận hàng nay đặt `sel_po_act=pn` (không còn `rcv_pn`), gán bill cần `_erp_section_tracking_bill=True`.
 - Hàm top-level mới `fold_row` đã thêm vào tests-erp/test_sti_reference_visual_100.py. Muốn gom expander dài ở tab khác thành hàng nút: dùng `fold_row` + `_erp_section_fold(..., box=, short=)`.
+
+## Đợt 2 (16/11 23:51, PR #311)
+- Anh Alex: không cần ô tìm riêng trong tab, chỉ ô 🔍 chung góc trên phải ("ô vạn năng", mọi tab 1 hàm). Giữ `search_box("trk_q")` (chip), không thêm text_input.
+- Nút ẩn/hiện bảng rõ chữ: "▴ Ẩn bảng PO · n" / "▾ Hiện bảng PO · n".
+- erp_global_search.FIELDS thêm `ref_no` (bill_no, decl_no, awb đã có). e2e thêm ca tìm mã bill/AWB (lọc bảng + bảng Kết quả tìm kiếm).
+- Lưu ý: tin anh báo "ô search dưới bảng, không có mũi tên" là bản cũ – Streamlit Cloud chưa nạp #310 lúc đó (cần Reboot nếu vẫn cũ).

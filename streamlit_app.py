@@ -19310,9 +19310,9 @@ if t5:
 
     with t5_1:   # 16/11 anh Alex: 2 ô tìm → 1 ô 🔍 chung; bảng full khung có ▴/▾ ẩn hiện; tick 1 dòng → form cập nhật (PO NCC kèm nhận hàng) ngay dưới bảng
         _fr1 = fold_row("tracking_active")
-        _o_tbl = _erp_section_fold(f"📋 Bảng theo dõi · {len(df_track_active)} PO", "tracking_table", expanded=True, box=_fr1)
+        with _fr1: _trk_q = search_box("trk_q", "PO khách / PO NCC / part no / name / specs / mã đơn / bill")   # 16/11 anh Alex: chỉ dùng 🔍 chung góc trên phải, không ô tìm riêng; chip 🔍 chữ ✕ cùng hàng nút
+        _o_tbl = _erp_section_fold(("Ẩn" if st.session_state.get("_erp_section_tracking_table", True) else "Hiện") + f" bảng PO · {len(df_track_active)}", "tracking_table", expanded=True, box=_fr1)
         _o_bill = _erp_section_fold("🚚 Bill / vận đơn NCC (AWB)", "tracking_bill", box=_fr1, short="🚚 Bill / AWB")
-        with _fr1: _trk_q = search_box("trk_q", "PO khách / PO NCC / part no / name / specs / mã đơn")   # chip 🔍 chữ ✕ cùng hàng nút
         if not df_track_active.empty:
             po_list = list(df_track_active['po_no'].unique())
             # Apply row-click selection before reading the selected PO.

@@ -33,15 +33,19 @@ with sync_playwright() as pw:
     n0 = rows(p); check("Bảng theo dõi mở sẵn, có dữ liệu", n0 > 5, n0)
     g = p.locator(GRID).filter(visible=True).first; bb = g.bounding_box(); mb = p.locator("[data-testid=stMainBlockContainer]").bounding_box()
     check("Bảng full khung (≥95% bề ngang nội dung)", bb["width"] >= 0.95 * mb["width"] - 64, f"{bb['width']:.0f}/{mb['width']:.0f}")
-    fold(p, "tracking_table"); check("▴ ẩn bảng", rows(p) == 0 and not is_on(p, "tracking_table"))
+    check("Không có ô tìm riêng trong tab (chỉ 🔍 chung)", p.locator("[data-testid=stMain] .st-key-crm_folds_tracking_active input[type=text]").count() == 0)
+    check("Nút ẩn/hiện bảng có mũi tên ▴ + chữ Ẩn bảng", p.get_by_role("button", name="▴ Ẩn bảng PO").count() == 1)
+    fold(p, "tracking_table"); check("▴ ẩn bảng → nút đổi '▾ Hiện bảng PO'", rows(p) == 0 and not is_on(p, "tracking_table") and p.get_by_role("button", name="▾ Hiện bảng PO").count() == 1)
     fold(p, "tracking_table"); check("▾ hiện lại bảng", rows(p) == n0 and is_on(p, "tracking_table"))
+
     for kw, want, why in [("VTN00001178", "01APTC-Y8BVT-1-1", "PO khách → ra cả PO NCC con"), ("01APTC-Y8BVT", "01APTC-Y8BVT-1-1", "PO NCC"),
                           ("114609", "01APTC-Y8BVT-1-1", "part number"), ("Nozzle 16.0/20.0", "01APTC-Y8BVT-1-1", "specs"),
-                          ("vòi phun 6767", "01APTC-Y8BVT-1-1", "name không dấu/hoa thường")]:
+                          ("vòi phun 6767", "01APTC-Y8BVT-1-1", "name không dấu/hoa thường"), ("3269380278", "TRNA-EX6E9-1-4", "mã bill/AWB")]:
         gfind(p, kw, lambda p: wait(p, 2500))
         n = rows(p); txt = p.locator(GRID).filter(visible=True).first.inner_text() if n else ""
         check(f"Tìm {why} '{kw}' → lọc còn {n} dòng, có {want}", 0 < n < n0 and want in p.content(), n)
         p.screenshot(path=out + f"tim_{why.split()[0]}.png") if kw == "VTN00001178" else None
+        if kw == "3269380278": check("🔍 chung: bảng 'Kết quả tìm kiếm' có dữ liệu liên quan (bill/AWB)", "Dữ liệu liên quan" in p.content())
     check("Tìm xong KHÔNG tự mở form (tick mới mở)", p.locator(".st-key-trk_form").count() == 0)
     # tick dòng PO NCC → form + nhận hàng
     gfind(p, "01APTC-Y8BVT-1-1", lambda p: wait(p, 2500))
