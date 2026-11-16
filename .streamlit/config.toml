@@ -30,3 +30,8 @@ enableStaticServing = true
 
 [client]
 toolbarMode = "minimal"
+
+[runner]
+# 16/11 tăng tốc: tắt "magic" (tự st.write dòng biểu thức trần). App không dùng; với file 1,6 MB, magic biến đổi cây cú pháp
+# mất ~6,5 s mỗi lần biên dịch lại script (sau mỗi deploy/khởi động lại). Đã so 14 tab: giao diện y hệt khi tắt.
+magicEnabled = false

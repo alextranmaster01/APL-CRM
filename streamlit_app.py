@@ -1400,8 +1400,11 @@ def reset_box(key, label, plan=None, button="⚠️ Reset tab này"):
 
 def _list_backups(scopes):
     """Danh sách bản chụp cho ô Khôi phục: cache theo phiên bản bảng crm_data_backups (recovery_invalidate tăng sau xoá/khôi phục)."""
-    from crm_recovery_ui import list_backups_raw
-    return cached_query("backups:" + ",".join(sorted(scopes)), ("crm_data_backups",), lambda: list_backups_raw(_raw_supabase, scopes))
+    # 16/11 tăng tốc: 1 lần đọc chung mọi ô (trước: mỗi phạm vi 1 lần, Master data 6 lần/lần mở), lọc phạm vi trong bộ nhớ
+    rows = cached_query("backups:all", ("crm_data_backups",), lambda: _raw_supabase.table("crm_data_backups")
+                        .select("id,created_at,actor,scope,restored_at").is_("restored_at", "null").order("created_at", desc=True).limit(2000).execute().data or [])
+    sc = set(scopes)
+    return [dict(r) for r in rows if r.get("scope") in sc][:100]
 
 
 def po_delete_btn(customer, number, supplier="", customer_po="", key="po"):
@@ -1450,6 +1453,13 @@ def load_workbook(*a, **k):
             except Exception: pass
     return wb
 
+def _recovery_gen_fresh():
+    """16/11: phiên bản dữ liệu đang nhớ trong tiến trình (≤ 30 s = RECOVERY_GEN_TTL, do recovery_generation_now ghi) – phiên mới chưa có
+    thì ghi/RPC đầu tiên không phải hỏi DB thêm 1 lần. Định nghĩa trước khi tạo client vì có trang gọi RPC trước dòng kiểm phiên."""
+    import sys, time as _t
+    e = getattr(sys.modules.get("_apl_crm_memo"), "recovery_gen", {}).get("v")
+    return e[0] if e and _t.time() - e[1] < 30 else None
+
 # CONNECT SERVER
 try:
     if "supabase" not in st.secrets or "google_oauth" not in st.secrets:
@@ -1474,7 +1484,7 @@ try:
             return create_client(url, key)   # thư viện supabase cũ chưa có tùy chọn httpx_client
     _raw_supabase: Client = _make_supabase(SUPABASE_URL, SUPABASE_KEY)
     from crm_recovery_transport import RecoveryClient
-    _raw_supabase = RecoveryClient(_raw_supabase,lambda: st.session_state.get("_recovery_generation"))
+    _raw_supabase = RecoveryClient(_raw_supabase,lambda: st.session_state.get("_recovery_generation") or _recovery_gen_fresh())
 
     OAUTH_INFO = st.secrets["google_oauth"]
     ROOT_FOLDER_ID = OAUTH_INFO.get("root_folder_id", "1R25mnCtDNzeLTBa2uSBruD0XXf1Zqn9M")
@@ -4854,6 +4864,24 @@ _PF_KEY = None
 def _note_table(table):
     if _PF_KEY is not None: _PAGE_TABLES.setdefault(_PF_KEY, set()).add(table)
 
+# 16/11: phiên đầu sau deploy/khởi động lại chưa "học" trang cần bảng nào -> đọc lần lượt 10-20 bảng (~0,3 s/bảng trên Supabase thật).
+# Danh sách mặc định (đo bằng tests-audit/perf/page_load_bench.py) để tải SONG SONG ngay lần đầu; bảng thừa/thiếu chỉ ảnh hưởng tốc độ, không sai dữ liệu.
+PREFETCH_SEED = {k: tuple(v.split()) for k, v in {
+    'Trung tâm công việc': 'crm_customs_decl crm_customs_valuation_lines crm_documents crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_shared_history crm_shipments crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Việc hôm nay': 'crm_cost_adjustments crm_cost_recognition crm_customers crm_customs_decl crm_customs_valuation_lines crm_issues crm_payments crm_po_archive crm_po_follow crm_purchases crm_quotations_log crm_quote_outcomes crm_receipts crm_sales_assignments crm_settings crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Dashboard': 'crm_customers crm_customs_decl crm_customs_lines crm_customs_valuation_lines crm_documents crm_payments crm_po_archive crm_po_follow crm_purchases crm_quotations_log crm_quote_outcomes crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Báo giá': 'crm_customers crm_customs_decl crm_customs_names crm_payments crm_po_follow crm_purchases crm_quote_drafts crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_suppliers crm_tracking db_supplier_orders',
+    'Quản lý PO': 'crm_customers crm_customs_decl crm_customs_valuation_lines crm_payments crm_po_archive crm_po_follow crm_purchases crm_receipts crm_sales_assignments crm_settings crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Dự án': 'crm_customers crm_customs_decl crm_payments crm_po_follow crm_projects crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders',
+    'Tracking': 'crm_bill_inbox crm_customs_decl crm_documents crm_payments crm_po_follow crm_purchases crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders',
+    'Giao nhận & sửa chữa': 'crm_customs_decl crm_payments crm_po_follow crm_receipts crm_repair_jobs crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders',
+    'Hóa đơn & Chứng từ': 'crm_customers crm_customs_decl crm_documents crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Chi phí': 'crm_customers crm_customs_decl crm_customs_valuation_lines crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Kho hàng': 'crm_customs_decl crm_payments crm_po_follow crm_purchases crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Master data': 'crm_code_registry crm_customers crm_customs_decl crm_import_data crm_item_aliases crm_items crm_payments crm_po_follow crm_purchases crm_quotations_log crm_receipts crm_sales_assignments crm_shared_history crm_stock_counts crm_stock_moves crm_supplier_payments crm_suppliers crm_templates crm_tracking db_customer_orders db_supplier_orders',
+    'Issue': 'crm_cost_adjustments crm_cost_recognition crm_customers crm_customs_decl crm_customs_valuation_lines crm_issues crm_payments crm_po_archive crm_po_follow crm_purchases crm_quotations_log crm_quote_outcomes crm_receipts crm_sales_assignments crm_settings crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
+    'Người dùng': 'crm_customs_decl crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_settings crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders'}.items()}
+
 def prefetch_tables(key):
     """Tải SONG SONG các bảng mà trang `key` đã cần ở lần trước (chỉ bảng chưa có trong cache chung) -> mở trang / hết hạn cache
     không còn đọc lần lượt 10-15 bảng. Chỉ làm ấm cache; lỗi bỏ qua (lần đọc thật sẽ báo lỗi như cũ)."""
@@ -4861,7 +4889,7 @@ def prefetch_tables(key):
     _PF_KEY = key
     if CACHE_TTL <= 0: return
     _v, _ep = _shared()["ver"], _data_epoch()
-    todo = sorted(t for t in _PAGE_TABLES.get(key, ()) if t not in _RUN_CACHE and not (
+    todo = sorted(t for t in (_PAGE_TABLES.get(key) or PREFETCH_SEED.get(key[1] if isinstance(key, tuple) and len(key) > 1 else key, ())) if t not in _RUN_CACHE and not (
         t in _TABLE_STORE and _TABLE_STORE[t][0] == _v[t] and _TABLE_STORE[t][3] == _ep and time.time() - _TABLE_STORE[t][1] < STALE_MAX))
     if len(todo) < 2: return
     from concurrent.futures import ThreadPoolExecutor
@@ -4938,10 +4966,11 @@ def cached_query(key, tables, fn):
     _QUERY_STORE[key] = (vers, time.time(), pickle.dumps(res), ep)
     return res
 
-@st.cache_resource(show_spinner=False, ttl=600)
+_TABLE_OK = _app_memo("table_ok")   # 16/11: bảng đã thấy có -> không hỏi lại (trước: hỏi lại mỗi 10 phút + mỗi phiên mới 4 bảng)
 def _table_probe(table):
-    """Bảng có tồn tại không (đọc 1 dòng). Chỉ cache khi CÓ (thiếu bảng -> raise, lần sau thử lại)."""
-    _raw_supabase.table(table).select("id").limit(1).execute(); return True
+    """Bảng có tồn tại không (đọc 1 dòng). Chỉ nhớ khi CÓ (thiếu bảng -> raise, lần sau thử lại). Đã đọc được bảng -> có, 0 lần gọi."""
+    if table in _TABLE_OK or table in _TABLE_STORE: return True
+    _raw_supabase.table(table).select("id").limit(1).execute(); _TABLE_OK[table] = True; return True
 
 @st.cache_data(ttl=30, max_entries=8, show_spinner=False)
 def _alerts_snapshot(versions, bucket):
@@ -11229,7 +11258,7 @@ SUP_PAY_DONE = "Đã trả"
 def supplier_pay_rows():
     """Sổ trả NCC; None khi DB chưa có bảng (chưa chạy sql/SUPPLIER_PAYMENTS.sql) – không hiện lỗi đỏ ở các trang khác."""
     if not st.session_state.get("_suppay_ok"):
-        try: supabase.table(SUP_PAY_TABLE).select("id").limit(1).execute(); st.session_state["_suppay_ok"] = True
+        try: _table_probe(SUP_PAY_TABLE); st.session_state["_suppay_ok"] = True
         except Exception: return None
     return fetch_all_rows(SUP_PAY_TABLE)
 
@@ -11534,7 +11563,7 @@ def receipt_delete_plan(pays, receipts, receipt_no):
 def receipt_rows():
     """Phiếu thu; None khi DB chưa có bảng (chưa chạy sql/20261113_phieu_thu.sql) -> app chạy như cũ."""
     if not st.session_state.get("_receipt_ok"):
-        try: supabase.table(RECEIPT_TABLE).select("id").limit(1).execute(); st.session_state["_receipt_ok"] = True
+        try: _table_probe(RECEIPT_TABLE); st.session_state["_receipt_ok"] = True
         except Exception: return None
     return fetch_all_rows(RECEIPT_TABLE)
 
@@ -11842,7 +11871,7 @@ def fx_rate_diff(computed, sup_pays):
 def fx_ledger_rows():
     """Sổ quỹ; None khi DB chưa có bảng (chưa chạy sql/20261113_quy_ngoai_te.sql) – app chạy như cũ."""
     if not st.session_state.get("_fx_ok"):
-        try: supabase.table(FX_TABLE).select("id").limit(1).execute(); st.session_state["_fx_ok"] = True
+        try: _table_probe(FX_TABLE); st.session_state["_fx_ok"] = True
         except Exception: return None
     return fetch_all_rows(FX_TABLE)
 
@@ -12121,7 +12150,7 @@ def decl_line_rows():
 def decl_rows():
     """Tờ khai đã lưu; None khi chưa có bảng (chưa chạy sql/CUSTOMS_DECL.sql)."""
     if not st.session_state.get("_decl_ok"):
-        try: supabase.table(DECL_TABLE).select("id").limit(1).execute(); st.session_state["_decl_ok"] = True
+        try: _table_probe(DECL_TABLE); st.session_state["_decl_ok"] = True
         except Exception: return None
     return fetch_all_rows(DECL_TABLE)
 
