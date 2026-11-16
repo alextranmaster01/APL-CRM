@@ -738,6 +738,19 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
    nút thanh đầu không nhảy (translate) khi rê chuột -> bấm lần đầu là ăn. */
 [data-testid="stHeader"] [data-testid="stToolbar"] { pointer-events: none; }
 /* Thanh hành động chung (docs/QUY_TAC_BO_CUC.md): lưới 8px, nút 36px, trái chọn/lọc – phải hành động, màn hẹp tự xuống hàng */
+/* 16/11 anh Alex: khối Cấu hình chi phí & Công thức giá (Báo giá) gọn ~50%: chữ 12px, ô cao 30px, khoảng cách nhỏ – CHỈ trong khối này */
+.st-key-q_cfg_box { gap: 4px !important; }
+.st-key-q_cfg_box [data-testid="stVerticalBlock"] { gap: 4px !important; }
+.st-key-q_cfg_box [data-testid="stHorizontalBlock"] { gap: 6px !important; flex-wrap: nowrap !important; }
+.st-key-q_cfg_box [data-testid="stColumn"] { min-width: 0 !important; }
+.st-key-q_cfg_box [data-testid="stWidgetLabel"], .st-key-q_cfg_box [data-testid="stWidgetLabel"] p { font-size: 11px !important; min-height: 0 !important; margin-bottom: 1px !important; line-height: 1.2 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-key-q_cfg_box input, .st-key-q_cfg_box [data-baseweb="select"] div, .st-key-q_cfg_box [data-testid="stMarkdownContainer"] p { font-size: 12px !important; }
+.st-key-q_cfg_box [data-baseweb="input"], .st-key-q_cfg_box [data-baseweb="base-input"], .st-key-q_cfg_box [data-baseweb="select"] > div { min-height: 30px !important; height: 30px !important; }
+.st-key-q_cfg_box input { padding: 2px 8px !important; height: 28px !important; }
+.st-key-q_cfg_box [data-baseweb="select"] > div { padding-top: 0 !important; padding-bottom: 0 !important; }
+.st-key-q_cfg_box [data-baseweb="tag"] { height: 20px !important; font-size: 11px !important; margin: 1px 2px !important; }
+.st-key-q_cfg_box .stButton button, .st-key-q_cfg_box [data-testid="stNumberInput"] button { min-height: 30px !important; height: 30px !important; padding: 0 10px !important; font-size: 12px !important; }
+.st-key-q_cfg_box [data-testid="stNumberInputContainer"] { height: 30px !important; }
 [class*="st-key-crm_bar_"] { flex-wrap: wrap !important; gap: 8px !important; align-items: center !important; }
 [class*="st-key-crm_barl_"] { flex-wrap: wrap !important; gap: 8px !important; }
 [class*="st-key-crm_barr_"] { flex: 1 1 auto !important; flex-wrap: wrap !important; gap: 8px !important; justify-content: flex-end !important; min-width: min(100%, 240px) !important; }
@@ -1092,9 +1105,9 @@ button[data-baseweb="tab"]:hover p, button[data-baseweb="tab"][aria-selected="tr
 [data-baseweb="popover"]:has([role="listbox"]) { min-width: 170px !important; }
 [data-baseweb="popover"] [role="listbox"] { min-width: 170px !important; }
 [data-baseweb="popover"] [role="option"], [data-baseweb="popover"] [role="option"] * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
-[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *):has(> [data-testid="stColumn"] :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stTextInput"], [data-testid="stNumberInput"], [data-testid="stDateInput"], [data-testid="stMetric"], [data-testid="stSegmentedControl"], [data-testid="stButtonGroup"])) { flex-wrap: wrap !important; }
-[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *) > [data-testid="stColumn"]:has(:is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stTextInput"], [data-testid="stNumberInput"], [data-testid="stDateInput"], [data-testid="stMetric"])) { min-width: min(8.5rem, 100%) !important; }
-[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *) > [data-testid="stColumn"]:has(:is([data-testid="stSegmentedControl"], [data-testid="stButtonGroup"])) { min-width: fit-content !important; }
+[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *, .st-key-q_cfg_box *):has(> [data-testid="stColumn"] :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stTextInput"], [data-testid="stNumberInput"], [data-testid="stDateInput"], [data-testid="stMetric"], [data-testid="stSegmentedControl"], [data-testid="stButtonGroup"])) { flex-wrap: wrap !important; }
+[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *, .st-key-q_cfg_box *) > [data-testid="stColumn"]:has(:is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stTextInput"], [data-testid="stNumberInput"], [data-testid="stDateInput"], [data-testid="stMetric"])) { min-width: min(8.5rem, 100%) !important; }
+[data-testid="stHorizontalBlock"]:not(.st-key-crm_header, .st-key-crm_header *, .st-key-q_cfg_box *) > [data-testid="stColumn"]:has(:is([data-testid="stSegmentedControl"], [data-testid="stButtonGroup"])) { min-width: fit-content !important; }
 /* ===== ĐIỆN THOẠI (user 24/10: dùng CRM trên điện thoại khi không có máy tính) ===== */
 @media (max-width: 768px) {
   .block-container { padding: 3.1rem 0.55rem 2.2rem !important; }   /* chừa chỗ thanh công cụ Streamlit phía trên */
@@ -15696,13 +15709,13 @@ if t3:
     apply_all_costs = False
     # Cấu hình chi phí + Công thức giá: 2 nút XỔ XUỐNG gọn 1 hàng bên phải (user 26/10, kiểu menu ☰) – tóm tắt phí hiện bên trái
     _cfg_bar = st.expander("⚙️ Cấu hình chi phí & Công thức giá", expanded=True)
-    with _cfg_bar:
-        _cfg_left, _cfg_right = st.columns([3, 2], gap="large")   # 16/11 anh Alex: trái chi phí (ô nhỏ vừa số), phải Công thức giá
+    with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
+        _cfg_left, _cfg_right = st.columns([3.2, 1.3], gap="medium")   # 16/11 anh Alex: trái chi phí (ô nhỏ vừa số), phải Công thức giá
         with _cfg_left:
-            cols = [c for _ in range(3) for c in st.columns(4, gap="small", vertical_alignment="bottom")]   # 4 ô/hàng: số ngắn, không cần ô to
+            cols = list(st.columns(8, gap="small", vertical_alignment="bottom")) + list(st.columns([1.2, 0.8, 1.2, 1.1, 2.6, 1.3], gap="small", vertical_alignment="bottom"))   # 8 ô số/hàng
             keys = ["end", "buy", "pay", "mgmt", "tax", "vat", "trans"]
-            labels = {"end": "END USER (%)", "buy": "BUYER (%)", "tax": "THUẾ NK (%)", "vat": "VAT tính chi phí (%)",
-                      "pay": "PAYBACK (%)", "mgmt": "QUẢN LÝ (%)", "trans": "VẬN CHUYỂN (VND/dòng)"}
+            labels = {"end": "End user %", "buy": "Buyer %", "tax": "Thuế NK %", "vat": "VAT %",
+                      "pay": "Payback %", "mgmt": "Quản lý %", "trans": "V.chuyển/dòng"}
             params = {}
             for i, k in enumerate(keys):
                 default_val = st.session_state.get(f"pct_{k}", "0")
@@ -15718,30 +15731,30 @@ if t3:
                 params[k] = local_parse_money(val)
             r1, r2 = cols[7], cols[8]
             st.session_state.setdefault("input_rate", str(st.session_state.get("pct_rate", "")))
-            rate_in = r1.text_input("TỶ GIÁ RMB", key="input_rate", help="Để trống = lấy tỷ giá theo kho")
+            rate_in = r1.text_input("Tỷ giá RMB", key="input_rate", help="Để trống = lấy tỷ giá theo kho")
             st.session_state["pct_rate"] = rate_in
             params["rate"] = local_parse_money(rate_in)
             ROUND_OPTS = {"Không làm tròn": 0, "Làm tròn lên 100": 100, "Làm tròn lên 1.000": 1000, "Làm tròn lên 10.000": 10000}
-            round_step = ROUND_OPTS[r2.selectbox("Làm tròn GIÁ BÁN", list(ROUND_OPTS), key="q_round")]
+            round_step = ROUND_OPTS[r2.selectbox("Làm tròn giá", list(ROUND_OPTS), key="q_round")]
             r3 = cols[9]
             st.session_state.setdefault("input_cit", str(st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}"))
-            cit_in = r3.text_input("THUẾ TNDN (%)", key="input_cit",
+            cit_in = r3.text_input("TNDN %", key="input_cit",
                                    help="Chỉ để ước tính LÃI SAU THUẾ – không ảnh hưởng giá bán")
             st.session_state["pct_cit"] = cit_in
             params["cit"] = local_parse_money(cit_in)
             st.session_state.setdefault("q_nondeduct", list(NONDEDUCT_DEFAULT))
-            nondeduct = st.multiselect("Chi KHÔNG hóa đơn (không trừ thuế)", list(NONDEDUCT_OPTS), key="q_nondeduct",
+            nondeduct = cols[12].multiselect("Chi KHÔNG hóa đơn", list(NONDEDUCT_OPTS), key="q_nondeduct",
                                        help="Các khoản này không được trừ khi tính thuế TNDN -> thuế tính trên cả phần đó")
             qdf_ = st.session_state.quote_df
             # Loại hàng (Machine / Spare part / Service...): mặc định cho dòng chưa chọn + nút áp cho tất cả; sửa từng dòng ở cột 'Loại hàng'
             lc1, lc2 = cols[10], cols[11]
-            cat_default = lc1.selectbox("LOẠI HÀNG mặc định", PRODUCT_CATS, index=PRODUCT_CATS.index("Service" if is_service else "Spare part"),
+            cat_default = lc1.selectbox("Loại hàng", PRODUCT_CATS, index=PRODUCT_CATS.index("Service" if is_service else "Spare part"),
                                         key=f"q_cat_default_{quote_mode}", help="Dùng cho dòng chưa chọn loại. Mặt hàng đã báo trước đây tự lấy loại cũ.")
-            if not qdf_.empty and lc2.button("↻ Áp loại cho mọi dòng", key="btn_cat_all", help=f"Đặt loại hàng '{cat_default}' cho tất cả dòng", width="stretch"):
+            if not qdf_.empty and lc2.button("↻ Áp mọi dòng", key="btn_cat_all", help=f"Đặt loại hàng '{cat_default}' cho tất cả dòng", width="stretch"):
                 qdf_[CAT_COL] = cat_default
                 st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                 st.toast(f"Đã đặt loại hàng '{cat_default}' cho {len(qdf_)} dòng", icon="✅")
-            apply_all_costs = st.button("Apply cấu hình chi phí", key="q_apply_costs", type="primary",
+            apply_all_costs = cols[13].button("✓ Apply chi phí", width="stretch", key="q_apply_costs", type="primary",
                                         help="Tính lại tiền cho tất cả dòng trong bảng đang làm.")
             candidate_params = dict(params, round_step=round_step)
             profile_key = f"_quote_cost_profile_{quote_mode}"
@@ -15974,11 +15987,11 @@ if t3:
                     "VD: buy*1,1 · ap x 1.2 · RMB*3650*1.3 · (buy+50000)/0.9")
     # Nằm trong nút xổ xuống '🧮 Công thức giá' cạnh Cấu hình chi phí (user 26/10: gọn sang 1 bên); mỗi ô nhập + nút cùng 1 hàng
     _pop_f = _cfg_right   # 16/11: Công thức giá hiện luôn bên phải Cấu hình chi phí (trước là nút xổ xuống bên dưới)
-    _pop_f.markdown("**🧮 Công thức giá** · áp cho tất cả dòng")
+    _pop_f.markdown("**🧮 Công thức giá** (mọi dòng)")
     c_form1, c_form2, c_form3 = _pop_f.container(), _pop_f.container(), _pop_f.container()
     with c_form1:
         _fi, _fb = st.columns([2.3, 1.5], vertical_alignment="bottom")
-        ap_f = _fi.text_input("Công thức AP", key="f_ap", placeholder="vd BUY*1.1", help=FORMULA_HELP)
+        ap_f = _fi.text_input("Công thức AP", key="f_ap", placeholder="Công thức AP · vd BUY*1.1", label_visibility="collapsed", help=FORMULA_HELP)
         if _fb.button("Apply AP", width="stretch"):
             if "__formulas" not in st.session_state.quote_df: st.session_state.quote_df["__formulas"] = [{} for _ in range(len(st.session_state.quote_df))]
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
@@ -16004,7 +16017,7 @@ if t3:
 
     with c_form2:
         _fi, _fb = st.columns([2.3, 1.5], vertical_alignment="bottom")
-        unit_f = _fi.text_input("Công thức giá bán (Unit)", key="f_unit", placeholder="vd AP*1.2", help=FORMULA_HELP)
+        unit_f = _fi.text_input("Công thức giá bán (Unit)", key="f_unit", placeholder="Công thức giá bán · vd AP*1.2", label_visibility="collapsed", help=FORMULA_HELP)
         if _fb.button("Apply Unit", width="stretch"):
             if "__formulas" not in st.session_state.quote_df: st.session_state.quote_df["__formulas"] = [{} for _ in range(len(st.session_state.quote_df))]
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")

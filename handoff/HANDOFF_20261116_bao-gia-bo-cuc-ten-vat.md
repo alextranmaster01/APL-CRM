@@ -19,3 +19,8 @@
 ## Lưu ý
 - Tự mở nháp chỉ khi bảng đang trống và chỉ nháp của chính user (owner); nháp cũ trước 16/11 không có owner → vẫn mở tay ở "📝 Nháp".
 - Thêm widget mới ở tab Báo giá mà cần giữ khi đổi tab → thêm key vào danh sách `_q_widget_keep`.
+
+## 16/11 lần 2 – thu nhỏ ~50% (anh Alex)
+- Khối bọc `st.container(key="q_cfg_box")`; CSS gọn riêng `.st-key-q_cfg_box` (chữ 11–12px, ô 30px, gap 4–6px, không xuống hàng); loại khối này khỏi rule chung "đủ chữ" (`:not(... .st-key-q_cfg_box *)` dòng ~1108).
+- Hàng 1: 8 ô số (End user, Buyer, Payback, Quản lý, Thuế NK, VAT, V.chuyển, Tỷ giá); hàng 2: Làm tròn, TNDN, Loại hàng, Áp mọi dòng, Chi không HĐ, ✓ Apply chi phí. Công thức AP/Unit nhãn gộp vào placeholder.
+- Cao 378px → 202px (−47%). Ảnh: project-files audit/cau_hinh_nho_20261116/truoc_sau.png.
