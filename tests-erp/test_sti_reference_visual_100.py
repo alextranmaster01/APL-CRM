@@ -172,6 +172,10 @@ DATA_CHANGES_20261106 = {
     # 15/11 sắp xếp tab theo workflow: Tracking bỏ Lịch sử → Hóa đơn ✅ Đã thu xong + Quản lý PO ✅ Hoàn tất (handoff/HANDOFF_20261115_sap-xep-workflow.md)
     "render_paid_done", "render_bbgh", "po_master", "po_dossier",
     # 15/11 thanh tiến độ 8 bước dùng chung (erp_po_flow, tests/test_po_flow.py)
+    # 16/11 LƯU báo giá = Lịch sử + giá mua vào Kho, trùng hết -> hỏi ghi đè (tests-audit/e2e_luu_bg_kho)
+    "quote_stock_plan", "quote_same_stock_rows",
+    # 16/11 main đã đổi nhưng chưa khai báo (Excel báo giá số lượng / tìm chung thanh đầu) – thêm để test xanh lại
+    "fill_entity_quote", "quote_autofit_sheet", "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     # 16/11 ô NCC bấm chọn / gõ lọc + English name for customs 1 bảng gốc (handoff/HANDOFF_20261116_chon-ncc-ten-hq.md)
     "supplier_options", "customs_key", "customs_names", "customs_name_of", "vat_name_of", "customs_fill", "customs_save", "render_payments",
     # 16/11 Giám đốc/Admin xem dữ liệu mọi user: 'Khách của tôi' mặc định tắt (handoff/HANDOFF_20261116_admin-xem-tat-ca.md)
