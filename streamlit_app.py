@@ -5781,7 +5781,9 @@ def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
             region = merged.get((r, c))
             if region and (region.min_row != r or region.min_col != c): continue
             text = safe_str(cell.value)
-            if not text or text.startswith("="): continue
+            if not text: continue
+            align = copy(cell.alignment); align.wrap_text = True; align.vertical = "top"; cell.alignment = align
+            if text.startswith("="): continue
             size = float(cell.font.sz or 11)
             font = font_for(size, bool(cell.font.b))
             end_col = region.max_col if region else c
@@ -6061,6 +6063,30 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 if isinstance(v, str) and (r, c) not in merged_multi and ws.cell(r, c + 1).value not in (None, ""):
                     need = max(need, len(v.strip()) + 1)
             ws.column_dimensions[L(c)].width = round(max(6, min(widths[c], need + 3)), 1)
+    # Long descriptions can use adjacent empty code/specs cells without changing
+    # template column widths (which also position the company header and totals).
+    if "name" in cols:
+        nc = cols["name"]
+        optional = {cols[k] for k in ("code", "specs") if k in cols}
+        for rr in range(start, end + 1):
+            text = safe_str(ws.cell(rr, nc).value)
+            if len(text) < 80 and "\n" not in text: continue
+            regions = list(ws.merged_cells.ranges)
+            own = next((m for m in regions if m.min_row <= rr <= m.max_row and m.min_col <= nc <= m.max_col), None)
+            if own and (own.min_row != rr or own.max_row != rr or own.min_col != nc): continue
+            right = own.max_col if own else nc
+            while right + 1 in optional:
+                cc = right + 1
+                region = next((m for m in regions if m.min_row <= rr <= m.max_row and m.min_col <= cc <= m.max_col), None)
+                if region and (region.min_row != rr or region.max_row != rr or region.min_col != cc): break
+                stop = region.max_col if region else cc
+                if any(ws.cell(rr, k).value not in (None, "") for k in range(cc, stop + 1)): break
+                right = stop
+            if right > (own.max_col if own else nc):
+                for region in regions:
+                    if region.min_row == rr == region.max_row and nc <= region.min_col <= region.max_col <= right:
+                        ws.unmerge_cells(str(region))
+                ws.merge_cells(start_row=rr, start_column=nc, end_row=rr, end_column=right)
     quote_autofit_sheet(ws, hdr, total_r - 1, pcol, grow=False)   # form pháp nhân: không nới cột lại (chữ in ≥ 72%, không tự đổi dọc → ngang)
     put_document_number(ws, info.get("quote_no"), header_row=hdr)
     excel_print_setup(ws, header_row=hdr, last_col=pcol)
