@@ -92,3 +92,16 @@ def test_discovery_accepts_text_models_without_flash_in_name(monkeypatch):
     monkeypatch.setattr(H.httpx, 'get', lambda *a, **kw: Response())
     assert H.flash_models('fake', 'nonflash') == ['gemini-current-text']
 
+
+def test_admin_diagnostics_redact_key_in_provider_error(monkeypatch):
+    key = 'SECRET-test-only'
+    monkeypatch.setattr(H, '_secret', lambda name: key)
+    class Response:
+        def __init__(self, code, body): self.status_code, self.body = code, body
+        def json(self): return self.body
+    monkeypatch.setattr(H.httpx, 'get', lambda *a, **kw: Response(200, {'models': []}))
+    monkeypatch.setattr(H.httpx, 'post', lambda *a, **kw: Response(403, {'error': {'message': key + ' not permitted'}}))
+    result = H.model_diagnostics()
+    assert result['status'] == 200 and result['generate_status'] == 403
+    assert key not in str(result) and '<REDACTED>' in result['generate_error']
+
