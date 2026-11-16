@@ -8,6 +8,7 @@ def clean():
     H.ask_gemini.clear()
     H._GOOD.clear()
     H._DEAD.clear()
+    H._REPLACEMENTS.clear()
 
 
 def test_timeout_recovers_using_different_fast_model(monkeypatch):
@@ -104,4 +105,20 @@ def test_admin_diagnostics_redact_key_in_provider_error(monkeypatch):
     result = H.model_diagnostics()
     assert result['status'] == 200 and result['generate_status'] == 403
     assert key not in str(result) and '<REDACTED>' in result['generate_error']
+
+
+def test_retired_model_follows_google_replacement_even_if_not_in_listing(monkeypatch):
+    calls = []
+    class Response:
+        def __init__(self, status, body): self.status_code, self.body, self.text = status, body, str(body)
+        def json(self): return self.body
+    def post(url, **kwargs):
+        calls.append(url)
+        if 'gemini-3.5-flash-lite:' in url:
+            return Response(200, {'candidates': [{'content': {'parts': [{'text': '1. Bấm\nMỤC: -\nTAB: -'}]}}]})
+        return Response(404, {'error': {'message': 'This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features.'}})
+    monkeypatch.setattr(H.httpx, 'post', post)
+    monkeypatch.setattr(H, 'flash_models', lambda *a: [])
+    assert H.ask_gemini('retired model', '', 'guide', 'fake')[0] == '1. Bấm'
+    assert len(calls) == 2 and 'gemini-3.5-flash-lite:' in calls[-1]
 
