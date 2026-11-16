@@ -77,14 +77,14 @@ def ordered(pn):
 
 def shipping(pn, rng):
     if trk(pn).get("status") != "Ordered": return
-    a = page("Tracking", bill_po=pn, bill_awb=f"{rng.randint(10**9, 10**10 - 1)}", bill_car="DHL")
+    a = page("Tracking", _erp_section_tracking_bill=True, bill_po=pn, bill_awb=f"{rng.randint(10**9, 10**10 - 1)}", bill_car="DHL")
     a = btn(a, "btn_bill_save"); t = trk(pn)
     check(pn, "gán bill -> Shipping + AWB", t.get("status") == "Shipping" and t.get("awb"), a)
 
 
 def arrived(pn):
     if trk(pn).get("status") in ("Arrived", "Delivered"): return
-    a = page("Tracking", rcv_pn=pn); a = btn(a, "btn_rcv_pn")
+    a = page("Tracking", sel_po_act=pn); a = btn(a, "btn_rcv_pn")   # 16/11: ô "Nhận hàng" gộp vào form PO đã tick
     t = trk(pn); so = g.get("db_supplier_orders", f"po_number=eq.{pn}")
     check(pn, "nhận hàng -> Arrived + SL nhận đủ", t.get("status") == "Arrived" and all(float(r["qty_received"] or 0) >= float(r["qty"]) for r in so), a)
 

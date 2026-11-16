@@ -61,9 +61,9 @@ def test_tracking_expanders_are_role_gated_and_lazily_rendered():
     for marker in ("tracking_shipments", "tracking_ecus", "tracking_customs_valuation",
                    "tracking_qc"):
         assert marker in area
-    assert 'if "Invoice(HQ)" in _role_pages:' in area
-    assert 'if _erp_section_fold("📑 Tờ khai hải quan (ECUS)"' in area
-    assert "render_customs_decl()" in area
+    assert '_hq = "Invoice(HQ)" in _role_pages' in area
+    assert '_hq and _erp_section_fold("📑 Tờ khai hải quan (ECUS)"' in area   # 16/11: nút gọn cùng 1 hàng (fold_row)
+    assert "if _o_ecus: render_customs_decl()" in area
     assert "render_qc()" in area
     assert "with st.expander(" not in area  # no nested expander for form widgets
     assert 'expanded=_customs_focus' in area
