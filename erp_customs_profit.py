@@ -1,6 +1,8 @@
 """2 mức lãi. Lý thuyết = profit_vnd (bảng chi phí PO).
 16/11 anh Alex: giá nhập khai = giá bán − 5% profit − thuế NK% (của giá bán) = bán × (HQ_RATE − t); HQ_RATE = 1 − %profit (sửa được).
-Net Profit mọi tab lấy theo HQ. 1 hàm gốc, chỉ đọc. VAT NK, chi phí khác giữ nguyên bảng chi phí PO."""
+16/11 anh Alex chốt 2 mức: (1) lãi theo báo giá = profit thật (Profit(VND) bảng chi phí PO);
+(2) lãi SỔ SÁCH = giá bán − giá khai HQ − thuế NK theo giá khai (≈ %profit). End user, Buyer, GAP, phí quản lý, VAT NK, cước…
+KHÔNG phải chi phí trên sổ sách nên KHÔNG trừ ở mức (2). 1 hàm gốc, chỉ đọc."""
 import json
 from decimal import Decimal, InvalidOperation
 
@@ -53,9 +55,9 @@ def declared(item, rate=HQ_RATE, t=None):
 
 
 def gap(item, rate=HQ_RATE, t=None):
-    """Lãi HQ − lãi lý thuyết = (giá mua + thuế NK theo PO) − (giá khai + thuế NK theo giá khai)."""
+    """Lãi sổ sách − lãi báo giá. Lãi sổ sách = giá bán − giá khai − thuế NK theo giá khai (không trừ End user/Buyer/GAP/... – anh Alex 16/11)."""
     dv, dt = declared(item, rate, t)
-    return _d(item.get(BUY)) + _d(item.get(TAX)) - dv - dt
+    return _d(item.get(SALE)) - dv - dt - _d(item.get('Profit(VND)'))
 
 
 def hq_item(item, rate=HQ_RATE, t=None):

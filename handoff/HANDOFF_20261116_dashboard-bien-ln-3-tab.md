@@ -39,3 +39,18 @@ Cùng lỗi nhân bản ở: `erp_expenses._items` (cost_report tab Chi phí), `
 Theo giá khai HQ (giá khai = giá bán × (95% − thuế%)), lãi gần như = 5% − các phí (End user, Buyer, quản lý, VAT, cước) nên âm (main −16%).
 Theo giá mua thật = +33,2%. Anh chọn Dashboard hiện số nào làm số chính (đã hỏi trong thread). Đổi: KPI c3/c4 trong khối `if _dt == DASH_TABS[0]`.
 Dữ liệu: nên lưu PO kiểu chuẩn (full_data chỉ ở dòng đầu) – code giờ chịu được cả 2 kiểu.
+
+## Đợt 2 (16/11 23:35) – anh Alex chọn số chính THEO GIÁ MUA THẬT
+KPI "Lợi nhuận sau phí"/"Biên lợi nhuận" Dashboard: số chính = `profit_th`/`margin_th` (bảng chi phí PO, cùng chi bổ sung), dòng phụ = theo giá khai HQ.
+Main: +33,2% (phụ −16%). Các màn khác (Chi phí, exec_summary, KPI lợi nhuận gộp) vẫn theo HQ như rule 15/11 – chưa đổi.
+e2e: biên chính 40,2% / phụ −18,2% (dữ liệu mô phỏng) PASS; 4152 PASS.
+
+## Đợt 3 (16/11 23:45) – anh Alex CHỐT 2 mức lãi
+1. Theo báo giá = profit thật (Profit(VND) bảng chi phí PO) → SỐ CHÍNH Dashboard.
+2. Sổ sách = giá bán − giá khai HQ − thuế NK theo giá khai (≈ %profit, mặc định 5%, chỉnh được ở Bảng giá khai NK).
+   End user, Buyer, GAP, phí quản lý, VAT NK, cước, payback KHÔNG là chi phí sổ sách → không trừ.
+- `erp_customs_profit.gap` = (bán − khai − thuế khai) − Profit → with_hq/hq_item/po_view/Dashboard/Quản lý PO/exec_summary dùng chung.
+- `erp_expenses.BOOK_EXCLUDED`: cost_report (tab Chi phí) đặt các khoản trên = 0 ở Net sổ sách, ghi chú "Không phải chi phí sổ sách"; net_theory giữ lãi báo giá.
+- Main: báo giá 98,2tr / 295,4tr = 33,2%; sổ sách 18,2tr = 6,2%.
+- Test: test_expense_cost_report cập nhật; tests/test_hq_dedupe_full_data.py::test_book_profit_excludes_enduser_buyer_gap; 4153 PASS; e2e ALL PASS (chính 40,2%, sổ sách 5,8%).
+- Còn: điều chỉnh vận chuyển thực tế (ship_delta) và chi bổ sung vẫn áp cho cả 2 mức Net ở tab Chi phí.
