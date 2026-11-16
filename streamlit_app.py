@@ -9725,7 +9725,7 @@ def placing_level(text):
 
 # 16/11 anh Alex: trạng thái PO = ô màu ngắn (thang màu) thay cột chữ "Đang ở tab". (nhãn, màu, tab đang xử lý)
 PO_STAGE_SCALE = [("Đặt NCC", "#3b82f6", "Quản lý PO"), ("Hàng về", "#eab308", "Tracking"), ("Giao khách", "#f97316", "Tracking"),
-                  ("Thu tiền", "#a855f7", "Hóa đơn"), ("Hoàn tất", "#22c55e", "✅ Hoàn tất")]
+                  ("Thu tiền", "#a855f7", "Hóa đơn"), ("Hoàn tất", "#22c55e", "✅ Hoàn tất"), ("Chỉ doanh số", "#94a3b8", "chưa theo dõi")]
 PO_STAGE_ICON = {"Đặt NCC": "🟦", "Hàng về": "🟨", "Giao khách": "🟧", "Thu tiền": "🟪", "Hoàn tất": "🟩", "Chỉ doanh số": "⬜"}
 
 def po_where(g, closed=False):
@@ -13452,19 +13452,19 @@ def render_po_register(bar=None):
     table, identities = [], []
     if mode == "PO khách":
         for g in visible:
-            table.append({"Số PO": g["number"], "Trạng thái": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
+            table.append({"Số PO": g["number"], "_stage": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
                 "Sale": g["sales"] or "Chưa gán sale", "Người lưu": ", ".join(sorted({safe_str(r.get("created_by")) for r in g["rows"] if safe_str(r.get("created_by"))})) or "-",
                 "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
                 "Đặt NCC": g["placing"], "Nhận từ NCC": g["receiving"], "Giao khách": g["delivery"],
                 "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"],
                 **({"Hoàn tất": (lambda x: "✅ Đủ" if x[0] >= x[1] else f"🟡 {x[0]}/{x[1]}")(PF.score(po_flow_of(g, flow=_flow)))} if done_mode else {})})
             identities.append((g["key"], ""))
-        if table and not done_mode: po_stage_legend()
+        if table: po_stage_legend()
         if done_mode: table = [{"Số PO": r["Số PO"], "Hoàn tất": r["Hoàn tất"], **{k: v for k, v in r.items() if k not in ("Số PO", "Hoàn tất")}} for r in table]   # nhãn 🟡 x/8 ngay cạnh số PO
         st.caption(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
                    + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết."))
         if done_mode and table:
-            st.download_button("⬇ Xuất Excel", lambda d=pd.DataFrame(table): xlsx_bytes({"PO hoan tat": d}), f"PO_HOAN_TAT_{datetime.now():%Y%m%d}.xlsx", key="dl_po_done")
+            st.download_button("⬇ Xuất Excel", lambda d=pd.DataFrame(table).drop(columns="_stage", errors="ignore"): xlsx_bytes({"PO hoan tat": d}), f"PO_HOAN_TAT_{datetime.now():%Y%m%d}.xlsx", key="dl_po_done")
     else:
         allowed = {g["key"] for g in visible}
         sg = {}
@@ -13544,7 +13544,12 @@ def render_po_register(bar=None):
         st.session_state["_po_reg_selected"] = identities[selected[0]] if selected and 0 <= selected[0] < len(identities) else None
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
-    st.dataframe(pd.DataFrame(table), key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
+    _df = pd.DataFrame(table)
+    if "_stage" in _df:   # 16/11 anh Alex: CẢ DÒNG PO tô màu theo công đoạn (thang màu ở trên), không tốn cột chữ
+        _bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, _ in PO_STAGE_SCALE}
+        _st = list(_df.pop("_stage"))
+        _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}4d" if _st[r.name] in _bg else ""] * len(r), axis=1)
+    st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
                  width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
     selected = st.session_state.get("_po_reg_selected")
     chosen = next((g for g in visible if selected and g["key"] == selected[0]), None)
