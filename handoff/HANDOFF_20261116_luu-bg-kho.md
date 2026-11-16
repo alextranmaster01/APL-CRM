@@ -21,3 +21,8 @@
 ## Lưu ý
 - Thêm DB đọc chỉ khi bấm Lưu/Ghi đè (_read_table crm_purchases), không thêm đọc mỗi lần bấm khác.
 - Việc dở: lưới Cấu hình chi phí (8 ô 1 hàng, ô chọn không cắt chữ, Công thức giá thẳng mép) chưa làm.
+
+## Phần 2 – Lưới Cấu hình chi phí (PR #299)
+- Khối `q_cfg_box`: 3 hàng `st.columns(..., gap=None)` cùng thang 8 đơn vị trái + Công thức giá (_F=2.6) + nút (_B=1.4); `_cfg_rows` truyền ô/nút sang khối KHỐI FORMULA BUTTONS (c_form1..3). Padding cột 6px trong CSS thay gap → ô 2 đơn vị = đúng 2 ô 1 đơn vị, mép thẳng.
+- Làm tròn hiện ngắn (format_func, giá trị lưu giữ nguyên); CSS select gọn, tag không cắt; <1250px ẩn nút x tag. Nút "🎯 Theo % lãi" (sửa staging_full_chain.py theo nhãn mới).
+- Test tests-audit/e2e_luu_bg_kho/apptest_cau_hinh_luoi.py; đo mép Playwright 1440/1100: cột trùng nhau, 0 ô chọn bị cắt. Ảnh audit/cau_hinh_luoi_v2_20261116/.
