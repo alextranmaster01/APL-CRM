@@ -9723,6 +9723,15 @@ def placing_level(text):
     if not m: return "todo"
     return "done" if m[1] == m[2] and "chưa phủ" not in text else "doing"
 
+def po_where(g, closed=False):
+    """16/11 anh Alex: PO đã chuyển công đoạn phải ghi rõ ĐANG Ở TAB NÀO. Chỉ dùng trường sẵn của nhóm PO (không đọc DB, không dựng timeline)."""
+    if closed or g.get("stage") == "Closed": return "✅ Hoàn tất (Quản lý PO)"
+    if g.get("stage") == "Chỉ doanh số / chưa theo dõi": return "Quản lý PO · chỉ doanh số"
+    if placing_level(safe_str(g.get("placing"))) not in ("done", "na"): return "Quản lý PO · đặt NCC"
+    if g.get("receiving") in ("Chưa nhận", "Nhận một phần"): return "→ Tracking · chờ hàng về"
+    if g.get("delivery") != "Đã giao đủ": return "→ Tracking · giao khách"
+    return "→ Hóa đơn & Chứng từ · thu tiền"
+
 def po_timeline(g, outcomes, docs, sup_pays=None):
     """8 bước 1 PO khách (+ Trả NCC khi có sup_pays) -> [(bước, trạng thái chữ, mức: done/doing/todo/na, trang để xử lý)]."""
     num = safe_str(g["number"]).upper()
@@ -13430,7 +13439,7 @@ def render_po_register(bar=None):
     table, identities = [], []
     if mode == "PO khách":
         for g in visible:
-            table.append({"Số PO": g["number"], "Khách hàng": g["customer"], "Ngày PO": g["date"],
+            table.append({"Số PO": g["number"], "Đang ở tab": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
                 "Sale": g["sales"] or "Chưa gán sale", "Người lưu": ", ".join(sorted({safe_str(r.get("created_by")) for r in g["rows"] if safe_str(r.get("created_by"))})) or "-",
                 "Số dòng": len(g["rows"]), "Giá trị PO (VND)": g["value"],
                 "Đặt NCC": g["placing"], "Nhận từ NCC": g["receiving"], "Giao khách": g["delivery"],
