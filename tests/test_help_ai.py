@@ -1,0 +1,63 @@
+"""❓ Hỏi cách dùng: file hướng dẫn đúng khoá trang, tìm từ khoá ra đúng tab, Gemini chỉ nhận câu hỏi + hướng dẫn, lỗi API thì tự tìm từ khoá."""
+import re, json
+from pathlib import Path
+import pytest
+import erp_help_ai as H
+
+ROOT = Path(__file__).resolve().parents[1]
+ALL_PAGES = json.loads(re.search(r"^ALL_PAGES = (\[.*?\])", (ROOT / "streamlit_app.py").read_text(encoding="utf-8"), re.M)[1])
+
+def secs(): return H.guide()[1]
+
+def test_guide_sections_use_real_pages():
+    s = secs(); assert len(s) >= 15
+    assert {x["page"] for x in s} - {"-"} <= set(ALL_PAGES)
+    assert len(H.guide()[0]) < 30000   # gửi kèm mỗi câu hỏi: giữ gọn
+
+MERGED = {"Báo cáo quản trị", "Invoice(HQ)", "Issue"}   # trang gộp vào trang khác (NAV_MERGED), hướng dẫn nằm ở trang chính
+def test_every_page_has_guide():
+    """Thêm tab mới mà quên viết hướng dẫn → đỏ (Ask APL CRM không trả lời được)."""
+    assert set(ALL_PAGES) - MERGED - {x["page"] for x in secs()} == set()
+
+@pytest.mark.parametrize("q,page", [
+    ("làm sao đặt hàng NCC", "Quản lý PO"), ("xuat hoa don cho khach", "Hóa đơn & Chứng từ"), ("trả tiền nhà cung cấp", "Hóa đơn & Chứng từ"),
+    ("tạo báo giá mới", "Báo giá"), ("gắn tờ khai hải quan", "Tracking"), ("tạo biên bản giao hàng", "Tracking"),
+    ("nhập chi phí", "Chi phí"), ("đổi mật khẩu", "-"), ("phân quyền người dùng", "Người dùng"), ("thêm khách hàng mới", "Master data"),
+    ("ngân sách dự án", "Dự án"), ("khôi phục PO đã xoá", "Quản lý PO"), ("tồn kho", "Kho hàng")])
+def test_keyword_search(q, page, monkeypatch):
+    monkeypatch.setattr(H, "_secret", lambda n: "")
+    hits = H.search(q, secs())
+    assert (hits[0]["page"] if page == "-" else H.answer(q)["page"]) == page
+
+def test_no_key_falls_back(monkeypatch):
+    monkeypatch.setattr(H, "_secret", lambda n: "")
+    a = H.answer("đặt hàng NCC", "Dashboard"); assert a["src"] == "kw" and a["page"] == "Quản lý PO"
+    assert H.answer("xyzqw", "")["src"] == "none"
+
+class R:
+    def __init__(s, code, js): s.status_code, s._js = code, js
+    def json(s): return s._js
+    def raise_for_status(s):
+        if s.status_code >= 400: raise RuntimeError(s.status_code)
+
+def test_gemini_payload_and_parse(monkeypatch):
+    H.ask_gemini.clear(); sent = []
+    def post(url, headers, json, timeout):
+        sent.append((url, headers, json))
+        if "flash-latest" in url: return R(404, {})
+        return R(200, {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC\nTAB: Quản lý PO"}]}}]})
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K123" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("Làm sao đặt NCC?", "Việc của tôi")
+    assert a == {"text": "1. Vào Quản lý PO\n2. Bấm 🏭 Đặt hàng NCC", "page": "Quản lý PO", "src": "ai"}
+    assert [u.split("/models/")[1] for u, *_ in sent] == ["gemini-flash-latest:generateContent", "gemini-2.5-flash:generateContent"]
+    url, hd, body = sent[-1]
+    assert hd == {"x-goog-api-key": "K123"} and "K123" not in url   # key không nằm trên URL
+    assert body["contents"][0]["parts"][0]["text"] == "(Đang ở tab: Việc của tôi)\nLàm sao đặt NCC?"
+    assert body["system_instruction"]["parts"][0]["text"].endswith(H.guide()[0])
+    n = len(sent); H.answer("Làm sao đặt NCC?", "Việc của tôi"); assert len(sent) == n   # câu hỏi lặp lại: không gọi API lần 2
+
+def test_gemini_error_falls_back(monkeypatch):
+    H.ask_gemini.clear()
+    monkeypatch.setattr(H.httpx, "post", lambda *a, **k: R(429, {}))
+    monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and a["page"] == "Hóa đơn & Chứng từ"
