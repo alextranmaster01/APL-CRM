@@ -37,3 +37,9 @@ Dựa trên "command bar" của Microsoft Fluent + "top app bar" Material 3 + Ap
 
 ## 4. Kiểm tra trước khi merge
 - `tests-audit/e2e_bo_cuc/e2e_thanh_hanh_dong.js`: mọi tab đúng 1 thanh, nút phải căn phải, ≤1 nút chính, ↻ 🔍 🔔 bấm ngay (kể cả khi đã cuộn trang).
+
+## 5. Lưới ô nhập (anh Alex 16/11: "cái dài cái ngắn, nhìn loạn mắt")
+- Mọi form nhập dựng bằng `grid_row(*spans, n=4)` (erp_grid.py): cả form chung 1 lưới n cột đều, mỗi ô chiếm 1 hoặc vài cột → mép trái/phải các hàng luôn thẳng nhau.
+- Mặc định lưới 4 cột; form ít ô dùng `n=3`. Không trộn `st.columns(3)` rồi `st.columns(4)` / `[1,2,2]` trong cùng 1 form.
+- Ô dài (ghi chú, nội dung) = span 2; text_area / file_uploader để nguyên 1 hàng riêng. Hàng có checkbox: `valign="bottom"`.
+- Robot: `tests-audit/e2e_luoi_o_nhap/e2e_luoi.py` đo mép cột từng hàng (lệch ≤1px).

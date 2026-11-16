@@ -5,6 +5,7 @@ import re
 import hashlib
 import json
 import erp_customs_profit as HQ
+from erp_grid import grid_row
 
 CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Khác']
 ADDITIONAL = 'Chi bổ sung'
@@ -711,7 +712,7 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
         st.caption({FOR_PO: 'Chọn khách + PO (có sẵn hoặc gõ số PO mới). Tiền chia xuống từng item theo tỉ lệ trị giá, trừ vào lãi PO.',
                     FOR_CUS: 'Chọn khách, không gắn PO. Trừ vào lãi của khách đó.',
                     FOR_CO: 'Không gắn khách/PO. Trừ vào Net Profit của tháng chi.'}[level])
-    c1, c2, c3 = st.columns([1, 2, 2])
+    c1, c2, c3, c4 = grid_row(st=st)   # 16/11: lưới chuẩn 4 cột đều -> mọi ô thẳng hàng
     day = c1.date_input('Ngày chi', value=today, key=k('day'), format='DD/MM/YYYY')
     cus, po = COMPANY, ''
     if level != FOR_CO:
@@ -719,18 +720,17 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     if level == FOR_PO:
         po = c3.selectbox('PO khách', pos.get(key(cus), []), key=k(f'po_{key(cus)}'), index=None, accept_new_options=True,
                           placeholder='Chọn hoặc gõ số PO mới…') or ''
-    c4, c5 = st.columns([1, 3])
     cat = c4.selectbox('Khoản chi', CATEGORIES, key=k('cat'))
+    c5, c6, c7 = grid_row(2, 1, 1, st=st)
     detail = c5.text_input('Nội dung', key=k('detail'), placeholder='vd: Taxi giao hàng, ăn trưa với khách…')
-    c6, c7, c8 = st.columns([1, 2, 2])
     qty = c6.number_input('Số lượng', min_value=1.0, value=1.0, step=1.0, key=k('qty'))
     price = c7.number_input('Đơn giá (VND)', min_value=0.0, step=10000.0, format='%.0f', key=k('price'))
+    c8, c9, c10 = grid_row(1, 1, 2, st=st)
     scope0 = default_scope(cat, po)
     scope = c8.selectbox('Hạch toán', SCOPES, index=SCOPES.index(scope0), key=k(f'scope_{cat}_{bool(po)}'),
                          help='Chi bổ sung: trừ vào Net Profit. Chờ đối soát: chưa chốt. Vận chuyển thực tế: thay cước tạm tính của PO.')
     total = Decimal(str(qty)) * Decimal(str(price))
     c8.caption(f'Thành tiền: **{money(total)} VND** ({money_short(total)})')
-    c9, c10 = st.columns([1, 2])
     ref = c9.text_input('Số bill / tham chiếu', key=k('ref'), placeholder='không bắt buộc')
     bill = c10.file_uploader('Ảnh bill (không bắt buộc)', type=['png', 'jpg', 'jpeg'], key=k(f'bill_{nonce}'))
     if st.button('💾 Lưu khoản chi', type='primary', key=k('save')):
