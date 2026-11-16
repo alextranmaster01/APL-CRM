@@ -3881,7 +3881,7 @@ def plan_partner_codes(file_rows, crm_rows, kind, taken, owners, overwrite=False
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 def _map_hist_header(cells):
-    norm = [{norm_key(s), norm_key(re.sub(r"\(.*?\)", "", s))} - {""} for s in map(safe_str, cells)]
+    norm = hdr_keys(cells)
     m, used = {}, set()
     for f, keys in PRICE_HIST_KEYS.items():
         for k in keys:
@@ -5020,7 +5020,7 @@ _FOLLOW_HEAD = {"po_date": ["po date", "ngay po", "ngay dat hang", "order date"]
                 "deadline": ["han giao", "ngay giao", "delivery date", "due date", "eta", "deadline"], "note": ["remark", "ghi chu", "note"]}
 
 def _follow_map(header):
-    hs = [" ".join(re.sub(r"[^a-z0-9' ]", " ", " ".join(_vn_words(h).split())).split()) for h in header]
+    hs = [" ".join(re.sub(r"[^a-z0-9' ]", " ", " ".join(_vn_words(_cjk_hdr(h)).split())).split()) for h in header]
     m = {}
     for f, keys in _FOLLOW_HEAD.items():
         for k in keys:                       # ưu tiên đúng thứ tự từ khóa, cột trùng tên lấy cột đầu tiên
@@ -5208,7 +5208,7 @@ KHO_HEAD = {"no": ["no", "stt"], "po_date": ["podate", "ngaymua", "ngaypo", "ord
             "supplier_name": ["supplier", "nhacungcap", "ncc", "suppliername", "supp"],
             # 'P/N' trong file PROFIT thực chất là TÊN hàng (user đổi tên cột thành Name) -> đồng nghĩa của Name
             "item_code": ["partno", "partnumber", "itemcode", "code", "mahang", "codenoibo", "manoibo"], "item_name": ["name", "itemname", "tenhang", "partname", "pn"],
-            "specs": ["specs", "spec", "quycach", "specification"], "hev_code": ["hevcode"], "qty": ["qty", "quantity", "soluong"],
+            "specs": ["specs", "spec", "quycach", "specification", "thongso"], "hev_code": ["hevcode"], "qty": ["qty", "quantity", "soluong", "sl", "qnty", "qtty"],
             "imv_code": ["imvcode"], "po_unit_price_vnd": ["pounitpricevnd", "pounitprice"], "po_total_price_vnd": ["pototalpricevnd", "pototalprice"],
             "buying_price_rmb": ["buyingunitpricermb", "buyingunitprice", "buyrmb", "buyingpricermb"],
             "total_buying_price_rmb": ["buyingtotalpricermb", "totalbuyingpricermb", "totalrmb"],
@@ -5221,7 +5221,7 @@ KHO_NUM = ("qty", "buying_price_rmb", "total_buying_price_rmb", "exchange_rate",
            "po_unit_price_vnd", "po_total_price_vnd")
 
 def _kho_map(cells):
-    norm = [{norm_key(s), norm_key(re.sub(r"\(.*?\)", "", s))} - {""} for s in map(safe_str, cells)]
+    norm = hdr_keys(cells)
     m, used = {}, set()
     # New export distinguishes internal Code from customer Item Code.
     internal = next((i for i, hs in enumerate(norm) if hs & {"codenoibo", "manoibo"}), None)
@@ -5234,6 +5234,9 @@ def _kho_map(cells):
         for k in keys:
             i = next((i for i, hs in enumerate(norm) if k in hs and i not in used), None)
             if i is not None: m[f] = i; used.add(i); break
+    if "qty" not in m:
+        i = qty_col_loose(cells, norm, used)
+        if i is not None: m["qty"] = i
     return m
 
 def read_kho_file(data, default_rate=0.0):
@@ -6952,10 +6955,10 @@ def extract_excel_images(file_bytes, sheet_index=0):
 # --- ĐỌC FILE PO / RFQ: tự tìm dòng tiêu đề, chuẩn hóa tên cột, bỏ dòng tổng/dòng trống ---
 # Tên cột đã chuẩn hóa (bỏ dấu, bỏ ký tự đặc biệt, bỏ phần trong ngoặc). Thứ tự = độ ưu tiên.
 PO_FIELD_KEYS = {
-    "code": ["itemcode", "partnumber", "partno", "partnum", "materialcode", "mahang", "masp", "mavattu", "code", "sku", "part", "itemno"],
-    "name": ["itemname", "productname", "itemdescription", "description", "tenhang", "tensanpham", "tenvattu", "diengiai", "desc", "name"],
-    "specs": ["specs", "spec", "specification", "quycach", "thongso", "model", "specspartnumber", "specpartnumber"],
-    "qty": ["qty", "quantity", "soluong", "sl", "qtypcs", "estqty", "estimatedqty", "orderqty", "requestqty", "rfqqty"],
+    "code": ["itemcode", "partnumber", "partno", "partnum", "materialcode", "mahang", "mahanghoa", "masp", "mavattu", "mavt", "code", "sku", "part", "itemno"],
+    "name": ["itemname", "productname", "itemdescription", "description", "tenhang", "tenhanghoa", "tenhangmuc", "tensanpham", "tenvattu", "diengiai", "mota", "desc", "name"],
+    "specs": ["specs", "spec", "specification", "quycach", "thongso", "thongsokythuat", "model", "specspartnumber", "specpartnumber"],
+    "qty": ["qty", "quantity", "soluong", "sl", "qnty", "qtty", "qtypcs", "estqty", "estimatedqty", "orderqty", "requestqty", "rfqqty"],
     "unit_price": ["unitprice", "unitpricevnd", "dongia", "dongiavnd", "uprice", "unitcost", "price", "pricevnd"],
     "amount": ["amount", "amountvnd", "amt", "amtvnd", "thanhtien", "thanhtienvnd", "totalprice", "totalamount", "totalvnd", "total"],
     "po_no": ["pono", "ponumber", "sopo", "purchaseorderno", "orderno", "po"],
@@ -6979,12 +6982,42 @@ PRICE_HIST_KEYS = {
 def _norm_header(v):
     return norm_key(v)
 
+# Tiêu đề tiếng Trung -> từ khóa tiếng Anh (anh Alex 16/11: nhận cột Số lượng bằng Anh/Việt/Trung). Dài trước ngắn.
+_CJK_HDR = [("物料编码", "itemcode"), ("物料編碼", "itemcode"), ("零件号", "partno"), ("零件號", "partno"), ("料号", "partno"), ("料號", "partno"),
+            ("编码", "itemcode"), ("編碼", "itemcode"), ("编号", "itemcode"), ("編號", "itemcode"),
+            ("物料名称", "itemname"), ("物料名稱", "itemname"), ("产品名称", "itemname"), ("產品名稱", "itemname"), ("名称", "itemname"),
+            ("名稱", "itemname"), ("品名", "itemname"), ("规格型号", "specs"), ("規格型號", "specs"), ("规格", "specs"), ("規格", "specs"),
+            ("型号", "specs"), ("型號", "specs"), ("数量", "qty"), ("數量", "qty"), ("数目", "qty"), ("數目", "qty"),
+            ("单价", "unitprice"), ("單價", "unitprice"), ("金额", "amount"), ("金額", "amount"), ("总价", "amount"), ("總價", "amount"),
+            ("交货期", "leadtime"), ("交貨期", "leadtime"), ("交期", "leadtime"), ("序号", "no"), ("序號", "no"), ("单位", "unit"), ("單位", "unit"),
+            ("供应商", "supplier"), ("供應商", "supplier"), ("客户", "customer"), ("客戶", "customer"), ("采购单号", "pono"), ("採購單號", "pono"),
+            ("订单号", "pono"), ("訂單號", "pono"), ("订单日期", "orderdate"), ("訂單日期", "orderdate"), ("汇率", "exchangerate"), ("匯率", "exchangerate"),
+            ("币种", "currency"), ("幣種", "currency"), ("货币", "currency"), ("貨幣", "currency"), ("备注", "note"), ("備註", "note"),
+            ("图片", "image"), ("圖片", "image"), ("日期", "date")]
+_QTY_LOOSE = re.compile(r"[a-z]{0,8}(?:qty|qnty|qtty|quantity|soluong)[a-z]{0,8}")
+
+def _cjk_hdr(s):
+    s = safe_str(s)
+    if not re.search(r"[\u4e00-\u9fff]", s): return s
+    for cn, en in _CJK_HDR: s = s.replace(cn, f" {en} ")
+    return s
+
+def hdr_keys(cells):
+    """Bộ khóa chung cho MỌI ô tiêu đề Excel import (Anh/Việt/Trung, hoa/thường, dấu, khoảng trắng, ký tự lạ, phần trong ngoặc)."""
+    out = []
+    for c in cells:
+        s = _cjk_hdr(c)
+        out.append({norm_key(s), norm_key(re.sub(r"\(.*?\)", "", s))} - {""})
+    return out
+
+def qty_col_loose(cells, norm, used):
+    """Cột SL ghi kiểu khác ('Order Quantity', 'Qnty', 'Số lượng\nQuantity', '采购数量'): ô ngắn (≤3 từ) có chữ qty/quantity/số lượng."""
+    return next((i for i, c in enumerate(cells) if i not in used and len(_cjk_hdr(c).split()) <= 3
+                 and any(_QTY_LOOSE.fullmatch(h) for h in norm[i])), None)
+
 def _map_header_row(cells):
     """Map cột theo ĐỘ ƯU TIÊN tên cột (vd có cả 'Item code' và 'Item No.' thì lấy 'Item code' làm mã)."""
-    norm = []
-    for c in cells:
-        s = safe_str(c)
-        norm.append({norm_key(s), norm_key(re.sub(r"\(.*?\)", "", s))} - {""})
+    norm = hdr_keys(cells)
     m, used = {}, set()
     for field, keys in PO_FIELD_KEYS.items():
         for k in keys:
@@ -6996,6 +7029,9 @@ def _map_header_row(cells):
         if field in m: continue
         idx = next((i for i, hs in enumerate(norm) if i not in used and any(test(h) for h in hs)), None)
         if idx is not None: m[field] = idx; used.add(idx)
+    if "qty" not in m:
+        idx = qty_col_loose(cells, norm, used)
+        if idx is not None: m["qty"] = idx
     return m
 
 # Dòng ĐIỀU KIỆN THƯƠNG MẠI nằm lẫn dưới bảng hàng ('Bảo hành: 12 tháng', 'Giao hàng tại: …', 'Thời hạn thanh toán: …') – không phải hàng (user 25/10)
@@ -7048,15 +7084,16 @@ def table_to_po_lines(raw_rows):
     out = []
     for row in raw_rows[hdr_idx + 1:]:
         get = lambda f: safe_str(row[hmap[f]]) if f in hmap and hmap[f] < len(row) else ""
+        num = lambda f: to_float(row[hmap[f]]) if f in hmap and hmap[f] < len(row) else 0.0   # ô số Excel giữ nguyên (1.125 ≠ 1125)
         code, name, specs = get("code"), get("name"), get("specs")
         if pn_col is not None and pn_col < len(row) and not specs: specs = safe_str(row[pn_col])
         codes = {lbl: safe_str(row[j]) for j, lbl in extra if j < len(row) and safe_str(row[j])}
-        if any(norm_key(x).startswith(("total", "grandtotal", "tongcong")) for x in row) and not to_float(get("qty")) and not specs: break   # dòng TOTAL -> hết bảng hàng
+        if any(norm_key(x).startswith(("total", "grandtotal", "tongcong")) for x in row) and not num("qty") and not specs: break   # dòng TOTAL -> hết bảng hàng
         if not (code or name or specs or codes): continue          # dòng tổng / dòng trống / chữ ký
         if all(norm_key(x) in HDR_WORDS for x in (code, name, specs) if x): continue      # tiêu đề bảng lặp lại (sang trang)
         if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong")
                or _norm_header(x).startswith(("grandtotal", "subtotal", "tongcong")) for x in (code, name, specs)): continue
-        qty, price, amt = to_float(get("qty")), to_float(get("unit_price")), to_float(get("amount"))
+        qty, price, amt = num("qty"), num("unit_price"), num("amount")
         if is_terms_line(code, name, specs): continue
         if price == 0 and amt > 0 and qty > 0: price = round(amt / qty, 2)     # PO chỉ ghi Thành tiền
         out.append({"code": code, "name": name, "specs": specs, "qty": qty,
@@ -8071,12 +8108,22 @@ def office_po_pdf(data,extension):
         result=subprocess.run([exe,"--headless","--norestore","-env:UserInstallation="+(root/'profile').as_uri(),"--convert-to","pdf","--outdir",folder,str(src)],capture_output=True,timeout=90)
         return (root/'po.pdf').read_bytes() if result.returncode==0 and (root/'po.pdf').exists() else None
 
+def _xl_rows(frame):
+    """Ô Excel -> list dòng: ô SỐ giữ nguyên số (1.125 không bị đọc thành 1125 như khi ép chuỗi), ô khác thành chuỗi."""
+    def cell(v):
+        if isinstance(v, bool) or v is None: return "" if v is None else str(v)
+        if isinstance(v, (int, float, np.integer, np.floating)):
+            if v != v: return ""
+            return int(v) if float(v).is_integer() else float(v)
+        return str(v)
+    return [[cell(v) for v in r] for r in frame.values.tolist()]
+
 def read_po_file(fobj, known_codes=None):
     """Đọc Excel/CSV/PDF(có chữ). Trả về (DataFrame dòng hàng, thông báo)."""
     name = fobj.name.lower(); data = fobj.getvalue()
     try:
         if name.endswith((".xlsx", ".xls")):
-            raw = pd.read_excel(io.BytesIO(data), header=None, dtype=str).fillna("").values.tolist()
+            raw = _xl_rows(pd.read_excel(io.BytesIO(data), header=None, dtype=object))
         elif name.endswith(".csv"):
             raw = pd.read_csv(io.BytesIO(data), header=None, dtype=str).fillna("").values.tolist()
         elif name.endswith((".docx",".doc",".odt",".rtf")):
@@ -8120,7 +8167,7 @@ def read_po_file(fobj, known_codes=None):
     df, hmap = table_to_po_lines(raw)
     if df.empty and name.endswith((".xlsx", ".xls")):                 # sheet đầu không có bảng (vd sheet DIRECT ẩn của form NEXGA) -> thử sheet khác, sheet đang hiện trước
         try:
-            sheets = pd.read_excel(io.BytesIO(data), header=None, dtype=str, sheet_name=None)
+            sheets = pd.read_excel(io.BytesIO(data), header=None, dtype=object, sheet_name=None)
             order = list(sheets)
             try:
                 wb = load_workbook(io.BytesIO(data), read_only=True)
@@ -8128,7 +8175,7 @@ def read_po_file(fobj, known_codes=None):
                 order.sort(key=lambda t: (t != act, t not in vis))
             except Exception: pass
             for t in order[:12]:
-                df, hmap = table_to_po_lines(sheets[t].fillna("").values.tolist())
+                df, hmap = table_to_po_lines(_xl_rows(sheets[t]))
                 if not df.empty: break
         except Exception: pass
     if df.empty: return df, f"⚠️ {fobj.name}: không tìm thấy bảng hàng (cần cột Item code/Item name và Q'ty)."
@@ -8983,7 +9030,7 @@ def quote_read_file(fobj):
             if ws.sheet_state != "visible": continue
             header, mapping = None, {}
             for cells in ws.iter_rows(max_row=min(ws.max_row, 40)):
-                found = {c.column: aliases[norm_key(c.value)] for c in cells if norm_key(c.value) in aliases}
+                found = {c.column: aliases[norm_key(_cjk_hdr(c.value))] for c in cells if norm_key(_cjk_hdr(c.value)) in aliases}
                 profit_headers = len(found) >= 8 or any(norm_key(c.value) in ("partnumbercode", "tenhangmuc") for c in cells)
                 if profit_headers and "Q'ty" in found.values() and ("Item code" in found.values() or "Item name" in found.values()):
                     header, mapping = cells[0].row, found; break
