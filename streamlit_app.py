@@ -20877,7 +20877,7 @@ if t_docs:
                             _ok, _err = doc_link_po([_fr["PO"]], _ff, _ft, _fr["Khách"], _inv)
                             if _ok: st.session_state["_doc_msg"] = f"Đã lưu {_ft} cho PO {_fr['PO']}."; st.rerun()
                             st.error(_err)
-            _only = st.toggle("Chỉ PO còn thiếu", value=bool(_n_miss), key="doc_po_miss")
+            _only = st.toggle(f"Chỉ PO còn thiếu ({_n_miss})", value=False, key="doc_po_miss", help="16/11: mặc định hiện ĐỦ mọi PO; bật để chỉ xem PO còn thiếu chứng từ")
             # Giữ PO đang xử lý (render_payments đã pop _workflow_focus ở tab Thanh toán) cho tới khi bấm "Xem toàn bộ"
             if _focus_fin.get("po") and (_focus_fin.get("group") == "doc_review" or _focus_fin.get("kind") == "payment"):
                 st.session_state["_doc_po_focus"] = dict(_focus_fin)

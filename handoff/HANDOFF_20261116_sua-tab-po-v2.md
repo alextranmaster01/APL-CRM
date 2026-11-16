@@ -19,3 +19,9 @@
 
 ## Test
 - tests-audit/test_da_xoa_reset.py (mới, đỏ trên code cũ), e2e_cong_doan ALL PASS (đổi kỳ vọng), e2e_xoa_po 15/15, pytest 4147 PASS.
+
+## Đợt 2 – rà mọi tab (anh Alex: "giải quyết triệt để cho all tab")
+- Quy tắc: danh sách dữ liệu đã lưu MẶC ĐỊNH HIỆN ĐỦ; lọc bớt chỉ khi người dùng bật (công tắc ghi số dòng sẽ còn).
+- Rà mọi `st.toggle`/lọc mặc định: sửa Hóa đơn › Theo PO "Chỉ PO còn thiếu (n)" mặc định TẮT (trước bật khi có PO thiếu → ẩn PO đủ chứng từ). e2e_xo_xuong PASS hết.
+- Giữ nguyên (có chủ đích, không phải mất dữ liệu): Sales mặc định "Khách của tôi" (GĐ/Admin xem hết – mine_default), dự án đã đóng / issue đã xong (bật để xem), Tracking ACTIVE (PO giao đủ ở ✅ Hoàn tất), ô tìm chung trả tối đa 30 PO khớp.
+- Không chụp được dữ liệu thật để chạy app (proxy chặn REST Supabase từ container và máy anh); đối chiếu bằng SQL chỉ đọc: main 11 PO khách, 4P HP 2 PO đều có PO NCC → trước bị ẩn, nay hiện.

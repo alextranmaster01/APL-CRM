@@ -56,7 +56,10 @@ with sync_playwright() as pw:
     # ---- Hóa đơn › Theo PO ----
     nav("Hóa đơn & Chứng từ")
     p.get_by_role("tab", name="Theo PO").first.click(); wait(p, 2000)
-    p.get_by_text("Chỉ PO còn thiếu").first.click(); wait(p, 2000)   # tắt lọc để thấy cả PO đủ
+    # 16/11: mặc định hiện ĐỦ (không cần tắt lọc); bật "Chỉ PO còn thiếu" → chỉ còn AN-1
+    p.get_by_text("Chỉ PO còn thiếu").first.click(); wait(p, 2000)
+    check("Hóa đơn: bật 'Chỉ PO còn thiếu' → chỉ AN-1", [r for r in grids().nth(0).locator("[role=row]").all_inner_texts() if "AN-" in r and "AN-9" in r] == [])
+    p.get_by_text("Chỉ PO còn thiếu").first.click(); wait(p, 2000)
     rows = [r for r in grids().nth(0).locator("[role=row]").all_inner_texts() if "AN-" in r]
     check("Hóa đơn: PO thiếu (AN-1) lên trước PO đủ (AN-9)", len(rows) == 2 and "AN-1" in rows[0] and "AN-9" in rows[1], [r[:30] for r in rows])
     click_row(grids().nth(0), 0)
