@@ -1,7 +1,7 @@
 """❓ Hỏi cách dùng (16/11 anh Alex): trả lời từ docs/HUONG_DAN_SU_DUNG.md.
 Có GEMINI_API_KEY (Streamlit Secrets) → hỏi Gemini Flash qua HTTP; không có key / lỗi mạng → tìm từ khoá trong file hướng dẫn.
 CHỈ gửi câu hỏi + file hướng dẫn lên Gemini (bản miễn phí Google được dùng dữ liệu): không gửi khách, giá, PO hay dữ liệu DB."""
-import math, re, unicodedata
+import math, re, unicodedata, time
 from pathlib import Path
 import httpx
 import streamlit as st
@@ -82,7 +82,7 @@ def _post(key, model, body, timeout):
 def flash_models(_key, kh=""):
     """Google hay đổi/bỏ tên model → hỏi danh sách model của key (1 lần/ngày), lấy các bản Flash chat được, mới nhất trước.
     kh = vài ký tự cuối key chỉ để đổi key là hỏi lại."""
-    r = httpx.get(API.rsplit("/models/", 1)[0] + "/models", headers={"x-goog-api-key": _key}, params={"pageSize": 1000}, timeout=20)
+    r = httpx.get(API.rsplit("/models/", 1)[0] + "/models", headers={"x-goog-api-key": _key}, params={"pageSize": 1000}, timeout=5)
     if r.status_code >= 400:
         try: msg = r.json().get("error", {}).get("message", "")
         except Exception: msg = ""
@@ -92,30 +92,54 @@ def flash_models(_key, kh=""):
              if "generateContent" in (m.get("supportedGenerationMethods") or []) and "flash" in m.get("name", "")]
     ok = [n for n in names if not any(b in n for b in bad)] or names
     ver = lambda n: tuple(float(x) for x in re.findall(r"\d+(?:\.\d+)?", n)[:1] or [0])
-    return sorted(ok, key=lambda n: (ver(n), "lite" not in n, "latest" in n), reverse=True)
+    return sorted(ok, key=lambda n: ("lite" in n, ver(n), "latest" in n), reverse=True)
 
 _GOOD, _DEAD = [], set()   # model chạy được gần nhất / model 404 (sống theo tiến trình)
 
 @st.cache_data(show_spinner=False, ttl=7 * 86400, max_entries=300)
 def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
     """Câu hỏi giống nhau dùng lại câu trả lời (đỡ gọi API). -> (chữ, khoá trang | None, tiêu đề mục | None). Lỗi → ném lỗi cho nơi gọi tự fallback."""
-    timeout = timeout or httpx.Timeout(40, connect=8)
+    timeout = timeout or httpx.Timeout(30, connect=5, write=5, pool=5)
+    deadline = time.monotonic() + 60
     body = {"system_instruction": {"parts": [{"text": PROMPT + guide_txt}]},
             "contents": [{"role": "user", "parts": [{"text": f"(Đang ở tab: {page_now})\n{q}"}]}],
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024}}
-    txt = None
+    txt, timed_out, seen = None, 0, set()
+    last_timeout = None
     def _try(ms):
-        nonlocal txt
-        for m in ms:
-            if m in _DEAD: continue
-            try: txt = _post(_key, m, body, timeout)
-            except httpx.TimeoutException: raise RuntimeError("timeout: Gemini trả lời quá chậm")   # không thử tiếp, đỡ chờ lâu
+        nonlocal txt, timed_out, last_timeout
+        pending = list(ms)
+        while pending:
+            m = pending.pop(0)
+            if m in _DEAD or m in seen: continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 1: raise httpx.ReadTimeout("Gemini request budget exhausted")
+            seen.add(m)
+            base = timeout if isinstance(timeout, httpx.Timeout) else httpx.Timeout(timeout)
+            phase = min(5.0, remaining / 4)
+            request_timeout = httpx.Timeout(min(base.read or 30, max(.1, remaining - 3 * phase)),
+                                           connect=min(base.connect or 5, phase),
+                                           write=min(base.write or 5, phase), pool=min(base.pool or 5, phase))
+            try: txt = _post(_key, m, body, request_timeout)
+            except httpx.TimeoutException as exc:
+                timed_out += 1
+                last_timeout = exc
+                if m in _GOOD: _GOOD.remove(m)
+                if timed_out >= 2: raise
+                # One recovery only; do not make the user repeat the same question.
+                if "gemini-2.5-flash-lite" not in seen:
+                    pending.insert(0, "gemini-2.5-flash-lite")
+                continue
             if txt is not None: _GOOD[:] = [m]; return True
             _DEAD.add(m)   # 404 → nhớ, lần sau bỏ qua
         return False
     if not _try(dict.fromkeys(([model] if model else []) + _GOOD[:1] + list(MODELS))):
+        if deadline - time.monotonic() <= 6:
+            raise last_timeout or httpx.ReadTimeout("Gemini request budget exhausted")
         _try(flash_models(_key, _key[-4:])[:3])   # tên đặt sẵn không còn → hỏi Google danh sách model
-    if txt is None: raise RuntimeError("Không có model Gemini nào dùng được")
+    if txt is None:
+        if last_timeout: raise last_timeout
+        raise RuntimeError("Không có model Gemini nào dùng được")
     tags = {}
     def _tag(mm):
         tags[fold(mm[1])[:2]] = mm[2].strip(" *`'\"")
@@ -144,6 +168,7 @@ def _secret(name):
 def why(err):
     """Lý do Gemini chưa chạy, bằng chữ dễ hiểu (hiện nhỏ dưới câu trả lời)."""
     e = str(err)
+    if isinstance(err, httpx.TimeoutException): return "Gemini trả lời quá chậm (vượt thời gian chờ sau khi thử model dự phòng); đang hiển thị hướng dẫn có sẵn"
     if not e: return ""
     if "API key not valid" in e or e.startswith("400"): return "key Gemini sai – dán lại đúng key trong Secrets rồi Reboot app"
     if e.startswith("429"): return "Gemini hết hạn mức miễn phí, thử lại sau ít phút"
@@ -212,3 +237,5 @@ def render(nav_pages, labels=None, page_now=""):
             st.session_state.pop("_help_ans", None)
             st.session_state["_help_open"] = st.session_state.get("_help_open", 0) + 1   # ô hỏi key mới → trống thật
             _ask_dialog(nav_pages, labels, page_now)
+
+
