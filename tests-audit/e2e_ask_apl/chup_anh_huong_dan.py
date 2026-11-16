@@ -105,14 +105,14 @@ def _(p):
 @S("giao_hang_1")
 def _(p):
     nav(p, "Tracking"); tab(p, "ĐẾM NGƯỢC").click(); wait(p)
-    shot(p, "giao_hang_1", [tab(p, "ĐẾM NGƯỢC"), btn(p, "Danh sách PO đến hạn")])
+    shot(p, "giao_hang_1", [tab(p, "ĐẾM NGƯỢC"), btn(p, "PO đến hạn")])
 @S("giao_hang_2")
 def _(p):
-    nav(p, "Tracking"); tab(p, "ĐẾM NGƯỢC").click(); wait(p); b = btn(p, "Tạo biên bản giao"); b.click(); wait(p, 3000)
+    nav(p, "Tracking"); tab(p, "ĐẾM NGƯỢC").click(); wait(p); b = btn(p, "Biên bản giao"); b.click(); wait(p, 3000)
     shot(p, "giao_hang_2", [b])
 @S("hai_quan")
 def _(p):
-    nav(p, "Tracking"); tab(p, "KIỆN HÀNG").click(); wait(p); shot(p, "hai_quan", [tab(p, "KIỆN HÀNG")])
+    nav(p, "Tracking"); tab(p, "KIỆN HÀNG").click(); wait(p); shot(p, "hai_quan", [tab(p, "KIỆN HÀNG"), main_(p).locator(".st-key-crm_folds_tracking_ship")])
 @S("sua_chua")
 def _(p):
     nav(p, "Sửa chữa & bảo hành"); b = main_(p).get_by_role("button", name="Nhận hàng mới")

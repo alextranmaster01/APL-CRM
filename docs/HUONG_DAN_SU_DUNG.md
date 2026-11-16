@@ -86,9 +86,10 @@ Trong dự án: ➕ Ghi nhật ký (kèm ảnh), 💾 Lưu công việc, ngân s
 
 ## Tracking | Theo dõi hàng về và giao khách
 Tracking có các tab con: 📦 Theo dõi · 🚛 Kiện hàng & HQ · ⏱ Đếm ngược.
-📦 Theo dõi: tìm số PO bằng 🔍 → đổi trạng thái / ETA → 💾 LƯU TRẠNG THÁI. NCC trễ: nhập ETA mới + đính kèm email/ảnh NCC. Delivered cần ảnh/bằng chứng.
-Nhận hàng: 📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết) hoặc 💾 Lưu SL nhận (nhận thiếu / nhiều đợt).
-🚚 Bill / vận đơn NCC (AWB): chụp/tải bill hoặc invoice → app tự đọc số PO + AWB → 💾 Gán bill vào PO NCC.
+📦 Theo dõi: gõ ở 🔍 thanh đầu (PO khách, PO NCC, part number, tên, specs, mã đơn, bill đều được) → bảng chỉ còn PO liên quan → tick 1 dòng → form cập nhật ngay dưới bảng → đổi trạng thái / ETA → 💾 LƯU TRẠNG THÁI. Nút ▴/▾ 📋 Bảng theo dõi để ẩn/hiện bảng. NCC trễ: nhập ETA mới + đính kèm email/ảnh NCC. Delivered cần ảnh/bằng chứng.
+Nhận hàng: tick dòng PO NCC (gõ số in trên kiện ở 🔍) → bảng dòng hàng → 📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết) hoặc 💾 Lưu SL nhận (nhận thiếu / nhiều đợt).
+🚛 Kiện hàng & HQ: 1 hàng nút 📦 Kiện hàng · 📑 Tờ khai HQ · 🧮 Giá khai HQ · 🔎 Mã HS & thuế NK · 🧪 QC – bấm để mở/đóng từng mục.
+🚚 Bill / AWB (nút cạnh 📋 Bảng theo dõi): chụp/tải bill hoặc invoice → app tự đọc số PO + AWB → 💾 Gán bill vào PO NCC.
 ⏱ Đếm ngược: PO sắp đến hạn giao khách, sửa hạn giao (💾 Lưu hạn giao), lọc 👤 Khách của tôi.
 ![① Tab 📦 THEO DÕI · ② Tick dòng PO → cập nhật trạng thái / ETA → 💾 LƯU TRẠNG THÁI](tracking_theo_doi.jpg)
 
