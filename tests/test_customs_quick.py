@@ -19,38 +19,42 @@ class FakeDB:
         for r in self.t[t]:
             if r[col] == val: r.update(data)
 
+def _it(code, qty, sale, buy, tax):
+    return {'Item code': code, "Q'ty": qty, 'Total price(VND)': sale, 'Total buying price(VND)': buy, 'GAP': 0, 'End user(%)': 0, 'Buyer(%)': 0,
+            'Management fee(%)': 0, 'Import tax(%)': tax, 'VAT': 0, 'Transportation': 0, 'Payback(%)': 0, 'Profit(VND)': sale - buy - tax}
+
 def hist():
-    it = [{'Item code': 'A1', 'Total price(VND)': 1000000, 'Total buying price(VND)': 700000, 'GAP': 0, 'End user(%)': 0, 'Buyer(%)': 0,
-           'Management fee(%)': 0, 'Import tax(%)': 0, 'VAT': 0, 'Transportation': 0, 'Payback(%)': 0, 'Profit(VND)': 300000}]
-    return [{'customer': 'ACME', 'quote_no': 'KH-9', 'date': '2026-11-01', 'profit_vnd': 300000, 'total_price_vnd': 1000000, 'config_data': json.dumps({'full_data': it})}]
+    it = [_it('A1', 2, 1100000, 700000, 70000), _it('B2', 1, 50000, 36750, 0)]
+    return [{'customer': 'ACME', 'quote_no': 'KH-9', 'date': '2026-11-01', 'profit_vnd': 343250, 'total_price_vnd': 1150000, 'config_data': json.dumps({'full_data': it})}]
 
 class Quick(unittest.TestCase):
     def test_rows_vnd_only(self):
-        r = V.quick_rows(SRC, "ncc-01", 95)
-        self.assertEqual([x["declaration_unit"] for x in r], [332500.0, 34913.0])
+        r = V.quick_rows(SRC, "ncc-01", 95, hist())
+        self.assertEqual([x["declaration_unit"] for x in r], [467500.0, 47500.0])   # bán × (1 − 5% − thuế NK%) / SL
+        self.assertEqual([x["declaration_unit"] for x in V.quick_rows(SRC, "ncc-01", 95)], [None, None])
         self.assertEqual({x["declaration_currency"] for x in r}, {"VND"})
         self.assertEqual(len(V.quick_rows(SRC, "kh-9", 90)), 2)
 
     def test_excel_has_no_buy_price(self):
-        ws = load_workbook(io.BytesIO(V.customs_sheet_bytes(V.quick_rows(SRC, "ncc-01", 80))))["CUSTOMS DECLARATION"]
+        ws = load_workbook(io.BytesIO(V.customs_sheet_bytes(V.quick_rows(SRC, "ncc-01", 80, hist()))))["CUSTOMS DECLARATION"]
         hdr = [c.value for c in ws[1]]
         self.assertFalse([h for h in hdr if "buy" in h.lower() or "RMB" in h])
-        self.assertEqual(ws.cell(2, hdr.index("Unit price (VND)") + 1).value, 280000)
-        self.assertEqual(ws.cell(4, hdr.index("Amount (VND)") + 1).value, 280000 * 2 + 29400)
+        self.assertEqual(ws.cell(2, hdr.index("Unit price (VND)") + 1).value, 385000)
+        self.assertEqual(ws.cell(4, hdr.index("Amount (VND)") + 1).value, 385000 * 2 + 40000)
 
     def test_save_then_profit_uses_saved_rate_everywhere(self):
         db = FakeDB()
         rate0 = H.saved_rates(db.fetch(V.LINES))
-        self.assertEqual(cost_report(hist(), [], hq_rates=rate0)['net'], 300000 + 35000)          # chưa lưu: tạm tính 95%
-        V.save_quick(db.fetch, db.insert, db.update, "alex", V.quick_rows(SRC, "ncc-01", 90), 90)
-        V.save_quick(db.fetch, db.insert, db.update, "alex", V.quick_rows(SRC, "ncc-01", 80), 80)  # lưu lại: ghi đè, không nhân đôi
+        self.assertEqual(cost_report(hist(), [], hq_rates=rate0)['net'], 74000)          # chưa lưu: tạm tính 95%
+        V.save_quick(db.fetch, db.insert, db.update, "alex", V.quick_rows(SRC, "ncc-01", 90, hist()), 90)
+        V.save_quick(db.fetch, db.insert, db.update, "alex", V.quick_rows(SRC, "ncc-01", 80, hist()), 80)  # lưu lại: ghi đè, không nhân đôi
         self.assertEqual(len(db.t[V.LINES]), 2); self.assertEqual(db.t[V.BATCH][0]["version"], 2); self.assertEqual(len(db.t[V.AUDIT]), 2)
-        self.assertEqual(db.t[V.AUDIT][1]["details"]["before"][0]["declaration_unit"], 315000.0)
+        self.assertEqual(db.t[V.AUDIT][1]["details"]["before"][0]["declaration_unit"], 440000.0)
         rates = H.saved_rates(db.fetch(V.LINES))
-        self.assertAlmostEqual(float(rates[("acme", "kh-9")]), 0.8, places=4)
+        self.assertEqual(float(rates[("acme", "kh-9")]), 0.8)
         net = cost_report(hist(), [], hq_rates=rates)['net']
         dash = sum(h['profit_vnd'] for h in H.with_hq(hist(), rates=rates))
-        self.assertAlmostEqual(float(net), 300000 + 140000, delta=1); self.assertAlmostEqual(dash, float(net), delta=1)
+        self.assertAlmostEqual(float(net), 263000, delta=1); self.assertAlmostEqual(dash, float(net), delta=1)
 
     def test_apptest_save_button(self):
         from streamlit.testing.v1 import AppTest
@@ -63,12 +67,12 @@ class Quick(unittest.TestCase):
         at.selectbox[0].select("ncc-01").run()
         df = at.dataframe[0].value
         self.assertNotIn("Giá khai HQ (RMB)", df.columns)
-        self.assertEqual(list(df["Giá khai HQ unit (VND)"]), [332500.0, 34913.0])
+        self.assertEqual(list(df["Giá khai HQ unit (VND)"]), [467500.0, 47500.0])
         self.assertIn("Chưa lưu", " ".join(c.value for c in at.caption))
-        self.assertEqual([m.value for m in at.metric][2:], ["300,000", "335,000"])      # 95%: lý thuyết vs theo HQ
-        at.number_input[0].set_value(85).run()
-        self.assertEqual([m.value for m in at.metric][1:], ["595,000", "300,000", "405,000"])  # đổi % -> lãi đổi ngay
+        self.assertEqual([m.value for m in at.metric][2:], ["343,250", "74,000"])      # 95%: lý thuyết vs theo HQ
+        at.number_input[0].set_value(15).run()   # 15% profit
+        self.assertEqual([m.value for m in at.metric][1:], ["867,500", "343,250", "200,000"])  # đổi % -> lãi đổi ngay
         at.button(key="cv_quick_save").click().run()
         self.assertFalse(at.exception)
-        self.assertEqual([l["declaration_unit"] for l in db.t[V.LINES]], [297500.0, 31238.0])
+        self.assertEqual([l["declaration_unit"] for l in db.t[V.LINES]], [412500.0, 42500.0])
         self.assertIn("Đã lưu", " ".join(c.value for c in at.caption))

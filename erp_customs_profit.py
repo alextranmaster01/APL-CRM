@@ -1,5 +1,6 @@
-"""15/11 anh Alex: 2 mức lãi. Lý thuyết = profit_vnd (bảng chi phí PO). Theo HQ = giá mua khai hải quan = HQ_RATE × giá mua PO.
-Net Profit mọi tab lấy theo HQ. 1 hàm gốc, chỉ đọc, không ghi DB. Thuế/VAT NK, chi phí khác giữ nguyên số trong bảng chi phí PO."""
+"""2 mức lãi. Lý thuyết = profit_vnd (bảng chi phí PO).
+16/11 anh Alex: giá nhập khai = giá bán − 5% profit − thuế NK% (của giá bán) = bán × (HQ_RATE − t); HQ_RATE = 1 − %profit (sửa được).
+Net Profit mọi tab lấy theo HQ. 1 hàm gốc, chỉ đọc. VAT NK, chi phí khác giữ nguyên bảng chi phí PO."""
 import json
 from decimal import Decimal, InvalidOperation
 
@@ -22,16 +23,29 @@ def full_data(row):
     return (cfg or {}).get('full_data') or [] if isinstance(cfg, dict) else []
 
 
-def gap(buy, rate=HQ_RATE):
-    """Lãi HQ − lãi lý thuyết = phần giá mua không khai (buy × (1 − rate))."""
-    return _d(buy) * (Decimal(1) - Decimal(str(rate)))
+SALE, TAX = 'Total price(VND)', 'Import tax(%)'
+
+
+def declared(item, rate=HQ_RATE):
+    """16/11 anh Alex: giá nhập khai = giá bán × (rate − t), rate = 1 − %profit, t = thuế NK%/giá mua của item.
+    Trả (giá nhập khai, thuế NK tính trên giá khai)."""
+    buy, tax, sale = _d(item.get(BUY)), _d(item.get(TAX)), _d(item.get(SALE))
+    t = tax / buy if buy else Decimal(0)
+    dv = max(sale * (Decimal(str(rate)) - t), Decimal(0))
+    return dv, dv * t
+
+
+def gap(item, rate=HQ_RATE):
+    """Lãi HQ − lãi lý thuyết = (giá mua + thuế NK theo PO) − (giá khai + thuế NK theo giá khai)."""
+    dv, dt = declared(item, rate)
+    return _d(item.get(BUY)) + _d(item.get(TAX)) - dv - dt
 
 
 def hq_item(item, rate=HQ_RATE):
-    """Bản sao 1 dòng full_data: giá mua = khai HQ, lãi = lãi HQ; giữ 'Lãi lý thuyết'."""
-    g = gap(item.get(BUY), rate)
-    out = dict(item, **{'Lãi lý thuyết': _d(item.get('Profit(VND)')), 'Giá mua khai HQ': _d(item.get(BUY)) - g})
-    if item.get('Profit(VND)') not in (None, ''): out['Profit(VND)'] = _d(item.get('Profit(VND)')) + g
+    """Bản sao 1 dòng full_data: giá mua/thuế NK = theo giá khai, lãi = lãi HQ; giữ 'Lãi lý thuyết'."""
+    dv, dt = declared(item, rate)
+    out = dict(item, **{'Lãi lý thuyết': _d(item.get('Profit(VND)')), 'Giá mua khai HQ': dv, 'Thuế NK khai HQ': dt})
+    if item.get('Profit(VND)') not in (None, ''): out['Profit(VND)'] = _d(item.get('Profit(VND)')) + gap(item, rate)
     return out
 
 
@@ -39,14 +53,13 @@ def _k(v): return str(v or '').strip().casefold()
 
 
 def saved_rates(lines):
-    """Tỉ lệ khai HQ ĐÃ LƯU theo PO khách = Σ giá khai VND / Σ giá mua VND (dòng crm_customs_valuation_lines, tiền tệ khai VND).
-    PO chưa lưu -> không có trong dict -> dùng HQ_RATE mặc định (tạm tính)."""
-    acc = {}
+    """% khai HQ ĐÃ LƯU theo PO khách (formula '=SALE*(1-p%-T)', p = % profit ở crm_customs_valuation_lines). PO chưa lưu -> HQ_RATE (tạm tính)."""
+    import re
+    out = {}
     for l in lines or []:
-        if not str(l.get('formula') or '').startswith('=BUY_VND') or str(l.get('declaration_currency') or '').upper() != 'VND' or l.get('reference_unit') in (None, '') or l.get('declaration_unit') in (None, ''): continue
-        a = acc.setdefault((_k(l.get('customer')), _k(l.get('customer_po'))), [Decimal(0), Decimal(0)])
-        a[0] += _d(l.get('declaration_unit')) * _d(l.get('qty')); a[1] += _d(l.get('reference_unit')) * _d(l.get('qty'))
-    return {k: (d / b) for k, (d, b) in acc.items() if b > 0}
+        m = re.match(r'=SALE\*\(1-([0-9.]+)%-T\)', str(l.get('formula') or ''))
+        if m: out[(_k(l.get('customer')), _k(l.get('customer_po')))] = 1 - Decimal(m.group(1)) / 100
+    return out
 
 
 def rate_for(rates, customer, po):
@@ -60,7 +73,7 @@ def with_hq(hist, rate=HQ_RATE, rates=None):
     for h in hist or []:
         r = dict(h); r['profit_theory_vnd'] = h.get('profit_vnd')
         rt = (rates or {}).get((_k(h.get('customer')), _k(h.get('quote_no'))), rate)
-        g = sum((gap(i.get(BUY), rt) for i in full_data(h)), Decimal(0))
+        g = sum((gap(i, rt) for i in full_data(h)), Decimal(0))
         if g and h.get('profit_vnd') is not None and h.get('profit_vnd') == h.get('profit_vnd'):   # bỏ None/NaN
             r['profit_vnd'] = float(_d(h.get('profit_vnd')) + g)
         out.append(r)
@@ -68,7 +81,7 @@ def with_hq(hist, rate=HQ_RATE, rates=None):
 
 
 ITEM_VIEW = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", 'SL'), ('Total price(VND)', 'Trị giá bán'),
-             (BUY, 'Giá mua PO'), ('Giá mua khai HQ', 'Giá mua khai HQ'), ('Lãi lý thuyết', 'Lãi lý thuyết'), ('Profit(VND)', 'Lãi theo HQ')]
+             (BUY, 'Giá mua PO'), (TAX, 'Thuế NK PO'), ('Giá mua khai HQ', 'Giá mua khai HQ'), ('Thuế NK khai HQ', 'Thuế NK khai HQ'), ('Lãi lý thuyết', 'Lãi lý thuyết'), ('Profit(VND)', 'Lãi theo HQ')]
 
 
 def po_view(hist, customer, po, rate=HQ_RATE):
@@ -79,22 +92,3 @@ def po_view(hist, customer, po, rate=HQ_RATE):
     tot = {lab: sum(r[lab] for r in rows) for _, lab in ITEM_VIEW[2:]}
     return rows, tot
 
-
-def render_po(st, pd, hist, money_cfg=None, rates=None):
-    """Tab Hải quan: gõ/chọn PO khách → tự tính giá mua khai HQ = 95% giá mua PO + Lãi lý thuyết vs Lãi theo HQ (chỉ đọc)."""
-    pos = sorted({(str(h.get('customer') or '').strip(), str(h.get('quote_no') or '').strip()) for h in hist or []
-                  if str(h.get('quote_no') or '').strip() and full_data(h)}, key=lambda x: x[1], reverse=True)
-    pick = st.selectbox('PO khách', pos, index=None, key='hq_price_po', placeholder='Gõ số PO hoặc tên khách…',
-                        format_func=lambda x: f'{x[1]} · {x[0]}', label_visibility='collapsed')
-    if not pick:
-        st.caption(f'Bước tiếp: gõ số PO → chọn PO ▸ phần mềm tự tính giá mua khai HQ = {HQ_RATE:.0%} giá mua PO.'); return
-    rt = rate_for(rates, *pick)
-    rows, tot = po_view(hist, *pick, rate=rt)
-    st.caption(f"Tỉ lệ khai {rt:.1%} · " + ("đã lưu ở Bảng giá khai nhập khẩu" if (_k(pick[0]), _k(pick[1])) in (rates or {}) else f"chưa lưu, tạm tính {HQ_RATE:.0%}"))
-    if not rows: st.info('PO này chưa có bảng chi phí (báo giá → PO) nên chưa tính được.'); return
-    c = st.columns(4)
-    c[0].metric('Giá mua PO', f"{tot['Giá mua PO']:,.0f}"); c[1].metric(f'Giá mua khai HQ ({rt:.1%})', f"{tot['Giá mua khai HQ']:,.0f}")
-    c[2].metric('Lãi lý thuyết', f"{tot['Lãi lý thuyết']:,.0f}"); c[3].metric('Lãi theo HQ (Net Profit)', f"{tot['Lãi theo HQ']:,.0f}")
-    df = pd.DataFrame(rows + [{'Mã hàng': 'TỔNG', 'Tên hàng': '', **tot}])
-    st.dataframe(df, hide_index=True, width='stretch', column_config=money_cfg(list(tot)) if money_cfg else None)
-    st.caption('Net Profit ở Chi phí, Dashboard, Quản lý PO, Giao dịch theo kỳ đều tính theo giá mua khai HQ này. Thuế/VAT NK, chi phí khác giữ nguyên bảng chi phí PO.')
