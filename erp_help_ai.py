@@ -64,6 +64,9 @@ def _think(model):
     if re.search(r"2\.5", model): return {"thinkingBudget": 0}
     return {"thinkingLevel": "minimal" if "flash" in model else "low"}
 
+_REPLACEMENTS = {}  # server-advertised replacements for retired model IDs
+
+
 def _post(key, model, body, timeout):
     """None = model không có (404). Tham số suy nghĩ không hợp model (400) → gửi lại không kèm."""
     for cfg in (_think(model), None):
@@ -71,7 +74,14 @@ def _post(key, model, body, timeout):
         r = httpx.post(API.format(model), headers={"x-goog-api-key": key}, json=b, timeout=timeout)
         if r.status_code == 400 and cfg and "API key" not in r.text and "think" in r.text.lower(): continue
         break
-    if r.status_code == 404: return None
+    if r.status_code == 404:
+        try:
+            message = r.json().get("error", {}).get("message", "")
+            replacement = re.search(r"(?:use|switch to)\s+models/(gemini-[a-zA-Z0-9._-]+)", message, re.I)
+            if replacement and replacement[1] != model:
+                _REPLACEMENTS[model] = replacement[1]
+        except (ValueError, TypeError): pass
+        return None
     if r.status_code >= 400:   # giữ lời Google để báo lý do (không chứa key)
         try: msg = r.json().get("error", {}).get("message", "")
         except Exception: msg = ""
@@ -106,7 +116,7 @@ def model_diagnostics():
         models = r.json().get("models", [])
         result = {"status": 200, "listed": len(models), "cached_unavailable": len(_DEAD),
                   "chat_models": [m.get("name", "") for m in models if "generateContent" in (m.get("supportedGenerationMethods") or [])][:15]}
-        probe = httpx.post(API.format("gemini-2.5-flash-lite"), headers={"x-goog-api-key": key},
+        probe = httpx.post(API.format("gemini-3.5-flash-lite"), headers={"x-goog-api-key": key},
                            json={"contents": [{"parts": [{"text": "Reply with one word: OK"}]}],
                                  "generationConfig": {"maxOutputTokens": 64}}, timeout=10)
         result["generate_status"] = probe.status_code
@@ -134,7 +144,7 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
     def _try(ms):
         nonlocal txt, timed_out, last_timeout
         pending = list(ms)
-        while pending:
+        while pending and len(seen) < 8:
             m = pending.pop(0)
             m = str(m).strip().removeprefix("models/")
             if m in _DEAD or m in seen: continue
@@ -153,11 +163,13 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
                 if m in _GOOD: _GOOD.remove(m)
                 if timed_out >= 2: raise
                 # One recovery only; do not make the user repeat the same question.
-                if "gemini-2.5-flash-lite" not in seen:
-                    pending.insert(0, "gemini-2.5-flash-lite")
+                recovery = next((n for n in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest") if n not in seen), None)
+                if recovery: pending.insert(0, recovery)
                 continue
             if txt is not None: _GOOD[:] = [m]; return True
             _DEAD.add(m)   # 404 → nhớ, lần sau bỏ qua
+            replacement = _REPLACEMENTS.get(m)
+            if replacement and replacement not in seen: pending.insert(0, replacement)
         return False
     if not _try(dict.fromkeys(([model] if model else []) + _GOOD[:1] + list(MODELS))):
         if deadline - time.monotonic() <= 6:
