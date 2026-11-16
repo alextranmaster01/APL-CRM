@@ -181,6 +181,9 @@ DATA_CHANGES_20261106 = {
     # 16/11 Giám đốc/Admin xem dữ liệu mọi user: 'Khách của tôi' mặc định tắt (handoff/HANDOFF_20261116_admin-xem-tat-ca.md)
     "mine_default", "render_po_profile",
     "po_flow_data", "po_flow_save", "po_kinds", "po_flow_of", "_flow_go", "po_flow_bar", "po_items_peek", "render_my_work",
+    # 16/11 tìm chung dữ liệu nghiệp vụ mọi tab (tests/test_universal_search.py, test_global_search_wiring.py) + bố cục in báo giá (tests/test_quote_print_layout.py)
+    "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
+    "fill_entity_quote", "quote_autofit_sheet",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
