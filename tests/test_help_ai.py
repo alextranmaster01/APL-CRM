@@ -16,7 +16,7 @@ def test_guide_sections_use_real_pages():
 
 MERGED = {"Báo cáo quản trị", "Invoice(HQ)", "Issue"}   # trang gộp vào trang khác (NAV_MERGED), hướng dẫn nằm ở trang chính
 def test_every_page_has_guide():
-    """Thêm tab mới mà quên viết hướng dẫn → đỏ (Ask APL CRM không trả lời được)."""
+    """Thêm tab mới mà quên viết hướng dẫn → đỏ (How to use không trả lời được)."""
     assert set(ALL_PAGES) - MERGED - {x["page"] for x in secs()} == set()
 
 @pytest.mark.parametrize("q,page", [
@@ -61,3 +61,14 @@ def test_gemini_error_falls_back(monkeypatch):
     monkeypatch.setattr(H.httpx, "post", lambda *a, **k: R(429, {}))
     monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
     a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and a["page"] == "Hóa đơn & Chứng từ"
+
+def test_secret_found_inside_section_and_reason(monkeypatch):
+    """Dán key ở cuối file Secrets (rơi vào mục [..] cuối) vẫn đọc được; lỗi Google đổi thành lý do dễ hiểu."""
+    class Sec(dict): pass
+    monkeypatch.setattr(H.st, "secrets", Sec(supabase=Sec(url="u"), google_oauth=Sec(GEMINI_API_KEY=' "K9" ')))
+    assert H._secret("GEMINI_API_KEY") == "K9"
+    assert "key Gemini sai" in H.why("400 API key not valid. Please pass a valid API key.")
+    assert "hết hạn mức" in H.why("429 Resource exhausted")
+    H.ask_gemini.clear()
+    monkeypatch.setattr(H.httpx, "post", lambda *a, **k: R(400, {"error": {"message": "API key not valid."}}))
+    a = H.answer("xuất hóa đơn", ""); assert a["src"] == "kw" and "key Gemini sai" in a["err"]

@@ -4,7 +4,7 @@ Dựa trên "command bar" của Microsoft Fluent + "top app bar" Material 3 + Ap
 
 ## 1. Khung mỗi tab (từ trên xuống)
 1. **Thanh đầu app** (cố định, không tab nào thêm nút vào): logo · ↻ · 🔍 · 🔔 · 👤.
-   Riêng nút nổi **✨ Ask APL CRM** (hỏi cách dùng, `erp_help_ai.render`) nằm góc dưới phải mọi trang: mờ khi không dùng, rê chuột/bấm mới rõ. Không thêm nút nổi nào khác.
+   Riêng nút nổi **✨ How to use** (hỏi cách dùng, `erp_help_ai.render`) nằm góc dưới phải mọi trang: mờ khi không dùng, rê chuột/bấm mới rõ. Không thêm nút nổi nào khác.
 2. **Tiêu đề tab** + ⓘ (chữ giải thích cố định nằm trong ⓘ). Tiêu đề đứng 1 mình 1 hàng.
 3. **Thanh hành động** (1 hàng, ngay dưới tiêu đề) – dựng bằng `page_head()` hoặc `action_bar()`:
 

@@ -1,5 +1,5 @@
-"""16/11 Ask APL CRM – test như người dùng thật. Server: serve.py cổng 8596 (Gemini giả) và 8595 (NO_GEMINI=1, Gemini lỗi).
-Bấm ✨ Ask APL CRM → gõ câu hỏi → Hỏi → câu trả lời + nút ➡ Mở tab → bấm mở đúng tab. Hộp hỏi dạng cửa sổ (st.dialog). Gemini chỉ nhận câu hỏi + hướng dẫn (không khách/PO/giá)."""
+"""16/11 How to use – test như người dùng thật. Server: serve.py cổng 8596 (Gemini giả) và 8595 (NO_GEMINI=1, Gemini lỗi).
+Bấm ✨ How to use → gõ câu hỏi → Hỏi → câu trả lời + nút ➡ Mở tab → bấm mở đúng tab. Hộp hỏi dạng cửa sổ (st.dialog). Gemini chỉ nhận câu hỏi + hướng dẫn (không khách/PO/giá)."""
 import os, json
 from playwright.sync_api import sync_playwright
 OUT = os.environ.get("OUT", "/tmp/"); bad = []
@@ -50,6 +50,9 @@ with sync_playwright() as pw:
     check("Bấm nút → mở đúng tab Quản lý PO + hộp hỏi tự đóng", p.locator(".st-key-subtab_po_register_mode").count() == 1 and p.locator("[data-testid=stDialog]").count() == 0)
     n_call = lambda: sum(1 for _ in open("/tmp/gemini_sent.jsonl"))
     pop = ask(p, "Làm sao đặt hàng NCC?"); n1 = n_call()   # tab khác → hỏi lại (Gemini biết đang ở tab nào)
+    p.keyboard.press("Escape"); wait(p, 800)
+    p.locator(FAB).first.click(); wait(p, 1200); d = p.locator("[data-testid=stDialog]").last
+    check("Mở lại: hộp trống, không còn câu hỏi/câu trả lời cũ", d.get_by_role("textbox").input_value() == "" and "Đặt hàng NCC" not in d.inner_text(), d.inner_text()[:120])
     p.keyboard.press("Escape"); wait(p, 800)
     pop = ask(p, "Làm sao đặt hàng NCC?")
     check("Hỏi lại câu cũ cùng tab: dùng lại câu trả lời, không gọi API lần nữa", n1 == 2 and n_call() == 2, (n1, n_call()))
