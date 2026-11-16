@@ -15345,7 +15345,7 @@ if t3:
         url_restore("quote_mode", QUOTE_MODES)
         quote_mode = st.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
     with qh_r:
-        _qa = st.container(horizontal=True, width="content", vertical_alignment="center", gap="small")
+        _q_actions_bar = st.container(horizontal=True, width="content", vertical_alignment="center", gap="small")
         _slot_drafts = st.container(horizontal=True, width="content")
         st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"), help="Tìm, mở lại, sửa báo giá đã lưu")
         _q_more = more_menu(help="Xoá bảng đang làm")
@@ -15929,9 +15929,9 @@ if t3:
         nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
 
-    if _qa.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
+    if _q_actions_bar.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
         st.session_state["_pending_q_no"] = suggest_quote_no(); st.rerun()
-    with _qa.popover("＋ KH mới", help="Thêm khách chưa có trong danh sách"):
+    with _q_actions_bar.popover("＋ KH mới", help="Thêm khách chưa có trong danh sách"):
         nk_short = st.text_input("Tên viết tắt *", key="nk_short")
         nk_name = st.text_input("Tên công ty", key="nk_name")
         nk_term = st.text_input("Payment term (ngày)", value="30", key="nk_term")
