@@ -7,6 +7,7 @@ import httpx
 import streamlit as st
 
 GUIDE = Path(__file__).with_name("docs") / "HUONG_DAN_SU_DUNG.md"
+IMG_DIR = Path(__file__).with_name("static") / "huong_dan"   # ảnh chụp bằng tests-audit/e2e_ask_apl/chup_anh_huong_dan.py
 MODELS = ("gemini-flash-latest", "gemini-2.5-flash")   # model đầu không còn → thử model sau
 API = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
 MAX_Q = 300
@@ -22,13 +23,16 @@ def _words(s):
 
 @st.cache_data(show_spinner=False)
 def load_guide(path=str(GUIDE), mtime=0.0):
-    """-> (toàn văn, [{page, title, text}]). Cache theo mtime: sửa file hướng dẫn là tự đọc lại."""
+    """-> (toàn văn gửi Gemini – đã bỏ dòng ảnh, [{page, title, text, imgs}]). Cache theo mtime: sửa file hướng dẫn là tự đọc lại.
+    Ảnh: dòng ![chú thích](tên.jpg) trong mục → static/huong_dan/tên.jpg (ảnh chỉ hiện trong app, không gửi lên Gemini)."""
     raw = Path(path).read_text(encoding="utf-8")
     raw = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    img = re.compile(r"^!\[(.*?)\]\((.+?)\)\s*$", re.M)
     secs = []
     for m in re.finditer(r"^## *([^|\n]+?) *\| *(.+?)\n(.*?)(?=^## |\Z)", raw, flags=re.M | re.S):
-        secs.append({"page": m[1].strip(), "title": m[2].strip(), "text": m[3].strip()})
-    return raw.strip(), secs
+        secs.append({"page": m[1].strip(), "title": m[2].strip(), "text": img.sub("", m[3]).strip(),
+                     "imgs": [(str(IMG_DIR / f), c) for c, f in img.findall(m[3]) if (IMG_DIR / f).is_file()]})
+    return re.sub(r"\n{3,}", "\n\n", img.sub("", raw)).strip(), secs
 
 def guide():
     try: return load_guide(str(GUIDE), GUIDE.stat().st_mtime)
@@ -52,8 +56,8 @@ def search(q, secs, k=2):
 PROMPT = ("Bạn là trợ lý hướng dẫn dùng phần mềm APL CRM (công ty bán máy móc tự động hoá, bán dẫn). "
           "Chỉ dựa vào HƯỚNG DẪN bên dưới. Trả lời tiếng Việt, ngắn gọn (tối đa 120 từ), dạng các bước đánh số 1. 2. 3., "
           "ghi rõ tab › tab con › tên nút. Không bịa nút hay tab không có trong hướng dẫn; không biết thì nói chưa có trong hướng dẫn "
-          "và gợi ý hỏi Giám đốc/Admin. Dòng cuối cùng ghi đúng dạng 'TAB: <khoá trang>' với khoá trang lấy từ tiêu đề mục '## <khoá trang> | ...' "
-          "hợp nhất (không có thì 'TAB: -').\n\nHƯỚNG DẪN:\n")
+          "và gợi ý hỏi Giám đốc/Admin. Hai dòng cuối cùng ghi đúng dạng 'MỤC: <tiêu đề>' (phần sau dấu | của mục '## <khoá trang> | <tiêu đề>' "
+          "hợp nhất, chép y nguyên) và 'TAB: <khoá trang>' của mục đó (không có thì 'MỤC: -' và 'TAB: -').\n\nHƯỚNG DẪN:\n")
 
 def _post(key, model, body, timeout):
     r = httpx.post(API.format(model), headers={"x-goog-api-key": key}, json=body, timeout=timeout)
@@ -66,7 +70,7 @@ def _post(key, model, body, timeout):
 
 @st.cache_data(show_spinner=False, ttl=7 * 86400, max_entries=300)
 def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=25):
-    """Câu hỏi giống nhau dùng lại câu trả lời (đỡ gọi API). -> (chữ, khoá trang | None). Lỗi → ném lỗi cho nơi gọi tự fallback."""
+    """Câu hỏi giống nhau dùng lại câu trả lời (đỡ gọi API). -> (chữ, khoá trang | None, tiêu đề mục | None). Lỗi → ném lỗi cho nơi gọi tự fallback."""
     body = {"system_instruction": {"parts": [{"text": PROMPT + guide_txt}]},
             "contents": [{"role": "user", "parts": [{"text": f"(Đang ở tab: {page_now})\n{q}"}]}],
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024}}
@@ -74,9 +78,13 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=25):
         txt = _post(_key, m, body, timeout)
         if txt is not None: break
     else: raise RuntimeError("Không có model Gemini nào dùng được")
-    m = re.search(r"\n?\s*TAB:\s*(.+?)\s*$", txt.strip())
-    page = m[1].strip(" *`'\"") if m else None
-    return (txt[:m.start()] if m else txt).strip(), (None if page in (None, "-") else page)
+    tags = {}
+    def _tag(mm):
+        tags[fold(mm[1])[:2]] = mm[2].strip(" *`'\"")
+        return ""
+    body_txt = re.sub(r"(?im)^\s*\**\s*(MỤC|MUC|TAB)\s*:\s*(.+?)\s*$", _tag, txt).strip()
+    page, title = tags.get("ta"), tags.get("mu")
+    return body_txt, (None if page in (None, "-") else page), (None if title in (None, "-") else title)
 
 def _page(hits):
     """Mục chung ("-") không có tab → lấy tab của mục kế tiếp để vẫn có nút mở tab."""
@@ -114,12 +122,15 @@ def answer(q, page_now=""):
     err = "" if key else "chưa thấy GEMINI_API_KEY trong Secrets"
     if key and txt:
         try:
-            a, pg = ask_gemini(q, page_now, txt, key, _secret("GEMINI_MODEL"))
-            if a: return {"text": a, "page": pg or _page(hits), "src": "ai"}
+            a, pg, ti = ask_gemini(q, page_now, txt, key, _secret("GEMINI_MODEL"))
+            sec = next((x for x in secs if ti and fold(ti) in (fold(x["title"]), fold(x["page"] + " | " + x["title"]))), None) or \
+                  next((x for x in secs if ti and fold(ti)[:20] in fold(x["title"])), None) or (hits[0] if hits else None)
+            if a: return {"text": a, "page": pg or (sec["page"] if sec and sec["page"] != "-" else _page(hits)), "src": "ai",
+                          "imgs": sec["imgs"] if sec else []}
         except Exception as e: err = why(e)   # hết hạn mức / mạng lỗi / key sai → tìm từ khoá + báo lý do
     if not hits: return {"text": "Chưa tìm thấy trong hướng dẫn. Thử gõ khác (vd: \"đặt hàng NCC\", \"xuất hóa đơn\") hoặc hỏi Giám đốc/Admin.", "page": None, "src": "none", "err": err}
     h = hits[0]
-    return {"text": f"**{h['title']}**\n\n{h['text']}", "page": _page(hits), "src": "kw", "err": err}
+    return {"text": f"**{h['title']}**\n\n{h['text']}", "page": _page(hits), "src": "kw", "err": err, "imgs": h["imgs"]}
 
 # Nút nổi góc dưới phải (anh Alex 16/11): bình thường mờ + thu về ✨, rê chuột / bấm thì hiện rõ chữ. Không nhảy (chỉ đổi mờ/rộng).
 CSS = """<style>
@@ -133,7 +144,7 @@ CSS = """<style>
 @media print{.st-key-crm_ask_fab{display:none}}
 </style>"""
 
-@st.dialog("✨ How to use")
+@st.dialog("✨ How to use", width="large")
 def _ask_dialog(nav_pages, labels, page_now):
     """Hộp hỏi = fragment: bấm Hỏi chỉ chạy lại hộp này, không chạy lại cả app."""
     with st.form("help_ask_f", border=False, enter_to_submit=True):
@@ -149,6 +160,8 @@ def _ask_dialog(nav_pages, labels, page_now):
     if pg in nav_pages and pg != page_now and st.button(f"➡ Mở tab {labels.get(pg, pg)}", key="help_go", type="primary"):
         st.session_state["_pending_nav"] = pg; st.rerun()   # chạy lại cả app → hộp tự đóng, sang đúng tab
     if a["src"] != "ai": st.caption("Tìm theo từ khoá trong hướng dẫn" + (f" · Gemini chưa chạy: {a['err']}" if a.get("err") else "."))
+    for i, (path, cap) in enumerate(a.get("imgs") or [], 1):   # ảnh thật từng bước, số đỏ trên ảnh = thứ tự bấm
+        st.image(path, caption=(f"Ảnh {i}: " if len(a["imgs"]) > 1 else "") + cap)
 
 def render(nav_pages, labels=None, page_now=""):
     """Nút nổi ✨ How to use. Không gọi DB; chỉ gọi API khi bấm Hỏi."""

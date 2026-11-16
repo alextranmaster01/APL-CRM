@@ -41,6 +41,9 @@ with sync_playwright() as pw:
     t = pop.inner_text()
     check("Gemini trả lời dạng bước", "🏭 Đặt hàng NCC" in t and "TAB:" not in t, t[:200])
     check("Có nút ➡ Mở tab Quản lý PO", pop.get_by_role("button", name="➡ Mở tab Quản lý PO").count() == 1)
+    imgs = pop.locator("[data-testid=stImage] img")
+    check("Có 2 ảnh thật hướng dẫn từng bước (Đặt NCC) + chú thích", imgs.count() == 2 and "Ảnh 1:" in pop.inner_text()
+          and all(i.evaluate("e=>e.complete&&e.naturalWidth>500") for i in imgs.all()), imgs.count())
     p.screenshot(path=OUT + "ask_1_tra_loi_ai.png")
     sent = [json.loads(l) for l in open("/tmp/gemini_sent.jsonl", encoding="utf-8")]
     blob = json.dumps(sent, ensure_ascii=False)
@@ -63,6 +66,7 @@ with sync_playwright() as pw:
     pop = ask(p, "xuất hóa đơn cho khách")
     t = pop.inner_text()
     check("Gemini lỗi → vẫn trả lời bằng tìm từ khoá", "Xuất hóa đơn" in t and "Tìm theo từ khoá" in t, t[:200])
+    check("Gemini lỗi → hiện lý do + vẫn có ảnh từng bước", "Gemini chưa chạy:" in t and pop.locator("[data-testid=stImage] img").count() == 3)
     pop.get_by_role("button", name="➡ Mở tab Hóa đơn & Chứng từ").click(); wait(p, 3500)
     check("Bấm → mở tab Hóa đơn & Chứng từ", p.get_by_role("tab", name="💸 Thanh toán & xuất HĐ").count() >= 1)
     p.screenshot(path=OUT + "ask_2_tu_khoa.png")

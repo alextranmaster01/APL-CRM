@@ -6,7 +6,7 @@ _real = httpx.post
 class _R:
     status_code = 200
     def raise_for_status(self): pass
-    def json(self): return {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO › PO khách, tick PO\n2. Bấm 🏭 Đặt hàng NCC\n3. NCC xác nhận → ✅ Đã đặt hàng với NCC\nTAB: Quản lý PO"}]}}]}
+    def json(self): return {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO › PO khách, tick PO\n2. Bấm 🏭 Đặt hàng NCC\n3. NCC xác nhận → ✅ Đã đặt hàng với NCC\nMỤC: Đặt hàng nhà cung cấp (PO NCC)\nTAB: Quản lý PO"}]}}]}
 def post(url, *a, **k):
     if "generativelanguage" not in str(url): return _real(url, *a, **k)
     with open("/tmp/gemini_sent.jsonl", "a", encoding="utf-8") as f: f.write(json.dumps({"url": url, "body": k.get("json")}, ensure_ascii=False) + "\n")
