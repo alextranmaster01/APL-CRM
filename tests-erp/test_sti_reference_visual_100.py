@@ -162,7 +162,7 @@ DATA_CHANGES_20261106 = {
     # 14/11 chuông "Đã xem hết" (e2e tests-audit/e2e_trung_tam_cong_viec/)
     "_bell_seen", "_bell_mark_seen",
     # 15/11 1 ô 🔍 + 1 nút ↻ chung thanh đầu cho mọi tab (bỏ ô tìm/làm mới riêng từng tab)
-    "search_clear", "search_box", "_gs_groups", "global_search", "_gsearch_go", "_gs_pick", "gsearch_hits", "render_gsearch", "refresh_all",
+    "search_clear", "search_box", "_gs_groups", "global_search", "_gsearch_go", "_gs_pick", "gsearch_hits", "item_trade_history", "render_item_history", "render_gsearch", "refresh_all",
     "render_shipments", "render_supplier_payments", "render_period_trade",
     # 15/11 chữ giải thích cố định → ⓘ (note, sec), báo đã lưu → toast
     "note", "sec", "open_or_new", "action_bar", "more_menu", "page_head", "render_po_register", "render_aging", "render_repair_jobs", "render_sales_assignment_import", "render_winrate_cleanup",
