@@ -305,10 +305,11 @@ def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):
             elif None in saved or abs(sum(saved) - sums['Lãi PO']) > 2: reason = 'Lãi đã lưu lệch bảng chi phí'
         if not reason:   # 15/11: Net Profit theo giá mua khai HQ (erp_customs_profit); giữ lãi lý thuyết để so
             hq_r = HQ.rate_for(hq_rates, g['customer'], g['po'])
-            dec = [HQ.declared(i, hq_r) for i in items]
-            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] += sum((HQ.gap(i, hq_r) for i in items), Decimal(0))
+            tx = [HQ.tax_for(hq_rates, g['customer'], g['po'], i) for i in items]
+            dec = [HQ.declared(i, hq_r, t) for i, t in zip(items, tx)]
+            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] += sum((HQ.gap(i, hq_r, t) for i, t in zip(items, tx)), Decimal(0))
             sums['Tiền mua NCC'] = sum((d for d, _ in dec), Decimal(0)); sums['Thuế NK'] = sum((t for _, t in dec), Decimal(0))
-            items = [HQ.hq_item(i, hq_r) for i in items]
+            items = [HQ.hq_item(i, hq_r, t) for i, t in zip(items, tx)]
         row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
         else:

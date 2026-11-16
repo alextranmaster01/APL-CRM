@@ -76,3 +76,32 @@ class Quick(unittest.TestCase):
         self.assertFalse(at.exception)
         self.assertEqual([l["declaration_unit"] for l in db.t[V.LINES]], [412500.0, 42500.0])
         self.assertIn("Đã lưu", " ".join(c.value for c in at.caption))
+
+
+class EditTax(unittest.TestCase):
+    def test_tax_override_line_and_saved(self):
+        r = V.quick_rows(SRC, "ncc-01", 95, hist(), {"a1": 0.03})
+        self.assertEqual(r[0]["declaration_unit"], 550000 * 0.92)          # 550.000 × (95% − 3%)
+        self.assertEqual(r[0]["formula"], "=SALE*(1-5%-3%)")
+        rates = H.saved_rates(r)
+        self.assertEqual(float(rates[("acme", "kh-9", "a1")]), 0.03)
+        net = cost_report(hist(), [], hq_rates=rates)['net']
+        dash = sum(h['profit_vnd'] for h in H.with_hq(hist(), rates=rates))
+        self.assertAlmostEqual(float(net), dash, delta=1)
+
+    def test_apptest_edit_tax_cell(self):
+        from streamlit.testing.v1 import AppTest
+        def app():
+            import streamlit as st, pandas as pd, erp_customs_valuation as V
+            db = st.session_state["_db"]
+            V.render_quick(st, pd, st.session_state["_src"], db.fetch, db.insert, db.update, "alex", hist=st.session_state["_hist"])
+        db = FakeDB()
+        at = AppTest.from_function(app, default_timeout=30); at.session_state["_src"] = SRC; at.session_state["_db"] = db; at.session_state["_hist"] = hist(); at.run()
+        at.selectbox[0].select("ncc-01").run()
+        self.assertEqual(len(at.dataframe), 2)                      # bảng giá + ô sửa thuế NK %
+        self.assertEqual(list(at.dataframe[1].value["Thuế NK %"]), [10.0, 0.0])
+        self.assertFalse(at.exception)
+        at.button(key="cv_quick_save").click().run()
+        self.assertEqual(db.t[V.LINES][0]["formula"], "=SALE*(1-5%-10%)")
+        at.run()                                                         # mở lại: thuế đã lưu làm mặc định
+        self.assertEqual(list(at.dataframe[1].value["Thuế NK %"]), [10.0, 0.0])

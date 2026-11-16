@@ -158,7 +158,7 @@ CUSTOMS_COLS=[("No.",None),("Supplier","supplier"),("Item code","item_code"),("D
     ("Net weight kg","net_kg"),("Gross weight kg","gross_kg")]
 
 
-def quick_rows(sources, po, pct, hist=()):
+def quick_rows(sources, po, pct, hist=(), taxes=None):
     """16/11 anh Alex: chọn PO (NCC hoặc PO khách) → item; giá khai VND/1 = (pct% × giá bán / (1 + thuế NK%)) / SL,
     lấy giá bán + thuế NK từ bảng chi phí PO khách (crm_shared_history.full_data) theo mã hàng. Thiếu bảng chi phí → None."""
     import erp_customs_profit as H
@@ -172,11 +172,15 @@ def quick_rows(sources, po, pct, hist=()):
         row=row_from_supplier(src)
         if row["qty"]<=0:continue
         vnd=D(src.get("buying_price_vnd"));it=cost.get((k(row["customer"]),k(row["customer_po"]),k(row["item_code"])))
-        dv=None
+        dv=tp=None
         if it is not None and D(it.get("Q'ty")):
-            dv=float((H.declared(it,r)[0]/D(it.get("Q'ty"))).quantize(Decimal("1"),ROUND_HALF_UP))
+            t=(taxes or {}).get(k(row["item_code"]));t=H.tax_rate(it) if t is None else Decimal(str(t))
+            tp=float((t*100).quantize(Decimal("0.01"),ROUND_HALF_UP))
+            dv=float((H.declared(it,r,t)[0]/D(it.get("Q'ty"))).quantize(Decimal("1"),ROUND_HALF_UP))
         row.update(reference_unit=float(vnd) if vnd is not None else None,fx_rate=float(D(src.get("exchange_rate"))) if D(src.get("exchange_rate")) is not None else None,
-                   declaration_unit=dv,declaration_currency="VND",formula=f"=SALE*(1-{100-float(pct):g}%-T)")
+                   declaration_unit=dv,declaration_currency="VND",tax_pct=tp,
+                   sale_unit=float(D(it.get("Total price(VND)"))/D(it.get("Q'ty"))) if dv is not None else None,
+                   formula=f"=SALE*(1-{100-float(pct):g}%-{tp:g}%)" if tp is not None else f"=SALE*(1-{100-float(pct):g}%-T)")
         out.append(row)
     return out
 
@@ -231,12 +235,12 @@ def save_quick(fetch_rows, insert, update, actor, rows, pct):
     return code
 
 
-def _profit_preview(st, hist, rows, pct):
+def _profit_preview(st, hist, rows, pct, taxes=None):
     """2 mức lãi của PO khách theo đúng % đang nhập (xem trước khi lưu)."""
     import erp_customs_profit as H
     r=Decimal(str(pct))/100
     for cus,cpo in sorted({(x["customer"],x["customer_po"]) for x in rows if x["customer_po"]}):
-        _,t=H.po_view(hist,cus,cpo,rate=r)
+        _,t=H.po_view(hist,cus,cpo,rate=r,taxes=taxes)
         if not t or not any(t.values()):
             st.caption(f"PO khách {cpo}: chưa có bảng chi phí (báo giá → PO) nên chưa tính được lãi.");continue
         c=st.columns(4)
@@ -263,23 +267,35 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
     po=c1.selectbox("PO",sorted(opts,key=lambda x:opts[x],reverse=True),index=None,format_func=opts.get,key="cv_quick_po",
                     placeholder="Gõ số PO NCC / PO khách / tên khách…",label_visibility="collapsed")
     prof=c2.number_input("% profit",min_value=0.0,max_value=90.0,value=5.0,step=0.5,key="cv_quick_pct",format="%g",
-                        help="Giá nhập khai = giá bán − % profit − thuế NK% (bảng chi phí PO khách)")
+                        help="Giá khai = giá bán × ((100 − % profit)% − thuế NK%); thuế NK % sửa từng dòng trong bảng")
     pct=100-prof
     if not po:
         st.caption("Bước tiếp: chọn PO ▸ chỉnh % profit (giá nhập khai = giá bán − % profit − thuế NK%) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
-    rows=quick_rows(sources,po,pct,hist)
+    ed_key=f"cv_quick_ed_{po}"   # thuế NK % sửa từng dòng: đọc trước khi vẽ để giá khai tính ngay theo số mới
+    import erp_customs_profit as H
+    sv=H.saved_rates([l for l in (fetch_rows(LINES) if fetch_rows else []) if k(l.get("supplier_po"))==po or k(l.get("customer_po"))==po])
+    taxes={key[2]:t for key,t in sv.items() if len(key)==3}   # thuế đã lưu lần trước làm mặc định
+    base=quick_rows(sources,po,pct,hist,taxes)
+    for i,ch in ((st.session_state.get(ed_key) or {}).get("edited_rows") or {}).items():
+        if "Thuế NK %" in ch and int(i)<len(base) and ch["Thuế NK %"] is not None: taxes[k(base[int(i)]["item_code"])]=Decimal(str(ch["Thuế NK %"]))/100
+    rows=quick_rows(sources,po,pct,hist,taxes)
     if not rows:st.info("PO này chưa có item có số lượng.");return
     for r in rows: r["customs_name"]=customs_name(r["item_code"],r["item_name"]) if customs_name else ""   # 16/11: tên khai HQ từ bảng gốc
-    df=pd.DataFrame([{"PO NCC":r["supplier_po"],"PO khách":r["customer_po"],"Mã hàng":r["item_code"],"Tên hàng":r["item_name"],"English name for customs":r["customs_name"],"SL":r["qty"],
+    df=pd.DataFrame([{"PO NCC":r["supplier_po"],"PO khách":r["customer_po"],"Mã hàng":r["item_code"],"Tên hàng":r["item_name"],"English name for customs":r["customs_name"],"SL":r["qty"],"Giá bán unit (VND)":r.get("sale_unit"),"Thuế NK %":r.get("tax_pct"),
                       "Giá mua unit (RMB)":r["buy_unit"],"Total (RMB)":(r["buy_unit"] or 0)*r["qty"],
                       "Giá mua unit (VND)":r["reference_unit"],"Total (VND)":(r["reference_unit"] or 0)*r["qty"],
                       "Giá khai HQ unit (VND)":r["declaration_unit"],"Total khai HQ (VND)":(r["declaration_unit"] or 0)*r["qty"]} for r in rows])
-    st.dataframe(df,hide_index=True,width="stretch",column_config={c:st.column_config.NumberColumn(format="localized")
-                 for c in df.columns if "Giá" in c or "Total" in c})
+    cfg={c:st.column_config.NumberColumn(format="localized") for c in df.columns if "Giá" in c or "Total" in c}
+    st.dataframe(df,hide_index=True,width="stretch",column_config=cfg)
+    # Ô sửa thuế NK % từng dòng: dữ liệu cố định (theo base) để Streamlit không xoá số vừa sửa khi giá khai tính lại
+    st.caption("✎ Sửa thuế NK % từng dòng (mặc định theo bảng chi phí PO / lần lưu trước):")
+    st.data_editor(pd.DataFrame([{"Mã hàng":r["item_code"],"Tên hàng":r["item_name"],"Thuế NK %":r.get("tax_pct")} for r in base]),hide_index=True,width="stretch",
+                   column_config={"Thuế NK %":st.column_config.NumberColumn("Thuế NK % ✎",min_value=0.0,max_value=100.0,step=0.5,format="%g")},
+                   disabled=["Mã hàng","Tên hàng"],key=ed_key)
     miss=sum(r["declaration_unit"] is None for r in rows)
     if miss: st.warning(f"{miss} item chưa có bảng chi phí PO khách (giá bán, thuế NK) nên chưa tính được giá khai. Lưu PO khách có bảng chi phí trước.")
     if show_profit is None: show_profit=bool(hist)   # gọi trực tiếp có hist = được xem lãi
-    if show_profit: _profit_preview(st,hist,rows,pct)
+    if show_profit: _profit_preview(st,hist,rows,pct,taxes)
     b=saved.get(k(rows[0]["supplier_po"]))
     st.caption(f"{len(rows)} item · Tổng khai {df['Total khai HQ (VND)'].sum():,.0f} VND · "
                +(f"Đã lưu ({b.get('notes')}, phiên bản {b.get('version')}) – Net Profit đang dùng số đã lưu." if b
