@@ -23,6 +23,17 @@ def full_data(row):
     return (cfg or {}).get('full_data') or [] if isinstance(cfg, dict) else []
 
 
+def po_items(rows):
+    """16/11: item của các dòng crm_shared_history (cùng 1 PO). Nhiều dòng có thể lưu CÙNG 1 bảng full_data
+    (vd NEXGA-AJAX 8 dòng × 8 item) -> chỉ lấy 1 lần, không nhân bản (trước: chênh HQ x8, biên Dashboard −90%)."""
+    items, seen = [], set()
+    for h in rows or []:
+        fd = full_data(h)
+        sig = json.dumps(fd, sort_keys=True, default=str)
+        if fd and sig not in seen: seen.add(sig); items.extend(fd)
+    return items
+
+
 SALE, TAX = 'Total price(VND)', 'Import tax(%)'
 
 
@@ -84,11 +95,15 @@ def rate_for(rates, customer, po):
 def with_hq(hist, rate=HQ_RATE, rates=None):
     """Bản sao crm_shared_history: profit_vnd = lãi theo HQ (dòng có full_data cộng phần chênh của cả PO), profit_theory_vnd = lý thuyết.
     rates: tỉ lệ đã lưu theo PO khách (saved_rates); PO chưa lưu dùng rate mặc định."""
-    out = []
+    out, seen = [], set()
     for h in hist or []:
         r = dict(h); r['profit_theory_vnd'] = h.get('profit_vnd')
         rt = (rates or {}).get((_k(h.get('customer')), _k(h.get('quote_no'))), rate)
-        g = sum((gap(i, rt, tax_for(rates, h.get('customer'), h.get('quote_no'), i)) for i in full_data(h)), Decimal(0))
+        fd = full_data(h)
+        sig = (_k(h.get('customer')), _k(h.get('quote_no')), json.dumps(fd, sort_keys=True, default=str))
+        if sig in seen: fd = []   # 16/11: nhiều dòng cùng PO mang cùng bảng full_data -> chỉ tính chênh HQ 1 lần (trước: x8 -> biên âm 90%)
+        seen.add(sig)
+        g = sum((gap(i, rt, tax_for(rates, h.get('customer'), h.get('quote_no'), i)) for i in fd), Decimal(0))
         if g and h.get('profit_vnd') is not None and h.get('profit_vnd') == h.get('profit_vnd'):   # bỏ None/NaN
             r['profit_vnd'] = float(_d(h.get('profit_vnd')) + g)
         out.append(r)
@@ -102,7 +117,7 @@ ITEM_VIEW = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", '
 def po_view(hist, customer, po, rate=HQ_RATE, taxes=None):
     """Bảng item 1 PO khách: giá mua PO → giá khai HQ (rate) + 2 mức lãi. Trả (rows, tổng)."""
     k = lambda v: str(v or '').strip().casefold()
-    items = [hq_item(i, rate, (taxes or {}).get(k(i.get('Item code')))) for h in hist if k(h.get('customer')) == k(customer) and k(h.get('quote_no')) == k(po) for i in full_data(h)]
+    items = [hq_item(i, rate, (taxes or {}).get(k(i.get('Item code')))) for i in po_items(h for h in hist if k(h.get('customer')) == k(customer) and k(h.get('quote_no')) == k(po))]
     rows = [{lab: (float(_d(i.get(col))) if lab not in ('Mã hàng', 'Tên hàng') else str(i.get(col) or '')) for col, lab in ITEM_VIEW} for i in items]
     tot = {lab: sum(r[lab] for r in rows) for _, lab in ITEM_VIEW[2:]}
     return rows, tot

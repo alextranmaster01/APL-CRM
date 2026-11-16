@@ -331,14 +331,8 @@ def locked_sums(recs, before_month):
 
 
 def full_of(hrows):
-    full = []
-    for h in hrows:
-        cfg = h.get('config_data') or {}
-        try:
-            while isinstance(cfg, str): cfg = json.loads(cfg or '{}')
-        except ValueError: continue
-        full += (cfg or {}).get('full_data') or []
-    return full
+    from erp_customs_profit import po_items
+    return po_items(hrows)   # 16/11: bỏ bảng full_data lặp giữa các dòng cùng PO
 
 
 # ======================= GIAO DIỆN (thẻ "💸 Thực chi & ghi nhận tháng" ở tab Chi phí) =======================
