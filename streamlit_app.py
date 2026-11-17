@@ -8977,7 +8977,8 @@ def render_progress_update():
 # 3. LOGIC TÍNH TOÁN CORE (UPDATED: MANUAL OVERRIDE SUPPORT & NEW PROFIT FORMULA)
 # =============================================================================
 # Công thức lợi nhuận (báo giá: recalculate_quote_logic trong tab 3; PO: recalculate_po_logic_final):
-#   Profit = Total − (Buy + GAP + End user%×AP + Buyer%×Total + Thuế NK%×Buy + VAT%×Buy + Vận chuyển + Quản lý%×Total) + Payback%×GAP
+#   Profit = Total − (Buy + GAP + End user%×AP + Buyer%×Total + Duty + VAT_Cost + Vận chuyển + Quản lý%×Total) + Payback%×GAP
+#   17/11 anh Alex: D = Total(1−M)/(1+T), Duty = D·T, VAT_Cost = (D+Duty)·V·(1−R)  (quote_import_cost)
 # Buyer/Quản lý tính trên giá bán vì buyer không biết GAP; Payback = phần GAP quay về mình.
 CIT_DEFAULT = 20.0                        # thuế TNDN (%)
 NONDEDUCT_OPTS = {"GAP": "GAP", "End user": "End user(%)", "Buyer": "Buyer(%)", "Quản lý": "Management fee(%)", "Vận chuyển": "Transportation"}
@@ -9059,6 +9060,16 @@ def quote_formula_deps(text):
         s = re.sub(rf"(?<![A-Z0-9_]){re.escape(name)}(?![A-Z0-9_])", CELL_FORMULA_NAMES[name], s)
     return {key for key in QUOTE_PRICE_VARS.values() if re.search(rf"\b{key}\b", s)}
 
+HQ_M_COL, HQ_R_COL = (lambda m: (m.M_COL, m.R_COL))(__import__("erp_customs_profit"))   # cột M, R từng dòng (1 nguồn: erp_customs_profit)
+HQ_PCT_DEFAULT = {"hqm": 5.0, "vatr": 0.0}   # M = lãi giả định khai HQ 5%, R = VAT NK được khấu trừ 0%
+
+def quote_import_cost(total, row):
+    """17/11 anh Alex: (Thuế NK, VAT NK chi phí) của 1 dòng: D = P(1−M)/(1+T), Duty = D·T, VAT = (D+Duty)·V·(1−R). Hàm gốc ở erp_customs_profit."""
+    from erp_customs_profit import import_cost
+    pc = lambda c, d: parse_number(row.get(c), d) / 100.0 if safe_str(row.get(c)) else d / 100.0
+    _, duty, _, vat_cost = import_cost(total, pc(TAX_PCT_COL, 0), pc(HQ_M_COL, 5.0), pc("VAT %", 0), pc(HQ_R_COL, 0))
+    return float(duty), float(vat_cost)
+
 def quote_formula_values(row, params):
     out = {key: parse_number(row.get(col), 0) for col, key in QUOTE_PRICE_VARS.items()}
     out.update({LP_FKEY[k]: line_param(row, k, params) for k in LINE_PARAM_COLS})
@@ -9069,7 +9080,7 @@ def quote_formula_values(row, params):
 def quote_restore_costs(config):
     """Restore the applied cost profile and its controls together."""
     params = config.get("params") or {}
-    for key in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit"):
+    for key in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr"):
         if key not in params: continue
         value = vat_opt(params[key]) if key == "vat" else str(params[key])
         st.session_state[f"pct_{key}"] = value
@@ -9223,8 +9234,8 @@ def quote_calculate(df, params):
     for original in df.to_dict("records"):
         row = dict(original)
         for k, col in LINE_PARAM_COLS.items(): row[col] = line_param(row, k, params)
-        for col, key in [(TAX_PCT_COL, "tax"), ("VAT %", "vat")]:
-            if not safe_str(row.get(col)): row[col] = float(params.get(key, 0))
+        for col, key in [(TAX_PCT_COL, "tax"), ("VAT %", "vat"), (HQ_M_COL, "hqm"), (HQ_R_COL, "vatr")]:
+            if not safe_str(row.get(col)): row[col] = float(params.get(key, HQ_PCT_DEFAULT.get(key, 0)))
         values = quote_formula_values(row, params)
         if not safe_str(row.get("Q'ty")): values["QTY"] = 1.0
         if params.get("rate", 0) > 0 and values["RATE"] <= 0:
@@ -9271,8 +9282,7 @@ def quote_calculate(df, params):
         gap = total - aptotal
         end = aptotal * row[LINE_PARAM_COLS["end"]] / 100.0
         buyer = total * row[LINE_PARAM_COLS["buy"]] / 100.0
-        tax = btotal * parse_number(row.get(TAX_PCT_COL), 0) / 100.0
-        vat = btotal * parse_number(row.get("VAT %"), 0) / 100.0
+        tax, vat = quote_import_cost(total, row)   # 17/11: Duty/VAT theo giá khai D = P(1−M)/(1+T), P = giá sau Nego
         management = total * row[LINE_PARAM_COLS["mgmt"]] / 100.0
         shipping = row[LINE_PARAM_COLS["trans"]]
         payback = gap * row[LINE_PARAM_COLS["pay"]] / 100.0
@@ -16184,6 +16194,8 @@ if t3:
                               st.session_state[f"pct_{k}"] = v
                               st.session_state[f"input_{k}"] = v
                               if k == "tax": st.session_state["_q_tax_seen"] = local_parse_money(v)   # giữ % thuế NK từng dòng của báo giá cũ
+                          for k in ("hqm", "vatr"):   # 17/11: M, R của báo giá cũ (chưa có -> mặc định 5 / 0)
+                              st.session_state[f"pct_{k}"] = st.session_state[f"input_{k}"] = f"{to_float(clean_config_for_ui.get(k, HQ_PCT_DEFAULT[k])):g}"
                           st.session_state.loaded_quote_id = sel_quote_hist
                           st.rerun()
 
@@ -16414,6 +16426,8 @@ if t3:
                     if k == "rate" and v in ("0", "0.0"): v = ""
                     if k == "vat": v = vat_opt(v)
                     st.session_state[f"pct_{k}"] = v; st.session_state[f"input_{k}"] = v
+                for k in ("hqm", "vatr"):
+                    if k in cfgp: st.session_state[f"pct_{k}"] = st.session_state[f"input_{k}"] = f"{to_float(cfgp[k]):g}"
                 st.session_state["_q_cfg_msg"] = f"📊 Đã nạp cấu hình phí của lần báo giá gần nhất cho {cust_name} ({safe_str(r.get('quote_no'))})."
                 break
         if not any(json.loads(x["config_data"]).get("vat_mode") == "buy" for x in logs[:1] if x.get("config_data")):
@@ -16458,6 +16472,14 @@ if t3:
                     val = cols[i].text_input(labels[k], key=f"input_{k}")
                 st.session_state[f"pct_{k}"] = val
                 params[k] = local_parse_money(val)
+            # 17/11 anh Alex: M (lãi giả định khai HQ, mặc định 5%) + R (VAT NK được khấu trừ, mặc định 0%) -> Thuế NK/VAT theo giá khai
+            for _c, (k, lab, hlp) in zip(_r3[0].columns(2, gap="small"), (
+                    ("hqm", "Lãi khai HQ %", "M: giá khai D = giá bán × (1 − M) / (1 + Thuế NK%). Thuế NK = D × Thuế%, VAT NK = (D + Thuế NK) × VAT%"),
+                    ("vatr", "VAT khấu trừ %", "R: phần VAT NK được khấu trừ. 100 = không tính VAT vào chi phí; 0 = tính hết (mặc định)"))):
+                st.session_state.setdefault(f"input_{k}", str(st.session_state.get(f"pct_{k}", "") or f"{HQ_PCT_DEFAULT[k]:g}"))
+                val = _c.text_input(lab, key=f"input_{k}", help=hlp)
+                st.session_state[f"pct_{k}"] = val
+                params[k] = local_parse_money(val) if safe_str(val) else HQ_PCT_DEFAULT[k]
             r1, r2 = cols[7], cols[8]
             st.session_state.setdefault("input_rate", str(st.session_state.get("pct_rate", "")))
             rate_in = r1.text_input("Tỷ giá RMB", key="input_rate", help="Để trống = lấy tỷ giá theo kho")
@@ -16495,7 +16517,7 @@ if t3:
                 st.session_state[profile_key] = profile
                 st.session_state["_q_cost_customer"] = cust_name
             if apply_all_costs and not qdf_.empty:
-                for k, col in {**LINE_PARAM_COLS, "tax": TAX_PCT_COL, "vat": "VAT %"}.items():
+                for k, col in {**LINE_PARAM_COLS, "tax": TAX_PCT_COL, "vat": "VAT %", "hqm": HQ_M_COL, "vatr": HQ_R_COL}.items():
                     qdf_[col] = float(candidate_params[k])
                 if "Buying price(RMB)" in qdf_:
                     for idx, record in qdf_.iterrows():
@@ -16817,15 +16839,18 @@ if t3:
                     # Profit = AP_tot*(1-pe) - buy - tax - trans - VATcost - U_tot*(pb+pm) + pp*(U_tot-AP_tot)
                     if unit_now > 0:   # Giữ giá bán, tính AP
                         u_tot = unit_now * qty
+                        tax, v_cost = quote_import_cost(u_tot, {**row, TAX_PCT_COL: pt * 100 if lt is None or safe_str(lt) == "" else lt,
+                                                                "VAT %": row.get("VAT %", params_vat_default())})   # 17/11: theo giá khai HQ
                         denom = 1 - pe - pp
                         ap_tot = (t * u_tot + buy_tot + tax + trans + v_cost + u_tot * (pb + pm) - pp * u_tot) / denom if denom > 0 else 0
                         if 0 < ap_tot <= u_tot:
                             st.session_state.quote_df.at[idx, "AP price(VND)"] = round(ap_tot / qty, 0)
                         else: n_fail += 1
                     else:              # Chưa có giá bán: AP = Unit (không GAP)
-                        denom = 1 - pe - pb - pm - t
+                        _r = {**row, TAX_PCT_COL: pt * 100 if lt is None or safe_str(lt) == "" else lt, "VAT %": row.get("VAT %", params_vat_default())}
+                        denom = 1 - pe - pb - pm - t - sum(quote_import_cost(1.0, _r))   # 17/11: thuế NK + VAT tỉ lệ theo giá bán
                         if denom > 0 and buy_tot > 0:
-                            u = round_price(round((buy_tot + tax + trans + v_cost) / denom / qty, 0))
+                            u = round_price(round((buy_tot + trans) / denom / qty, 0))
                             st.session_state.quote_df.at[idx, "AP price(VND)"] = u
                             st.session_state.quote_df.at[idx, "Unit price(VND)"] = u
                         else: n_fail += 1
@@ -17936,12 +17961,13 @@ if t4:
         forms = json.loads(safe_str(row.get("__formulas")) or "{}") or {}
         manual = set(json.loads(safe_str(row.get("_manual")) or "[]") or [])
         params = {k: to_float(cfg.get(k)) for k in ("end", "buy", "mgmt", "pay", "tax", "vat", "round_step")}
-        params.update(trans=0.0, rate=0.0)
+        params.update(trans=0.0, rate=0.0, **{k: to_float(cfg.get(k, d)) for k, d in HQ_PCT_DEFAULT.items()})
         q = {"Q'ty": local_parse_money(row.get("Q'ty")), "Buying price(RMB)": local_parse_money(row.get("Buying price(RMB)")),
              "Exchange rate": local_parse_money(row.get("Exchange rate")), "Buying price(VND)": local_parse_money(row.get("Buying price(VND)")),
              "AP price(VND)": local_parse_money(row.get("AP price(VND)")), "Unit price(VND)": local_parse_money(row.get("Unit price(VND)")),
              LINE_PARAM_COLS["trans"]: local_parse_money(row.get("Transportation")),
-             TAX_PCT_COL: row.get(TAX_PCT_COL, ""), "VAT %": row.get("VAT %", ""), "__formulas": forms, "__explicit_unit_formula": True}
+             TAX_PCT_COL: row.get(TAX_PCT_COL, ""), "VAT %": row.get("VAT %", ""), HQ_M_COL: row.get(HQ_M_COL, ""), HQ_R_COL: row.get(HQ_R_COL, ""),
+             "__formulas": forms, "__explicit_unit_formula": True}
         _b, _r, _x = q["Buying price(VND)"], q["Buying price(RMB)"], q["Exchange rate"]
         if _b > 0 and not forms.get("Buying price(VND)") and abs(_b - _r * _x) > 0.5:
             q["__formulas"] = dict(forms, **{"Buying price(VND)": f"={round(_b, 2)!r}"})   # giá mua VND gõ tay / từ báo giá: giữ nguyên như PO cũ
@@ -18554,11 +18580,12 @@ if t4:
                             ratio = n_qty / o_qty if o_qty > 0 else 1
                             for sc in ["Transportation", "End user(%)", "Buyer(%)", "Management fee(%)"]:
                                 st.session_state.po_main_df.at[i, sc] = round(local_parse_money(row_o.get(sc, 0)) * ratio, 0)
-                        # Thuế NK & VAT chi phí tính trên GIÁ MUA -> đổi SL hoặc giá mua đều phải tính lại
+                        # 17/11: Thuế NK & VAT theo GIÁ KHAI HQ (từ giá bán) -> đổi SL hoặc giá bán đều phải tính lại
                         t_pct = row_o.get(TAX_PCT_COL)
                         t_pct = to_float(cfg.get('tax', g_tax)) if t_pct is None or safe_str(t_pct) == "" else to_float(t_pct)
-                        st.session_state.po_main_df.at[i, "Import tax(%)"] = round((n_buy * n_qty) * t_pct / 100.0, 0)
-                        st.session_state.po_main_df.at[i, "VAT"] = round((n_buy * n_qty) * to_float(row_o.get("VAT %", g_vat)) / 100.0, 0)
+                        _tx, _vc = quote_import_cost(n_unit * n_qty, {**row_o, TAX_PCT_COL: t_pct, "VAT %": row_o.get("VAT %", g_vat)})   # 17/11: theo giá khai HQ
+                        st.session_state.po_main_df.at[i, "Import tax(%)"] = round(_tx, 0)
+                        st.session_state.po_main_df.at[i, "VAT"] = round(_vc, 0)
                     except: pass
                     has_change = True
                 for k in ["Transportation", "VAT", "Import tax(%)", "End user(%)", "Buyer(%)", "Payback(%)", "Management fee(%)"]:

@@ -180,7 +180,7 @@ def quick_rows(sources, po, pct, hist=(), taxes=None):
         row.update(reference_unit=float(vnd) if vnd is not None else None,fx_rate=float(D(src.get("exchange_rate"))) if D(src.get("exchange_rate")) is not None else None,
                    declaration_unit=dv,declaration_currency="VND",tax_pct=tp,
                    sale_unit=float(D(it.get("Total price(VND)"))/D(it.get("Q'ty"))) if dv is not None else None,
-                   formula=f"=SALE*(1-{100-float(pct):g}%-{tp:g}%)" if tp is not None else f"=SALE*(1-{100-float(pct):g}%-T)")
+                   formula=f"=SALE*(1-{100-float(pct):g}%)/(1+{tp:g}%)" if tp is not None else f"=SALE*(1-{100-float(pct):g}%)/(1+T)")
         out.append(row)
     return out
 
@@ -247,7 +247,8 @@ def _profit_preview(st, hist, rows, pct, taxes=None):
         c[0].metric(f"PO khách {cpo} · Doanh thu",f"{t['Trị giá bán']:,.0f}")
         c[1].metric(f"Giá nhập khai ({100-pct:g}% profit)",f"{t['Giá mua khai HQ']:,.0f}",f"Thuế NK theo giá khai {t['Thuế NK khai HQ']:,.0f}",delta_color="off",delta_arrow="off")
         c[2].metric("Lãi lý thuyết",f"{t['Lãi lý thuyết']:,.0f}")
-        c[3].metric("Lãi theo HQ (Net Profit)",f"{t['Lãi theo HQ']:,.0f}",f"{t['Lãi theo HQ']-t['Lãi lý thuyết']:+,.0f} so lý thuyết",delta_arrow="off")
+        if t['Giá mua khai HQ']<t['Giá mua PO']:st.warning(f"PO khách {cpo}: giá khai {t['Giá mua khai HQ']:,.0f} thấp hơn giá mua {t['Giá mua PO']:,.0f}, dễ bị HQ hỏi. Giảm % profit hoặc kiểm thuế NK %.")
+        c[3].metric("Net Profit",f"{t['Lãi theo HQ']:,.0f}",f"{t['Lãi theo HQ']-t['Lãi lý thuyết']:+,.0f} so lý thuyết",delta_arrow="off")
 
 
 def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, actor="unknown", hist=(), customs_name=None, show_profit=None, hs_of=None):
@@ -267,10 +268,10 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
     po=c1.selectbox("PO",sorted(opts,key=lambda x:opts[x],reverse=True),index=None,format_func=opts.get,key="cv_quick_po",
                     placeholder="Gõ số PO NCC / PO khách / tên khách…",label_visibility="collapsed")
     prof=c2.number_input("% profit",min_value=0.0,max_value=90.0,value=5.0,step=0.5,key="cv_quick_pct",format="%g",
-                        help="Giá khai = giá bán × ((100 − % profit)% − thuế NK%); thuế NK % sửa từng dòng trong bảng")
+                        help="Giá khai D = giá bán × (1 − % profit) / (1 + thuế NK%); thuế NK % sửa từng dòng trong bảng")
     pct=100-prof
     if not po:
-        st.caption("Bước tiếp: chọn PO ▸ chỉnh % profit (giá nhập khai = giá bán − % profit − thuế NK%) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
+        st.caption("Bước tiếp: chọn PO ▸ chỉnh % profit (giá khai = giá bán × (1 − % profit) / (1 + thuế NK%)) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
     ed_key=f"cv_quick_ed_{po}"   # thuế NK % sửa từng dòng: đọc trước khi vẽ để giá khai tính ngay theo số mới
     import erp_customs_profit as H
     sv=H.saved_rates([l for l in (fetch_rows(LINES) if fetch_rows else []) if k(l.get("supplier_po"))==po or k(l.get("customer_po"))==po])

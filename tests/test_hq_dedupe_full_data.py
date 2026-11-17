@@ -36,10 +36,10 @@ def test_po_view_not_multiplied():
     assert len(rows) == 2 and tot["Trị giá bán"] == 21600000
 
 
-def test_book_profit_excludes_enduser_buyer_gap():
-    """16/11 anh Alex: lãi sổ sách = giá bán − giá khai − thuế NK theo khai, ≈ 5% (không trừ End user/Buyer/GAP...)."""
+def test_net_profit_cong_thuc_17_11_tru_du_chi_phi():
+    """17/11 anh Alex: Net = P − (C + Duty + VAT_Cost + chi phí khách + E); D = P(1−M)/(1+T) – thay lãi sổ sách 16/11."""
     it = {"Item code": "X", "Total price(VND)": 100000000, "Total buying price(VND)": 50000000, "Import tax(%)": 5000000,
           "End user(%)": 20000000, "Profit(VND)": 25000000}
-    dv, dt = H.declared(it)                               # 100tr × (95% − 10%) = 85tr, thuế 8,5tr
-    assert (dv, dt) == (Decimal("85000000.00"), Decimal("8500000.0000"))
-    assert H.hq_item(it)["Profit(VND)"] == Decimal(100000000) - dv - dt == Decimal("6500000")
+    dv, dt = H.declared(it)                               # 100tr × 95% / 1,1; thuế 10%
+    assert (round(dv), round(dt)) == (86363636, 8636364) and dv + dt == Decimal(95000000)
+    assert round(H.hq_item(it)["Profit(VND)"]) == 100000000 - 50000000 - 20000000 - 8636364

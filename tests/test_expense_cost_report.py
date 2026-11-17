@@ -27,10 +27,10 @@ class CostReport(unittest.TestCase):
     def test_standard_parts_from_each_po(self):
         r = cost_report(self.hist, [])
         t = r['total']
-        # 16/11 anh Alex: sổ sách = giá bán − giá khai − thuế NK theo khai; End user/Buyer/GAP/quản lý/VAT/cước/payback KHÔNG là chi phí sổ sách
-        self.assertEqual((t['Tiền mua NCC'], t['GAP'], t['End user'], t['Buyer'], t['Quản lý'], t['Vận chuyển tạm tính'], t['Hoàn lại (payback)']), (3325, 0, 0, 0, 0, 0, 0))
-        self.assertEqual(r['net'], 3500 - 3325)                       # = 5% giá bán (thuế 0)
-        self.assertEqual(r['net_theory'], 350 + 290 + 680)            # lãi theo báo giá (profit thật) giữ nguyên
+        # 17/11 anh Alex: Net = P − (C + Duty + VAT_Cost + chi phí khách + E): giữ đủ chi phí từng PO; thuế NK/VAT 0 -> Net = lãi báo giá
+        self.assertEqual((t['Tiền mua NCC'], t['GAP'], t['End user'], t['Buyer'], t['Quản lý'], t['Vận chuyển tạm tính'], t['Hoàn lại (payback)']), (1900, 150, 40, 25, 35, 40, 10))
+        self.assertEqual(r['net'], 350 + 290 + 680)
+        self.assertEqual(r['net_theory'], 350 + 290 + 680)
         self.assertTrue(r['complete'])
         self.assertEqual(r['net'], t['Lãi PO'])                       # không có chi phát sinh: Net = Σ lãi PO
         self.assertEqual(r['cost'] + r['net'], t['Doanh thu'])

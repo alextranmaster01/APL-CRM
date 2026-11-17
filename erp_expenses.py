@@ -252,8 +252,8 @@ PO_PARTS = [('Tiền mua NCC', 'Total buying price(VND)'), ('GAP', 'GAP'), ('End
             ('Buyer', 'Buyer(%)'), ('Quản lý', 'Management fee(%)'), ('Thuế NK', 'Import tax(%)'),
             ('VAT NK', 'VAT'), ('Vận chuyển tạm tính', 'Transportation')]
 STANDARD = [label for label, _ in PO_PARTS[:5]]
-# 16/11 anh Alex: lãi sổ sách (giá khai HQ) = giá bán − giá khai − thuế NK theo khai; các khoản dưới KHÔNG được coi là chi phí sổ sách.
-BOOK_EXCLUDED = ['GAP', 'End user', 'Buyer', 'Quản lý', 'VAT NK', 'Vận chuyển tạm tính']
+# 17/11: Net Profit trừ ĐỦ chi phí (công thức anh Alex); chỉ Thuế NK + VAT NK tính theo giá khai HQ.
+BOOK_EXCLUDED = []
 
 def _money(value):
     """Decimal, or None when the cell is missing/blank/invalid (never silently 0)."""
@@ -309,14 +309,12 @@ def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):
             if sums['Doanh thu'] <= 0: reason = 'Chưa có giá bán'
             elif abs(calc - sums['Lãi PO']) > 2: reason = 'Công thức chi phí PO lệch'
             elif None in saved or abs(sum(saved) - sums['Lãi PO']) > 2: reason = 'Lãi đã lưu lệch bảng chi phí'
-        if not reason:   # 15/11: Net Profit theo giá mua khai HQ (erp_customs_profit); giữ lãi lý thuyết để so
+        if not reason:   # 17/11 anh Alex: Net Profit = P − (C + Duty + VAT_Cost + chi phí khách K + E); Duty/VAT theo giá khai D = P(1−M)/(1+T)
             hq_r = HQ.rate_for(hq_rates, g['customer'], g['po'])
             tx = [HQ.tax_for(hq_rates, g['customer'], g['po'], i) for i in items]
-            dec = [HQ.declared(i, hq_r, t) for i, t in zip(items, tx)]
-            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] += sum((HQ.gap(i, hq_r, t) for i, t in zip(items, tx)), Decimal(0))
-            sums['Tiền mua NCC'] = sum((d for d, _ in dec), Decimal(0)); sums['Thuế NK'] = sum((t for _, t in dec), Decimal(0))
-            for l in BOOK_EXCLUDED: sums[l] = Decimal(0)   # 16/11 anh Alex: không phải chi phí trên sổ sách
-            sums['Hoàn lại (payback)'] = Decimal(0)
+            net = [HQ.item_net(i, hq_r, t) for i, t in zip(items, tx)]
+            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] = sum((n[0] for n in net), Decimal(0))
+            sums['Thuế NK'] = sum((n[2] for n in net), Decimal(0)); sums['VAT NK'] = sum((n[3] for n in net), Decimal(0))
             items = [HQ.hq_item(i, hq_r, t) for i, t in zip(items, tx)]
         row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
@@ -415,15 +413,15 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         m1.metric('Doanh thu', f"{_vnd(t['Doanh thu'])} VND", f"{money_short(t['Doanh thu'])} · {rep['n_po'] - len(rep['missing'])}/{rep['n_po']} PO đủ dữ liệu", delta_color='off', delta_arrow='off')
         m2.metric('Tổng chi phí phải trả', f"{_vnd(rep['cost'])} VND" if rep['complete'] else 'Chưa đủ',
                   money_short(rep['cost']) if rep['complete'] else f"tạm tính {_vnd(rep['cost'])} VND", delta_color='off', delta_arrow='off')
-        m3.metric('Net Profit (giá khai HQ)', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
+        m3.metric('Net Profit', f"{_vnd(rep['net'])} VND" if rep['complete'] else 'Chưa đủ',
                   f"Lý thuyết {_vnd(rep['net_theory'])} VND" if rep['complete'] else f"tạm tính {_vnd(rep['net'])} VND", delta_color='off', delta_arrow='off',
-                  help=f'Giá mua NCC tính theo giá khai hải quan ĐÃ LƯU từng PO (Tracking › Bảng giá khai nhập khẩu); PO chưa lưu tạm tính: giá nhập khai = giá bán − {1-HQ.HQ_RATE:.0%} profit − thuế NK%. Lý thuyết = giá mua + thuế NK theo bảng chi phí PO. Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
+                  help='Net Profit = P − (giá mua + Thuế NK + VAT NK không khấu trừ + chi phí khách + chi phí khác). Giá khai D = P×(1−M)/(1+T), Thuế NK = D×T, VAT NK = (D+Thuế)×V×(1−R); M/T theo Bảng giá khai đã lưu (chưa lưu: M 5%, T theo PO). Lý thuyết = lãi đã lưu ở bảng chi phí PO. Lãi DỰ KIẾN theo bảng chi phí từng PO, tính theo ngày PO. Lãi theo tiền khách đã trả + chi phí thực: thẻ 💸 Thực chi & ghi nhận tháng.')
         if rep['missing']:
             st.warning(f"{len(rep['missing'])} PO chưa đủ dữ liệu chi phí nên chưa cộng vào tổng (không tự tính 0). Xem thẻ Theo PO.")
         if rep['ship_error']: st.warning(rep['ship_error'])
         if rep['scopes'][PENDING]:
             st.info(f"Còn {_vnd(rep['scopes'][PENDING])} VND chờ đối soát: Net Profit chưa chốt.")
-        lines = [(l + (' (giá khai HQ)' if l in ('Tiền mua NCC', 'Thuế NK') else ''), t[l], 'Không phải chi phí sổ sách (chỉ có ở lãi theo báo giá)' if l in BOOK_EXCLUDED
+        lines = [(l + (' (theo giá khai HQ)' if l in ('Thuế NK', 'VAT NK') else ''), t[l], 'Duty = D×T, VAT = (D+Duty)×V×(1−R), D = P(1−M)/(1+T)' if l in ('Thuế NK', 'VAT NK')
                   else 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
         lines += [('Điều chỉnh vận chuyển thực tế', -rep['ship_delta'], 'Bill thực thay số tạm tính'),
                   ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
