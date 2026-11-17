@@ -9,6 +9,8 @@ import streamlit as st
 MODELS = ("gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-flash-lite-latest")
 SYS = ("Bạn là trợ lý của công ty kinh doanh máy móc tự động hoá, bán dẫn tại Việt Nam. Dùng Google Search để trả lời. "
        "Trả lời tiếng Việt, ngắn gọn (tối đa 150 từ), số liệu cụ thể (thông số, cân nặng, kích thước, mã HS...) kèm đơn vị. "
+       "Câu hỏi chỉ là mã hàng/part number: nêu hãng, tên/mô tả sản phẩm, thông số chính, cân nặng, kích thước, xuất xứ, "
+       "tình trạng (còn sản xuất/ngừng), mã thay thế nếu có. "
        "Không chắc thì nói rõ là chưa chắc. Không bịa.")
 
 
@@ -40,14 +42,14 @@ def _cached(q, sys_txt, _key, model=""):
     for m in dict.fromkeys(([model] if model else []) + A._GOOD[:1] + list(MODELS)):
         for cfg in (A._think(m), None):   # model không nhận tham số suy nghĩ → gửi lại không kèm
             b = {**body, "generationConfig": {**body["generationConfig"], **({"thinkingConfig": cfg} if cfg else {})}}
-            r = httpx.post(A.API.format(m), headers={"x-goog-api-key": _key}, json=b, timeout=httpx.Timeout(30, connect=5))
+            r = httpx.post(A.API.format(m), headers={"x-goog-api-key": _key}, json=b, timeout=httpx.Timeout(25, connect=5))
             if not (r.status_code == 400 and cfg and "think" in r.text.lower()): break
         if r.status_code == 404: continue
         if r.status_code >= 400:
             try: msg = r.json().get("error", {}).get("message", "")
             except Exception: msg = ""
             last = RuntimeError(f"{r.status_code} {msg.replace(_key, '<REDACTED>')}"[:200])
-            if r.status_code in (400, 403): continue   # model này không hỗ trợ Google Search → thử model khác
+            if r.status_code in (400, 403, 429, 500, 502, 503, 504): continue   # model không hỗ trợ Google Search / quá tải / hết hạn mức → thử model khác
             raise last
         out = parse(r.json())
         if out["text"]: return out

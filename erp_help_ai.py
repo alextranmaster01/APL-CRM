@@ -124,15 +124,19 @@ def model_diagnostics():
         models = r.json().get("models", [])
         result = {"status": 200, "listed": len(models), "cached_unavailable": len(_DEAD),
                   "chat_models": [m.get("name", "") for m in models if "generateContent" in (m.get("supportedGenerationMethods") or [])][:15]}
-        probe = httpx.post(API.format("gemini-3.5-flash-lite"), headers={"x-goog-api-key": key},
-                           json={"contents": [{"parts": [{"text": "Reply with one word: OK"}]}],
-                                 "generationConfig": {"maxOutputTokens": 64}}, timeout=10)
-        result["generate_status"] = probe.status_code
-        data = probe.json()
-        if probe.status_code != 200:
-            result["generate_error"] = str(data.get("error", {}).get("message", "")).replace(key, "<REDACTED>")[:240]
-        else:
-            result["output_present"] = bool((data.get("candidates") or [{}])[0].get("content", {}).get("parts"))
+        probes = {}   # 17/11: thử đúng các model app dùng + Google Search, ghi lỗi thật của Google
+        for name, m, extra in (("hoi_dap", MODELS[0], {}), ("du_phong", "gemini-flash-lite-latest", {}),
+                               ("google_search", MODELS[0], {"tools": [{"google_search": {}}]})):
+            pr = httpx.post(API.format(m), headers={"x-goog-api-key": key}, timeout=15,
+                            json={"contents": [{"parts": [{"text": "Reply with one word: OK"}]}],
+                                  "generationConfig": {"maxOutputTokens": 64, "thinkingConfig": _think(m)}, **extra})
+            try: d = pr.json()
+            except Exception: d = {"error": {"message": str(getattr(pr, "text", ""))[:200]}}
+            probes[name] = {"model": m, "status": pr.status_code} | (
+                {"error": str(d.get("error", {}).get("message", "")).replace(key, "<REDACTED>")[:240]} if pr.status_code != 200 else {})
+        result["probes"] = probes
+        result["generate_status"] = probes["hoi_dap"]["status"]
+        if "error" in probes["hoi_dap"]: result["generate_error"] = probes["hoi_dap"]["error"]
         return result
     except httpx.TimeoutException: return {"status": "timeout"}
     except Exception: return {"status": "connection_failed"}
@@ -148,6 +152,7 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
             "contents": [{"role": "user", "parts": [{"text": f"(Đang ở tab: {page_now})\n{q}"}]}],
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024}}
     txt, timed_out, seen = None, 0, set()
+    busy = []
     last_timeout = None
     def _try(ms):
         nonlocal txt, timed_out, last_timeout
@@ -167,6 +172,12 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
                                            connect=min(base.connect or 5, phase),
                                            write=min(base.write or 5, phase), pool=min(base.pool or 5, phase))
             try: txt = _post(_key, m, body, request_timeout)
+            except RuntimeError as exc:   # 17/11: 503 quá tải / 429 hết hạn mức của 1 model → thử model khác, không bỏ cuộc ngay
+                if not str(exc)[:3] in ("429", "500", "502", "503", "504"): raise
+                busy.append(exc); _GOOD[:] = [n for n in _GOOD if n != m]
+                recovery = next((n for n in ("gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest") if n not in seen and n not in pending), None)
+                if recovery: pending.insert(0, recovery)
+                continue
             except httpx.TimeoutException as exc:
                 timed_out += 1
                 last_timeout = exc
@@ -187,8 +198,9 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
     if not _try(dict.fromkeys(([model] if model else []) + _GOOD[:1] + list(MODELS))):
         if deadline - time.monotonic() <= 6:
             raise last_timeout or httpx.ReadTimeout("Gemini request budget exhausted")
-        _try(flash_models(_key, _key[-4:])[:3])   # tên đặt sẵn không còn → hỏi Google danh sách model
+        if not busy: _try(flash_models(_key, _key[-4:])[:3])   # tên đặt sẵn không còn → hỏi Google danh sách model
     if txt is None:
+        if busy: raise busy[-1]
         if last_timeout: raise last_timeout
         raise RuntimeError("Không có model Gemini nào dùng được")
     tags = {}
@@ -233,6 +245,23 @@ def _no_info(a):
     f = fold(a or "")
     return "chua co trong huong dan" in f or "khong co trong huong dan" in f
 
+_CODE = re.compile(r"^(?=[A-Za-z0-9._/#-]*\d)(?=[A-Za-z0-9._/#-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9._/#-]{3,}$")
+
+def is_code(q):
+    """Câu hỏi là (hoặc chứa) mã hàng/part number: chuỗi ≥4 ký tự có cả chữ lẫn số (J70650978C, 6ES7214-1AG40-0XB0, MXQ12-20)."""
+    toks = re.findall(r"\S+", q or "")
+    return 0 < len(toks) <= 8 and any(_CODE.match(t.strip(",.;:?!()\"'")) for t in toks)
+
+def _strong(q, hits):
+    """Có mục hướng dẫn khớp rõ (≥2 từ của câu hỏi nằm trong mục) → vẫn là câu hỏi cách dùng app."""
+    if not hits: return False
+    w = set(_words(q)); h = hits[0]
+    return len(w & set(_words(h["page"] + " " + h["title"] + " " + h["text"]))) >= 2
+
+def _web(q, page_now=""):
+    import erp_web_search as W   # import lười: không nặng lúc tải app
+    return W.web_search(q)
+
 def answer(q, page_now=""):
     """-> {text, page, src: 'ai'|'kw'|'none'}."""
     q = (q or "").strip()[:MAX_Q]
@@ -240,14 +269,17 @@ def answer(q, page_now=""):
     hits = search(q, secs, 4)
     key = _secret("GEMINI_API_KEY")
     err = "" if key else "chưa thấy GEMINI_API_KEY trong Secrets"
-    if key and txt:
+    if key and is_code(q) and not _strong(q, hits):   # 17/11 anh Alex: gõ mã hàng/part number → đi thẳng Google, không hỏi hướng dẫn
+        r = _web(q, page_now)
+        if r.get("src") == "web": return r
+        err = r["err"]
+    elif key and txt:
         try:
             rel = "".join(f"## {h['page']} | {h['title']}\n{h['text']}\n\n" for h in hits[:3])
             ctx = (f"MỤC LIÊN QUAN NHẤT (tìm theo từ khoá):\n{rel}TOÀN BỘ HƯỚNG DẪN:\n" if rel else "") + txt
             a, pg, ti = ask_gemini(q, page_now, ctx, key, _secret("GEMINI_MODEL"))
             if re.fullmatch(r"\W*WEB\W*", a or "", re.I) or (_no_info(a) and not hits):   # câu hỏi ngoài app → Google Search
-                import erp_web_search as W   # import lười: không nặng lúc tải app
-                w = W.web_search(q)
+                w = _web(q, page_now)
                 if "err" not in w: return w
                 err, a = w["err"], ""
             if hits and _no_info(a): a = ""   # Gemini nói "chưa có" nhưng hướng dẫn có mục khớp → hiện mục đó
@@ -255,7 +287,11 @@ def answer(q, page_now=""):
                   next((x for x in secs if ti and fold(ti)[:20] in fold(x["title"])), None) or (hits[0] if hits else None)
             if a: return {"text": a, "page": pg or (sec["page"] if sec and sec["page"] != "-" else _page(hits)), "src": "ai",
                           "imgs": sec["imgs"] if sec else []}
-        except Exception as e: err = why(e)   # hết hạn mức / mạng lỗi / key sai → tìm từ khoá + báo lý do
+        except Exception as e:
+            err = why(e)   # hết hạn mức / mạng lỗi / key sai → tìm từ khoá + báo lý do
+            if not hits:   # hướng dẫn không có gì → thử Google (model khác, có thể còn chạy)
+                r = _web(q, page_now)
+                if r.get("src") == "web": return r
     if not hits: return {"text": "Chưa tìm thấy trong hướng dẫn. Thử gõ khác (vd: \"đặt hàng NCC\", \"xuất hóa đơn\") hoặc hỏi Giám đốc/Admin.", "page": None, "src": "none", "err": err}
     h = hits[0]
     return {"text": f"**{h['title']}**\n\n{h['text']}", "page": _page(hits), "src": "kw", "err": err, "imgs": h["imgs"]}
@@ -299,7 +335,7 @@ def _ask_dialog(nav_pages, labels, page_now):
         else: st.session_state["_help_ans"] = {**w, "q": a["q"]}; st.rerun(scope="fragment")
     if a["src"] != "ai" and "Người dùng" in nav_pages:
         if st.button("Kiểm tra kết nối Gemini", key="help_check_gemini"):
-            st.json(model_diagnostics())
+            st.json(model_diagnostics(), expanded=True)
     for i, (path, cap) in enumerate(a.get("imgs") or [], 1):   # ảnh thật từng bước, số đỏ trên ảnh = thứ tự bấm
         st.image(path, caption=(f"Ảnh {i}: " if len(a["imgs"]) > 1 else "") + cap)
 

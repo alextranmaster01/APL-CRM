@@ -24,3 +24,10 @@ Bật Google Search + Gemini cho trợ lý: thông minh, tiện, rất nhẹ, KH
 ## Lưu ý lần sau
 - Thread "Tư vấn chọn kênh nhập khẩu" / tra spec, cân nặng theo part number: `import erp_web_search as W; W.web_search("Weight of <part no> <hãng>", system=<chỉ dẫn riêng, vd trả JSON>)`.
 - Hạn mức Google Search grounding bản free có giới hạn/ngày → cache 1 ngày giữ lại; 429 hiện "hết hạn mức".
+
+## Đợt 2 (17/11) – anh Alex gõ "J70650978C" → "Chưa tìm thấy", "dịch vụ Gemini tạm thời lỗi hoặc quá tải"
+- Nguyên nhân: model chính (gemini-2.5-flash) trả 5xx (503 quá tải) → `ask_gemini` ném lỗi ngay, không thử model khác; mã hàng không có trong hướng dẫn nên rơi về "Chưa tìm thấy".
+- Sửa `erp_help_ai.py`: 429/5xx của 1 model → thử model lite kế tiếp (`busy`); Gemini hướng dẫn lỗi + từ khoá không ra gì → thử Google. `is_code(q)` (chuỗi ≥4 ký tự có cả chữ + số, ≤8 từ) và không có mục hướng dẫn khớp rõ (`_strong`) → đi THẲNG Google (1 lần gọi). `model_diagnostics` thử đúng model app dùng + google_search, hiện lỗi thật (st.json mở sẵn).
+- `erp_web_search.py`: 429/5xx → thử model khác; chỉ dẫn riêng cho part number (hãng, mô tả, thông số, cân nặng, kích thước, xuất xứ, còn SX/ngừng, mã thay thế).
+- Test: test_help_ai 37 PASS (+10), e2e_ask 24/24, tests+tests-erp 3417 PASS. Ảnh /mnt/project-files/audit/google_search_20261117/ask_4_part_number.png
+- Nếu vẫn lỗi trên app: anh (Admin) bấm "Kiểm tra kết nối Gemini" → mục probes ghi status + lỗi Google của từng model.
