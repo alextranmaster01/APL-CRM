@@ -62,6 +62,8 @@ EDGES = [
  ('crm_items','crm_misa_stock',(('sku','sku'),),{}),
  ('crm_customers','crm_sales_assignments',(('short_name','customer'),),{}),
 ]
+# Tab được chọn trong nút Reset data dùng chung (multi). md_* chỉ dùng ở Master data.
+TAB_SCOPES = ('warehouse','quotes','po','tracking','documents','projects','delivery','master')
 TABLES = tuple(sorted(set(t for roots in ROOTS.values() for t in roots) | {t for e in EDGES for t in e[:2]} | {'crm_bill_inbox'}))
 
 def norm(value): return str(value if value is not None else '').strip().casefold()
@@ -76,12 +78,16 @@ def plan_delete(read, scope, identity=None, actor=''):
     chosen={t:set() for t in TABLES}
     def choose(table,predicate):
         before=len(chosen[table]);chosen[table].update(i for i,r in enumerate(baseline[table]) if predicate(r));return len(chosen[table])-before
-    if scope in ROOTS:
-        for table in ROOTS[scope]:choose(table,lambda r:True)
-        if scope in ('master','md_gia'):
+    if scope in ROOTS or scope=='multi':
+        # 17/11 nút Reset data dùng chung: 'multi' = nhiều tab 1 lần (identity['scopes']), cùng 1 bản chụp
+        parts=list(identity.get('scopes') or ()) if scope=='multi' else [scope]
+        if scope=='multi' and (not parts or any(p not in TAB_SCOPES for p in parts)):raise ValueError('Chưa chọn tab hợp lệ để reset.')
+        for part in parts:
+            for table in ROOTS[part]:choose(table,lambda r:True)
+        if 'master' in parts or scope=='md_gia':
             choose('crm_quotations_log',lambda r:str(r.get('history_id','')).startswith('IMP-'))
             if scope=='md_gia':chosen['crm_quotations_log']={i for i,r in enumerate(baseline['crm_quotations_log']) if str(r.get('history_id','')).startswith('IMP-')}
-        if scope=='po':
+        if 'po' in parts:
             for table in ('crm_purchases','crm_tracking','crm_payments','crm_supplier_payments','crm_quote_outcomes','crm_shared_history'):
                 field='quote_no' if table=='crm_shared_history' else 'supplier_po' if table=='crm_supplier_payments' else 'po_no'
                 choose(table,lambda r:bool(norm(r.get(field))))

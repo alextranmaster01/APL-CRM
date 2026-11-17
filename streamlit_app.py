@@ -1449,6 +1449,23 @@ def reset_box(key, label, plan=None, button="⚠️ Reset tab này"):
                "reset_"+key,scope,label,button=button,list_backups=_list_backups)
 
 
+RESET_TABS = {"Kho hàng": "warehouse", "Báo giá": "quotes", "Quản lý PO": "po", "Tracking": "tracking",
+              "Hóa đơn & Chứng từ": "documents", "Dự án": "projects", "Giao nhận & sửa chữa": "delivery", "Master data": "master"}
+
+def verify_master_password(pw):
+    """Mật khẩu tối thượng cho Reset all: Streamlit Secrets `reset_all_password` (không hardcode)."""
+    import hmac
+    sec = safe_str(st.secrets.get("reset_all_password", ""))
+    return bool(sec) and bool(safe_str(pw)) and hmac.compare_digest(safe_str(pw).encode(), sec.encode())
+
+def reset_center(current=None):
+    """1 nút 🗑 Reset data dùng chung mọi tab (anh Alex 17/11). Tự lưu bản chụp, khôi phục ngay trong nút."""
+    if not can("danger"): return
+    from crm_recovery_ui import render_reset_center
+    render_reset_center(st, _raw_supabase, CURRENT_USER["username"], verify_password, verify_master_password, recovery_invalidate,
+                        RESET_TABS, current=current, list_backups=_list_backups,
+                        master_ready=bool(safe_str(st.secrets.get("reset_all_password", ""))))
+
 def _list_backups(scopes):
     """Danh sách bản chụp cho ô Khôi phục: cache theo phiên bản bảng crm_data_backups (recovery_invalidate tăng sau xoá/khôi phục)."""
     # 16/11 tăng tốc: 1 lần đọc chung mọi ô (trước: mỗi phạm vi 1 lần, Master data 6 lần/lần mở), lọc phạm vi trong bộ nhớ
@@ -14247,13 +14264,10 @@ if "_recovery_generation" in st.session_state and st.session_state["_recovery_ge
 st.session_state["_recovery_generation"]=_recovery_generation
 if (_qdm := st.session_state.pop("_quick_delete_msg", None)): st.success(_qdm)
 # Shared recoverable operations: the same planner/RPC is used by every tab.
-_recovery_scopes={"Kho hàng":"warehouse", "Báo giá":"quotes", "Quản lý PO":"po",
-                  "Tracking":"tracking", "Hóa đơn & Chứng từ":"documents",
-                  "Dự án":"projects", "Giao nhận & sửa chữa":"delivery"}
-if can("danger") and _nav in _recovery_scopes:   # layout 14/11: công cụ nguy hiểm ít dùng → cuối menu trái, không chiếm 2 hàng đầu mọi trang
+if can("danger"):   # 17/11 anh Alex: 1 nút 🗑 Reset data dùng chung mọi tab (cuối menu trái): chọn tab + mật khẩu; Reset all = mật khẩu tối thượng
     with st.sidebar.container(key="sb_danger_tools"):
         st.markdown('<div class="crm-sbgrp">Quản trị dữ liệu</div>', unsafe_allow_html=True)
-        reset_box(_recovery_scopes[_nav],_nav)
+        reset_center(_nav)
 # Xoá PO: chọn PO (Quản lý PO / Tracking) -> 🗑 Xoá PO cạnh PO đang chọn (po_delete_btn), không còn khung xoá cứng.
 render_progress_update()
 _role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
@@ -19965,11 +19979,7 @@ if t5:
 if t6:
     # Reset TOÀN BỘ Master data (khách, NCC, mã hàng + bí danh, giá cũ import, tồn kho MISA, template, import data) – không đụng
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
-    with st.sidebar.container(key="sb_danger_tools"):   # quy tắc bố cục 5: nút xoá/reset không nằm đầu trang → cuối menu trái như các tab khác
-        st.markdown('<div class="crm-sbgrp">Quản trị dữ liệu</div>', unsafe_allow_html=True)
-        reset_box("md_all", "Master data (mọi tab)", [("crm_customers", None), ("crm_suppliers", None), ("crm_items", None),
-                  ("crm_item_aliases", None), ("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-")), ("crm_misa_stock", None), ("crm_templates", None),
-                  ("crm_import_data", None)], button="⚠️ Reset toàn bộ Master data")
+    # 17/11: Reset toàn bộ Master data nằm trong nút 🗑 Reset data dùng chung (cuối menu trái), chọn tab 'Master data'.
     tc, ts, tsku, tgia, tmisa, tt, ti = st.tabs(["KHÁCH HÀNG", "NHÀ CUNG CẤP", "MÃ HÀNG (SKU)", "📜 GIÁ CŨ", "IMPORT MISA", "TEMPLATE", "IMPORT DATA"])
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
                     "phone", "fax", "tax_code", "destination", "payment_term"]
