@@ -54,6 +54,13 @@ def test_approved_kpi_color_semantics(position,tone):
     assert re.search(rf"\.st-key-v4_kpi_card_{position}\{{--v4-accent:var\({re.escape(tone)}\)",STYLE)
 
 
+# 17/11 anh Alex chốt GIỮ màu GPT đổi (khối palette đã duyệt) -> loại khỏi luật "không tự thêm mã màu" bên dưới.
+APPROVED_PALETTE_BLOCKS = ("apl-reference-glass-20261117", "apl-approved-palette-20261117", "apl-home-panels-lighten-20261117",
+                           "apl-label-tab-contrast-20261117", "apl-all-tabs-contrast-20261117")
+def _strip_approved(css):
+    return re.sub(r'<style id="(%s)">.*?</style>' % "|".join(APPROVED_PALETTE_BLOCKS), "", css, flags=re.S)
+
+
 def test_approved_visual_has_neon_gradients_not_uniform_blue():
     assert "V4 APPROVED IMAGE FIDELITY" in STYLE
     for token in ("--v4-magenta","--v4-violet","--v4-aqua","--v4-green",
@@ -64,7 +71,7 @@ def test_approved_visual_has_neon_gradients_not_uniform_blue():
     assert "v4-donut" in STYLE
     assert "v4-kanban-title" in STYLE
     # No custom external palette or guessed visual source image added.
-    r1 = STYLE.split("R1 / HARMONIZED OVERVIEW", 1)[1]
+    r1 = _strip_approved(STYLE.split("R1 / HARMONIZED OVERVIEW", 1)[1])
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", r1)
 
 
