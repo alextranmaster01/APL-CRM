@@ -13,8 +13,11 @@ def oracle(qty, buy, ap, unit, end=0, buyer=0, tax=0, vat=0, mgmt=0, ship=0, pay
     q, b, a, u = map(Dm, map(str, (qty, buy, ap, unit)))
     bt, at, tt = b * q, a * q, u * q
     gap = tt - at
-    cost = bt + gap + at * Dm(str(end)) / 100 + tt * Dm(str(buyer)) / 100 + bt * Dm(str(tax)) / 100 \
-        + bt * Dm(str(vat)) / 100 + Dm(str(ship)) + tt * Dm(str(mgmt)) / 100
+    # 17/11 anh Alex: thuế NK + VAT NK theo giá khai D = P(1−M)/(1+T), M 5%, R 0 (VAT không khấu trừ)
+    T, V, M = Dm(str(tax)) / 100, Dm(str(vat)) / 100, Dm("0.05")
+    D = tt * (1 - M) / (1 + T); duty = D * T; vatc = (D + duty) * V
+    cost = bt + gap + at * Dm(str(end)) / 100 + tt * Dm(str(buyer)) / 100 + duty \
+        + vatc + Dm(str(ship)) + tt * Dm(str(mgmt)) / 100
     profit = tt - cost + gap * Dm(str(pay)) / 100
     return {"total": tt, "btotal": bt, "aptotal": at, "gap": gap, "profit": profit}
 

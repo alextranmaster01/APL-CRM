@@ -67,6 +67,8 @@ DATA_CHANGES_20261106 = {
     "_map_hist_header", "_follow_map", "quote_read_file",
     # 15/11 Net Profit theo giá mua khai HQ 95% (erp_customs_profit.with_hq) cho Quản lý PO, Dashboard KPI, Báo cáo tháng
     "_hq_hist", "_hq_rates", "_po_groups_compute", "exec_summary", "render_kpi_cards",
+    # 17/11 anh Alex CÔNG THỨC NET PROFIT: thuế NK/VAT theo giá khai HQ D = P(1−M)/(1+T) – tests/test_net_profit_cong_thuc.py
+    "quote_import_cost",
     # 15/11 Đối soát thực chi ↔ dự kiến (erp_cost_match): hàm gốc + nối Việc của tôi / Báo cáo quản trị (Đã thu gồm phiếu thu)
     "COST_MATCH_TABLES", "_opt_rows", "cost_match_data", "_cost_match_compute", "cost_match_ctx", "cost_match_issues", "my_work_items", "report_data",
     # 14/11 Dashboard đọc sổ chi phí 1 lần/lần chạy (trước 2 lần) – cùng dữ liệu, ít truy vấn
