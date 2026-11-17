@@ -74,7 +74,7 @@ DATA_CHANGES_20261106 = {
     # 15/11 module phụ tự nạp bản mới sau deploy (không cần Reboot app)
     "_module_stamps", "reload_changed_modules",
     # 15/11 bảng tự cao đủ dòng + chỗ thanh cuộn ngang (dòng cuối không bị cắt), >10 dòng cuộn dọc
-    "_wrap_rows", "pick_view", "po_where", "po_stage_legend", "po_stage_colors", "po_stage_style",
+    "_wrap_rows", "pick_view", "po_where", "po_stage_legend", "po_stage_colors", "po_stage_style", "stage_chip", "_num_fmt", "po_tint",
     # 15/11 Giao nhận: 1 ô gõ (có thì tick phiếu mở, chưa có thì tạo phiếu mới điền sẵn serial), chưa tick không mở form (tests-audit/e2e_xo_xuong)
     "render_repair_jobs",
     # 15/11 chưa tick thì không mở: bỏ tự mở khi tìm ra 1 dòng (Trả NCC, Quản lý PO), danh sách cảnh báo thu gọn mặc định
