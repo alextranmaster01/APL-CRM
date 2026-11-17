@@ -1880,3 +1880,37 @@ html body .stApp.stApp .st-key-v4_customer_share button {
 
 </style>
 """
+
+
+# Label and inactive-tab contrast only. Preserve geometry, fonts and behavior.
+V4_STYLE += r"""
+<style id="apl-label-tab-contrast-20261117">
+/* Global label/tab contrast. Paint only; preserve all dimensions and typography. */
+html body .stApp.stApp :is(.crm-eyebrow,.v4-eyebrow,.sti-eyebrow) {
+ color:#E1F4FF !important;background-color:rgba(12,36,54,.94) !important;
+}
+html body .stApp.stApp .crm-eyebrow::before {
+ background-color:#9ADFFF !important;
+}
+html body .stApp.stApp :is(.crm-sub,.v4-muted) {
+ color:#E0EAF1 !important;background-color:rgba(12,36,54,.88) !important;
+}
+html body .stApp.stApp button[data-baseweb="tab"]:not(:disabled) p,
+html body .stApp.stApp [data-testid="stButtonGroup"] button:not(:disabled) p {
+ color:#F0F7FC !important;
+}
+html body .stApp.stApp button[data-testid="stBaseButton-segmented_control"]:not(:disabled) {
+ background:rgba(14,44,64,.94) !important;color:#F0F7FC !important;
+}
+html body .stApp.stApp button[data-testid="stBaseButton-segmented_controlActive"]:not(:disabled) p {
+ color:#FFFFFF !important;
+}
+html body .stApp.stApp :is(.st-key-main_nav,.st-key-quote_mode,[class*="st-key-subtab_"]) [role="radiogroup"] {
+ background-color:rgba(14,44,64,.94) !important;
+}
+html body .stApp.stApp :is(.st-key-main_nav,.st-key-quote_mode,[class*="st-key-subtab_"]) [role="radiogroup"]>label p {
+ color:#F0F7FC !important;
+}
+
+</style>
+"""
