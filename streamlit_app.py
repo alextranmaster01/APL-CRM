@@ -18059,6 +18059,35 @@ if t4:
                     col_cfg[c] = st.column_config.TextColumn(c, width="small", disabled=True)
                 else: col_cfg[c] = st.column_config.TextColumn(c, width="small")
 
+        # 17/11 anh Alex: tư vấn kênh nhập khẩu SH / OZ / DHL (erp_import_channel) – Đồng ý → điền cột Khai báo cả PO
+        try:
+            import erp_import_channel as IMPC, erp_hs_suggest as HS
+            _hmemo = st.session_state.setdefault("_imp_hs_memo", {})
+            def _hist_hs(text):
+                vk = (text, table_versions(("crm_customs_lines", "crm_import_data")))
+                if vk not in _hmemo:
+                    c = [x for x in HS.candidates(text, None, fetch_all_rows("crm_customs_lines"), fetch_all_rows("crm_import_data")) if x["score"] >= 0.5]
+                    _hmemo[vk] = (c[0]["hs_code"], c[0]["tax_pct"]) if c else ("", None)
+                return _hmemo[vk]
+            def _setting(k):
+                r = next((x for x in fetch_all_rows("crm_settings") if x.get("key") == k), None)
+                try: return json.loads((r or {}).get("value") or "{}")
+                except (TypeError, ValueError): return {}
+            def _save_setting(k, val, what):
+                old = _setting(k)
+                supabase.table("crm_settings").upsert({"key": k, "value": json.dumps(val, ensure_ascii=False),
+                                                       "updated_by": safe_str(CURRENT_USER.get("username"))}).execute()
+                _bump("crm_settings"); _RUN_CACHE.pop("crm_settings", None)
+                audit("lưu " + what, "crm_settings", k, before=old, after=val)
+            def _apply_ch(ch):
+                st.session_state.po_main_df[DECL_COL] = ch; st.session_state["po_all_decl"] = ch; bump_po_editor()
+            IMPC.render(st, st.session_state.po_main_df, key_of=customs_key, names=customs_names, hist_hs=_hist_hs, settings=_setting,
+                        save_setting=_save_setting, apply=_apply_ch, can_cfg=can("see_cost"), cols={"decl": DECL_COL},
+                        save_hs=lambda k, c, n, hs, tx: HS.save(lambda rec: (supabase.table(CUSTOMS_TABLE).upsert(rec, on_conflict="item_key").execute(),
+                                                                             _bump(CUSTOMS_TABLE)), k, c, n, hs, tx or 0, "Tư vấn kênh NK", CURRENT_USER.get("username", "")))
+        except Exception as _ich_err:
+            st.caption("⚠️ Chưa tính được gợi ý kênh nhập khẩu: " + str(_ich_err)[:160])
+
         _ap = st.container(horizontal=True, vertical_alignment="bottom")   # chọn 1 lần cho cả PO thay vì từng dòng
         for _c, _opts, _k in ((LOGO_COL, LOGO_OPTS, "po_all_logo"), (DECL_COL, CUSTOMS_PROVIDERS, "po_all_decl")):
             def _set_all(_c=_c, _k=_k):

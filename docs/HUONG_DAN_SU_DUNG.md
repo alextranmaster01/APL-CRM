@@ -64,6 +64,7 @@ Báo giá lãi dưới ngưỡng phải Giám đốc duyệt trước khi xuất
 Quản lý PO có tab con: PO khách · PO NCC · ✅ Hoàn tất · 🗑 Đã xoá.
 Tạo PO khách: nên đi từ báo giá trúng (Báo giá › Lịch sử › Chuyển sang Quản lý PO) để giữ giá mua; hoặc ＋ PO mới / tải file PO khách (📥 Tải form PO chuẩn để điền) → kiểm item, SL, giá, ngày giao → 💾 Lưu.
 Sửa PO: tick PO → ✏️ Sửa PO khách; thẻ CHI PHÍ có ô % chi phí cả PO → 💾 Lưu chi phí (không ảnh hưởng PO NCC). Đổi số PO: tick PO → 🔢 Đổi số PO (tự đồng bộ mọi liên kết). Xoá PO: tick → 🗑 Xoá PO → mật khẩu.
+🧭 Gợi ý kênh nhập khẩu (bảng PO khách, trên ô "Khai báo – áp cho cả PO"): app tự so tổng chi phí SH / OZ (phí ủy thác theo bậc trị giá 1 pcs + cước kg/m3, thuế NK ≈ 0) với DHL (cước + thuế NK theo mã HS) và lãi PO sau kênh → bấm ✅ Đồng ý để điền cột Khai báo cả PO, hoặc tự chọn kênh khác (kênh lỗ/đắt hơn sẽ báo đỏ/vàng). Thiếu cân nặng / mã HS: mở "Chi tiết so sánh" → ✨ Tìm cân nặng & HS (AI tra theo part number) hoặc gõ tay → 💾 Lưu cho mã hàng. ⚙️ Bảng phí SH / OZ / DHL sửa được.
 Danh sách PO khách mặc định hiện mọi PO đã lưu (PO giao đủ + thu đủ ở ✅ Hoàn tất); bật "Chỉ PO chưa đặt đủ NCC" để chỉ xem PO còn phải đặt NCC. Cột Hoàn tất: ✅ Đủ / 🟡 x/n bước.
 Hồ sơ PO (tick PO): 📦 Item, 🧭 Các bước, 🕘 Lịch sử, hóa đơn & thu tiền. Có bảng Tuổi nợ phải thu, Phiếu thu (thu một phần, cấn trừ nhiều hóa đơn → 💾 Ghi phiếu thu).
 ![① Tab con PO khách / PO NCC / Hoàn tất / Đã xoá · ② ☰ Nhập PO mới](po_khach_1.jpg)
