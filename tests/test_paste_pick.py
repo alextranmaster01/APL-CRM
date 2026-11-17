@@ -31,9 +31,10 @@ class T(unittest.TestCase):
         self.assertEqual(out["Supplier"].tolist(), ["TOTAL", "HUAWEI TECH"])
     def test_bao_1_dong(self):
         warns.clear(); g["paste_pick_note"]({"Supplier": ["A", "B"]}, {"Supplier": "NCC"}); self.assertEqual(len(warns), 1); self.assertIn("2 NCC mới", warns[0])
-    def test_cot_chon_trong_bang_nhap_deu_dan_duoc(self):
-        for c in ('"Supplier": st.column_config.SelectboxColumn', "CAT_COL: st.column_config.SelectboxColumn", "LOGO_COL: st.column_config.SelectboxColumn",
-                  "DECL_COL: st.column_config.SelectboxColumn", "col_cfg[CAT_COL] = st.column_config.SelectboxColumn", "col_cfg[UNIT_COL] = st.column_config.SelectboxColumn"):
-            self.assertNotIn(c, SRC)
-        self.assertGreaterEqual(SRC.count("= paste_pick("), 4)
+    def test_cot_chon_giu_o_chon_va_co_nut_dan_ca_cot(self):
+        # 17/11 lần 2: anh Alex muốn GIỮ ô chọn danh sách (dán/kéo góc như Excel) + nút 📋 Dán cả cột cho tên lệch hoa thường / NCC mới
+        self.assertIn("return st.column_config.SelectboxColumn(label", SRC)
+        for c in ('col_cfg["Supplier"] = pick_col(', "col_cfg[CAT_COL] = pick_col(", "col_cfg[UNIT_COL] = pick_col(", '"Supplier": pick_col(',
+                  "LOGO_COL: pick_col(", "DECL_COL: pick_col(", '"q_paste"', '"po_paste"'):
+            self.assertIn(c, SRC)
 if __name__ == "__main__": unittest.main()

@@ -27,3 +27,10 @@ PR #276 đổi cột Supplier thành `SelectboxColumn` → ô chọn chỉ nhậ
 ## Lưu ý
 - Bảng nhập nhiều dòng mới: dùng `pick_col` + `paste_pick`, KHÔNG dùng SelectboxColumn.
 - PO cũ có NCC chưa có trong Master sẽ hiện 1 dòng 🆕 (đúng ý: đánh dấu để bổ sung Master data).
+
+## Đợt 2 (17/11, anh Alex test thật: vẫn chưa dán được ở ô NCC + muốn kéo góc như Excel + GIỮ ô chọn)
+- Kiểm thật: ô chọn Streamlit (SelectboxColumn) CÓ hỗ trợ Ctrl+C/Ctrl+V và kéo nút góc dưới phải (fill handle), nhưng chỉ nhận tên ĐÚNG y danh sách; tên lệch hoa thường / NCC mới bị bỏ im lặng.
+- `pick_col` giờ trả lại SelectboxColumn (ô chọn như lúc đầu: bấm chọn, gõ lọc) + Ctrl+C/V + kéo góc. Danh sách NCC gồm cả tên đang có trong bảng.
+- Thêm `paste_col_box` (nút "📋 Dán cả cột" cạnh "☑ Tất cả", tham số mới `tools=` của `selection_bar`): chọn cột, dán N dòng từ Excel → điền từ dòng tick đầu tiên (không tick = dòng 1), tự khớp tên bằng `paste_pick`, NCC mới giữ nguyên + toast + 1 dòng 🆕. Có ở Báo giá (NCC, Loại hàng, ĐVT) và Sửa PO (NCC, Loại hàng, Logo, Khai báo).
+- e2e `e2e_dan_100_ncc.py` kiểm đủ 4 thao tác: gõ "hua" thấy danh sách → chọn; Ctrl+C ô → Ctrl+V ô khác + dán 2 tên đúng; kéo góc dòng 1 xuống dòng 10; 📋 Dán cả cột 100 tên lệch → khớp, dòng 100 có NCC. `e2e_dan_po.py`: 📋 Dán cả cột Logo/Khai báo. Hồi quy e2e_chon_ncc, e2e_khong_mat_data, e2e_sua_po_chi_phi, tests/ PASS.
+- Lưu ý: Streamlit Cloud phải chạy bản mới (Reboot app nếu thấy vẫn ô chữ).

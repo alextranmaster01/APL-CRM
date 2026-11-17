@@ -1369,7 +1369,7 @@ def pw_button(label, key, where=None, help=None):
             st.error("Sai mật khẩu – chưa xoá.")
     return False
 
-def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None, total=0):
+def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None, total=0, tools=None):
     """Hiện khi có dòng được tick: 'Đã chọn N · 📋 · 🗑 · ✕'. Xóa mở hộp nhỏ yêu cầu MẬT KHẨU (chống xóa nhầm).
     on_delete / on_copy: hàm không tham số (tự rerun). extra: hàm vẽ thêm nút (vd 'Ảnh').
     slot: sel_slot() đặt trên bảng. on_clear: set_ticks(...) – nút ☑ Tất cả (bấm lần 2 = bỏ hết), nút ✕ và phím Esc. total: số dòng của bảng."""
@@ -1381,6 +1381,7 @@ def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None
             all_on = n >= total
             st.button("☐ Bỏ tất cả" if all_on else "☑ Tất cả", key=f"{key}_all", on_click=on_clear, args=(not all_on,),
                       help=f"Bỏ chọn cả {total} {what}" if all_on else f"Chọn cả {total} {what} đang hiện")
+        if tools: tools()   # nút luôn hiện cạnh ☑ Tất cả (vd 📋 Dán cả cột)
         if n <= 0:
             st.markdown('<span class="crm-selhint">hoặc tick từng dòng để 📋 sao chép / 🗑 xóa · Esc = bỏ chọn</span>', unsafe_allow_html=True, width="content")
             return
@@ -9252,10 +9253,40 @@ def supplier_options(extra=()):
     return out
 
 def pick_col(label, options, help="", **kw):
-    """17/11 anh Alex: cột CHỌN mà DÁN ĐƯỢC cả cột từ Excel (Ctrl+V) – ô chữ thay ô chọn; sau khi dán/gõ, paste_pick tự khớp tên đúng trong danh sách.
-    Dùng cho mọi bảng nhập nhiều dòng (Báo giá, PO, Dự án, Mã phụ…)."""
-    hint = ", ".join(map(str, list(options)[:6])) + ("…" if len(options) > 6 else "")
-    return st.column_config.TextColumn(label, help=" · ".join(x for x in (help, f"Dán cả cột từ Excel được. Gõ vài chữ đầu cũng tự khớp: {hint}") if x), **kw)
+    """17/11 anh Alex: cột CHỌN dùng chung mọi bảng nhập – vẫn là ô chọn danh sách (bấm chọn / gõ lọc) và như Excel:
+    Ctrl+C/Ctrl+V tên đúng danh sách, kéo nút góc dưới phải ô để điền xuống. Tên khác hoa thường / NCC mới: nút 📋 Dán cả cột (paste_col_box)."""
+    return st.column_config.SelectboxColumn(label, options=["", *dict.fromkeys(o for o in options if safe_str(o))],
+                                            help=" · ".join(x for x in (help, "Bấm chọn / gõ lọc · Ctrl+C, Ctrl+V · kéo góc dưới phải ô để điền xuống như Excel") if x), **kw)
+
+def paste_col_box(get_df, set_df, cols, key, labels=None, tick=None):
+    """Nút '📋 Dán cả cột' (1 hàm chung): dán N dòng copy từ Excel → điền từ dòng đang tick đầu tiên (không tick = dòng 1) xuống,
+    tự khớp tên (paste_pick: bỏ hoa thường/dấu/khoảng trắng), tên mới giữ nguyên và báo 1 lần cho cả lô."""
+    labels = labels or {}
+    def _apply():
+        c = st.session_state.get(f"{key}_c") or next(iter(cols))
+        lines = [l.split("\t")[0] for l in safe_str(st.session_state.get(f"{key}_t")).replace("\r", "").split("\n")]
+        while lines and not lines[-1].strip(): lines.pop()
+        df = get_df().copy()
+        if not lines or not len(df) or c not in df.columns: return
+        start = 0
+        if tick and tick in df.columns:
+            on = [i for i, v in enumerate(df[tick].tolist()) if is_true(v)]
+            start = on[0] if on else 0
+        lines = lines[:len(df) - start]
+        df[c] = df[c].astype(object)
+        for i, v in enumerate(lines): df.iat[start + i, df.columns.get_loc(c)] = v
+        fixed, unk = paste_pick(df.iloc[start:start + len(lines)][[c]], {c: cols[c]})
+        df.iloc[start:start + len(lines), df.columns.get_loc(c)] = fixed[c].tolist()
+        set_df(df); st.session_state[f"{key}_t"] = ""
+        new = unk.get(c, [])
+        st.session_state[f"{key}_msg"] = (f"Đã điền {len(lines)} dòng cột {labels.get(c, c)} (từ dòng {start + 1})"
+                                         + (f" · {len(new)} tên mới: {', '.join(new[:5])}" if new else ""))
+    with st.popover("📋 Dán cả cột", help="Copy cả cột trong Excel → dán vào đây → tự khớp tên đúng danh sách, điền từ dòng đang tick (không tick = dòng 1)"):
+        st.selectbox("Cột", list(cols), key=f"{key}_c", format_func=lambda c: labels.get(c, c))
+        st.text_area("Dán cả cột (mỗi dòng 1 giá trị)", key=f"{key}_t", height=160, placeholder="HUAWEI TECH\nomron vn\n…")
+        st.button("Điền vào bảng", key=f"{key}_b", type="primary", on_click=_apply)
+    msg = st.session_state.pop(f"{key}_msg", None)
+    if msg: st.toast(msg, icon="📋")
 
 def pick_index(options):
     """{khóa so khớp: tên chuẩn} – dựng 1 lần cho cả cột."""
@@ -17130,8 +17161,8 @@ if t3:
         _pick = {"Supplier": supplier_options(), CAT_COL: PRODUCT_CATS, UNIT_COL: UNIT_OPTS}
         col_cfg[CAT_COL] = pick_col(QUOTE_SHEET_LABELS[CAT_COL], PRODUCT_CATS, width=widths.get(CAT_COL, 140))
         col_cfg[UNIT_COL] = pick_col(QUOTE_SHEET_LABELS[UNIT_COL], UNIT_OPTS, width=widths.get(UNIT_COL, 90))
-        col_cfg["Supplier"] = pick_col(table_labels.get("Supplier", "Supplier"), _pick["Supplier"], width=widths.get("Supplier", 160),
-                                       help="Dán cả cột tên NCC từ Excel hoặc gõ vài chữ đầu (hua → HUAWEI TECH). Chọn từ danh sách: tick dòng → ô 'NCC cho dòng đã chọn'")
+        col_cfg["Supplier"] = pick_col(table_labels.get("Supplier", "Supplier"), _sup_opts, width=widths.get("Supplier", 160),
+                                       help="Tên Excel khác hoa thường / NCC mới: nút 📋 Dán cả cột. Gán nhiều dòng: tick dòng → ô 'NCC cho dòng đã chọn'")
         # All editable numeric cells are text-capable to accept Excel-like formulas.
         for c in QUOTE_PRICE_VARS:
             if c in df_display: df_display[c] = df_display[c].map(lambda v: "" if not safe_str(v) else (f"{parse_number(v, 0):.12g}" if c == "Q'ty" else str(v)))
@@ -17177,6 +17208,8 @@ if t3:
                          accept_new_options=True, on_change=_set, label_visibility="collapsed", width=300)
         selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_slot_q, extra=_q_sup,
                       total=len(st.session_state.quote_df),
+                      tools=lambda: paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
+                                                  _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select"),
                       on_clear=set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on)))
     # 6. TOOLBAR & SAVING
     CUSTOMER_COLS = ["No", "Item code", "Item name", "Specs", "Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else []) + ["Total price(VND)", "Leadtime"]
@@ -18325,7 +18358,7 @@ if t4:
             "Chênh PO-BG(VND)": st.column_config.TextColumn("Chênh PO-BG(VND)", disabled=True),
             PO_CHECK_COL: st.column_config.TextColumn(PO_CHECK_COL, width="medium", disabled=True,
                                                       help="Tự đối chiếu với lịch sử báo giá sau khi tính theo công thức Báo giá: ✅ khớp, hoặc số lệch Unit / AP / Total / SL"),
-            "Supplier": pick_col("Supplier", supplier_options(), width="medium", help="Dán cả cột tên NCC từ Excel hoặc gõ vài chữ đầu – tự khớp tên trong Master data"),
+            "Supplier": pick_col("Supplier", supplier_options(st.session_state.po_main_df["Supplier"]), width="medium", help="Tên Excel khác hoa thường / NCC mới: nút 📋 Dán cả cột"),
             "Leadtime": st.column_config.TextColumn("Leadtime", width="small"),
             VAT_NAME_COL: st.column_config.TextColumn(VAT_NAME_COL, width="medium", help="Tên tiếng Việt xuất hoá đơn VAT – nhập 1 lần theo mã hàng, Hóa đơn / PO NCC / Kho dùng chung"),
             CUSTOMS_EN_COL: st.column_config.TextColumn(CUSTOMS_EN_COL, width="medium", help="Tên tiếng Anh chuẩn để khai hải quan – nhập 1 lần theo mã hàng, Báo giá / PO NCC / Kiện hàng / Invoice(HQ) dùng chung"),
@@ -18478,6 +18511,8 @@ if t4:
             st.session_state.po_main_df = recalculate_po_logic_final(q); bump_po_editor(); st.rerun()
         selection_bar(int(_po_sel.sum()), "sel_po", on_delete=_po_del, on_copy=_po_copy, what="dòng", need_pw=False, slot=_slot_po,
                       total=len(_po),
+                      tools=lambda: paste_col_box(lambda: st.session_state.po_main_df, lambda d: (st.session_state.__setitem__("po_main_df", d), bump_po_editor()),
+                                                  _pick, "po_paste", tick="✅"),
                       on_clear=set_ticks("po_editor_ver", before=lambda on: st.session_state.po_main_df.__setitem__("✅", on)))
         total_box("Tổng cộng (VND)", local_fmt_vnd(total_po_val))
 
