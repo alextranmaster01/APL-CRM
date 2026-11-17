@@ -17147,8 +17147,8 @@ if t3:
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
         hand = [c for c in ("Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)",
                             "AP price(VND)", "Unit price(VND)", NEGO_COL, "Leadtime", CAT_COL) if c in visible]
-        if not params.get("nego"): visible = [c for c in visible if c != NEGO_COL]   # Nego tắt: ẩn cột
         visible = quote_first + hand + [c for c in visible if c not in quote_first and c not in hand]
+        if not params.get("nego"): visible = [c for c in visible if c != NEGO_COL]   # Nego tắt: ẩn hẳn cột (sau khi xếp thứ tự, 'hand' không thêm lại)
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
             table_labels.update({"Supplier": "Nhà cung cấp", "Buying price(RMB)": "Giá mua (RMB)", "Buying price(VND)": "Giá vốn (VND)", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán", NEGO_COL: "Nego price",
