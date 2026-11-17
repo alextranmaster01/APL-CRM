@@ -16,3 +16,8 @@
 - Hotfix PR #324: app sập KeyError ở `from erp_v4_style import V4_STYLE` sau deploy. Nguyên nhân: `reload_changed_modules()` phiên này bỏ module khỏi sys.modules đúng lúc phiên khác đang import. Sửa: giữ `_ModuleLockManager(name)` trước khi bỏ + thử lại import CSS chung khi KeyError. Test `tests-erp/test_reload_race.py` (cũ 17 lỗi, mới 0).
 - Anh Alex chốt GIỮ màu GPT: 2 test màu (test_v4_concept_fidelity, test_v4_home) bỏ qua các khối palette đã duyệt (`APPROVED_PALETTE_BLOCKS`). Khối palette mới phải thêm id vào danh sách này.
 - Thanh đầu APL-CRM: dài bằng nội dung (width 100%, chừa 158px phải cho Share/☆ bằng padding), margin-top 2px để thấy đủ viền 4 góc, cao 42px chứa hết "APL-CRM / Xin chào, …". Bù chiều cao: thẻ KPI Dashboard 82px, lời chào 20px. 13/13 tab vẫn ≤577px; pytest 4092 PASS, 0 FAIL.
+
+## 17/11 tối: hiện lại thanh Streamlit (Running/Stop/Share)
+- Nguyên nhân: khối vừa-1-màn ép stHeader cao 0 → nút Streamlit (người chạy, Stop, Share) bị cắt.
+- Sửa (khối `apl-thanh-streamlit-20261117` cuối erp_v4_style.py): stHeader fixed 46px trong suốt, chỉ nút nhận chuột; thanh APL-CRM `position:sticky top:0` (dính trên khi cuộn bảng dài), chừa 400px bên phải cho nút Streamlit → không đè ô/cột, không tốn chiều cao. Khi chạy: huy hiệu cam "🏃 Đang chạy… Stop".
+- Test: 13 tab đo lại không đổi (≤577). Chụp Running: tests-audit/e2e_vua_1_man/serve_cham.py (chậm 3s/lần, --client.toolbarMode developer).

@@ -2120,3 +2120,28 @@ html body .stApp [data-testid=stLayoutWrapper]:has(>.st-key-crm_header){margin-b
 }
 </style>
 """
+
+# 17/11 anh Alex: thanh Streamlit (người chạy Running/Stop, Share) phải luôn thấy, kể cả khi cuộn bảng dài.
+# Thanh APL-CRM dính trên cùng khi cuộn (sticky), nút Streamlit nằm trong phần chừa 400px bên phải thanh -> không đè ô/cột, không tốn chiều cao.
+V4_STYLE += r"""
+<style id="apl-thanh-streamlit-20261117">
+@media (min-width:769px){
+html body .stApp [data-testid=stHeader],
+html body:has(.st-key-v4_command_home) .stApp [data-testid=stHeader]{position:fixed !important;top:0 !important;height:46px !important;min-height:46px !important;background:transparent !important;box-shadow:none !important;visibility:visible !important;overflow:visible !important;pointer-events:none !important;z-index:999990 !important}
+html body .stApp [data-testid=stHeader] *{pointer-events:none}
+html body .stApp [data-testid=stHeader] :is(button,a,[role=button],[data-testid=stStatusWidget],[data-testid=stStatusWidget] *){pointer-events:auto !important}
+html body .stApp [data-testid=stToolbar],
+html body:has(.st-key-v4_command_home) .stApp [data-testid=stToolbar]{height:46px !important;min-height:0 !important;top:0 !important;right:14px !important;visibility:visible !important;overflow:visible !important;display:flex !important;align-items:center !important}
+html body .stApp [data-testid=stLayoutWrapper]:has(>.st-key-crm_header),
+html body .stApp [data-testid=stElementContainer]:has(>.st-key-crm_header),
+html body .stApp .block-container [data-testid=stVerticalBlock]>.st-key-crm_header{position:sticky !important;top:0 !important;z-index:999 !important}
+html body .stApp .st-key-crm_header{padding-right:400px !important;background-color:var(--sti-midnight,rgb(10,22,38)) !important}
+html body .stApp [data-testid=stStatusWidget]:has([data-testid=stStatusWidgetRunningIcon]){visibility:visible !important;opacity:1 !important;display:flex !important;align-items:center !important;gap:4px !important;background:rgb(255,176,32) !important;border-radius:8px !important;padding:0 8px 0 4px !important;height:26px !important;box-shadow:0 0 0 2px rgba(255,255,255,.5),0 0 14px rgba(255,176,32,.75) !important}
+html body .stApp [data-testid=stStatusWidget]:has([data-testid=stStatusWidgetRunningIcon])::after{content:"Đang chạy…";color:rgb(27,19,0);font:700 12.5px/1 Inter,sans-serif;white-space:nowrap}
+html body .stApp [data-testid=stStatusWidget] button{order:3 !important}
+html body .stApp [data-testid=stStatusWidget]::after{order:2}
+html body .stApp [data-testid=stStatusWidget] svg{color:rgb(27,19,0) !important;opacity:1 !important}
+html body .stApp [data-testid=stStatusWidget] :is(label,span,p,button){color:rgb(27,19,0) !important;font-weight:700 !important}
+}
+</style>
+"""
