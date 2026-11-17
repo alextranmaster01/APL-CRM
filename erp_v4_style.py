@@ -1706,3 +1706,321 @@ body:has(.st-key-v4_command_home) .st-key-v4_priority{
 .st-key-v4_urgent_list button p{font-size:13px !important;line-height:1.35 !important;white-space:normal !important;text-align:left !important;overflow-wrap:anywhere !important;}
 </style>
 """.strip()
+
+
+# Reference glass material override. CSS only; preserve every original widget and layout route.
+V4_STYLE += r"""
+<style id="apl-reference-glass-20261117">
+:root:root {
+ --sti-glass:linear-gradient(128deg,rgba(48,110,154,.60),rgba(8,31,52,.84) 48%,rgba(31,81,117,.60));
+ --sti-border:1px solid rgba(218,240,255,.48);
+ --sti-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 1px 0 0 rgba(202,232,255,.20),inset 0 -1px 1px rgba(175,218,245,.30),0 9px 22px rgba(0,10,22,.30);
+ --apl-pearl-shadow:0 1px 0 rgba(0,8,18,.65);
+ --apl-glass-solid:rgba(17,34,49,.97);
+ --crm-glass:rgba(20,40,57,.64);--crm-glass2:rgba(30,53,73,.65);
+ --crm-edge:rgba(217,240,255,.40);--crm-hi:rgba(255,255,255,.48);
+}
+html body .stApp.stApp {
+ background:linear-gradient(90deg,rgba(12,32,48,.14),rgba(12,32,48,.06) 55%,rgba(55,38,14,.02)),url('./app/static/ui/office-sunlit-v2.png') right center/cover no-repeat fixed !important;
+ color:var(--sti-ink) !important;
+ font-family:'Inter','Segoe UI',sans-serif !important;
+}
+[data-testid="stAppViewContainer"],[data-testid="stMain"],
+[data-testid="stHeader"] {background:transparent !important;}
+.stApp [data-testid="stMarkdownContainer"] {font-family:'Inter','Segoe UI',sans-serif;}
+/* Pearl face with short lower extrusion. Never applied to table body or inputs. */
+.stApp h1,.stApp h2,.stApp h3,.crm-hero h1,.crm-greet h1,
+.v4-welcome h1,.v4-app-brand b,.crm-sbbrand,.sti-panel-h,.crm-sec-title {
+ color:#F5F9FC !important;-webkit-text-fill-color:#F5F9FC !important;
+ background:none !important;font-family:'Inter','Segoe UI',sans-serif !important;
+ font-weight:700 !important;letter-spacing:-.65px !important;
+ text-shadow:var(--apl-pearl-shadow) !important;
+}
+.crm-hero h1 {font-size:clamp(27px,2.5vw,56px) !important;line-height:1.23 !important;}
+.crm-greet h1 {font-size:34px !important;}
+.crm-hero,.crm-greet,.crm-sec {
+ background:rgba(10,36,57,.74);padding:10px 12px;border-radius:12px;
+ border:1px solid rgba(213,239,255,.35);
+}
+.stApp h3,.sti-panel-h {text-shadow:var(--apl-pearl-shadow) !important;}
+.crm-kpi .val,[data-testid="stMetricValue"],.v4-kpi strong {
+ color:#F5FAFF !important;font-family:'Inter','Segoe UI',sans-serif !important;
+ text-shadow:var(--apl-pearl-shadow) !important;
+ font-variant-numeric:tabular-nums;letter-spacing:-.6px;
+}
+/* Smoked sidebar, slim ice edge and blue selected navigation. */
+[data-testid="stSidebar"] {
+ background:linear-gradient(140deg,rgba(14,34,49,.97),rgba(9,24,37,.93) 65%,rgba(35,37,38,.91)) !important;
+ border-right:1px solid rgba(222,242,255,.48) !important;
+ box-shadow:7px 0 25px rgba(0,8,18,.25),inset -1px 0 0 rgba(255,255,255,.13) !important;
+}
+.crm-sbbrand {padding:10px 6px 19px !important;}
+.crm-brand-txt b {text-shadow:0 2px 3px rgba(0,7,19,.6) !important;}
+.crm-sbgrp {color:#B8C9D5 !important;letter-spacing:1px !important;}
+[class*="st-key-sb_nav_"] button {border-radius:10px !important;min-height:43px !important;margin:1px 0 !important;padding:7px 12px !important;}
+[class*="st-key-sb_nav_"] button::before {
+ width:27px !important;height:27px !important;
+ filter:drop-shadow(0 2px 1px rgba(214,240,255,.18)) drop-shadow(0 5px 4px rgba(0,0,0,.65)) !important;
+}
+[class*="st-key-sb_nav_"] [data-testid="stBaseButton-secondary"] p {color:#E7F1F8 !important;font-weight:500 !important;}
+/* Common glass surfaces. Do not blur ancestor containers: editor overlays stay usable. */
+.st-key-crm_header,.crm-kpi,[data-testid="stMetric"],.v4-kpi,
+[class*="st-key-card_"],.st-key-pt_box,.st-key-kpi_box,
+.st-key-v4_priority,.st-key-v4_my_today,.st-key-v4_workflow,
+.st-key-v4_tracking,.st-key-v4_customer_share,.st-key-v4_fin_trend,
+.st-key-v4_recent,.st-key-v4_status,.st-key-v4_shortcuts,
+.st-key-v4_risk,.st-key-v4_selected_alert,.st-key-v4_dossier,
+.st-key-v4_drilldown,[data-testid="stForm"],.crm-total>div {
+ background:var(--sti-glass) !important;border:var(--sti-border) !important;
+ box-shadow:var(--sti-shadow) !important;border-radius:13px !important;
+ transform:none !important;
+}
+.st-key-crm_header {
+ background:linear-gradient(110deg,rgba(16,36,52,.83),rgba(25,45,61,.58),rgba(155,155,142,.20)) !important;
+ padding:9px 12px !important;margin-bottom:15px !important;
+}
+.crm-kpi,[data-testid="stMetric"],.v4-kpi {
+ backdrop-filter:blur(18px) saturate(125%) !important;
+ -webkit-backdrop-filter:blur(18px) saturate(125%) !important;
+}
+.crm-kpi .lbl,[data-testid="stMetricLabel"] p {color:#F0F6FB !important;text-shadow:0 2px 3px rgba(0,0,0,.65);}
+.stApp:has(.crm-hero) .crm-kpi {
+ min-height:clamp(182px,14vw,220px) !important;padding:14px 13px 91px !important;
+}
+.stApp:has(.crm-hero) .crm-kpi .ico {
+ bottom:12px !important;right:calc(50% - 46px) !important;width:92px !important;height:85px !important;
+ opacity:1 !important;transform:none !important;
+ filter:drop-shadow(0 10px 5px rgba(0,9,18,.60)) drop-shadow(0 0 9px rgba(74,187,255,.30)) !important;
+}
+.stApp:has(.crm-hero) .crm-kpi::after {
+ bottom:8px !important;height:10px !important;left:12% !important;right:12% !important;
+ border:1px solid rgba(139,218,255,.55);border-radius:50%;
+ background:linear-gradient(180deg,rgba(147,221,255,.40),rgba(13,56,91,.75)) !important;
+ box-shadow:0 4px 0 rgba(13,42,63,.75),0 0 12px rgba(59,177,255,.45) !important;
+ filter:none !important;
+}
+.crm-kpi::before,[data-testid="stMetric"]::before {animation:none !important;}
+.crm-kpi:hover,[data-testid="stMetric"]:hover {transform:none !important;border-color:rgba(222,245,255,.8) !important;}
+.crm-kpi .note {position:relative;z-index:1;}
+.sti-date-pill {
+ background:rgba(27,46,60,.57) !important;border:var(--sti-border) !important;
+ box-shadow:var(--sti-shadow);color:#F1F7FC !important;border-radius:14px !important;
+ padding:12px 16px !important;
+}
+/* Beveled blue controls; all remain original Streamlit widgets. */
+.stApp button[data-testid="stBaseButton-secondary"],
+.stApp button[data-testid="stBaseButton-secondaryFormSubmit"],
+.stApp [data-testid="stDownloadButton"] button {
+ background:linear-gradient(155deg,rgba(196,223,242,.18),rgba(13,35,53,.76) 65%) !important;
+ border:1px solid rgba(203,232,252,.42) !important;border-radius:10px !important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.38),inset 0 -1px 0 rgba(109,163,196,.25),0 3px 6px rgba(0,10,22,.22) !important;
+ color:#EEF7FF !important;
+}
+[class*="st-key-sb_nav_"] button[data-testid="stBaseButton-secondary"] {
+ background:transparent !important;border-color:transparent !important;box-shadow:none !important;
+}
+.stApp button[data-testid="stBaseButton-primary"],
+.stApp button[data-testid="stBaseButton-primaryFormSubmit"],
+[class*="st-key-sb_nav_"] button[data-testid="stBaseButton-primary"] {
+ background:linear-gradient(110deg,#1256C8 0%,#167CF2 48%,#43B4FF 100%) !important;
+ border:1px solid #8CDEFF !important;border-radius:10px !important;
+ box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -2px 0 rgba(7,55,129,.65),0 0 0 1px rgba(45,117,255,.35),0 5px 17px rgba(13,101,255,.43),0 0 12px rgba(45,158,255,.28) !important;
+}
+.stApp button p {text-shadow:0 1px 2px rgba(0,10,26,.7);}
+.stApp button:not(:disabled):hover {
+ border-color:#B6E9FF !important;filter:brightness(1.08);
+}
+.stApp button:disabled {opacity:.48 !important;filter:none !important;}
+/* Native tabs and segmented controls, including quotation / PO / stock screens. */
+.stApp [data-baseweb="tab-list"] {
+ gap:5px !important;padding:5px !important;border-radius:13px !important;
+ background:rgba(12,29,43,.68) !important;border:1px solid rgba(211,235,249,.27) !important;
+ box-shadow:inset 0 1px 4px rgba(0,0,0,.30) !important;overflow-x:auto !important;
+}
+.stApp button[data-baseweb="tab"] {
+ height:auto !important;min-height:38px !important;padding:8px 16px !important;
+ border-radius:9px !important;background:linear-gradient(180deg,rgba(187,214,235,.15),rgba(25,47,66,.45)) !important;
+ color:#E5F0F9 !important;border:1px solid rgba(215,236,251,.20) !important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.21),0 2px 3px rgba(0,0,0,.25) !important;
+ white-space:nowrap !important;
+}
+.stApp button[data-baseweb="tab"][aria-selected="true"],
+.stApp [data-testid="stButtonGroup"] button[aria-pressed="true"] {
+ background:linear-gradient(180deg,#39A8FF,#0968DC) !important;
+ color:#FFFFFF !important;border:1px solid #9CE4FF !important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -2px 0 #0C4B9A,0 3px 10px rgba(13,114,255,.45) !important;
+}
+.stApp [data-baseweb="tab-highlight"] {background:transparent !important;box-shadow:none !important;}
+.stApp [data-baseweb="tab-border"] {background:transparent !important;}
+.stApp [data-testid="stExpander"] details {
+ background:linear-gradient(120deg,rgba(143,176,201,.18),rgba(12,32,48,.78)) !important;
+ border:var(--sti-border) !important;border-radius:12px !important;box-shadow:var(--sti-shadow) !important;
+}
+.stApp [data-testid="stExpander"] summary {padding:10px 13px !important;color:#F0F7FF !important;}
+.stApp [data-baseweb="input"],.stApp [data-baseweb="textarea"],
+.stApp [data-baseweb="select"]>div {
+ background:rgba(9,27,42,.88) !important;border:1px solid rgba(195,226,246,.42) !important;
+ border-radius:9px !important;box-shadow:inset 0 2px 4px rgba(0,0,0,.24),0 1px 0 rgba(255,255,255,.12) !important;
+}
+.stApp input,.stApp textarea {color:#F2F8FF !important;text-shadow:none !important;}
+.stApp input::placeholder,.stApp textarea::placeholder {color:#ADBFCE !important;opacity:1;}
+.stApp [data-baseweb="input"]:focus-within,.stApp [data-baseweb="select"]>div:focus-within,
+.stApp [data-baseweb="textarea"]:focus-within {
+ border-color:#8CDFFF !important;box-shadow:0 0 0 2px rgba(46,160,255,.24) !important;
+}
+/* Opaque popovers preserve contrast over the bright office photograph. */
+[data-testid="stPopoverBody"],[data-baseweb="popover"]>div,
+[data-baseweb="menu"],[role="listbox"],[data-testid="stDialog"] [role="dialog"] {
+ background:var(--apl-glass-solid) !important;color:#F1F7FD !important;
+ border:1px solid rgba(193,227,249,.48) !important;
+ box-shadow:0 12px 35px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.25) !important;
+}
+.stApp [data-testid="stDataFrame"],.stApp [data-testid="stDataEditor"] {
+ background:rgba(12,31,47,.93) !important;border:1px solid rgba(200,231,249,.45) !important;
+ border-radius:11px !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 5px 14px rgba(0,0,0,.20) !important;
+ transform:none !important;filter:none !important;backdrop-filter:none !important;
+}
+.stApp table {background:rgba(12,31,47,.92) !important;color:#EBF4FC !important;}
+.stApp th {background:rgba(44,77,103,.90) !important;color:#EAF6FF !important;font-weight:600 !important;}
+.stApp td,.stApp th {border-color:rgba(159,203,231,.20) !important;text-shadow:none !important;}
+.stApp [data-testid="stCaptionContainer"] p,.crm-note,.v4-muted {color:#E1EAF2 !important;}
+.stApp [data-testid="stMarkdownContainer"] p,
+.sti-panel-meta,.v4-muted,.v4-notice,.crm-note,.crm-kpi .lbl,.crm-kpi .note {
+ text-shadow:none !important;
+}
+.stApp [data-testid="stWidgetLabel"] p {color:#E4EFF8 !important;text-shadow:0 1px 3px #071724;}
+.stApp [data-testid="stAlert"] {background:rgba(14,34,51,.93) !important;}
+.stApp [data-testid="stVegaLiteChart"],.stApp [data-testid="stArrowVegaLiteChart"] {
+ border-radius:12px;background:rgba(15,36,54,.83);border:1px solid rgba(204,231,248,.30);
+}
+[class*="st-key-dash_action_"] button,[class*="st-key-qa_"] button {
+ background:var(--sti-glass) !important;border:var(--sti-border) !important;box-shadow:var(--sti-shadow) !important;
+}
+[class*="st-key-dash_action_"] button::before,[class*="st-key-qa_"] button::before {
+ filter:drop-shadow(0 7px 4px rgba(0,0,0,.60)) drop-shadow(0 0 5px rgba(89,187,255,.25)) !important;
+}
+.stApp :where(button,input,textarea,select,a,summary):focus-visible {outline:2px solid #A9E8FF !important;outline-offset:3px;}
+
+/* Executive metrics are legacy inline HTML; style their existing card nodes only. */
+.stApp [data-testid="stMarkdownContainer"] div:is([style*="border-left:4px"],[style*="border-width: 1px 1px 1px 4px"]) {
+ position:relative;min-height:185px;box-sizing:border-box;padding:13px 13px 85px !important;
+ background:var(--sti-glass) !important;border:var(--sti-border) !important;
+ box-shadow:var(--sti-shadow) !important;backdrop-filter:blur(18px) saturate(125%);
+}
+.stApp [data-testid="stMarkdownContainer"] div:is([style*="border-left:4px"],[style*="border-width: 1px 1px 1px 4px"])::after {
+ content:"";position:absolute;pointer-events:none;bottom:13px;left:calc(50% - 35px);width:70px;height:64px;
+ background:var(--apl-exec-icon,url('./app/static/3d/chart_up.png')) center/contain no-repeat;
+ filter:drop-shadow(0 7px 4px rgba(0,0,0,.55)) drop-shadow(0 0 9px rgba(73,183,255,.32));
+}
+.stApp [data-testid="stMarkdownContainer"] div:is([style*="border-left:4px"],[style*="border-width: 1px 1px 1px 4px"])::before {
+ content:"";position:absolute;pointer-events:none;bottom:9px;left:15%;right:15%;height:8px;
+ background:linear-gradient(180deg,rgba(150,225,255,.52),rgba(18,60,90,.9));
+ border:1px solid rgba(177,233,255,.65);border-radius:50%;box-shadow:0 3px 0 #19364B,0 0 9px rgba(61,174,255,.35);
+}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(1) {--apl-exec-icon:url('./app/static/3d/moneybag.png');}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(2) {--apl-exec-icon:url('./app/static/3d/bank.png');}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(3) {--apl-exec-icon:url('./app/static/3d/truck.png');}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(4) {--apl-exec-icon:url('./app/static/3d/chart_up.png');}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(5) {--apl-exec-icon:url('./app/static/3d/target.png');}
+.stApp button[data-testid="stBaseButton-segmented_control"],.stApp button[data-testid="stBaseButton-segmented_controlActive"] {
+ min-height:34px !important;padding:6px 12px !important;border-radius:9px !important;
+ background:linear-gradient(180deg,rgba(190,217,235,.19),rgba(15,35,52,.74)) !important;
+ border:1px solid rgba(203,231,249,.32) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.30),0 2px 3px rgba(0,0,0,.25) !important;
+}
+.stApp button[data-testid="stBaseButton-segmented_controlActive"] {
+ background:linear-gradient(180deg,#39A8FF,#0968DC) !important;border-color:#9CE4FF !important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -2px 0 #0C4B9A,0 3px 10px rgba(13,114,255,.45) !important;
+ color:#FFFFFF !important;
+}
+
+
+/* Shared 3x2 transparent 3D atlas, no image processing and no business data. */
+.stApp .crm-kpi .ico {
+ background-image:url('./app/static/ui/business-icons-atlas.png') !important;
+ background-size:300% 200% !important;background-position:0% 0% !important;
+ width:84px !important;height:84px !important;
+}
+.stApp .crm-kpi .ico[style*="chart_up"],.stApp .crm-kpi .ico[style*="chart.png"] {background-position:0% 100% !important;}
+.stApp .crm-kpi .ico[style*="package"],.stApp .crm-kpi .ico[style*="truck"] {background-position:100% 0% !important;}
+.stApp .crm-kpi .ico[style*="target"] {background-position:50% 100% !important;}
+.stApp .crm-kpi .ico[style*="calendar"] {background-position:100% 100% !important;}
+.stApp [data-testid="stMarkdownContainer"] div:is([style*="border-left:4px"],[style*="border-width: 1px 1px 1px 4px"])::after {
+ background-image:url('./app/static/ui/business-icons-atlas.png') !important;
+ background-size:300% 200% !important;background-position:var(--apl-atlas-position,0% 0%) !important;
+ width:80px !important;height:80px !important;left:calc(50% - 40px) !important;
+}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(1) {--apl-atlas-position:50% 0%;}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(2) {--apl-atlas-position:0% 0%;}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(3) {--apl-atlas-position:100% 0%;}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(4) {--apl-atlas-position:0% 100%;}
+.stApp [data-testid="stMarkdownContainer"]>div[style*="grid-template-columns"]>div:nth-child(5) {--apl-atlas-position:50% 100%;}
+.stApp [data-testid="stWidgetLabel"] {height:auto !important;min-height:20px;}
+.stApp [data-testid="stWidgetLabel"] p {white-space:normal !important;overflow:visible !important;text-overflow:clip !important;line-height:1.35 !important;}
+
+@media(max-width:768px) {
+ .stApp.stApp {background-position:right center !important;background-attachment:scroll !important;}
+ .crm-hero h1 {font-size:clamp(23px,5.7vw,32px) !important;}
+ .crm-greet h1 {font-size:24px !important;}
+ .stApp:has(.crm-hero) .crm-kpi {min-height:154px !important;padding:12px 10px 65px !important;}
+ .stApp:has(.crm-hero) .crm-kpi .ico {width:60px !important;height:56px !important;right:calc(50% - 30px) !important;}
+ .stApp button[data-baseweb="tab"] {padding:7px 12px !important;}
+}
+@media(prefers-reduced-motion:reduce) {
+ .stApp *,.stApp *::before,.stApp *::after {animation:none !important;transition:none !important;}
+ .stApp button:hover,.crm-kpi:hover {transform:none !important;}
+}
+/* Global material and navigation coverage, including V4-specific legacy selectors. */
+html body .stApp.stApp [data-testid="stSidebar"] {
+ background:linear-gradient(145deg,rgba(30,125,199,.76),rgba(13,67,119,.83) 55%,rgba(32,134,186,.68)) !important;
+ border-right:1px solid rgba(159,228,255,.76) !important;
+ box-shadow:inset -1px 0 0 rgba(225,249,255,.35),8px 0 26px rgba(9,58,108,.22) !important;
+ backdrop-filter:blur(18px) saturate(140%) !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button[data-testid="stBaseButton-secondary"] {
+ background:linear-gradient(120deg,rgba(66,167,239,.50),rgba(13,80,145,.80)) !important;
+ border:1px solid rgba(139,219,255,.54) !important;
+ box-shadow:inset 0 1px 0 rgba(217,247,255,.40),inset 0 -1px 0 rgba(44,137,213,.70),0 3px 8px rgba(5,46,91,.20) !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button[data-testid="stBaseButton-secondary"] p {
+ color:#F2FAFF !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] .crm-sbgrp {color:#D6F2FF !important;}
+html body .stApp.stApp :is(.st-key-v4_priority,.st-key-v4_my_today,.st-key-v4_workflow,
+ .st-key-v4_tracking,.st-key-v4_customer_share,.st-key-v4_fin_trend,.st-key-v4_recent,
+ .st-key-v4_status,.st-key-v4_shortcuts,.st-key-v4_risk,.st-key-v4_selected_alert,
+ .st-key-v4_dossier,.st-key-v4_drilldown,[class*="st-key-card_"],[data-testid="stForm"],
+ [data-testid="stVerticalBlockBorderWrapper"]) {
+ background:var(--sti-glass) !important;border:var(--sti-border) !important;box-shadow:var(--sti-shadow) !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"][aria-expanded="true"] {
+ min-width:clamp(280px,17vw,340px) !important;max-width:clamp(280px,17vw,340px) !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button {
+ display:flex !important;flex-wrap:nowrap !important;align-items:center !important;
+ min-height:43px !important;height:auto !important;max-height:none !important;
+ margin:1px 0 !important;padding:7px 12px !important;gap:0 !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button::before {
+ width:27px !important;height:27px !important;flex:0 0 27px !important;margin-right:9px !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button :is(div,span) {
+ min-width:0 !important;flex-shrink:1 !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button p {
+ font-size:clamp(13px,.9vw,15px) !important;font-weight:500 !important;line-height:1.25 !important;
+ white-space:nowrap !important;word-break:normal !important;overflow-wrap:normal !important;
+ overflow:visible !important;text-overflow:clip !important;letter-spacing:normal !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button[data-testid="stBaseButton-primary"] p {font-weight:600 !important;}
+@media(max-width:768px) {
+ html body .stApp.stApp [data-testid="stSidebar"][aria-expanded="true"] {
+  min-width:min(88vw,300px) !important;max-width:min(88vw,300px) !important;
+ }
+}
+@media print {
+ .stApp.stApp {background:#FFFFFF !important;color:#111827 !important;}
+ .stApp h1,.stApp h2,.stApp h3 {text-shadow:none !important;color:#111827 !important;-webkit-text-fill-color:#111827 !important;}
+}
+
+</style>
+"""
