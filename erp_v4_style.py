@@ -1856,3 +1856,27 @@ html body .stApp.stApp .st-key-v4_customer_share button {
 
 </style>
 """
+
+
+# Home panel backgrounds only. No geometry, typography, controls or data changes.
+V4_STYLE += r"""
+<style id="apl-home-panels-lighten-20261117">
+/* Local background-color correction only; no global theme, layout, text or chart-data changes. */
+html body .stApp.stApp :is(.st-key-v4_priority,.st-key-v4_tracking,.st-key-v4_fin_trend,.st-key-v4_customer_share) {
+ background:linear-gradient(135deg,rgba(46,86,105,.88),rgba(23,57,74,.93)) !important;
+ border-color:rgba(135,182,201,.46) !important;
+}
+html body .stApp.stApp :is(.st-key-v4_priority,.st-key-v4_tracking) [data-testid="stExpander"] details {
+ background:linear-gradient(135deg,rgba(49,88,107,.88),rgba(30,65,83,.93)) !important;
+ border-color:rgba(135,182,201,.40) !important;
+}
+html body .stApp.stApp .st-key-v4_fin_trend svg.marks {
+ background-color:#25495D !important;
+}
+html body .stApp.stApp .st-key-v4_customer_share button {
+ background:linear-gradient(130deg,rgba(42,91,120,.88),rgba(32,68,87,.94)) !important;
+ border-color:rgba(128,175,196,.42) !important;
+}
+
+</style>
+"""
