@@ -27,8 +27,15 @@ def reload_changed_modules(root=None, stamps=None):
         changed |= seen.get(name, t) != t
         seen[name] = t
     if changed:
-        for name in local: sys.modules.pop(name, None)
+        # 17/11 hotfix KeyError: chờ lượt import đang chạy của module đó (phiên khác) xong rồi mới bỏ khỏi sys.modules,
+        # nếu không importlib của phiên kia báo KeyError trong _find_and_load (app sập ngay sau deploy).
+        try: from importlib._bootstrap import _ModuleLockManager
+        except ImportError: _ModuleLockManager = None
+        for name in local:
+            if _ModuleLockManager is None: sys.modules.pop(name, None); continue
+            with _ModuleLockManager(name): sys.modules.pop(name, None)
     return changed
+
 
 reload_changed_modules()
 # Streamlit can delete a watched module from sys.modules during an import while
@@ -1217,11 +1224,18 @@ st.markdown(re.sub(r"#[0-9A-Fa-f]{6}\b", lambda m: PALETTE[UI_THEME].get(m.group
 # STI CRM 3D Glass: PRESENTATION ONLY. Applied after legacy CSS to avoid
 # changing widgets, KPI bindings, permissions, calculations or workflows.
 if UI_THEME == "dark":
-    from streamlit_glass_theme import STAGING_GLASS_CSS
     # st.html parses style-only HTML directly; st.markdown may render CSS as text.
     # Streamlit 1.52.1 places style-only HTML in the event container (no layout gap).
+    # 17/11 hotfix: sau deploy app sập KeyError ở import erp_v4_style (phiên khác vừa bỏ module khỏi sys.modules) -> thử lại.
+    for _imp_try in range(4):
+        try:
+            from streamlit_glass_theme import STAGING_GLASS_CSS
+            from erp_v4_style import V4_STYLE
+            break
+        except KeyError:
+            if _imp_try == 3: raise
+            import time as _imp_time; _imp_time.sleep(0.05 * (_imp_try + 1))
     st.html(STAGING_GLASS_CSS)
-    from erp_v4_style import V4_STYLE
     st.html(V4_STYLE)
 
 def _esc(s):
