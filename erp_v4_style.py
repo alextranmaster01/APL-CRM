@@ -1990,7 +1990,12 @@ html body .stApp [class*=st-key-cost_card_]{padding:4px 10px !important}
 html body .stApp [class*=st-key-cost_card_] > [data-testid=stVerticalBlock],html body .stApp [class*=st-key-cost_card_][data-testid=stVerticalBlock]{flex-direction:row !important;flex-wrap:wrap;align-items:center}
 html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(>[data-testid=stHorizontalBlock]){flex:0 0 340px;order:2}
 html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has([data-testid=stExpander]){flex:1 1 300px;order:1}
-html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(details[open]){flex-basis:100%;order:3}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(details[open]){flex:0 1 auto;width:fit-content;max-width:100%;order:1}
+html body .stApp [class*=st-key-cost_card_]:has(details[open]){width:fit-content;max-width:100%;flex-direction:column !important;align-items:stretch !important}
+html body .stApp [class*=st-key-cost_card_]:has(details[open]) > [data-testid=stLayoutWrapper]{flex:none !important;width:auto}
+html body .stApp [class*=st-key-cost_card_] details[open] [data-testid=stHtml]{width:fit-content}
+html body .stApp [class*=st-key-cost_card_] [data-testid=stExpander]:has(details[open]){width:fit-content}
+html body .stApp [data-testid=stLayoutWrapper]:has(> [class*=st-key-cost_card_] details[open]){width:fit-content;max-width:100%}
 html body .stApp [class*=st-key-cost_card_] [data-testid=stHorizontalBlock]{flex-wrap:nowrap !important;align-items:center}
 html body .stApp [class*=st-key-cost_card_] [data-testid=stExpander]{flex:1 1 50%}
 html body .stApp [class*=st-key-cost_card_] [data-testid=stExpander]:has(details[open]){flex-basis:100%}

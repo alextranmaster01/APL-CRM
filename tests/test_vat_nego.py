@@ -70,9 +70,32 @@ class T(unittest.TestCase):
     def test_tat_nego_an_cot_trong_bang(self):
         # 17/11 lỗi: lọc cột Nego TRƯỚC khi xếp 'hand' -> cột bị thêm lại. Lọc phải nằm SAU dòng xếp thứ tự.
         i_order = SRC.index("visible = quote_first + hand + [c for c in visible")
-        i_hide = SRC.index('if not params.get("nego"): visible = [c for c in visible if c != NEGO_COL]')
+        i_hide = SRC.index('visible = [c for c in visible if c not in _off]')
         self.assertGreater(i_hide, i_order)
+    def test_file_remark(self):
+        lines = [{"name": "A", "qty": 1, "price": 100, "note": "Hàng có sẵn"}]
+        fill = lambda data, info, ln: load_workbook(io.BytesIO(g["fill_entity_quote"](data, "APL", dict({"quote_no": "T"}, **info), ln))).active
+        ws = fill(self._form(), {"remark": True}, lines); hdr = [c.value for c in ws[1]]
+        self.assertEqual(ws.cell(2, hdr.index("Note") + 1).value, "Hàng có sẵn")   # form có sẵn cột Note/Remark -> ghi vào đó
+        wb = Workbook(); w = wb.active; w.append(["No", "Item name", "Q'ty", "Unit price", "Amount"]); w.append([1, "S", 1, 1, "=C2*D2"]); w.append([None, "TOTAL", None, None, "=SUM(E2:E2)"])
+        b = io.BytesIO(); wb.save(b)
+        ws = fill(b.getvalue(), {"remark": True}, lines); hdr = [c.value for c in ws[1]]
+        self.assertEqual(hdr[-1], "Remark"); self.assertEqual(ws.cell(2, len(hdr)).value, "Hàng có sẵn")   # không có -> thêm cột Remark cuối
+        ws = fill(b.getvalue(), {}, [dict(lines[0], note="")]); self.assertNotIn("Remark", [c.value for c in ws[1]])   # tắt: không thêm
     def test_ui_3_khu_mac_dinh_tat(self):
-        for t in ("① Cấu hình chi phí", "② Công thức giá", "③ VAT & Nego", 'key="q_vat_on"', 'key="q_nego_on"'): self.assertIn(t, SRC)
+        for t in ("① Cấu hình chi phí", "② Công thức giá", "③ VAT & Nego", 'key="q_vat_on"', 'key="q_nego_on"', 'key="q_remark_on"'): self.assertIn(t, SRC)
         self.assertNotIn('key="q_vat_on", value=True', SRC)
+    def test_luu_lon_full_data_1_dong(self):
+        """17/11: >200 item timeout – full_data chỉ ghi dòng đầu; chữ ký bản cũ (mọi dòng có full_data) = bản mới."""
+        import json
+        fd = [{"Item code": f"A{i}", "__formulas": {"Unit price(VND)": "=AP*1.1"} if i == 0 else {}} for i in range(3)]
+        full, light = json.dumps({"params": {"end": 1}, "full_data": fd}), json.dumps({"params": {"end": 1}})
+        base = [{"history_id": "H", "item_code": f"A{i}", "qty": 1, "unit_price": 10 + i} for i in range(3)]
+        new = [dict(r, config_data=full if i == 0 else light) for i, r in enumerate(base)]
+        old = [dict(r, history_id="OLD", config_data=full) for r in base]
+        self.assertEqual(g["quote_content_sig"](new), g["quote_content_sig"](old))
+        self.assertIn('config_light if recs else config_json', SRC)
+        self.assertIn('_fresh = quote_log_rows(quote_no.strip())', SRC)
+        self.assertNotIn('_fresh = _read_table("crm_quotations_log")', SRC)
+
 if __name__ == "__main__": unittest.main()

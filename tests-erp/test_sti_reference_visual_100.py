@@ -180,7 +180,7 @@ DATA_CHANGES_20261106 = {
     # 16/11 main đã đổi nhưng chưa khai báo (Excel báo giá số lượng / tìm chung thanh đầu) – thêm để test xanh lại
     "fill_entity_quote", "quote_autofit_sheet", "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     # 16/11 ô NCC bấm chọn / gõ lọc + English name for customs 1 bảng gốc (handoff/HANDOFF_20261116_chon-ncc-ten-hq.md)
-    "supplier_options", "quote_calculate", "quote_content_sig", "quote_restore_costs", "quote_sell_price", "quote_nego_save", "quote_nego_load", "quote_vat_out", "xl_insert_col", "xl_insert_rows", "pick_col", "pick_index", "pick_match", "paste_pick", "paste_pick_note", "customs_key", "customs_names", "customs_name_of", "vat_name_of", "customs_fill", "customs_save", "render_payments",
+    "supplier_options", "paste_col_box", "selection_bar", "quote_log_rows", "quote_full_payload", "quote_calculate", "quote_content_sig", "quote_restore_costs", "quote_sell_price", "quote_nego_save", "quote_nego_load", "quote_vat_out", "xl_insert_col", "xl_insert_rows", "pick_col", "pick_index", "pick_match", "paste_pick", "paste_pick_note", "customs_key", "customs_names", "customs_name_of", "vat_name_of", "customs_fill", "customs_save", "render_payments",
     # 16/11 Giám đốc/Admin xem dữ liệu mọi user: 'Khách của tôi' mặc định tắt (handoff/HANDOFF_20261116_admin-xem-tat-ca.md)
     "mine_default", "render_po_profile",
     "po_flow_data", "po_flow_save", "po_kinds", "po_flow_of", "_flow_go", "po_flow_bar", "po_items_peek", "render_my_work",
