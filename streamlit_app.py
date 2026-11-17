@@ -6063,7 +6063,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         elif "amount" in cols: put(r, cols["amount"], vals["qty"] * vals["price"])
     # 5) Dòng tổng: Subtotal = SUM; VAT x% = Subtotal * x%; Other giữ; Total = Subtotal + VAT + Other (công thức – sửa trong Excel tự tính)
     if "amount" in cols:
-        a = C["amount"]; sub_cell, vat_cells, other_cells = None, [], []
+        a = C["amount"]; sub_cell, vat_cells, other_cells, last_tot = None, [], [], None
         for r in range(total_r, min(total_r + 8, ws.max_row) + 1):
             raw = " ".join(safe_str(ws.cell(r, c).value) for c in range(1, last_col + 1)
                            if c != cols["amount"] and not safe_str(ws.cell(r, c).value).startswith("="))
@@ -6072,6 +6072,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             if not lab or tc0 != cols["amount"] or tr0 != r: continue   # ô gộp cả dòng (đoạn ghi chú dài có chữ VAT...) -> không phải dòng tổng
             tgt = ws.cell(r, cols["amount"])
             is_tot = lab.startswith(("total", "subtotal", "tongcong", "grandtotal", "tongtien", "tongcuoi"))
+            if is_tot: last_tot = r
             if sub_cell is None and is_tot:                         # dòng tổng đầu tiên = cộng tiền hàng (kể cả 'GRAND TOTAL (EXCL. VAT)')
                 tgt.value = f"=SUM({a}{start}:{a}{end})"; sub_cell = tgt.coordinate
             elif vat_out and is_tot and sub_cell and "vat" in lab:  # 'TOTAL (INCL. VAT)' của form = tiền hàng + VAT
@@ -6092,7 +6093,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             elif is_tot and sub_cell:
                 tgt.value = "=" + "+".join([sub_cell] + vat_cells + other_cells)
         if vat_out and sub_cell and not vat_cells:                  # form không có dòng VAT -> thêm "VAT x%" + "TOTAL (INCL. VAT)" ngay dưới dòng tổng
-            sr = ws[sub_cell].row
+            sr = last_tot or ws[sub_cell].row                       # sau dòng tổng CUỐI của form (vd 'GRAND TOTAL (EXCL. VAT)')
             lab_c = next((c for c in range(1, cols["amount"]) if safe_str(ws.cell(sr, c).value) and not isinstance(ws.cell(sr, c), MergedCell)), max(1, cols["amount"] - 1))
             xl_insert_rows(ws, sr + 1, 2, style_row=sr)
             ws.cell(sr + 1, lab_c).value = f"VAT {vat_out:g}%"; ws.cell(sr + 2, lab_c).value = "TOTAL (INCL. VAT)"
@@ -17312,6 +17313,10 @@ if t3:
                 if r == h_row: cell.fill = PatternFill("solid", fgColor="E8ECEF"); cell.font = Font(bold=True, size=11)
                 elif isinstance(cell.value, (int, float)): cell.number_format = "#,##0.##" if cc == hdr.index("Q'ty") + 1 else "#,##0"
         quote_autofit_sheet(ws, h_row, h_row + len(qdf), n_cols)
+        _qc = hdr.index("Q'ty")                                  # chữ TOTAL / VAT x% / TOTAL (INCL. VAT) gộp ô trái -> không bị gãy chữ ở cột No
+        for r in range(h_row + len(qdf) + 1, h_row + len(qdf) + 1 + _n_tot):
+            if _qc > 1: ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=_qc)
+            ws.cell(r, 1).alignment = Alignment(horizontal="right", vertical="center")
         excel_print_setup(ws, header_row=h_row, last_col=n_cols)
         return wb, ("form mặc định – ⚠️ KHÔNG tải được template AAA-QUOTATION từ Drive" if tmpl_id else "form mặc định (chưa có template AAA-QUOTATION)")
 
