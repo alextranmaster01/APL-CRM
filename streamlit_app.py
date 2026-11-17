@@ -740,6 +740,12 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
 /* Thanh hành động chung (docs/QUY_TAC_BO_CUC.md): lưới 8px, nút 36px, trái chọn/lọc – phải hành động, màn hẹp tự xuống hàng */
 /* 16/11 anh Alex: khối Cấu hình chi phí & Công thức giá (Báo giá) gọn ~50%: chữ 12px, ô cao 30px, khoảng cách nhỏ – CHỈ trong khối này */
 .st-key-q_cfg_box { gap: 4px !important; }
+/* 17/11: 3 khu rõ rệt trong khối cấu hình – tiêu đề nhỏ + vạch ngăn trái khu ② ③ */
+.st-key-q_cfg_box .q-zone-h { font-size: 11px; font-weight: 600; letter-spacing: .3px; padding: 0 6px 2px; border-bottom: 2px solid #3DD6C3; color: #A9B5C3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-key-q_cfg_box .q-zone-2 { border-bottom-color: #F5B54A; border-left: 1px solid #2A3A4A; }
+.st-key-q_cfg_box .q-zone-3 { border-bottom-color: #8AB4F8; border-left: 1px solid #2A3A4A; }
+.st-key-q_cfg_box [class*="st-key-q_z2_"], .st-key-q_cfg_box [class*="st-key-q_z3_"] { border-left: 1px solid #2A3A4A; padding-left: 6px; }
+.st-key-q_cfg_box [class*="st-key-q_z3_"] [data-testid="stCheckbox"] { min-height: 30px; display: flex; align-items: center; }
 .st-key-q_cfg_box [data-testid="stVerticalBlock"] { gap: 4px !important; }
 .st-key-q_cfg_box [data-testid="stHorizontalBlock"] { gap: 0 !important; flex-wrap: nowrap !important; }
 .st-key-q_cfg_box [data-testid="stColumn"] { min-width: 0 !important; padding-right: 6px !important; box-sizing: border-box; }
@@ -5870,6 +5876,55 @@ def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
             needed = max(needed, (count * size * 1.4 + 8) / row_span)
         ws.row_dimensions[r].height = needed
 
+def xl_insert_col(ws, at, like, from_row=1):
+    """Chèn 1 cột tại `at` (openpyxl không tự dời ô gộp/ảnh/độ rộng): ô gộp vắt qua thì nới thêm 1 cột, ảnh + độ rộng dời phải,
+    cột mới chép định dạng cột `like` (từ dòng from_row)."""
+    from copy import copy as _copy
+    from openpyxl.utils import get_column_letter as L
+    touched = [mr for mr in list(ws.merged_cells.ranges) if mr.max_col >= at]
+    for mr in touched: ws.unmerge_cells(str(mr))
+    widths = {c: ws.column_dimensions[L(c)].width for c in range(at, ws.max_column + 1)}
+    ws.insert_cols(at)
+    for mr in touched:
+        if mr.min_col >= at: mr.shift(col_shift=1)
+        else: mr.expand(right=1)
+        ws.merge_cells(str(mr))
+    for c, w in sorted(widths.items(), reverse=True):
+        if w: ws.column_dimensions[L(c + 1)].width = w
+    src = like if like < at else like + 1
+    ws.column_dimensions[L(at)].width = ws.column_dimensions[L(src)].width
+    for r in range(from_row, ws.max_row + 1):
+        if ws.cell(r, src).has_style: ws.cell(r, at)._style = _copy(ws.cell(r, src)._style)
+    for img in ws._images:
+        anc = img.anchor
+        if isinstance(anc, str) or getattr(anc, "_from", None) is None: continue
+        if anc._from.col >= at - 1:
+            anc._from.col += 1
+            if getattr(anc, "to", None) is not None: anc.to.col += 1
+
+def xl_insert_rows(ws, at, k, style_row=None):
+    """Chèn k dòng tại `at`: ô gộp/ảnh/chiều cao phía dưới dời xuống theo; dòng mới chép định dạng + ô gộp của style_row."""
+    from copy import copy as _copy
+    below = [mr for mr in list(ws.merged_cells.ranges) if mr.min_row >= at]
+    same = [mr for mr in ws.merged_cells.ranges if style_row and mr.min_row == mr.max_row == style_row]
+    hs = {rr: ws.row_dimensions[rr].height for rr in range(at, ws.max_row + 1)}
+    for mr in below: ws.unmerge_cells(str(mr))
+    ws.insert_rows(at, k)
+    for mr in below: mr.shift(row_shift=k); ws.merge_cells(str(mr))
+    for img in ws._images:
+        anc = img.anchor
+        if isinstance(anc, str) or getattr(anc, "_from", None) is None: continue
+        if anc._from.row >= at - 1:
+            anc._from.row += k
+            if getattr(anc, "to", None) is not None: anc.to.row += k
+    for rr, h in sorted(hs.items(), reverse=True): ws.row_dimensions[rr + k].height = h
+    if style_row:
+        for rr in range(at, at + k):
+            ws.row_dimensions[rr].height = ws.row_dimensions[style_row].height
+            for c in range(1, ws.max_column + 1):
+                if ws.cell(style_row, c).has_style: ws.cell(rr, c)._style = _copy(ws.cell(style_row, c)._style)
+            for mr in same: ws.merge_cells(start_row=rr, start_column=mr.min_col, end_row=rr, end_column=mr.max_col)
+
 def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     """Điền file mẫu báo giá của pháp nhân. data = bytes .xlsx mẫu. info: quote_no, date (date), valid_days, customer {short, name, name_vn,
     address, address2, contact, phone, is_epe}, leadtime, prepared_by, known_shorts. lines: [{name, code, specs, qty, unit, price, leadtime,
@@ -5907,6 +5962,12 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if len(m) >= 3 and ("name" in m or "code" in m or "specs" in m) and ("qty" in m or "price" in m): hdr, cols = r, m; break
     if hdr is None:
         raise ValueError("File mẫu báo giá không có dòng tiêu đề bảng hàng (cần các cột như: No, Item name / Tên hàng, Q'ty / SL, Unit price / Đơn giá, Amount)")
+    vat_out, nego = parse_number(info.get("vat_out"), 0), bool(info.get("nego")) and "price" in cols
+    if nego and "nego" not in cols:                                 # 17/11 Nego bật: chèn cột "Nego price" ngay sau Unit price (form không có sẵn)
+        at = topleft(hdr, cols["price"])[2] + 1
+        xl_insert_col(ws, at, cols["price"], hdr)
+        cols = {f: c + 1 if c >= at else c for f, c in cols.items()}; cols["nego"] = at
+        ws.cell(hdr, at).value = "Nego price"
     last_col = max(max(cols.values()), max((topleft(hdr, c)[2] for c in cols.values()), default=1))
     start = hdr + 1
     if start <= ws.max_row and any(norm_key(ws.cell(start, c).value) in ("moq2", "moq") for c in range(1, last_col + 1)): start += 1
@@ -5994,10 +6055,11 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 "unit": safe_str(ln.get("unit")) or "EA", "price": to_float(ln.get("price")), "note": safe_str(ln.get("note")),
                 "currency": "VND", "category": safe_str(ln.get("category")),
                 "leadtime": (leadtime_days(ln.get("leadtime")) or safe_str(ln.get("leadtime"))) if safe_str(ln.get("leadtime")) else None,
-                "vat": 0 if safe_str(cust.get("is_epe")).upper() == "Y" else None}
+                "vat": vat_out if vat_out else 0 if safe_str(cust.get("is_epe")).upper() == "Y" else None}
+        if nego: vals["nego"] = to_float(ln.get("nego")) or vals["price"]   # dòng không giảm: Nego = Unit price
         for f, v in vals.items():
             if f in cols and v not in (None, ""): put(r, cols[f], v)
-        if "amount" in cols and "qty" in cols and "price" in cols: put(r, cols["amount"], f"={C['qty']}{r}*{C['price']}{r}")
+        if "amount" in cols and "qty" in cols and "price" in cols: put(r, cols["amount"], f"={C['qty']}{r}*{C['nego' if nego else 'price']}{r}")
         elif "amount" in cols: put(r, cols["amount"], vals["qty"] * vals["price"])
     # 5) Dòng tổng: Subtotal = SUM; VAT x% = Subtotal * x%; Other giữ; Total = Subtotal + VAT + Other (công thức – sửa trong Excel tự tính)
     if "amount" in cols:
@@ -6012,15 +6074,30 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             is_tot = lab.startswith(("total", "subtotal", "tongcong", "grandtotal", "tongtien", "tongcuoi"))
             if sub_cell is None and is_tot:                         # dòng tổng đầu tiên = cộng tiền hàng (kể cả 'GRAND TOTAL (EXCL. VAT)')
                 tgt.value = f"=SUM({a}{start}:{a}{end})"; sub_cell = tgt.coordinate
+            elif vat_out and is_tot and sub_cell and "vat" in lab:  # 'TOTAL (INCL. VAT)' của form = tiền hàng + VAT
+                tgt.value = "=" + "+".join([sub_cell] + vat_cells + other_cells)
             elif "vat" in lab:
                 pm = re.search(r"(\d+(?:[.,]\d+)?)\s*%", raw)
-                if pm and sub_cell: tgt.value = f"={sub_cell}*{float(pm.group(1).replace(',', '.')) / 100:g}"; vat_cells.append(tgt.coordinate)
+                if vat_out and sub_cell:                            # bật Gồm VAT: dòng VAT của form theo % đã chọn
+                    for c in range(1, last_col + 1):
+                        v = ws.cell(r, c).value
+                        if c != cols["amount"] and isinstance(v, str) and "%" in v and not isinstance(ws.cell(r, c), MergedCell):
+                            ws.cell(r, c).value = re.sub(r"\d+(?:[.,]\d+)?\s*%", f"{vat_out:g}%", v, count=1)
+                    tgt.value = f"={sub_cell}*{vat_out / 100:g}"; vat_cells.append(tgt.coordinate)
+                elif pm and sub_cell: tgt.value = f"={sub_cell}*{float(pm.group(1).replace(',', '.')) / 100:g}"; vat_cells.append(tgt.coordinate)
                 elif isinstance(tgt.value, (int, float)) or safe_str(tgt.value).startswith("="): tgt.value = 0; vat_cells.append(tgt.coordinate)
             elif "other" in lab or "khac" in lab:
                 if not isinstance(tgt.value, (int, float)): tgt.value = None
                 other_cells.append(tgt.coordinate)
             elif is_tot and sub_cell:
                 tgt.value = "=" + "+".join([sub_cell] + vat_cells + other_cells)
+        if vat_out and sub_cell and not vat_cells:                  # form không có dòng VAT -> thêm "VAT x%" + "TOTAL (INCL. VAT)" ngay dưới dòng tổng
+            sr = ws[sub_cell].row
+            lab_c = next((c for c in range(1, cols["amount"]) if safe_str(ws.cell(sr, c).value) and not isinstance(ws.cell(sr, c), MergedCell)), max(1, cols["amount"] - 1))
+            xl_insert_rows(ws, sr + 1, 2, style_row=sr)
+            ws.cell(sr + 1, lab_c).value = f"VAT {vat_out:g}%"; ws.cell(sr + 2, lab_c).value = "TOTAL (INCL. VAT)"
+            ws.cell(sr + 1, cols["amount"]).value = f"={sub_cell}*{vat_out / 100:g}"
+            ws.cell(sr + 2, cols["amount"]).value = f"={sub_cell}+{a}{sr + 1}"
     # 6) Ô thông tin theo nhãn
     today = info.get("date") or _dt.date.today()
     vi = any(norm_key(c.value) in ("kinhgui", "diachi", "nguoinhan") for row in ws.iter_rows(max_row=hdr) for c in row if isinstance(c.value, str))
@@ -6391,7 +6468,7 @@ def quote_content_sig(recs):
             p = cfg.get("params") or {}
             forms = [(norm_key(r.get("Item code")), r.get("__formulas") or {}) for r in cfg.get("full_data", [])]
             cache[raw] = (p, json.dumps({"params": {k: parse_number(p.get(k), CIT_DEFAULT if k == "cit" else 0)
-                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step")},
+                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego")},
                               "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms}, sort_keys=True))
         p, signature = cache[raw]
         rates = tuple(parse_number(record.get(field), p.get(key, 0)) for field, key in
@@ -8867,14 +8944,48 @@ QUOTE_SHEET_LABELS = {
     "Exchange rate": "Exchange rate", "Buying price(RMB)": "Buying price (RMB)",
     "Total buying price(rmb)": "Total buying price (RMB)", "Buying price(VND)": "Buying price (VND)",
     "Total buying price(VND)": "Total buying price (VND)", "AP price(VND)": "AP price (VND)",
-    "AP total price(VND)": "AP total price (VND)", "Unit price(VND)": "Unit price (VND)",
+    "AP total price(VND)": "AP total price (VND)", "Unit price(VND)": "Unit price (VND)", "Nego price(VND)": "Nego price (VND)",
     "Total price(VND)": "Total price (VND)", "GAP": "GAP", "End user(%)": "End user (VND)",
     "Buyer(%)": "Buyer (VND)", "Import tax(%)": "Import tax (VND)", "VAT": "VAT (VND)",
     "Transportation": "Transportation (VND)", "Management fee(%)": "Management fee (VND)",
     "Payback(%)": "Payback (VND)", "Profit(VND)": "Profit (VND)", "Profit(%)": "Profit (%)",
     "Supplier": "NCC", "Leadtime": "Leadtime", "English name for customs": "English name for customs", "Tên VAT": "Tên VAT"}
 QUOTE_PRICE_VARS = {"Q'ty": "QTY", "Buying price(RMB)": "RMB", "Exchange rate": "RATE",
-                    "Buying price(VND)": "BUY", "AP price(VND)": "AP", "Unit price(VND)": "UNIT"}
+                    "Buying price(VND)": "BUY", "AP price(VND)": "AP", "Unit price(VND)": "UNIT", "Nego price(VND)": "NEGO"}
+# 17/11 anh Alex: nút gạt Nego (mặc định tắt). Bật: cột Nego price ngay sau Unit price = giá bán THỰC (thành tiền, lãi, PO).
+# Lưu lịch sử: Unit price = giá thực (Nego) để PO/Dashboard dùng như cũ; giá trước giảm giữ ở LIST_COL, mở lại tự trả về.
+NEGO_COL = "Nego price(VND)"
+LIST_COL = "List price(VND)"
+
+def quote_sell_price(row, params):
+    """Giá bán thực 1 dòng: Nego (khi bật Nego và > 0) hoặc Unit price."""
+    nego = parse_number(row.get(NEGO_COL), 0) if (params or {}).get("nego") else 0
+    return nego if nego > 0 else parse_number(row.get("Unit price(VND)"), 0)
+
+def quote_nego_save(rows, params):
+    """Trước khi lưu: Unit price = giá thực (Nego), giá trước giảm -> LIST_COL. Tắt Nego -> bỏ cột Nego."""
+    out = []
+    for r in rows:
+        r = dict(r); nego = parse_number(r.get(NEGO_COL), 0)
+        if params.get("nego") and nego > 0:
+            r[LIST_COL] = parse_number(r.get("Unit price(VND)"), 0); r["Unit price(VND)"] = nego
+        else: r.pop(NEGO_COL, None); r.pop(LIST_COL, None)
+        out.append(r)
+    return out
+
+def quote_nego_load(df):
+    """Mở lại báo giá đã lưu: Nego = giá thực đang lưu ở Unit price (kể cả vừa sửa ở bản xem trước), Unit price về giá trước giảm."""
+    if df is None or df.empty or LIST_COL not in df.columns: return df
+    df = df.copy()
+    if NEGO_COL not in df.columns: df[NEGO_COL] = 0.0
+    for i in df.index:
+        lst = parse_number(df.at[i, LIST_COL], 0)
+        if lst > 0: df.at[i, NEGO_COL], df.at[i, "Unit price(VND)"] = parse_number(df.at[i, "Unit price(VND)"], 0), lst
+    return df.drop(columns=[LIST_COL])
+
+def quote_vat_out(params):
+    """% VAT ghi lên báo giá gửi khách (0 = chưa gồm VAT, như cũ)."""
+    return parse_number((params or {}).get("vat_out"), 0)
 QUOTE_EDIT_FIELDS = ["Item code", "Item name", "Specs", "English name for customs", "Tên VAT", "Loại hàng", "ĐVT", "Supplier", "Leadtime", *QUOTE_PRICE_VARS]
 
 def quote_row_active(row):
@@ -8906,6 +9017,11 @@ def quote_restore_costs(config):
     rounding = {0: "Không làm tròn", 100: "Làm tròn lên 100", 1000: "Làm tròn lên 1.000", 10000: "Làm tròn lên 10.000"}
     st.session_state["q_round"] = rounding.get(parse_number(params.get("round_step"), 0), "Không làm tròn")
     if config.get("nondeduct") is not None: st.session_state["q_nondeduct"] = list(config["nondeduct"])
+    # VAT & Nego của CHÍNH báo giá đang mở lại (không tự bật theo khách)
+    vo = parse_number(params.get("vat_out"), 0)
+    st.session_state["q_vat_on"] = vo > 0
+    if vo > 0: st.session_state["q_vat_rate"] = "10" if vo >= 9 else "8"
+    st.session_state["q_nego_on"] = bool(params.get("nego"))
     if config.get("input_source") in ("✍️ Nhập tay", "📥 Import Excel/CSV"):
         st.session_state["q_input_source"] = config["input_source"]
     st.session_state["_q_restore_costs"] = True
@@ -9090,7 +9206,7 @@ def quote_calculate(df, params):
             values["UNIT"] = math.ceil(values["UNIT"] / step - 1e-9) * step
         for col, key in QUOTE_PRICE_VARS.items(): row[col] = values[key]
         qty, buy, ap, unit = (values[k] for k in ("QTY", "BUY", "AP", "UNIT"))
-        btotal, aptotal, total = buy * qty, ap * qty, unit * qty
+        btotal, aptotal, total = buy * qty, ap * qty, quote_sell_price(row, params) * qty   # bật Nego: thành tiền/lãi theo giá Nego
         gap = total - aptotal
         end = aptotal * row[LINE_PARAM_COLS["end"]] / 100.0
         buyer = total * row[LINE_PARAM_COLS["buy"]] / 100.0
@@ -9426,7 +9542,7 @@ def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT):
 CELL_FORMULA_NAMES = {          # tên dài trước (thay theo thứ tự) – tên gõ không phân biệt hoa thường, có thể có dấu cách
     "BUYING PRICE RMB": "RMB", "BUYING PRICE VND": "BUY", "BUYING PRICE": "BUY", "AP PRICE": "AP", "UNIT PRICE": "UNIT",
     "EXCHANGE RATE": "RATE", "EXCHANGE": "RATE", "TY GIA": "RATE", "PRICE": "UNIT", "GIA BAN": "UNIT", "GIA MUA": "BUY",
-    "Q'TY": "QTY", "QUANTITY": "QTY", "SO LUONG": "QTY", "SL": "QTY", "VND": "BUY", "TAX": "TAX", "VAT": "VAT",
+    "NEGO PRICE": "NEGO", "GIA NEGO": "NEGO", "NEGO": "NEGO", "Q'TY": "QTY", "QUANTITY": "QTY", "SO LUONG": "QTY", "SL": "QTY", "VND": "BUY", "TAX": "TAX", "VAT": "VAT",
     "BUY": "BUY", "RMB": "RMB", "RATE": "RATE", "AP": "AP", "UNIT": "UNIT", "QTY": "QTY",
     "END USER": "END", "END": "END", "BUYER": "BUYER", "QUAN LY": "MGMT", "MGMT": "MGMT", "PAYBACK": "PAY", "PAY": "PAY", "SHIP": "SHIP"}
 
@@ -15508,7 +15624,8 @@ if t3:
     # 16/11 anh Alex: sang tab khác rồi quay lại KHÔNG mất lựa chọn đang làm (Streamlit xoá state của ô không hiện ở trang khác
     # -> trước đây 'Import Excel' tự về 'Nhập tay' và bảng đang điền biến mất). Giữ bản sao, quay lại thì trả về.
     _q_shadow = st.session_state.setdefault("_q_widget_keep", {})
-    for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct"):
+    for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct",
+               "q_vat_on", "q_vat_rate", "q_nego_on"):
         if _k in st.session_state: _q_shadow[_k] = st.session_state[_k]
         elif _k in _q_shadow: st.session_state[_k] = _q_shadow[_k]
     # --- A. CÁC HÀM HỖ TRỢ NỘI BỘ ---
@@ -15988,7 +16105,7 @@ if t3:
                   if full_data:
                       df_full = pd.DataFrame(full_data)
                       show_cols = [c for c in ["No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)", "AP price(VND)",
-                                               "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
+                                               LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
                       # Chọn item TRÚNG PO -> Quản lý PO: giữ cấu hình và giá của đúng phiên bản báo giá này
                       try: _oc_idx = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
                       except Exception: _oc_idx = {}
@@ -16024,7 +16141,7 @@ if t3:
                                           _formulas = df_full.iloc[_idx].get("__formulas")
                                           if isinstance(_formulas, dict):
                                               df_full.at[df_full.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
-                          df_full = quote_calculate(df_full, clean_config_for_ui)
+                          df_full = quote_calculate(df_full, dict(clean_config_for_ui, nego=False))   # bản lưu: Unit price đã là giá thực
                       _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
                       _pc1, _pc2 = st.columns([1, 2], vertical_alignment="bottom")
                       _po_no_q = _pc1.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
@@ -16093,7 +16210,7 @@ if t3:
                           if "Select" not in df_load.columns: df_load.insert(0, "Select", False)
                           df_load["Select"] = False
                           if not st.session_state.quote_df.empty: st.session_state.pop(quote_draft_slot(quote_mode), None)   # bảng đang làm dở giữ ở 📝 Nháp
-                          st.session_state.quote_df = df_load.reset_index(drop=True)
+                          st.session_state.quote_df = quote_nego_load(df_load.reset_index(drop=True))
                           quote_restore_costs(config_loaded)
                           # Số BG + khách + pháp nhân + bảo hành của bản cũ -> lưu lại = bản sửa đổi của CHÍNH báo giá này (không thành báo giá mới)
                           _hc = safe_str(hist_row["customer"])
@@ -16225,11 +16342,17 @@ if t3:
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
         # 16/11 V2 anh Alex: LƯỚI thẳng hàng – trái 8 ô đơn vị (chi phí), phải Công thức giá + nút Apply cùng hàng.
         # gap=None + padding cột (CSS .st-key-q_cfg_box) -> ô rộng 2 đơn vị = đúng 2 ô 1 đơn vị => mép trên/dưới thẳng nhau.
-        _F, _B = 2.6, 1.4
-        _r1 = st.columns([1] * 8 + [_F, _B], gap=None, vertical_alignment="bottom")
-        _r2 = st.columns([2, 1, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
-        _r3 = st.columns([3, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
-        _cfg_rows = [(_r1[8], _r1[9]), (_r2[4], _r2[5]), (_r3[3], _r3[4])]   # Công thức AP / Giá bán / % lãi
+        # 17/11 anh Alex: 3 KHU rõ rệt – ① Cấu hình chi phí | ② Công thức giá | ③ VAT & Nego (nút gạt, mặc định tắt)
+        _F, _B, _V = 2.6, 1.4, 1.6
+        _h = st.columns([8, _F + _B, _V], gap=None)
+        for _c, _t, _z in zip(_h, ("① Cấu hình chi phí", "② Công thức giá", "③ VAT & Nego"), ("1", "2", "3")):
+            _c.html(f'<div class="q-zone-h q-zone-{_z}">{_t}</div>')
+        _r1 = st.columns([1] * 8 + [_F, _B, _V], gap=None, vertical_alignment="bottom")
+        _r2 = st.columns([2, 1, 2, 3, _F, _B, _V], gap=None, vertical_alignment="bottom")
+        _r3 = st.columns([3, 2, 3, _F, _B, _V], gap=None, vertical_alignment="bottom")
+        _cfg_rows = [(_r1[8].container(key="q_z2_r1"), _r1[9]), (_r2[4].container(key="q_z2_r2"), _r2[5]),
+                     (_r3[3].container(key="q_z2_r3"), _r3[4])]   # Công thức AP / Giá bán / % lãi
+        _z3 = [_r1[10].container(key="q_z3_r1"), _r2[6].container(key="q_z3_r2"), _r3[5].container(key="q_z3_r3")]
         _cfg_left = st.container()
         with _cfg_left:
             cols = list(_r1[:8]) + [_r2[0], _r2[1], _r2[2], _r3[1], _r2[3], _r3[2]]   # 0-7 ô số, 8 Làm tròn, 9 TNDN, 10 Loại hàng, 11 Áp mọi dòng, 12 Chi không HĐ, 13 Apply
@@ -16303,6 +16426,18 @@ if t3:
             st.session_state["_q_costs_active"] = params
             if candidate_params != params:
                 st.caption("Có thay đổi chưa áp dụng — bấm Apply để tính lại.")
+        # ③ VAT & Nego: bật mới có tác dụng ngay (không cần Apply). Giá vốn/lãi/Dashboard vẫn tính TRƯỚC VAT.
+        vat_on = _z3[0].toggle("Gồm VAT", key="q_vat_on", help="Bật: báo giá + file xuất có dòng VAT và Tổng gồm VAT. Tắt: chưa gồm VAT (như cũ).")
+        vat_rate = _z3[1].selectbox("VAT ghi báo giá", ["8", "10"], key="q_vat_rate", format_func=lambda v: f"VAT {v}%",
+                                    disabled=not vat_on, label_visibility="collapsed")
+        nego_on = _z3[2].toggle("Nego", key="q_nego_on",
+                                help="Bật: thêm cột Nego price (giá sau giảm) ngay sau Unit price. Thành tiền, lãi, PO tính theo Nego; dòng để trống Nego = theo Unit price.")
+        params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on))
+        if st.session_state.get("_q_nego_prev", False) != bool(nego_on):   # bật/tắt Nego -> tính lại thành tiền + lãi ngay
+            st.session_state["_q_nego_prev"] = bool(nego_on)
+            if not st.session_state.quote_df.empty:
+                st.session_state.quote_df = quote_calculate(st.session_state.quote_df, params)
+                st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
 
     import math
     def round_price(v):
@@ -16658,7 +16793,7 @@ if t3:
         sum_cols = ["Q'ty", "Buying price(RMB)", "Total buying price(rmb)", 
                     "Buying price(VND)", "Total buying price(VND)",
                     "AP price(VND)", "AP total price(VND)", 
-                    "Unit price(VND)", "Total price(VND)", "GAP",
+                    "Unit price(VND)", NEGO_COL, "Total price(VND)", "GAP",
                     "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", 
                     "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)"]
         for c in sum_cols:
@@ -16939,7 +17074,7 @@ if t3:
                     bump_editor(); st.rerun()
 
         cols_vnd_fmt = ["Buying price(VND)", "Total buying price(VND)", "AP price(VND)", "AP total price(VND)",
-                        "Unit price(VND)", "Total price(VND)", "GAP", "Profit(VND)", 
+                        "Unit price(VND)", NEGO_COL, "Total price(VND)", "GAP", "Profit(VND)", 
                         "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)"]
         for c in cols_vnd_fmt:
             if c in df_display.columns: 
@@ -16951,20 +17086,26 @@ if t3:
                 df_display[c] = df_display.apply(lambda x: (local_fmt_rmb(x[c]) if safe_str(x[c]) else "") if x["No"] != "TOTAL" else x[c], axis=1)
         
         title, view = _q_src_cap, _q_src_full
-        title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
+        _vo = quote_vat_out(params)
+        if _vo:   # Gồm VAT bật: 1 dòng tổng tại chỗ (không thêm hàng)
+            _sub = st.session_state.quote_df["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in st.session_state.quote_df else 0
+            title.caption(f"{len(st.session_state.quote_df)} hạng mục · Tiền hàng {local_fmt_vnd(_sub)} + VAT {_vo:g}% {local_fmt_vnd(round(_sub * _vo / 100))} = "
+                          f"**Tổng gồm VAT {local_fmt_vnd(_sub + round(_sub * _vo / 100))}** VND")
+        else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
         compact = ["Select", "No", "Item code", "Item name", "Specs", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
-                   "AP price(VND)", "Unit price(VND)", "Supplier", "Total price(VND)",
+                   "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Total price(VND)",
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
         hand = [c for c in ("Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)",
-                            "AP price(VND)", "Unit price(VND)", "Leadtime", CAT_COL) if c in visible]
+                            "AP price(VND)", "Unit price(VND)", NEGO_COL, "Leadtime", CAT_COL) if c in visible]
+        if not params.get("nego"): visible = [c for c in visible if c != NEGO_COL]   # Nego tắt: ẩn cột
         visible = quote_first + hand + [c for c in visible if c not in quote_first and c not in hand]
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
-            table_labels.update({"Supplier": "Nhà cung cấp", "Buying price(RMB)": "Giá mua (RMB)", "Buying price(VND)": "Giá vốn (VND)", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán",
+            table_labels.update({"Supplier": "Nhà cung cấp", "Buying price(RMB)": "Giá mua (RMB)", "Buying price(VND)": "Giá vốn (VND)", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán", NEGO_COL: "Nego price",
                                  "Total price(VND)": "Thành tiền", "End user(%)": "End user", "Buyer(%)": "Buyer", "Import tax(%)": "Thuế NK",
                                  "VAT": "VAT", "Transportation": "Vận chuyển", "Management fee(%)": "Quản lý", "Payback(%)": "Payback", "Profit(VND)": "Lãi", "Profit(%)":"Lãi (%)"})
         widths, row_height = quote_table_geometry(df_display[visible], table_labels, compact=not full_cols)
@@ -17038,7 +17179,8 @@ if t3:
                       total=len(st.session_state.quote_df),
                       on_clear=set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on)))
     # 6. TOOLBAR & SAVING
-    CUSTOMER_COLS = ["No", "Item code", "Item name", "Specs", "Q'ty", "Unit price(VND)", "Total price(VND)", "Leadtime"]
+    CUSTOMER_COLS = ["No", "Item code", "Item name", "Specs", "Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else []) + ["Total price(VND)", "Leadtime"]
+    vat_out = quote_vat_out(params)
 
     def build_quote_workbook(qdf):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
@@ -17057,10 +17199,10 @@ if t3:
                 lts = [safe_str(x) for x in qdf.get("Leadtime", pd.Series(dtype=str)).tolist() if safe_str(x)]
                 imgs = quote_line_images(qdf) if st.session_state.get("q_add_img") else {}
                 lines = [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("Specs"), "qty": local_parse_money(r.get("Q'ty")),
-                          "unit": safe_str(r.get(UNIT_COL)) or "EA", "price": local_parse_money(r.get("Unit price(VND)")),
+                          "unit": safe_str(r.get(UNIT_COL)) or "EA", "price": local_parse_money(r.get("Unit price(VND)")), "nego": local_parse_money(r.get(NEGO_COL)),
                           "leadtime": safe_str(r.get("Leadtime")), "category": safe_str(r.get(CAT_COL)), "image": imgs.get(i)}
                          for i, r in enumerate(qdf.to_dict("records"))]
-                info = {"quote_no": quote_no.strip(), "date": vn_now().date(), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
+                info = {"quote_no": quote_no.strip(), "date": vn_now().date(), "vat_out": vat_out, "nego": bool(params.get("nego")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
@@ -17097,14 +17239,24 @@ if t3:
                         src = ws.cell(start, cc)
                         if src.has_style: ws.cell(rr, cc)._style = _copy(src._style)
                 total_r += extra
-            if total_r: ws.cell(total_r, 8).value = qdf["Total price(VND)"].apply(local_parse_money).sum()
+            _ng = bool(params.get("nego")); tc = 9 if _ng else 8          # Nego bật: chèn cột H "Nego price", thành tiền sang I
+            if _ng: xl_insert_col(ws, 8, 7, start - 1); ws.cell(start - 1, 8).value = "Nego price"
+            _sub = qdf["Total price(VND)"].apply(local_parse_money).sum()
+            if total_r:
+                ws.cell(total_r, tc).value = _sub
+                if vat_out:                                         # Gồm VAT: thêm VAT x% + TOTAL (INCL. VAT) dưới dòng tổng
+                    xl_insert_rows(ws, total_r + 1, 2, style_row=total_r)
+                    _lc = next((c for c in range(1, tc) if safe_str(ws.cell(total_r, c).value)), tc - 1)
+                    ws.cell(total_r + 1, _lc).value = f"VAT {vat_out:g}%"; ws.cell(total_r + 2, _lc).value = "TOTAL (INCL. VAT)"
+                    ws.cell(total_r + 1, tc).value = round(_sub * vat_out / 100); ws.cell(total_r + 2, tc).value = _sub + round(_sub * vat_out / 100)
             for i, row in enumerate(qdf.to_dict('records')):
                 r = start + i
                 ws[f'A{r}'] = row.get('No'); ws[f'C{r}'] = row.get('Item code'); ws[f'D{r}'] = row.get('Item name')
                 ws[f'E{r}'] = row.get('Specs'); ws[f'F{r}'] = local_parse_money(row.get("Q'ty"))
-                ws[f'G{r}'] = local_parse_money(row.get("Unit price(VND)")); ws[f'H{r}'] = local_parse_money(row.get("Total price(VND)"))
+                ws[f'G{r}'] = local_parse_money(row.get("Unit price(VND)")); ws.cell(r, tc).value = local_parse_money(row.get("Total price(VND)"))
+                if _ng: ws[f'H{r}'] = local_parse_money(row.get(NEGO_COL)) or local_parse_money(row.get("Unit price(VND)"))
             put_warranty(ws, warranty, skip=(start, start + n - 1))
-            quote_autofit_sheet(ws, start - 1, start + n - 1, 8)
+            quote_autofit_sheet(ws, start - 1, start + n - 1, tc)
             put_document_number(ws, quote_no, header_row=start - 1)
             excel_print_setup(ws, header_row=start - 1)
             return wb, "template AAA-QUOTATION"
@@ -17118,20 +17270,34 @@ if t3:
         has2 = False   # trống -> không in cột
         # Mã hiện trên báo giá = mã của KHÁCH (HEV CODE / IMV CODE...), không bao giờ in SKU nội bộ hay NCC
         hdr = ["No", lbls[0] if lbls else "Item code"] + ([lbls[1] if len(lbls) > 1 else "Customer code"] if has2 else []) + \
-              ["Item name", "Specs", "Q'ty", "Unit price (VND)", "Amount (VND)", "Leadtime"]
+              ["Item name", "Specs", "Q'ty", "Unit price (VND)"] + (["Nego price (VND)"] if params.get("nego") else []) + ["Amount (VND)", "Leadtime"]
         ws.append(hdr)
         for c in ws[ws.max_row]: c.font = bold
         for row in qdf.to_dict('records'):
             ws.append([row.get("No"), row.get("Item code")] + ([safe_str(row.get("Item code 2"))] if has2 else []) +
                       [row.get("Item name"), row.get("Specs"), local_parse_money(row.get("Q'ty")),
-                       local_parse_money(row.get("Unit price(VND)")), local_parse_money(row.get("Total price(VND)")), safe_str(row.get("Leadtime"))])
-        ws.append(["TOTAL", ""] + ([""] if has2 else []) + ["", "", qdf["Q'ty"].apply(local_parse_money).sum(), "", qdf["Total price(VND)"].apply(local_parse_money).sum(), ""])
+                       local_parse_money(row.get("Unit price(VND)"))]
+                      + ([local_parse_money(row.get(NEGO_COL)) or local_parse_money(row.get("Unit price(VND)"))] if params.get("nego") else [])
+                      + [local_parse_money(row.get("Total price(VND)")), safe_str(row.get("Leadtime"))])
+        _pad = [""] * (1 if params.get("nego") else 0)
+        _sub = qdf["Total price(VND)"].apply(local_parse_money).sum()
+        ws.append(["TOTAL", ""] + ([""] if has2 else []) + ["", "", qdf["Q'ty"].apply(local_parse_money).sum(), ""] + _pad + [_sub, ""])
         for c in ws[ws.max_row]: c.font = bold
-        ws.append([]); ws.append(["Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT). / Prices exclude VAT."])
+        _n_tot = 1
+        if vat_out:
+            _v = round(_sub * vat_out / 100)
+            ws.append([f"VAT {vat_out:g}%", ""] + ([""] if has2 else []) + ["", "", "", ""] + _pad + [_v, ""])
+            ws.append(["TOTAL (INCL. VAT)", ""] + ([""] if has2 else []) + ["", "", "", ""] + _pad + [_sub + _v, ""])
+            for c in ws[ws.max_row]: c.font = bold
+            _n_tot = 3
+        ws.append([]); ws.append(["Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT); Tổng cộng đã gồm VAT. / Unit prices exclude VAT; total includes VAT."
+                                  if vat_out else "Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT). / Prices exclude VAT."])
         _wn = re.sub(r"\D", "", warranty)
         ws.append([f"Bảo hành / Warranty: {warranty} ({_wn} months)"])
-        for col, w in zip("ABCDEFGHI", [6, 18, 18 if has2 else 30, 30, 30 if has2 else 8, 8 if has2 else 16, 16 if has2 else 18, 18 if has2 else 12, 12]):
-            ws.column_dimensions[col].width = w
+        from openpyxl.utils import get_column_letter as _gcl
+        _W = {"No": 6, "Item name": 30 if not has2 else 18, "Specs": 30, "Q'ty": 8, "Unit price (VND)": 16, "Nego price (VND)": 16, "Amount (VND)": 18, "Leadtime": 12}
+        for i, h in enumerate(hdr):
+            ws.column_dimensions[_gcl(i + 1)].width = _W.get(h, 18)
         # In / PDF rõ ràng: chữ 11, viền bảng, số có dấu phẩy, tiêu đề bảng nền xám + lặp lại mỗi trang
         from openpyxl.styles import PatternFill, Side, Border, Alignment
         thin = Side(style="thin", color="999999"); box = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -17139,12 +17305,12 @@ if t3:
         for row in ws.iter_rows(min_row=2):
             for c in row:
                 if c.font.sz is None or c.font.sz < 11: c.font = Font(bold=c.font.b, size=11)
-        for r in range(h_row, h_row + len(qdf) + 2):
+        for r in range(h_row, h_row + len(qdf) + 1 + _n_tot):
             for cc in range(1, n_cols + 1):
                 cell = ws.cell(r, cc); cell.border = box
                 cell.alignment = Alignment(vertical="center", wrap_text=True)
                 if r == h_row: cell.fill = PatternFill("solid", fgColor="E8ECEF"); cell.font = Font(bold=True, size=11)
-                elif isinstance(cell.value, (int, float)): cell.number_format = "#,##0.##" if cc == n_cols - 3 else "#,##0"
+                elif isinstance(cell.value, (int, float)): cell.number_format = "#,##0.##" if cc == hdr.index("Q'ty") + 1 else "#,##0"
         quote_autofit_sheet(ws, h_row, h_row + len(qdf), n_cols)
         excel_print_setup(ws, header_row=h_row, last_col=n_cols)
         return wb, ("form mặc định – ⚠️ KHÔNG tải được template AAA-QUOTATION từ Drive" if tmpl_id else "form mặc định (chưa có template AAA-QUOTATION)")
@@ -17163,13 +17329,17 @@ if t3:
             df_review = st.session_state.quote_df[valid_cols].copy()
             total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
             total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
-            for c in ["Unit price(VND)", "Total price(VND)"]:
+            for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
                 if c in df_review.columns: df_review[c] = df_review[c].apply(local_fmt_vnd)
             if "Q'ty" in df_review.columns: df_review["Q'ty"] = df_review["Q'ty"].apply(fmt_num)
             df_review = pd.concat([df_review, pd.DataFrame([{"No": "TOTAL", "Q'ty": fmt_num(total_qty), "Total price(VND)": local_fmt_vnd(total_price)}])], ignore_index=True)
             df_review["No"] = df_review["No"].astype(str)
             st.dataframe(df_review, width="stretch", hide_index=True)
-            st.markdown(f'<div class="total-view">💰 TỔNG CỘNG: {local_fmt_vnd(total_price)} VND</div>', unsafe_allow_html=True)
+            if vat_out:
+                _vat_amt = round(total_price * vat_out / 100)
+                st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
+                            f'💰 TỔNG GỒM VAT: {local_fmt_vnd(total_price + _vat_amt)} VND</div>', unsafe_allow_html=True)
+            else: st.markdown(f'<div class="total-view">💰 TỔNG CỘNG: {local_fmt_vnd(total_price)} VND (chưa gồm VAT)</div>', unsafe_allow_html=True)
 
         c_exp.checkbox("🖼 Chèn ảnh SP", key="q_add_img", help="Khách cần ảnh: chèn ảnh sản phẩm (từ Kho / Google Drive) vào báo giá – "
                        "vào cột Hình ảnh của form, form không có cột ảnh thì thêm cột 'Image'")
@@ -17314,6 +17484,7 @@ if t3:
                 clean_params = {k: (0.0 if isinstance(v, float) and (np.isnan(v) or np.isinf(v)) else v) for k, v in params.items()}
                 full_data_list = []
                 _q_rows = [r for r in st.session_state.quote_df.to_dict('records') if not quote_line_junk(r)]   # bỏ dòng Total / dòng trống từ file RFQ
+                _q_rows = quote_nego_save(_q_rows, clean_params)   # bật Nego: Unit price lưu = giá thực (Nego) cho PO/lãi; giá trước giảm -> List price
                 for r in _q_rows:
                     clean_row = {}
                     for k_row, v_row in r.items():

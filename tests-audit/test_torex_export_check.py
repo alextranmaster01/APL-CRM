@@ -48,7 +48,7 @@ def flow():
     selected = {'safe_str','parse_number','to_float','norm_key','safe_fname','quote_line_junk',
         'quote_ap_missing','line_param','local_parse_money','clean_number_for_db','is_true',
         'quote_base','quote_rev_num','quote_content_sig','plan_quote_save','filter_quote_hist',
-        '_QuoteUnchanged','_QuoteNoTaken'}
+        '_QuoteUnchanged','_QuoteNoTaken','quote_nego_save'}
     for node in ast.walk(TREE):
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in selected:
             node = copy.deepcopy(node)
