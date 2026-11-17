@@ -71,7 +71,7 @@ def flow():
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
         quote_no='APL-APL20261116-1-20261116', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
-        _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), db_insert=insert,
+        _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q: copy.deepcopy(db), db_insert=insert,
         customs_save=Mock(), learn_aliases=Mock(return_value=0), upload_to_drive_structured=upload,
         delete_draft=Mock(), qa_cfg=lambda: {'enabled':False},
         _q_save_stock=lambda rows, qno: (0, []), _q_stock_msg=lambda n, miss: '')   # 16/11: lưu giá Kho test riêng ở e2e_luu_bg_kho
@@ -127,7 +127,7 @@ def test_db_failure_blocks_export(flow):
 
 def test_fresh_database_customer_conflict_blocks_export(flow):
     ns, db, events = flow
-    ns['_read_table'] = lambda table: [{'customer':'OTHER', 'quote_no':ns['quote_no'], 'history_id':'saved'}]
+    ns['quote_log_rows'] = lambda q: [{'customer':'OTHER', 'quote_no':ns['quote_no'], 'history_id':'saved'}]
     save(ns)
     assert not db and not events and not ns['st'].session_state.get('_q_export_go')
     assert ns['st'].error.called

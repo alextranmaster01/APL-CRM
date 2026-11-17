@@ -37,6 +37,8 @@ tg("q_vat_on").set_value(True).run()
 next(s for s in a.selectbox if s.key == "q_vat_rate").set_value("8").run()
 cap = " ".join(str(c.value) for c in a.caption)
 res["dong_tong_gom_vat"] = "Tổng gồm VAT 388,800" in cap.replace(".", ",")
+tg("q_remark_on").set_value(True).run()                                  # 17/11: bật Remark, gõ ghi chú dòng 1
+q = a.session_state["quote_df"].copy(); q.loc[0, "Remark"] = "Giao trong 2 tuần"; a.session_state["quote_df"] = q; a.run()
 btn = lambda lb: next(b for b in a.button if str(b.label).startswith(lb))
 btn("📤 XUẤT BÁO GIÁ").click(); a.run()
 rows = [r for r in db.get("crm_quotations_log", []) if r.get("customer") == "TOREX"]
@@ -51,6 +53,7 @@ vals = [[c.value for c in r] for r in ws.iter_rows()] if ws else []
 flat = " | ".join(str(v) for r in vals for v in r if v is not None)
 res["file_cot_nego"] = "Nego price (VND)" in flat and "140000" in flat
 res["file_vat_8_tong_gom_vat"] = "VAT 8%" in flat and "TOTAL (INCL. VAT)" in flat and "388800" in flat
+res["file_remark"] = "Remark" in flat and "Giao trong 2 tuần" in flat
 res["khong_loi"] = not a.exception
 res = {k: bool(v) for k, v in res.items()}; print(json.dumps(res, ensure_ascii=False, indent=1)); print("errors:", [str(e.value)[:200] for e in a.error], [str(e.message)[:300] for e in a.exception])
 sys.exit(0 if all(res.values()) else 1)

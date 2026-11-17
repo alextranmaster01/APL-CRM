@@ -22,4 +22,9 @@ tg("q_full_cols").set_value(True).run(); r["tat_du_cot"]=not any("Nego price(VND
 tg("q_nego_on").set_value(True).run(); r["bat_du_cot"]=any("Nego price(VND)" in c for c in cols())
 tg("q_full_cols").set_value(False).run(); c=cols()[0]; r["bat_gon_sau_unit"]=c[c.index("Unit price(VND)")+1]=="Nego price(VND)"
 tg("q_nego_on").set_value(False).run(); r["tat_lai"]=not any("Nego price(VND)" in c for c in cols())
+# 17/11 Remark: tắt mặc định -> không có cột; bật -> có (gọn + Đủ cột); tắt -> mất
+r["remark_mac_dinh_tat"]=tg("q_remark_on").value is False and not any("Remark" in c for c in cols())
+tg("q_remark_on").set_value(True).run(); r["remark_bat_gon"]=any("Remark" in c for c in cols())
+tg("q_full_cols").set_value(True).run(); r["remark_bat_du_cot"]=any("Remark" in c for c in cols())
+tg("q_remark_on").set_value(False).run(); r["remark_tat_du_cot"]=not any("Remark" in c for c in cols())
 print(r, "exc:", [str(e.message)[:200] for e in a.exception]); assert all(r.values())

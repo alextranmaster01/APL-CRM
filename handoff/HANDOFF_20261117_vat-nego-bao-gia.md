@@ -26,3 +26,12 @@
 - Gốc: lọc ẩn cột Nego đặt TRƯỚC dòng xếp thứ tự `visible = quote_first + hand + …` → `hand` thêm lại cột. Sửa: lọc sau dòng xếp.
 - Test: tests/test_vat_nego.py::test_tat_nego_an_cot_trong_bang, tests-audit/e2e_vat_nego/apptest_an_cot_nego.py (column_order gọn/Đủ cột, bật/tắt; FAIL trên main cũ, PASS sau sửa).
 - File xuất/Review đã ẩn đúng khi tắt từ trước (theo params.nego).
+
+## Lần 3 (17/11 tối) – Remark + VAT 8/10 + lưu >200 item + 8 khoản 1 hàng
+- **Remark**: nút gạt `q_remark_on` ở khu ③ (mặc định tắt, lưu trong params.remark). Bật: cột `Remark` hiện trên bảng + file BG (form có cột Note/Remark thì ghi vào đó, không có thì thêm cột "Remark" cuối). Tắt: ẩn cột bảng + file (chữ đã gõ vẫn giữ).
+- **VAT 8%/10%**: ô chọn % cạnh nút gạt VAT, luôn chọn được.
+- **Lỗi "read operation timed out" khi lưu >200 item**: nguyên nhân mỗi dòng crm_quotations_log chép cả bảng full_data (N²) + đọc cả bảng log trong khoá.
+  Sửa: full_data chỉ ghi dòng đầu (`config_light` cho các dòng khác, vẫn có params); trong khoá chỉ đọc `quote_log_rows(quote_no)` (ilike theo số gốc); insert theo lô 100.
+  Đọc ngược tương thích: `quote_content_sig` lấy công thức theo history_id; Lịch sử chọn dòng có full_data; `get_history_payload` thiếu full_data → `quote_full_payload(history_id)` (memo).
+- **8 khoản chi phí** 1 hàng ngang (`.cost-strip`), khung "CHI PHÍ" co vừa nội dung khi mở (erp_v4_style.py); "Chi phí từng dòng" giữ nguyên.
+- Test: tests/test_vat_nego.py (12), tests-audit/e2e_luu_bg_lon/apptest_luu_250_item.py, e2e_vat_nego/*. Toàn bộ 4199 đạt.
