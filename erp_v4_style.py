@@ -1782,3 +1782,77 @@ html body .stApp.stApp [data-testid="stSidebar"][aria-expanded="true"] [data-tes
 
 </style>
 """
+
+
+# Approved paint-only palette. No geometry, typography or control changes.
+V4_STYLE += r"""
+<style id="apl-approved-palette-20261117">
+/* Approved simulation palette, +5% midpoint. Paint only: no layout or typography declarations. */
+:root:root {
+ --sti-glass:linear-gradient(135deg,rgba(39,76,94,.88),rgba(15,46,62,.93));
+ --crm-glass:rgba(29,65,83,.91);
+ --crm-glass2:rgba(27,65,84,.88);
+ --crm-edge:rgba(123,174,195,.42);
+ --crm-hi:rgba(197,225,237,.22);
+}
+html body .stApp.stApp {
+ background:linear-gradient(90deg,rgba(15,33,46,.27),rgba(20,35,45,.17) 55%,rgba(39,33,25,.12)),url('./app/static/ui/office-approved-ambient.png') right center/cover no-repeat fixed !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] {
+ background:linear-gradient(150deg,rgba(29,66,85,.96),rgba(15,48,67,.94)) !important;
+ border-color:rgba(103,161,186,.44) !important;
+}
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button[data-testid="stBaseButton-secondary"] {
+ background:linear-gradient(135deg,rgba(41,82,103,.72),rgba(20,55,75,.86)) !important;
+ border-color:rgba(110,166,189,.36) !important;
+}
+html body .stApp.stApp button:is([data-testid="stBaseButton-primary"],[data-testid="stBaseButton-primaryFormSubmit"]),
+html body .stApp.stApp [data-testid="stSidebar"] [class*="st-key-sb_nav_"] button[data-testid="stBaseButton-primary"] {
+ background:linear-gradient(130deg,#1267BE,#147ED6) !important;
+ border-color:rgba(111,192,234,.62) !important;
+ color:#F2F7FA !important;
+}
+html body .stApp.stApp :is(.st-key-crm_header,.st-key-v4_priority,.st-key-v4_my_today,.st-key-v4_workflow,
+ .st-key-v4_tracking,.st-key-v4_customer_share,.st-key-v4_fin_trend,.st-key-v4_recent,
+ .st-key-v4_status,.st-key-v4_shortcuts,.st-key-v4_risk,.st-key-v4_selected_alert,
+ .st-key-v4_dossier,.st-key-v4_drilldown,[class*="st-key-card_"],[data-testid="stForm"],
+ [data-testid="stVerticalBlockBorderWrapper"],.crm-kpi,[data-testid="stMetric"],.v4-kpi) {
+ background:linear-gradient(135deg,rgba(39,76,94,.88),rgba(15,46,62,.93)) !important;
+ border-color:rgba(123,174,195,.44) !important;
+}
+html body .stApp.stApp [class*="st-key-v4_kpi_card_"] button {
+ background:linear-gradient(135deg,rgba(39,76,94,.88),rgba(15,46,62,.93)) !important;
+ border-color:rgba(123,174,195,.44) !important;
+}
+html body .stApp.stApp .st-key-v4_kpi_card_0 {--v4-accent:#48A9B4 !important;}
+html body .stApp.stApp .st-key-v4_kpi_card_1 {--v4-accent:#AD6B9D !important;}
+html body .stApp.stApp .st-key-v4_kpi_card_2 {--v4-accent:#5EAAA2 !important;}
+html body .stApp.stApp .st-key-v4_kpi_card_3 {--v4-accent:#638EA4 !important;}
+html body .stApp.stApp [data-testid="stExpander"] details {
+ background:linear-gradient(135deg,rgba(43,80,99,.86),rgba(23,57,76,.92)) !important;
+ border-color:rgba(123,174,195,.36) !important;
+}
+html body .stApp.stApp [data-baseweb="tab-list"] {background:rgba(17,49,68,.85) !important;}
+html body .stApp.stApp button[data-baseweb="tab"] {
+ background:linear-gradient(135deg,rgba(42,82,103,.82),rgba(23,57,76,.94)) !important;
+ border-color:rgba(123,174,195,.36) !important;color:#EDF4F8 !important;
+}
+html body .stApp.stApp button[data-baseweb="tab"][aria-selected="true"] {
+ background:linear-gradient(130deg,#1267BE,#147ED6) !important;
+ border-color:rgba(111,192,234,.62) !important;
+}
+html body .stApp.stApp [data-baseweb="input"],
+html body .stApp.stApp [data-baseweb="textarea"],
+html body .stApp.stApp [data-baseweb="select"]>div {
+ background-color:rgba(18,46,64,.96) !important;border-color:rgba(113,160,182,.38) !important;
+}
+html body .stApp.stApp :is([data-testid="stDataFrame"],[data-testid="stDataEditor"]) {
+ background-color:rgba(15,40,57,.96) !important;border-color:rgba(113,160,182,.38) !important;
+}
+html body .stApp.stApp .st-key-v4_customer_share button {
+ background:linear-gradient(130deg,rgba(31,99,151,.80),rgba(27,65,84,.92)) !important;
+ border-color:rgba(113,160,182,.38) !important;
+}
+
+</style>
+"""
