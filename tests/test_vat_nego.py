@@ -67,6 +67,11 @@ class T(unittest.TestCase):
         ws = self._fill(self._form(vat_row=True), {"vat_out": 8})
         vals = {ws.cell(r, 2).value: ws.cell(r, 5).value for r in range(4, 7)}
         self.assertEqual(vals["VAT 8%"], "=E4*0.08"); self.assertEqual(vals["GRAND TOTAL"], "=E4+E5")
+    def test_tat_nego_an_cot_trong_bang(self):
+        # 17/11 lỗi: lọc cột Nego TRƯỚC khi xếp 'hand' -> cột bị thêm lại. Lọc phải nằm SAU dòng xếp thứ tự.
+        i_order = SRC.index("visible = quote_first + hand + [c for c in visible")
+        i_hide = SRC.index('if not params.get("nego"): visible = [c for c in visible if c != NEGO_COL]')
+        self.assertGreater(i_hide, i_order)
     def test_ui_3_khu_mac_dinh_tat(self):
         for t in ("① Cấu hình chi phí", "② Công thức giá", "③ VAT & Nego", 'key="q_vat_on"', 'key="q_nego_on"'): self.assertIn(t, SRC)
         self.assertNotIn('key="q_vat_on", value=True', SRC)

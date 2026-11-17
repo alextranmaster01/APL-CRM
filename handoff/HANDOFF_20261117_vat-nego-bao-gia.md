@@ -21,3 +21,8 @@
 ## Lưu ý
 - Lịch sử báo giá: cột Unit price = giá thực (Nego); xem giá trước giảm ở cột "List price(VND)" trong bảng chi tiết.
 - Form pháp nhân có công thức tham chiếu cột sau Unit price (ngoài vùng hàng/tổng) sẽ không tự dời khi chèn cột Nego.
+
+## 17/11 lần 2 – lỗi anh Alex: tắt Nego mà cột Nego vẫn hiện
+- Gốc: lọc ẩn cột Nego đặt TRƯỚC dòng xếp thứ tự `visible = quote_first + hand + …` → `hand` thêm lại cột. Sửa: lọc sau dòng xếp.
+- Test: tests/test_vat_nego.py::test_tat_nego_an_cot_trong_bang, tests-audit/e2e_vat_nego/apptest_an_cot_nego.py (column_order gọn/Đủ cột, bật/tắt; FAIL trên main cũ, PASS sau sửa).
+- File xuất/Review đã ẩn đúng khi tắt từ trước (theo params.nego).
