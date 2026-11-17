@@ -67,9 +67,15 @@ with sync_playwright() as pw:
     web = [json.loads(l) for l in open("/tmp/gemini_sent.jsonl", encoding="utf-8")][n0:]
     check("Câu hỏi ngoài app → tìm Google, hiện câu trả lời + 🌐 Nguồn + gợi ý Google", "0,3 kg" in t and "🌐 Nguồn" in t and "smcworld.com" in t
           and pop.locator("a[href='https://example.com/smc']").count() == 1 and "SMC MXQ12-20 weight" in t, t[:300])
-    check("Lượt Google: tools google_search, không gửi file hướng dẫn", len(web) == 2 and web[1]["body"]["tools"] == [{"google_search": {}}]
-          and "HƯỚNG DẪN" not in json.dumps(web[1]["body"], ensure_ascii=False), len(web))
+    check("Lượt Google: tools google_search, không gửi file hướng dẫn (có mã hàng → đi thẳng Google, 1 lần gọi)", len(web) == 1 and web[-1]["body"]["tools"] == [{"google_search": {}}]
+          and "HƯỚNG DẪN" not in json.dumps(web[-1]["body"], ensure_ascii=False), len(web))
     p.screenshot(path=OUT + "ask_3_google.png")
+    p.keyboard.press("Escape"); wait(p, 800); n0 = n_call()
+    pop = ask(p, "J70650978C"); t = pop.inner_text()
+    web = [json.loads(l) for l in open("/tmp/gemini_sent.jsonl", encoding="utf-8")][n0:]
+    check("Gõ part number → đi thẳng Google (1 lần gọi, không 'Chưa tìm thấy')", "🌐 Nguồn" in t and "Chưa tìm thấy" not in t
+          and len(web) == 1 and web[0]["body"].get("tools") == [{"google_search": {}}], (len(web), t[:200]))
+    p.screenshot(path=OUT + "ask_4_part_number.png")
     p.keyboard.press("Escape"); wait(p, 800)
     pop = ask(p, "xuất hóa đơn cho khách"); n2 = n_call()
     check("Câu trả lời app có nút 🌐 Tìm thêm trên Google", pop.get_by_role("button", name="🌐 Tìm thêm trên Google").count() == 1)

@@ -176,3 +176,45 @@ def test_web_module_lazy():
     import subprocess, sys
     out = subprocess.run([sys.executable, "-c", "import sys, erp_help_ai; print('erp_web_search' in sys.modules)"], capture_output=True, text=True, cwd=str(Path(H.__file__).parent))
     assert out.stdout.strip() == "False"   # không import lúc tải app
+
+GROUND = {"candidates": [{"content": {"parts": [{"text": "J70650978C: linh kiện hãng X, nặng 0,1 kg."}]},
+          "groundingMetadata": {"groundingChunks": [{"web": {"uri": "https://x/p", "title": "maker.com"}}]}}]}
+
+@pytest.mark.parametrize("q,code", [("J70650978C", True), ("6ES7214-1AG40-0XB0 cân nặng?", True), ("tìm MXQ12-20", True),
+                                    ("Làm sao đặt hàng NCC?", False), ("xuất hóa đơn cho khách", False), ("PO", False)])
+def test_is_code(q, code): assert H.is_code(q) == code
+
+def test_part_number_goes_straight_to_google(monkeypatch):
+    import erp_web_search as W
+    H.ask_gemini.clear(); W._cached.clear(); sent = []
+    def post(url, headers, json, timeout): sent.append(json); return R(200, GROUND)
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("J70650978C", "Báo giá")
+    assert a["src"] == "web" and "0,1 kg" in a["text"] and len(sent) == 1 and sent[0]["tools"] == [{"google_search": {}}]
+
+def test_overloaded_model_tries_next(monkeypatch):
+    H.ask_gemini.clear(); H._GOOD.clear(); seen = []
+    def post(url, headers, json, timeout):
+        m = url.split("/models/")[1].split(":")[0]; seen.append(m)
+        if m == H.MODELS[0]: return R(503, {"error": {"message": "The model is overloaded."}})
+        return R(200, {"candidates": [{"content": {"parts": [{"text": "1. Bấm 🏭 Đặt hàng NCC\nMỤC: -\nTAB: Quản lý PO"}]}}]})
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("Làm sao đặt NCC?", "")
+    assert a["src"] == "ai" and seen[0] == H.MODELS[0] and len(seen) == 2
+
+def test_web_overloaded_tries_next_model(monkeypatch):
+    import erp_web_search as W
+    H.ask_gemini.clear(); W._cached.clear(); H._GOOD.clear(); seen = []
+    def post(url, headers, json, timeout):
+        m = url.split("/models/")[1].split(":")[0]; seen.append(m)
+        return R(503, {"error": {"message": "overloaded"}}) if m == W.MODELS[0] else R(200, GROUND)
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    assert H.answer("J70650978C", "")["src"] == "web" and seen[:2] == list(W.MODELS[:2])
+
+def test_all_busy_falls_back_with_reason(monkeypatch):
+    import erp_web_search as W
+    H.ask_gemini.clear(); W._cached.clear()
+    monkeypatch.setattr(H.httpx, "post", lambda *a, **k: R(503, {"error": {"message": "overloaded"}}))
+    monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("xuất hóa đơn cho khách", "")
+    assert a["src"] == "kw" and "quá tải" in a["err"]
