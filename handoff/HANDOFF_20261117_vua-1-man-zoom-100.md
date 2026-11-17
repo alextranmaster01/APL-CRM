@@ -11,3 +11,8 @@
 **Kiểm conflict:** không đụng màu (khối GPT apl-*-contrast giữ nguyên); điện thoại ≤768px không áp; QUY_TAC_BO_CUC (1 thanh hành động) giữ; tick → hiện bảng con không đổi.
 **Mô phỏng/ảnh trước sau:** /mnt/project-files/audit/vua_1_man_20261117/. Backup: branch backup/main-293f8e6-truoc-vua-1-man.
 **Lưu ý:** comment trong khối CSS không được chứa chữ `<style>` (st.html bỏ cả khối). Giao diện mới phải đo ở 1280x577.
+
+## Sau merge (17/11 chiều)
+- Hotfix PR #324: app sập KeyError ở `from erp_v4_style import V4_STYLE` sau deploy. Nguyên nhân: `reload_changed_modules()` phiên này bỏ module khỏi sys.modules đúng lúc phiên khác đang import. Sửa: giữ `_ModuleLockManager(name)` trước khi bỏ + thử lại import CSS chung khi KeyError. Test `tests-erp/test_reload_race.py` (cũ 17 lỗi, mới 0).
+- Anh Alex chốt GIỮ màu GPT: 2 test màu (test_v4_concept_fidelity, test_v4_home) bỏ qua các khối palette đã duyệt (`APPROVED_PALETTE_BLOCKS`). Khối palette mới phải thêm id vào danh sách này.
+- Thanh đầu APL-CRM: dài bằng nội dung (width 100%, chừa 158px phải cho Share/☆ bằng padding), margin-top 2px để thấy đủ viền 4 góc, cao 42px chứa hết "APL-CRM / Xin chào, …". Bù chiều cao: thẻ KPI Dashboard 82px, lời chào 20px. 13/13 tab vẫn ≤577px; pytest 4092 PASS, 0 FAIL.
