@@ -8954,7 +8954,8 @@ QUOTE_PRICE_VARS = {"Q'ty": "QTY", "Buying price(RMB)": "RMB", "Exchange rate": 
                     "Buying price(VND)": "BUY", "AP price(VND)": "AP", "Unit price(VND)": "UNIT", "Nego price(VND)": "NEGO"}
 # 17/11 anh Alex: nút gạt Nego (mặc định tắt). Bật: cột Nego price ngay sau Unit price = giá bán THỰC (thành tiền, lãi, PO).
 # Lưu lịch sử: Unit price = giá thực (Nego) để PO/Dashboard dùng như cũ; giá trước giảm giữ ở LIST_COL, mở lại tự trả về.
-NEGO_COL, LIST_COL = "Nego price(VND)", "List price(VND)"
+NEGO_COL = "Nego price(VND)"
+LIST_COL = "List price(VND)"
 
 def quote_sell_price(row, params):
     """Giá bán thực 1 dòng: Nego (khi bật Nego và > 0) hoặc Unit price."""
