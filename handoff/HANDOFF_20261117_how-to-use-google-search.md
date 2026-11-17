@@ -31,3 +31,10 @@ Bật Google Search + Gemini cho trợ lý: thông minh, tiện, rất nhẹ, KH
 - `erp_web_search.py`: 429/5xx → thử model khác; chỉ dẫn riêng cho part number (hãng, mô tả, thông số, cân nặng, kích thước, xuất xứ, còn SX/ngừng, mã thay thế).
 - Test: test_help_ai 37 PASS (+10), e2e_ask 24/24, tests+tests-erp 3417 PASS. Ảnh /mnt/project-files/audit/google_search_20261117/ask_4_part_number.png
 - Nếu vẫn lỗi trên app: anh (Admin) bấm "Kiểm tra kết nối Gemini" → mục probes ghi status + lỗi Google của từng model.
+
+## Đợt 3 (17/11) – app báo "Gemini hết hạn mức miễn phí" (429)
+- Hết hạn mức (429): `mark_quota` nhớ trong tiến trình (`_QUOTA`): hạn mức ngày → nghỉ 1 giờ, theo phút → 60s; trong lúc đó `answer`/`web_search` KHÔNG gọi API (0 lần), trả từ khoá + nút `🔎 Mở Google tìm: <câu hỏi>` (link google.com/search, `google_url`). Lý do hiện: `QUOTA_MSG` (gợi ý Admin bật billing ở aistudio.google.com).
+- Bớt gọi: 429/5xx chỉ thử thêm 1 model dự phòng rồi dừng (cả hỏi đáp lẫn Google). Part number vẫn 1 lần gọi (đi thẳng google_search).
+- Mã hàng không có trong hướng dẫn → "Mã hàng này không có trong hướng dẫn app – bấm 🔎 Mở Google".
+- Test: test_help_ai 39 PASS; e2e_ask 26/26 (serve.py `QUOTA=1` cổng 8594 giả 429). Ảnh ask_5_het_han_muc.png.
+- Muốn dùng không giới hạn: anh bật billing cho project của GEMINI_API_KEY (aistudio.google.com → API keys → Set up billing).

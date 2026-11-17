@@ -9,6 +9,9 @@ ALL_PAGES = json.loads(re.search(r"^ALL_PAGES = (\[.*?\])", (ROOT / "streamlit_a
 
 def secs(): return H.guide()[1]
 
+@pytest.fixture(autouse=True)
+def _reset_quota(): H._QUOTA["until"] = 0.0; yield; H._QUOTA["until"] = 0.0
+
 def test_images_exist_and_not_sent_to_gemini():
     """Mọi dòng ảnh trỏ đúng file trong static/huong_dan; ảnh không nằm trong chữ gửi Gemini; ảnh nhỏ (<200KB)."""
     raw = (ROOT / "docs" / "HUONG_DAN_SU_DUNG.md").read_text(encoding="utf-8")
@@ -218,3 +221,18 @@ def test_all_busy_falls_back_with_reason(monkeypatch):
     monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
     a = H.answer("xuất hóa đơn cho khách", "")
     assert a["src"] == "kw" and "quá tải" in a["err"]
+
+def test_quota_out_stops_calls_and_gives_google_link(monkeypatch):
+    import erp_web_search as W
+    H.ask_gemini.clear(); W._cached.clear(); H._GOOD.clear(); n = []
+    def post(*a, **k): n.append(1); return R(429, {"error": {"message": "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier"}})
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n_: "K" if n_ == "GEMINI_API_KEY" else "")
+    a = H.answer("J70650978C", "")
+    assert len(n) == 2 and a["src"] == "none" and "billing" in a["err"] and "Mở Google" in a["text"]   # 1 model + 1 dự phòng rồi dừng
+    assert H.quota_out() and H._QUOTA["until"] - __import__("time").time() > 3000   # hết hạn mức ngày → nghỉ 1 giờ
+    H.answer("xuất hóa đơn cho khách", ""); w = W.web_search("J70650978C")
+    assert len(n) == 2 and w["url"] == "https://www.google.com/search?q=J70650978C"   # đang hết hạn mức: 0 lần gọi thêm
+
+def test_quota_per_minute_short_pause():
+    H.mark_quota(RuntimeError("429 Resource exhausted")); import time
+    assert 0 < H._QUOTA["until"] - time.time() <= 60

@@ -38,7 +38,7 @@ def _cached(q, sys_txt, _key, model=""):
     import httpx, erp_help_ai as A
     body = {"system_instruction": {"parts": [{"text": sys_txt}]}, "contents": [{"role": "user", "parts": [{"text": q}]}],
             "tools": [{"google_search": {}}], "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024}}
-    last = None
+    last, busy = None, 0
     for m in dict.fromkeys(([model] if model else []) + A._GOOD[:1] + list(MODELS)):
         for cfg in (A._think(m), None):   # model không nhận tham số suy nghĩ → gửi lại không kèm
             b = {**body, "generationConfig": {**body["generationConfig"], **({"thinkingConfig": cfg} if cfg else {})}}
@@ -49,7 +49,11 @@ def _cached(q, sys_txt, _key, model=""):
             try: msg = r.json().get("error", {}).get("message", "")
             except Exception: msg = ""
             last = RuntimeError(f"{r.status_code} {msg.replace(_key, '<REDACTED>')}"[:200])
-            if r.status_code in (400, 403, 429, 500, 502, 503, 504): continue   # model không hỗ trợ Google Search / quá tải / hết hạn mức → thử model khác
+            if r.status_code in (429, 500, 502, 503, 504):
+                busy += 1
+                if busy >= 2: raise last   # tối đa 1 model dự phòng khi quá tải/hết hạn mức
+                continue
+            if r.status_code in (400, 403): continue   # model không hỗ trợ Google Search / quá tải / hết hạn mức → thử model khác
             raise last
         out = parse(r.json())
         if out["text"]: return out
@@ -62,9 +66,11 @@ def web_search(q, system=SYS):
     q = (q or "").strip()[:500]
     key = A._secret("GEMINI_API_KEY")
     if not q: return {"err": "chưa có câu hỏi"}
-    if not key: return {"err": "chưa thấy GEMINI_API_KEY trong Secrets"}
+    if not key: return {"err": "chưa thấy GEMINI_API_KEY trong Secrets", "url": A.google_url(q)}
+    if A.quota_out(): return {"err": A.QUOTA_MSG, "url": A.google_url(q)}   # đang hết hạn mức: không gọi API
     try: return {**_cached(q, system, key, A._secret("GEMINI_MODEL")), "src": "web"}
-    except Exception as e: return {"err": A.why(e)}
+    except Exception as e:
+        A.mark_quota(e); return {"err": A.why(e), "url": A.google_url(q)}
 
 
 def show(a):

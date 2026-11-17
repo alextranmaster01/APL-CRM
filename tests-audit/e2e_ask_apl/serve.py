@@ -7,7 +7,9 @@ class _R:
     status_code = 200
     def raise_for_status(self): pass
     body = {}
+    text = ""
     def json(self):
+        if self.body.get("_quota"): return {"error": {"message": "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier"}}
         if self.body.get("tools"):   # 17/11 Google Search giả: câu trả lời + nguồn + chip gợi ý tìm
             return {"candidates": [{"content": {"parts": [{"text": "Xi lanh SMC MXQ12-20 nặng khoảng **0,3 kg**."}]},
                     "groundingMetadata": {"groundingChunks": [{"web": {"uri": "https://example.com/smc", "title": "smcworld.com"}}],
@@ -19,6 +21,9 @@ def post(url, *a, **k):
     if "generativelanguage" not in str(url): return _real(url, *a, **k)
     with open("/tmp/gemini_sent.jsonl", "a", encoding="utf-8") as f: f.write(json.dumps({"url": url, "body": k.get("json")}, ensure_ascii=False) + "\n")
     if os.environ.get("NO_GEMINI"): raise httpx.ConnectError("offline")
+    if os.environ.get("QUOTA"):   # 17/11: giả hết hạn mức ngày
+        with open("/tmp/gemini_sent_q.jsonl", "a") as f: f.write("1\n")
+        r = _R(); r.status_code = 429; r.body = {"_quota": 1}; return r
     r = _R(); r.body = k.get("json") or {}; return r
 httpx.post = post
 _run = runpy.run_path
