@@ -21,3 +21,7 @@
 - Nguyên nhân: khối vừa-1-màn ép stHeader cao 0 → nút Streamlit (người chạy, Stop, Share) bị cắt.
 - Sửa (khối `apl-thanh-streamlit-20261117` cuối erp_v4_style.py): stHeader fixed 46px trong suốt, chỉ nút nhận chuột; thanh APL-CRM `position:sticky top:0` (dính trên khi cuộn bảng dài), chừa 400px bên phải cho nút Streamlit → không đè ô/cột, không tốn chiều cao. Khi chạy: huy hiệu cam "🏃 Đang chạy… Stop".
 - Test: 13 tab đo lại không đổi (≤577). Chụp Running: tests-audit/e2e_vua_1_man/serve_cham.py (chậm 3s/lần, --client.toolbarMode developer).
+
+## 17/11 tối: điện thoại
+- Khối `apl-dien-thoai-20261117` cuối erp_v4_style.py: huy hiệu Running cam ở MỌI cỡ màn (trước chỉ ≥769px); ≤768px Cấu hình chi phí & Công thức giá Báo giá xuống dòng 2 ô/hàng, ô công thức/VAT rộng 100%, ẩn hàng tiêu đề ①②③.
+- Robot điện thoại 393x852: tests-audit/e2e_vua_1_man/dien_thoai.py (13 tab không tràn ngang).
