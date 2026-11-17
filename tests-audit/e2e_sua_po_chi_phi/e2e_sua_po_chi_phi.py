@@ -17,6 +17,9 @@ with sync_playwright() as pw:
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p, 6000)
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
     gfind(p, "AN-1", wait)
+    # quy tắc 15/11 "tick mới mở": phải tick dòng PO thì nút Sửa PO khách mới hiện
+    g0 = p.locator("[data-testid=stDataFrame]:visible").filter(has_text="AN-1").first; bb0 = g0.bounding_box()
+    p.mouse.move(bb0["x"] + 18, bb0["y"] + 55); p.wait_for_timeout(300); p.mouse.click(bb0["x"] + 18, bb0["y"] + 55); wait(p)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 5000)
     p.get_by_role("button", name="XÁC NHẬN PO (Lưu tất cả)").scroll_into_view_if_needed(); p.wait_for_timeout(1000)
     grid = p.locator("[data-testid=stDataFrame]").last

@@ -19,8 +19,8 @@ with sync_playwright() as pw:
     nav("Sửa chữa & bảo hành")
     check("Trang sửa chữa mở đúng tiêu đề", "Sửa chữa & bảo hành" in main() and not p.locator("[data-testid=stException]").count())
     nav("Tracking")
-    btn = p.get_by_role("button", name="🚚 Tạo biên bản giao (in cho khách ký)")
-    check("Tracking › Đếm ngược có mục 🚚 Tạo biên bản giao (thu gọn)", btn.count() == 1 and "Tạo theo" not in main())
+    btn = p.locator(".st-key-erp_section_btn_tracking_bbgh button")   # 16/11: mục ẩn/hiện thành nút gọn "▾ 🚚 Biên bản giao" cùng hàng với ⏱️ PO đến hạn
+    check("Tracking › Đếm ngược có nút 🚚 Biên bản giao (thu gọn)", btn.count() >= 1 and "Biên bản giao" in btn.first.inner_text() and "Tạo theo" not in main())
     btn.first.click(); wait(p, 3000)
     check("Mở ra có form tạo biên bản (Tạo theo PO, nút Tạo)", "Tạo theo" in main() and p.get_by_role("button", name="🚚 Tạo biên bản giao hàng").count() == 1
           and not p.locator("[data-testid=stException]").count())

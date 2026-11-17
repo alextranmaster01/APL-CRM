@@ -24,7 +24,7 @@ with sync_playwright() as pw:
     bar = p.locator(".st-key-subtab_po_register_mode").inner_text()
     check("Tab con có ✅ Hoàn tất (1) và 🗑 Đã xoá", "Hoàn tất (1)" in bar and "Đã xoá" in bar and "Lưu trữ" not in bar, bar)
     grid = lambda: p.locator("[data-testid=stDataFrame]").first.inner_text() if p.locator("[data-testid=stDataFrame]").count() else ""
-    check("PO khách: chỉ 2 PO đang làm (AN-2 đã xong không còn)", "2 PO · Tổng giá trị" in main())
+    check("PO khách: hiện đủ 3 PO đang làm (AN-2 đã xong không còn; 16/11 danh sách mặc định hiện đủ)", "3 PO · Tổng giá trị" in main())
     p.locator(".st-key-subtab_po_register_mode label", has_text="Hoàn tất").click(); wait(p, 3000)
     check("✅ Hoàn tất chỉ có 1 PO đã xong", "1 PO đã xong" in main())
     check("✅ Hoàn tất có nút Xuất Excel", p.get_by_role("button", name="⬇ Xuất Excel").count() == 1)

@@ -65,7 +65,7 @@ with sync_playwright() as pw:
     p.locator(".st-key-subtab_po_register_mode label", has_text="Hoàn tất").click(); wait(p, 3000)
     check("PO đóng chưa đủ → vào ✅ Hoàn tất (2), bảng có 2 PO", "Hoàn tất (2)" in p.locator(".st-key-subtab_po_register_mode").inner_text() and "2 PO đã xong" in main())
     p.locator(".st-key-subtab_po_register_mode label", has_text="PO khách").click(); wait(p, 3000)
-    check("PO khách (đang làm) chỉ còn 1 PO", "1 PO · Tổng giá trị" in main())
+    check("PO khách (đang làm) còn 2 PO (AN-1 vừa đóng đã rời danh sách; 16/11 mặc định hiện đủ)", "2 PO · Tổng giá trị" in main())
     p.locator(".st-key-subtab_po_register_mode label", has_text="Hoàn tất").click(); wait(p, 3000)
     p.screenshot(path=OUT + "6_hoan_tat_chua_du.png")
     nav("Việc của tôi")
