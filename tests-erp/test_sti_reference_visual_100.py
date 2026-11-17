@@ -164,6 +164,7 @@ DATA_CHANGES_20261106 = {
     # 14/11 Xoá PO bằng tick: nút 🗑 Xoá PO cạnh PO đang chọn + mật khẩu (PR #249)
     "po_delete_btn",
     "_list_backups",
+    "verify_master_password", "reset_center",   # 17/11 1 nút 🗑 Reset data dùng chung + Reset all mật khẩu tối thượng (tests/test_reset_center.py)
     "quote_autofit_sheet", "fill_entity_quote",   # 16/11 commit d874958 của anh Alex (bố cục báo giá) – duyệt để main xanh lại
     "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",   # 16/11 commit 0d70de3/4233e3d (🔍 tìm mọi tab)
     "recovery_generation_now", "_recovery_gen_fresh", "supplier_pay_rows", "receipt_rows", "decl_rows", "fx_ledger_rows",   # 16/11 tăng tốc mở trang (handoff/HANDOFF_20261116_tang-toc-tai-trang.md)

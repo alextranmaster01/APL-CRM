@@ -19,36 +19,60 @@ def fresh_reader(client):
     return read
 
 def render_box(st,client,actor,verify,invalidate,key,scope,label,identity=None,button='⚠️ Reset tab này',list_backups=None):
-    state_key='recovery_plan_'+key
     with st.popover(button):
         st.caption('Tự lưu bản chụp trước khi xoá. Khôi phục toàn bộ bằng một nút; không khôi phục từng phần.')
-        if st.button('Kiểm tra dữ liệu liên quan',key=key+'_preview'):
-            try:
-                plan=plan_delete(fresh_reader(client),scope,identity,actor=actor)
-                st.session_state[state_key]={'plan':plan,'request_id':str(uuid.uuid4()),'identity':identity}
-            except Exception as error:
-                st.session_state.pop(state_key,None);st.error('Chưa thể xoá: '+str(error))
-        saved=st.session_state.get(state_key)
-        if saved and saved.get('identity')!=identity:
-            st.session_state.pop(state_key,None);saved=None
-        if saved:
-            plan=saved['plan'];total=sum(plan['counts'].values())+sum(plan['updated_counts'].values())
-            st.warning(f'Xoá {label}: {total:,} dòng và các liên kết bên dưới. Sau khi xoá phải làm lại từ đầu, hoặc khôi phục CẢ bản chụp. Không tiếp tục dùng chứng từ / file PO cũ để ghi số liệu.')
-            st.dataframe([{'Bảng dữ liệu':t,'Dòng bị xoá':n,'Liên kết cập nhật':plan['updated_counts'].get(t,0)} for t,n in plan['counts'].items()]+[{'Bảng dữ liệu':t,'Dòng bị xoá':0,'Liên kết cập nhật':n} for t,n in plan['updated_counts'].items() if t not in plan['counts']],hide_index=True)
-            st.caption('File gốc được giữ làm bằng chứng/backup, không còn là hồ sơ hoạt động của PO đã xoá.')
-            confirm=st.checkbox('Tôi hiểu sẽ xoá toàn bộ thông tin liên quan và phải làm lại từ đầu',key=key+'_confirm')
-            password=st.text_input('Mật khẩu của bạn',type='password',key=key+'_password')
-            if st.button('🗑 Xoá toàn bộ phạm vi trên và lưu backup',key=key+'_delete',disabled=not total,type='primary'):
-                if not confirm or not verify(password):st.error('Cần xác nhận và mật khẩu đúng. Chưa xoá dữ liệu.')
-                else:
-                    try:
-                        result=client.rpc('crm_recover_data',dict(p_action='delete',p_actor=actor,p_id=saved['request_id'],p_plan=plan)).execute().data
-                        if not result or not result.get('id'):raise ValueError('Chưa nhận được xác nhận; giữ mã thao tác để kiểm tra lại an toàn.')
-                        st.session_state['recovery_last_id']=result['id']
-                        st.session_state.pop(state_key,None)
-                        invalidate();st.success('Đã lưu bản chụp và xoá đầy đủ. Mã backup: '+str(result['id']));st.rerun()
-                    except Exception as error:st.error('Chưa hoàn tất: '+str(error))
+        _plan_delete_flow(st,client,actor,verify,invalidate,key,scope,label,identity)
         with st.expander('↩ Khôi phục từ backup'):render_restore(st,client,actor,verify,invalidate,key,(scope,),list_backups)
+
+def _plan_delete_flow(st,client,actor,verify,invalidate,key,scope,label,identity=None,pw_label='Mật khẩu của bạn'):
+    """Kiểm tra → bảng dòng bị xoá → tick hiểu + mật khẩu → RPC xoá kèm bản chụp. Dùng chung Reset tab / Reset data."""
+    state_key='recovery_plan_'+key
+    if st.button('Kiểm tra dữ liệu liên quan',key=key+'_preview'):
+        try:
+            plan=plan_delete(fresh_reader(client),scope,identity,actor=actor)
+            st.session_state[state_key]={'plan':plan,'request_id':str(uuid.uuid4()),'identity':identity}
+        except Exception as error:
+            st.session_state.pop(state_key,None);st.error('Chưa thể xoá: '+str(error))
+    saved=st.session_state.get(state_key)
+    if saved and saved.get('identity')!=identity:
+        st.session_state.pop(state_key,None);saved=None
+    if not saved:return
+    plan=saved['plan'];total=sum(plan['counts'].values())+sum(plan['updated_counts'].values())
+    st.warning(f'Xoá {label}: {total:,} dòng và các liên kết bên dưới. Sau khi xoá phải làm lại từ đầu, hoặc khôi phục CẢ bản chụp. Không tiếp tục dùng chứng từ / file PO cũ để ghi số liệu.')
+    st.dataframe([{'Bảng dữ liệu':t,'Dòng bị xoá':n,'Liên kết cập nhật':plan['updated_counts'].get(t,0)} for t,n in plan['counts'].items()]+[{'Bảng dữ liệu':t,'Dòng bị xoá':0,'Liên kết cập nhật':n} for t,n in plan['updated_counts'].items() if t not in plan['counts']],hide_index=True)
+    st.caption('File gốc được giữ làm bằng chứng/backup, không còn là hồ sơ hoạt động của PO đã xoá.')
+    confirm=st.checkbox('Tôi hiểu sẽ xoá toàn bộ thông tin liên quan và phải làm lại từ đầu',key=key+'_confirm')
+    password=st.text_input(pw_label,type='password',key=key+'_password')
+    if st.button('🗑 Xoá toàn bộ phạm vi trên và lưu backup',key=key+'_delete',disabled=not total,type='primary'):
+        if not confirm or not verify(password):st.error('Cần xác nhận và mật khẩu đúng. Chưa xoá dữ liệu.');return
+        try:
+            result=client.rpc('crm_recover_data',dict(p_action='delete',p_actor=actor,p_id=saved['request_id'],p_plan=plan)).execute().data
+            if not result or not result.get('id'):raise ValueError('Chưa nhận được xác nhận; giữ mã thao tác để kiểm tra lại an toàn.')
+            st.session_state['recovery_last_id']=result['id']
+            st.session_state.pop(state_key,None)
+            invalidate();st.session_state['_quick_delete_msg']='Đã lưu bản chụp và xoá đầy đủ. Mã backup: '+str(result['id']);st.rerun()   # báo sau rerun (invalidate xoá session)
+        except Exception as error:st.error('Chưa hoàn tất: '+str(error))
+
+def render_reset_center(st,client,actor,verify,verify_master,invalidate,tabs,current=None,list_backups=None,master_ready=True):
+    """17/11 anh Alex: 1 nút Reset data dùng chung. Chọn tab → mật khẩu của bạn; Reset all → mật khẩu tối thượng (Secrets).
+    tabs: {nhãn tab: scope}. Luôn tự lưu bản chụp; tài khoản / phân quyền / cài đặt không bao giờ bị xoá."""
+    with st.popover('🗑 Reset data',help='Xoá dữ liệu theo tab, tự lưu bản chụp để khôi phục'):
+        mode=st.segmented_control('Phạm vi',['Chọn tab','Reset all'],default='Chọn tab',key='rc_mode') or 'Chọn tab'
+        if mode=='Reset all':
+            master=st.checkbox('Xoá cả Master data (khách, NCC, mã hàng, giá cũ, MISA, template)',key='rc_master')
+            picked=[t for t,sc in tabs.items() if sc!='master' or master]
+            st.caption('Xoá sạch: '+', '.join(picked)+'. Tài khoản, phân quyền, cài đặt giữ nguyên.')
+            if not master_ready:
+                st.warning('Chưa có mật khẩu tối thượng. Thêm reset_all_password vào Streamlit Secrets rồi tải lại app.');picked=[]
+            check,pw_label=verify_master,'Mật khẩu tối thượng'
+        else:
+            picked=st.multiselect('Tab cần reset',list(tabs),default=[current] if current in tabs else None,key='rc_tabs_'+str(current),placeholder='Chọn 1 hoặc nhiều tab')
+            check,pw_label=verify,'Mật khẩu của bạn'
+        scopes=sorted({tabs[t] for t in picked})
+        if scopes:
+            scope,identity=(scopes[0],None) if len(scopes)==1 and mode!='Reset all' else ('multi',{'scopes':scopes,'all':mode=='Reset all'})
+            _plan_delete_flow(st,client,actor,check,invalidate,'rc_'+'_'.join(scopes)+('_all' if mode=='Reset all' else ''),scope,', '.join(picked),identity,pw_label)
+        with st.expander('↩ Khôi phục từ backup'):render_restore(st,client,actor,verify,invalidate,'rc',tuple(sorted(set(tabs.values())))+('multi',),list_backups)
 
 def list_backups_raw(client,scopes):
     return client.table('crm_data_backups').select('id,created_at,actor,scope,restored_at,identity:plan->identity').is_('restored_at','null').in_('scope',list(scopes)).order('created_at',desc=True).limit(100).execute().data or []
@@ -68,7 +92,7 @@ def render_restore(st,client,actor,verify,invalidate,key,scopes,list_backups=Non
         try:
             result=client.rpc('crm_recover_data',dict(p_action='restore',p_actor=actor,p_id=selected)).execute().data
             if not result or not result.get('restored'):raise ValueError('Chưa nhận được xác nhận khôi phục.')
-            invalidate();st.success('Đã khôi phục toàn bộ bản chụp.');st.rerun()
+            invalidate();st.session_state['_quick_delete_msg']='Đã khôi phục toàn bộ bản chụp.';st.rerun()
         except Exception as error:st.error('Chưa khôi phục; không ghi đè dữ liệu mới: '+str(error))
 
 def quick_delete(st,client,actor,verify,invalidate,key,scope,label,identity,button='🗑 Xoá PO'):
