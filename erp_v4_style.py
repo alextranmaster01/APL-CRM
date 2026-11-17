@@ -1914,3 +1914,27 @@ html body .stApp.stApp :is(.st-key-main_nav,.st-key-quote_mode,[class*="st-key-s
 
 </style>
 """
+
+
+# Shared tab/filter/caption contrast. Colors only.
+V4_STYLE += r"""
+<style id="apl-all-tabs-contrast-20261117">
+/* All-tab follow-up from the 13-screen mobile audit. Colors/backgrounds only. */
+html body .stApp.stApp button:is([data-testid="stBaseButton-segmented_control"],[data-testid="stBaseButton-segmented_controlActive"]):not(:disabled) p {
+ color:#F0F7FC !important;
+}
+html body .stApp.stApp [data-testid="stRadio"] [role="radiogroup"] {
+ background-color:rgba(14,44,64,.92) !important;
+}
+html body .stApp.stApp [data-testid="stRadio"] label:not(:has(input:disabled)) p {
+ color:#F0F7FC !important;
+}
+@media(max-width:768px) {
+ html body .stApp.stApp [data-testid="stWidgetLabel"] p,
+ html body .stApp.stApp [data-testid="stCaptionContainer"] p {
+  color:#EAF4FA !important;background-color:rgba(12,36,54,.90) !important;
+ }
+}
+
+</style>
+"""
