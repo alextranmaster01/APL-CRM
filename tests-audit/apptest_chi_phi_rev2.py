@@ -6,7 +6,7 @@ S = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(S); sys.path
 import _ramdb as realfake, supabase
 from erp_expenses import normalize, ADDITIONAL, PENDING, ACTUAL_SHIP, cost_report
 from erp_customs_profit import saved_rates
-NET = "Net Profit (giá khai HQ)"   # 15–16/11 anh Alex: Net Profit theo giá mua khai HQ; số "lý thuyết" (bảng chi phí PO) hiện ở dòng phụ của thẻ
+NET = "Net Profit"   # 17/11 #332: nhãn thẻ "Net Profit" (công thức D=P(1−M)/(1+T)); số lý thuyết ở dòng phụ
 real_create = supabase.create_client
 supabase.create_client = realfake.create_client
 from streamlit.testing.v1 import AppTest
@@ -64,7 +64,7 @@ if not os.environ.get("REAL_HIST"):
     check("Lọc ACME: Net lý thuyết 2.250.000 (đúng tay)", d.get(NET) == "Lý thuyết 2,250,000 VND", d)
     check("Lọc ACME: Net = báo cáo chung", m.get(NET) == f"{float(acme['net']):,.0f} VND", (m, acme['net']))
     lines = next(df.value for df in at.dataframe if "Khoản" in df.value.columns); print(lines.to_string())
-    check("Có đủ GAP/End user/Buyer/Quản lý/Tiền mua NCC", {"Tiền mua NCC (giá khai HQ)", "GAP", "End user", "Buyer", "Quản lý"} <= set(lines["Khoản"]), list(lines["Khoản"]))
+    check("Có đủ GAP/End user/Buyer/Quản lý/Tiền mua NCC", {"Tiền mua NCC", "GAP", "End user", "Buyer", "Quản lý"} <= set(lines["Khoản"]), list(lines["Khoản"]))
     at.toggle(key="expense_cus_on").set_value(False).run(timeout=300)
     check("Tắt lọc → về toàn công ty", {x.label: x.value for x in at.metric}.get(NET) == f"{float(want['net']):,.0f} VND")
     check("Không lỗi sau thao tác", not at.exception, [str(e.message)[:300] for e in at.exception])
