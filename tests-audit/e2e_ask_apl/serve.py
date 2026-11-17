@@ -6,12 +6,20 @@ _real = httpx.post
 class _R:
     status_code = 200
     def raise_for_status(self): pass
-    def json(self): return {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO › PO khách, tick PO\n2. Bấm 🏭 Đặt hàng NCC\n3. NCC xác nhận → ✅ Đã đặt hàng với NCC\nMỤC: Đặt hàng nhà cung cấp (PO NCC)\nTAB: Quản lý PO"}]}}]}
+    body = {}
+    def json(self):
+        if self.body.get("tools"):   # 17/11 Google Search giả: câu trả lời + nguồn + chip gợi ý tìm
+            return {"candidates": [{"content": {"parts": [{"text": "Xi lanh SMC MXQ12-20 nặng khoảng **0,3 kg**."}]},
+                    "groundingMetadata": {"groundingChunks": [{"web": {"uri": "https://example.com/smc", "title": "smcworld.com"}}],
+                                          "searchEntryPoint": {"renderedContent": "<div class='gs-chip'>Google: SMC MXQ12-20 weight</div>"}}}]}
+        if "cân nặng" in json.dumps(self.body, ensure_ascii=False).split("(Đang ở tab:")[-1].lower():
+            return {"candidates": [{"content": {"parts": [{"text": "WEB"}]}}]}
+        return {"candidates": [{"content": {"parts": [{"text": "1. Vào Quản lý PO › PO khách, tick PO\n2. Bấm 🏭 Đặt hàng NCC\n3. NCC xác nhận → ✅ Đã đặt hàng với NCC\nMỤC: Đặt hàng nhà cung cấp (PO NCC)\nTAB: Quản lý PO"}]}}]}
 def post(url, *a, **k):
     if "generativelanguage" not in str(url): return _real(url, *a, **k)
     with open("/tmp/gemini_sent.jsonl", "a", encoding="utf-8") as f: f.write(json.dumps({"url": url, "body": k.get("json")}, ensure_ascii=False) + "\n")
     if os.environ.get("NO_GEMINI"): raise httpx.ConnectError("offline")
-    return _R()
+    r = _R(); r.body = k.get("json") or {}; return r
 httpx.post = post
 _run = runpy.run_path
 def run_path(path, *a, **k):   # trước khi chạy app: thêm AN-1 đã giao, chờ xuất HĐ (để ảnh hướng dẫn Thanh toán có dòng)
