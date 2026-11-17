@@ -9662,8 +9662,8 @@ def render_qc():
                     st.session_state["editor_ver"] = st.session_state.get("editor_ver", 0) + 1; st.rerun()
         if fail:
             st.markdown("**Hàng QC lỗi – xử lý với NCC (đổi / trả / giảm giá):**")
-            st.dataframe(pd.DataFrame([{"PO NCC": safe_str(o.get("po_number")), "NCC": safe_str(o.get("supplier")), "Hàng": safe_str(o.get("item_code")) or safe_str(o.get("item_name")),
-                                        "SL lỗi": to_float(o.get("qc_fail_qty")), "Ghi chú": safe_str(o.get("qc_note")), "Ngày QC": safe_str(o.get("qc_at"))} for o in fail]),
+            st.dataframe(po_stage_style(pd.DataFrame([{"PO NCC": safe_str(o.get("po_number")), "NCC": safe_str(o.get("supplier")), "Hàng": safe_str(o.get("item_code")) or safe_str(o.get("item_name")),
+                                        "SL lỗi": to_float(o.get("qc_fail_qty")), "Ghi chú": safe_str(o.get("qc_note")), "Ngày QC": safe_str(o.get("qc_at"))} for o in fail]), ("PO NCC",), legend="trk"),
                          hide_index=True, width="stretch")
 
 # ============================== VIỆC HÔM NAY + HỒ SƠ 1 PO (Đợt 2, 30/10) ==============================
@@ -9757,15 +9757,38 @@ def po_stage_legend():
 
 _STAGE_LEGEND_DONE = []   # file chạy lại mỗi lần bấm → thang màu chỉ hiện 1 lần / trang
 
+# 17/11 anh Alex: mọi thanh / chip / bảng gắn PO dùng CÙNG thang màu. 8 bước thanh tiến độ → công đoạn (màu) tương ứng.
+STEP_STAGE = {"Báo giá": "Đặt NCC", "PO khách": "Đặt NCC", "Đặt NCC": "Đặt NCC", "Nhận hàng": "Hàng về", "Hàng về / HQ": "Hàng về",
+              "Giao khách": "Giao khách", "Biên bản": "Giao khách", "Hóa đơn": "Thu tiền", "Thanh toán": "Thu tiền", "Thu tiền / Trả NCC": "Thu tiền"}
+STAGE_RGB = {n: (dk, lt, t) for n, dk, lt, t in PO_STAGE_SCALE}
+
+def stage_chip(name, extra=""):
+    """Chip 1 công đoạn (khối nổi giống thang màu): '🟨 Hàng về' hoặc 'Hàng về' → HTML."""
+    n = safe_str(name).split(" ", 1)[-1] if safe_str(name)[:1] in "🟦🟨🟧🟪🟩⬜" else safe_str(name)
+    if n not in STAGE_RGB: return ""
+    dk, lt, t = STAGE_RGB[n]
+    return (f'<span style="display:inline-flex;align-items:center;gap:6px;padding:3px 12px;border-radius:999px;white-space:nowrap;font-size:.8rem;'
+            f'color:#fff;font-weight:700;background:linear-gradient(180deg,{lt} 0%,{dk} 100%);box-shadow:0 2px 6px rgba(0,0,0,.45),'
+            f'inset 0 1px 0 rgba(255,255,255,.45);border:1px solid {dk}">{n}<span style="font-weight:500;opacity:.85">· {extra or t}</span></span>')
+
 def po_stage_colors():
-    """{po_key(PO khách hoặc PO NCC con): màu công đoạn} – từ nhóm PO đã cache (không gọi DB thêm)."""
+    """{po_key(PO khách hoặc PO NCC con): màu công đoạn} – từ nhóm PO đã cache (không gọi DB thêm), tính 1 lần / lần chạy."""
+    if "_stage_colors" in _RUN_CACHE: return _RUN_CACHE["_stage_colors"]
     _flow = po_flow_data(); bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, *_ in PO_STAGE_SCALE}; out = {}
     for g in cached_po_groups():
         c = bg.get(po_where(g, g["stage"] == "Closed" or bool(PF.closed_info(_flow, g["customer"], g["number"]))))
         if not c: continue
         out.setdefault(po_key(g["number"]), c)
         for r in g.get("suppliers") or []: out.setdefault(po_key(r.get("po_number")), c)
+    _RUN_CACHE["_stage_colors"] = out
     return out
+
+def _num_fmt(df):
+    """Styler bỏ column_config format → tự định dạng số 1,234,567 (số lẻ giữ 2 chữ số)."""
+    def f(v):
+        if isinstance(v, (float, np.floating)) and not isinstance(v, bool): return "" if v != v else f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
+        return "" if v is None else str(v)
+    return {c: f for c in df.columns if pd.api.types.is_float_dtype(df[c]) or df[c].dtype == object}
 
 def po_stage_style(df, cols=("PO",), legend=True):
     """legend: True = hiện thang màu ngay trên bảng; chuỗi = nhóm bảng chung 1 thang màu (chỉ hiện ở bảng đầu); False = không."""
@@ -9773,10 +9796,18 @@ def po_stage_style(df, cols=("PO",), legend=True):
         cols = [c for c in cols if c in df.columns]
         if not cols or not len(df): return df
         m = po_stage_colors()
-        rc = {i: next((m[k] for c in cols if (k := po_key(df.at[i, c])) in m), None) for i in df.index}
+        rc = {i: next((m[k] for c in cols for v in [df.at[i, c], *re.split(r"[,;]", safe_str(df.at[i, c]))] if (k := po_key(v)) in m), None) for i in df.index}
         if not any(rc.values()): return df
         if legend is True or (legend and legend not in _STAGE_LEGEND_DONE): _STAGE_LEGEND_DONE.append(legend); po_stage_legend()
-        return df.style.apply(lambda r: [f"background-color:{rc[r.name]}d9;color:#ffffff;font-weight:600" if rc.get(r.name) else ""] * len(r), axis=1)
+        return df.style.apply(lambda r: [f"background-color:{rc[r.name]}d9;color:#ffffff;font-weight:600" if rc.get(r.name) else ""] * len(r), axis=1).format(_num_fmt(df))
+    except Exception: return df
+
+def po_tint(df, po):
+    """Bảng con của 1 PO (item, PO NCC, hóa đơn…): cả bảng mang màu công đoạn của PO đó (không hiện lại thang màu)."""
+    try:
+        c = po_stage_colors().get(po_key(po)) if df is not None and len(df) else None
+        if not c: return df
+        return df.style.apply(lambda r: [f"background-color:{c}d9;color:#ffffff;font-weight:600"] * len(r), axis=1).format(_num_fmt(df))
     except Exception: return df
 
 def po_timeline(g, outcomes, docs, sup_pays=None):
@@ -9934,12 +9965,24 @@ def po_flow_bar(g, key, steps=None, fl=None, actions=True):
     closed = PF.closed_info(flow, g["customer"], g["number"])
     labels = [f"{PF.ICON[s['level']]} {s['name']}" + (f" · {round(100 * s['frac'])}%" if s["level"] in ("doing", "bad") and 0 < s["frac"] < 1 else "") for s in fs]
     k = f"flow_{key}"
-    css = "".join(f".st-key-{k} [data-testid=stButtonGroup] button:nth-of-type({i + 1}){{background:{PF.COLOR[s['level']]}{'' if s['level'] in ('doing', 'bad') else '33'}!important;"
-                  f"color:{'#fff' if s['level'] in ('doing', 'bad') else PF.COLOR[s['level']]}!important;border-color:{PF.COLOR[s['level']]}!important}}" for i, s in enumerate(fs))
+    cur = po_where(g, bool(closed)).split(" ", 1)[-1]   # 17/11: công đoạn hiện tại → màu thanh % + chip, cùng thang màu bảng PO
+    def _pill(i, s):   # bước = màu công đoạn của nó: xong = khối đặc, đang làm = đặc + viền sáng, chưa tới = nhạt
+        lv = s["level"]; sel = f".st-key-{k} [data-testid=stButtonGroup] button:nth-of-type({i + 1})"
+        if lv in ("skip", "na") or STEP_STAGE.get(s["name"]) not in STAGE_RGB:
+            return f"{sel}{{background:{PF.COLOR[lv]}33!important;color:{PF.COLOR[lv]}!important;border-color:{PF.COLOR[lv]}!important}}"
+        dk, lt, _ = STAGE_RGB[STEP_STAGE[s["name"]]]
+        if lv == "todo": return f"{sel}{{background:{dk}26!important;color:{lt}!important;border:1px dashed {dk}!important}}"
+        ring = "#F45D67" if lv == "bad" else lt
+        return (f"{sel}{{background:linear-gradient(180deg,{lt} 0%,{dk} 100%)!important;color:#fff!important;font-weight:700!important;border:1px solid {dk}!important;"
+                f"box-shadow:0 2px 6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45){',0 0 0 2px ' + ring if lv in ('doing', 'bad') else ''}!important}}")
+    css = "".join(_pill(i, s) for i, s in enumerate(fs))
+    if cur in STAGE_RGB:
+        css += (f".st-key-{k}_head [data-testid=stProgress] [role=progressbar] > div > div > div{{background:linear-gradient(90deg,{STAGE_RGB[cur][1]},{STAGE_RGB[cur][0]})!important}}")
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
     with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"{k}_head"):
         st.markdown(f"**Tiến độ {p}%**" + (f" · 🟡 Hoàn tất {ok}/{tot}" if closed and ok < tot else " · ✅ Hoàn tất" if closed else ""), width="content")
         st.progress(p / 100, width=160)
+        if cur in STAGE_RGB: st.markdown(stage_chip(cur, STAGE_RGB[cur][2] if cur == "Chỉ doanh số" else "đang ở " + STAGE_RGB[cur][2]), unsafe_allow_html=True, width="content")
     st.pills("Bước", labels, key=k, label_visibility="collapsed", on_change=_flow_go, args=(k, g),
              help="Bấm 1 bước để mở đúng màn xử lý bước đó")
     notes = [f"{s['name']}: {s['note']}" for s in fs if s["note"]]
@@ -9994,14 +10037,14 @@ def po_flow_bar(g, key, steps=None, fl=None, actions=True):
             st.caption("Tự đoán: NCC trong nước, giá VND, không có tracking quốc tế = Nội địa. Đổi 1 lần, app nhớ theo NCC.")
     return fs
 
-def po_items_table(rows, price, ncc=False):
+def po_items_table(rows, price, ncc=False, po=None):
     """Bảng item dùng chung (hồ sơ PO, Việc của tôi, thanh 🎯): PO khách = giá bán; PO NCC = giá mua (quyền see_cost)."""
     if not rows: st.caption("Chưa có dòng hàng."); return
     pr = (lambda r: {"Giá mua": to_float(r.get("buying_price_vnd")), "Thành tiền": to_float(r.get("total_vnd"))}) if ncc else \
          (lambda r: {"Đơn giá": to_float(r.get("unit_price")), "Thành tiền": to_float(r.get("total_price"))})
     it = pd.DataFrame([{"Mã hàng": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "Specs": safe_str(r.get("specs")), "SL": to_float(r.get("qty")),
                         **({"NCC": safe_str(r.get("supplier"))} if ncc else {}), **(pr(r) if price else {})} for r in rows])
-    st.dataframe(it, hide_index=True, width="stretch", height=min(36 * len(it) + 40, 320),
+    st.dataframe(po_tint(it, po) if po else it, hide_index=True, width="stretch", height=min(36 * len(it) + 40, 320),
                  column_config={k: st.column_config.NumberColumn(format="localized") for k in ("SL", "Đơn giá", "Giá mua", "Thành tiền")})
 
 def po_items_peek(q, key="peek"):
@@ -10025,7 +10068,7 @@ def po_items_peek(q, key="peek"):
         if stage:
             st.markdown(flags_html(([(f"⚠ Việc cần làm: {iss['viec']} · {iss['lam']}", "bad")] if iss else []) + fl), unsafe_allow_html=True)
             po_flow_bar(g, f"peek_{key}", actions=False)
-        po_items_table(rows, can("see_cost") if ncc else can("see_price"), ncc)
+        po_items_table(rows, can("see_cost") if ncc else can("see_price"), ncc, g["number"])
 
 def po_dossier(g, key="dz"):
     """Hồ sơ 1 PO: khách · trạng thái tổng + sub-status · VIỆC TIẾP THEO (1 nút) · item · lịch sử ngắn · chi tiết 8 bước."""
@@ -10047,7 +10090,7 @@ def po_dossier(g, key="dz"):
     if "Kho hàng" in NAV_PAGES and st.button("🔗 Mở Hồ sơ PO thống nhất (xem/sửa đủ dữ liệu)", key=f"{key}_hub"):   # nối hub V4 (khách + PO)
         st.session_state["_pending_unified_po"] = (g["customer"], g["number"]); st.session_state["_pending_nav"] = "Kho hàng"; st.rerun()
     t_it, t_st, t_hi = st.tabs(["📦 Item", "🧭 Các bước", "🕘 Lịch sử"])   # UX A: chi tiết chia tab, không dồn 1 trang
-    with t_it: po_items_table(g.get("rows") or g.get("suppliers") or [], price)
+    with t_it: po_items_table(g.get("rows") or g.get("suppliers") or [], price, po=g["number"])
     with t_st:
         ic = {"done": "✅", "doing": "🟠", "todo": "⚪", "na": "–"}
         st.markdown("\n".join(f"{ic[l]} **{_esc(n)}**: {_esc(t)}" for n, t, l, _ in steps))
@@ -10306,7 +10349,7 @@ def render_gsearch_results(q):
                 choices.append((label, kind, value))
             signature = hashlib.sha1((q+repr(records)).encode()).hexdigest()[:16]
             table_key = f"gs_related_table_{signature}"
-            st.dataframe(pd.DataFrame(view), hide_index=True, width="stretch", selection_mode=ROW_PICK,
+            st.dataframe(po_stage_style(pd.DataFrame(view), ("PO / báo giá",)), hide_index=True, width="stretch", selection_mode=ROW_PICK,
                          key=table_key, on_select=lambda k=table_key, r=choices: _gs_table_pick(k, r))
 
 
@@ -10447,7 +10490,7 @@ def po_dialog(q):
     pick = st.session_state.get("_po_pick")
     if len(hits) > 1 and pick is None:
         st.caption(f"{len(hits)} PO khớp “{q}” – bấm 1 dòng để mở hồ sơ")
-        ev = st.dataframe(pd.DataFrame([{"PO": g["number"], "Khách": g["customer"], "Ngày": g["date"].strftime("%d/%m/%Y") if g.get("date") else "", "Trạng thái": po_master_of(g)[0]} for g in hits]),
+        ev = st.dataframe(po_stage_style(pd.DataFrame([{"PO": g["number"], "Khách": g["customer"], "Ngày": g["date"].strftime("%d/%m/%Y") if g.get("date") else "", "Trạng thái": po_master_of(g)[0]} for g in hits])),
                           hide_index=True, width="stretch", on_select="rerun", selection_mode=ROW_PICK, key="po_dlg_list")
         sel = [] if (_selr := sel_row(ev)) is None else [_selr]
         if not sel: return
@@ -10734,8 +10777,8 @@ def render_today():
         except Exception: pass
     if (sp_late or sp_near) and (qk is None or "sup_pay" in qk):
         with st.expander(f"🏦 {len(sp_late)} đợt trả NCC quá hạn · {len(sp_near)} đợt đến hạn ≤ {WARN_DAYS} ngày", expanded=False):
-            st.dataframe(pd.DataFrame([{"Hạn": deadline_badge(r.get("due_date")), "PO NCC": safe_str(r.get("supplier_po")), "NCC": safe_str(r.get("supplier")),
-                                        "Đợt": safe_str(r.get("stage")), "VND dự kiến": to_float(r.get("amount_vnd_est"))} for r in sp_late + sp_near]),
+            st.dataframe(po_stage_style(pd.DataFrame([{"Hạn": deadline_badge(r.get("due_date")), "PO NCC": safe_str(r.get("supplier_po")), "NCC": safe_str(r.get("supplier")),
+                                        "Đợt": safe_str(r.get("stage")), "VND dự kiến": to_float(r.get("amount_vnd_est"))} for r in sp_late + sp_near]), ("PO NCC",), legend="work"),
                          hide_index=True, width="stretch", column_config={"VND dự kiến": st.column_config.NumberColumn(format="localized")})
             st.caption("Trả xong ghi ở Hóa đơn & Chứng từ › 🏦 Trả NCC.")
     if follow and (qk is None or "follow" in qk):
@@ -11681,12 +11724,12 @@ def render_supplier_payments(one=False):
             st.caption("Chưa có đợt đã trả.")
         else:
             paid_sorted = sorted(paid, key=lambda r: parse_date(r.get("paid_date")) or today, reverse=True)
-            st.dataframe(pd.DataFrame([{
+            st.dataframe(po_stage_style(pd.DataFrame([{
                 "Ngày trả": safe_str(r.get("paid_date")), "PO NCC": safe_str(r.get("supplier_po")),
                 "NCC": safe_str(r.get("supplier")), "Đợt": safe_str(r.get("stage")),
                 "VND thực trả": to_float(r.get("amount_vnd_paid")), "Tỷ giá": to_float(r.get("rate_paid")),
                 "UNC": safe_str(r.get("ref_no"))
-            } for r in paid_sorted]), hide_index=True, width="stretch",
+            } for r in paid_sorted]), ("PO NCC",), legend=False), hide_index=True, width="stretch",
                 height=min(260, 38 + 35 * (len(paid_sorted) + 1)),
                 column_config={"VND thực trả": st.column_config.NumberColumn(format="localized")})
             with st.expander("✏️ Sửa số tiền đã trả – yêu cầu mật khẩu", expanded=(st.session_state.get("_workflow_focus") or {}).get("group") == "supplier_paid_unverified"):
@@ -12361,11 +12404,11 @@ def render_customs_decl():
             except Exception as e: st.error(f"Lỗi lưu tờ khai: {str(e)[:200]}")
     if rows:
         with st.expander(f"📜 Tờ khai đã lưu ({len(rows)})", expanded=False):
-            st.dataframe(pd.DataFrame([{"Ngày": safe_str(r.get("reg_date")), "Số TK": safe_str(r.get("decl_no")), "Loại": safe_str(r.get("type_code")),
+            st.dataframe(po_stage_style(pd.DataFrame([{"Ngày": safe_str(r.get("reg_date")), "Số TK": safe_str(r.get("decl_no")), "Loại": safe_str(r.get("type_code")),
                                         "PO": safe_str(r.get("supplier_pos")) or safe_str(r.get("customer_pos")), "Đối tác": safe_str(r.get("exporter" if r.get("kind") == "IMP" else "importer")),
                                         "Trị giá tính thuế": to_float(r.get("customs_value_vnd")), "Thuế NK": to_float(r.get("import_tax")),
                                         "VAT": to_float(r.get("vat")), "Cước + phí": to_float(r.get("freight_vnd"))}
-                                       for r in sorted(rows, key=lambda r: parse_date(r.get("reg_date")) or today, reverse=True)]),
+                                       for r in sorted(rows, key=lambda r: parse_date(r.get("reg_date")) or today, reverse=True)]), ("PO",), legend="trk"),
                          hide_index=True, width="stretch",
                          column_config={c: st.column_config.NumberColumn(format="localized") for c in ("Trị giá tính thuế", "Thuế NK", "VAT", "Cước + phí")})
 
@@ -13601,19 +13644,19 @@ def render_po_register(bar=None):
         po_flow_bar(chosen, "reg")
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
         if chosen["rows"]:
-            st.dataframe(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), hide_index=True, width="stretch")
+            st.dataframe(po_tint(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), chosen["number"]), hide_index=True, width="stretch")
         linked = chosen["suppliers"]
         if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
         if linked:
             # Matching PO khách ↔ PO NCC (user 26/10): đặt / đã nhận / còn thiếu từng PO NCC + dòng Σ đủ x/n
             st.markdown("**PO NCC liên kết · matching đặt / nhận / thiếu**")
-            st.dataframe(po_ncc_matching({chosen["number"]}, linked, tracking), hide_index=True, width="stretch")
+            st.dataframe(po_tint(po_ncc_matching({chosen["number"]}, linked, tracking), chosen["number"]), hide_index=True, width="stretch")
             with st.expander("Chi tiết từng dòng PO NCC", expanded=False):
-                st.dataframe(pd.DataFrame(linked).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in linked], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in linked]}).reindex(columns=["po_number", "supplier", "item_code", "item_name", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "qty_received", "eta"]), hide_index=True, width="stretch")
+                st.dataframe(po_tint(pd.DataFrame(linked).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in linked], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in linked]}).reindex(columns=["po_number", "supplier", "item_code", "item_name", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "qty_received", "eta"]), chosen["number"]), hide_index=True, width="stretch")
         _pays = [p for p in fetch_all_rows("crm_payments") if po_key(p.get("po_no")) == po_key(chosen["number"])]
         if _pays:   # hóa đơn + thu tiền của PO (đọc từ bảng đã cache, không thêm gọi DB)
             st.markdown("**Hóa đơn · thu tiền**")
-            st.dataframe(pd.DataFrame(_pays).reindex(columns=["invoice_no", "invoice_date", "amount", "payment_status", "eta_payment", "payment_date", "delivered_date"]),
+            st.dataframe(po_tint(pd.DataFrame(_pays).reindex(columns=["invoice_no", "invoice_date", "amount", "payment_status", "eta_payment", "payment_date", "delivered_date"]), chosen["number"]),
                          hide_index=True, width="stretch")
         with st.expander("📎 File PO và chứng từ", expanded=done_mode):
             found = False
@@ -13630,7 +13673,7 @@ def render_po_register(bar=None):
     elif selected and mode == "PO NCC":
         _nr = [r for r in suppliers if safe_str(r.get("po_number")) == selected[1] and po_register_key(r.get("customer"), r.get("customer_po")) == selected[0]]
         if _nr: po_delete_btn(safe_str(_nr[0].get("customer")), selected[1], safe_str(_nr[0].get("supplier")), safe_str(_nr[0].get("customer_po")), key="regncc")
-        st.dataframe(pd.DataFrame(_nr), hide_index=True, width="stretch")
+        st.dataframe(po_stage_style(pd.DataFrame(_nr), ("po_number", "customer_po"), legend=False), hide_index=True, width="stretch")
     render_po_workflow_actions(chosen, selected[1] if selected else "")
 
 
@@ -18096,9 +18139,12 @@ if t4:
         _miss_ld = po_missing_logo_decl(st.session_state.po_main_df)
         if _miss_ld: _ap.caption(f"⚠️ {len(_miss_ld)} dòng chưa ghi Logo / Khai báo")
         _slot_po = sel_slot("po")
-        edited_po = st.data_editor(df_show, column_config=col_cfg, width="stretch", height=min(600, 35 * (len(df_show) + 1) + 40), hide_index=True,   # co theo số dòng (user 26/10)
-                                   _crm_edit_costs=True, _crm_cost_pct=lambda: po_cost_pct_bar((g_end, g_buy, g_tax, g_vat, g_mgmt, g_pay)),
-                                   key=f"po_editor_fix_string_fmt_{st.session_state.get('po_editor_ver', 0)}")
+        _ec = po_stage_colors().get(po_key((st.session_state.get("_po_edit_identity") or ("", ""))[1]))   # 17/11: PO đã lưu → khung bảng mang màu công đoạn
+        if _ec: st.markdown(f"<style>.st-key-po_edit_tint [data-testid=stDataFrame]{{border-left:6px solid {_ec}!important;box-shadow:inset 0 0 0 1px {_ec}, 0 0 0 1px {_ec}99!important;border-radius:10px}}</style>", unsafe_allow_html=True)
+        with st.container(key="po_edit_tint"):
+          edited_po = st.data_editor(df_show, column_config=col_cfg, width="stretch", height=min(600, 35 * (len(df_show) + 1) + 40), hide_index=True,   # co theo số dòng (user 26/10)
+                                     _crm_edit_costs=True, _crm_cost_pct=lambda: po_cost_pct_bar((g_end, g_buy, g_tax, g_vat, g_mgmt, g_pay)),
+                                     key=f"po_editor_fix_string_fmt_{st.session_state.get('po_editor_ver', 0)}")
 
         # Sync Logic
         df_new = edited_po[edited_po["No"] != "TOTAL"].reset_index(drop=True)
@@ -18564,7 +18610,7 @@ def render_urgent_wait():
             rows.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
                          "Giá trị": to_float(p.get("amount")) or None, "Hàng NCC về": f"{g}/{n}" if n else "chưa có PO NCC",
                          "Chờ (ngày)": (today - d).days if d else None})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+        st.dataframe(po_stage_style(pd.DataFrame(rows), legend="hd"), hide_index=True, width="stretch",
                      column_config={"Giá trị": st.column_config.NumberColumn("Giá trị (VND)", format="localized")})
         u1, u2 = st.columns([3, 1], vertical_alignment="bottom")
         with u1:
@@ -18623,10 +18669,10 @@ def render_receipts(pays, receipts):
                 except Exception as e: st.error(f"Lỗi ghi phiếu thu: {str(e)[:300]}")
         mine = [r for r in live if customer_match(cus, r.get("partner"))]
         if not mine: return
-        st.dataframe(pd.DataFrame([{"Số phiếu": r.get("receipt_no"), "Ngày thu": safe_str(r.get("receipt_date")), "PO": r.get("po_no") or "Trả trước",
+        st.dataframe(po_stage_style(pd.DataFrame([{"Số phiếu": r.get("receipt_no"), "Ngày thu": safe_str(r.get("receipt_date")), "PO": r.get("po_no") or "Trả trước",
                                     "Tiền": to_float(r.get("amount")), "Tiền tệ": r.get("currency"), "Tỷ giá": to_float(r.get("rate")),
                                     "VND": to_float(r.get("amount_vnd")), "Hình thức": r.get("method"), "Ghi chú": r.get("note")}
-                                   for r in sorted(mine, key=lambda r: safe_str(r.get("receipt_date")), reverse=True)]),
+                                   for r in sorted(mine, key=lambda r: safe_str(r.get("receipt_date")), reverse=True)]), legend="hd"),
                      hide_index=True, width="stretch", column_config={"Tiền": money, "VND": money})
         x1, x2 = st.columns([3, 1], vertical_alignment="bottom")
         dno = x1.selectbox("Xóa phiếu thu (công nợ mở lại)", sorted({safe_str(r.get("receipt_no")) for r in mine} - {""}, reverse=True),
@@ -18783,7 +18829,7 @@ def render_payments(one=False):
 
                 note("Cần hủy hoặc sửa công nợ? Liên hệ kế toán/quản trị; không xóa riêng dòng thanh toán khỏi PO.")
         with c2:
-            if not one: st.dataframe(df_pay_active.drop(columns=[c for c in ["id", "created_at"] if c in df_pay_active.columns]), width="stretch", hide_index=True)
+            if not one: st.dataframe(po_stage_style(df_pay_active.drop(columns=[c for c in ["id", "created_at"] if c in df_pay_active.columns]), ("po_no",), legend="hd"), width="stretch", hide_index=True)
     else:
         st.success("👏 Tuyệt vời! Không còn đơn nào nợ tiền/chưa xử lý.")
     if not one: render_paid_done(df_pay)
@@ -18891,7 +18937,7 @@ def render_paid_done(df_pay):
     with st.expander(f"✅ Đã thu xong ({len(df_h)} PO)", expanded=False):
         if df_h.empty: st.caption("Chưa có PO nào đã thu đủ tiền."); return
         note("Hồ sơ đầy đủ của PO đã xong (hóa đơn, biên bản, phiếu thu, trả NCC): Quản lý PO › ✅ Hoàn tất.")
-        st.dataframe(df_h.drop(columns=[c for c in ["id", "created_at"] if c in df_h.columns]), width="stretch", hide_index=True)
+        st.dataframe(po_stage_style(df_h.drop(columns=[c for c in ["id", "created_at"] if c in df_h.columns]), ("po_no",), legend="hd"), width="stretch", hide_index=True)
         with st.popover("⋯ Sửa trạng thái thu tiền…"):
             note("Chỉ đưa dòng đã chọn về 'Đợi thanh toán'. Không xóa công nợ khỏi lịch sử.")
             p_hist_idx = po_pick_one("Tìm PO đã thu", df_h.index.tolist(), key="sel_p_hist_edit",
@@ -19025,9 +19071,9 @@ def render_po_follow():
     visible_keys = {(safe_str(r.get("customer")).strip(), safe_str(r.get("po_no")).strip()) for r in show}
     groups = [g for g in chosen_groups if g["key"][:2] in visible_keys]
     groups.sort(key=lambda g: (g["days"] if g["pending"] and g["days"] is not None else big, g["key"][:2]))
-    st.dataframe(pd.DataFrame([{"Số PO":g["key"][1] or "(chưa có số)", "Khách":g["key"][0],
+    st.dataframe(po_stage_style(pd.DataFrame([{"Số PO":g["key"][1] or "(chưa có số)", "Khách":g["key"][0],
                                "Tình trạng giao hàng":g["status"], "Hạn giao":g["deadline"],
-                               "Tiến độ":g["label"]} for g in groups]),hide_index=True,width="stretch")
+                               "Tiến độ":g["label"]} for g in groups]), ("Số PO",), legend="trk"),hide_index=True,width="stretch")
     options = [json.dumps(g["key"],ensure_ascii=False) for g in groups]
     workflow_focus_selection("follow", options, "pf_detail_po", key_fn=lambda key: json.loads(key))
     pf_idx = {json.dumps(g["key"],ensure_ascii=False): " ".join(po_row_text(r) for r in g["items"]) for g in groups}
@@ -19176,7 +19222,7 @@ if t5:
         _related = [r for r in fetch_all_rows("crm_tracking") if r.get("order_type") == "KH" and po_register_key(r.get("partner"), r.get("po_no")) == po_register_key(_pc, _pn)]
         _related_suppliers = {(safe_str(r.get("supplier")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_supplier_orders") if po_register_key(r.get("customer"), r.get("customer_po")) == po_register_key(_pc, _pn)}
         _related += [r for r in fetch_all_rows("crm_tracking") if r.get("order_type") == "NCC" and (safe_str(r.get("partner")), safe_str(r.get("po_no"))) in _related_suppliers]
-        if _related: st.dataframe(pd.DataFrame(_related), hide_index=True, width="stretch")
+        if _related: st.dataframe(po_stage_style(pd.DataFrame(_related), ("po_no",), legend="trk"), hide_index=True, width="stretch")
         else: st.caption("PO này chưa có bản Tracking.")
         if st.button("Đóng tra cứu PO", key="po_tracking_close"):
             st.session_state.pop("_po_tracking_number", None); st.session_state.pop("_po_tracking_customer", None); st.rerun()
