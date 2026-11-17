@@ -1019,11 +1019,19 @@ div.st-key-quote_mode div[role="radiogroup"] > label:has(input:checked) p { colo
 [data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"] { box-shadow: inset 0 2px 4px rgba(0,0,0,.18); transition: border-color .15s, box-shadow .15s; }
 [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within, [data-baseweb="textarea"]:focus-within { border-color: #3DD6C3 !important;
   box-shadow: inset 0 2px 4px rgba(0,0,0,.18), 0 0 0 3px rgba(59,139,255,.22), 0 0 18px rgba(59,139,255,.25) !important; }
-/* Tab: gạch chân phát sáng */
-[data-baseweb="tab-list"] { gap: 6px; border-bottom: 1px solid var(--crm-edge); }
-[data-baseweb="tab-highlight"] { background: linear-gradient(90deg, #3DD6C3, #5B8CFF) !important; height: 3px !important; border-radius: 3px; box-shadow: 0 0 10px rgba(59,139,255,.8); }
-[data-baseweb="tab-border"] { display: none; }
-button[data-baseweb="tab"]:hover p, button[data-baseweb="tab"][aria-selected="true"] p { color: #E6EDF3; text-shadow: var(--crm-tshadow); }
+/* Tab con: khung kính bo tròn, tab đang chọn = viên xanh phát sáng; chữ nổi (anh Alex 17/11, phương án D) */
+[data-baseweb="tab-list"] { gap: 4px !important; padding: 5px !important; border: 1px solid var(--crm-edge) !important; border-radius: 14px;
+  background: var(--crm-glass2) !important; backdrop-filter: blur(10px); box-shadow: var(--crm-shadow) !important; width: fit-content; max-width: 100%; }
+[data-baseweb="tab-highlight"], [data-baseweb="tab-border"] { display: none !important; }
+button[data-baseweb="tab"] { border-radius: 10px !important; padding: 5px 10px !important; margin: 0 !important; height: auto !important; transition: background .15s, box-shadow .15s, transform .15s; }
+button[data-baseweb="tab"]:hover:not([aria-selected="true"]) { background: rgba(91,140,255,.12) !important; transform: translateY(-1px); }
+button[data-baseweb="tab"][aria-selected="true"] { background: linear-gradient(180deg, #4C8DFF 0%, #2F64E0 55%, #2453C2 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.45), inset 0 -2px 0 rgba(0,0,0,.25), 0 0 0 1px rgba(120,170,255,.6), 0 0 16px rgba(76,141,255,.75), 0 6px 14px -4px rgba(20,60,160,.9) !important; }
+button[data-baseweb="tab"] p { font-weight: 600 !important; text-shadow: var(--crm-tab-sh); }
+button[data-baseweb="tab"][aria-selected="true"] p { color: #FFFFFE !important; text-shadow: 0 1px 2px rgba(0,0,0,.45), 0 0 8px rgba(255,255,255,.25) !important; }
+button[data-baseweb="tab"]:hover:not([aria-selected="true"]) p { color: #E6EDF3; }
+.crm-sec h2 { font-weight: 800 !important; text-shadow: var(--crm-h-sh) !important; } .crm-sec h2 .crm-help { text-shadow: none !important; }
+.crm-eyebrow { text-shadow: 0 0 8px rgba(61,214,195,.45); }
 /* Menu xổ xuống, chip, chuông */
 [data-baseweb="menu"] li[aria-selected="true"], [data-baseweb="menu"] li:hover { background: #1A2531 !important; }
 .crm-chip { font-weight: 500; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); transition: transform .15s; } .crm-chip:hover { transform: translateY(-1px); }
@@ -1187,11 +1195,12 @@ button[data-baseweb="tab"]:hover p, button[data-baseweb="tab"][aria-selected="tr
 # Bóng / kính / ánh nền khác nhau giữa theme tối và sáng (rgba không đổi được qua PALETTE)
 _CSS_VARS = {"dark": "--crm-glass:rgba(17,28,50,.62);--crm-glass2:rgba(26,42,74,.55);--crm-glass-solid:rgba(16,26,46,.92);--crm-edge:rgba(130,170,255,.17);"
                      "--crm-hi:rgba(255,255,255,.10);--crm-grid:rgba(130,170,255,.035);--crm-tshadow:0 2px 10px rgba(59,139,255,.25);"
+                     "--crm-tab-sh:0 1px 2px rgba(0,0,0,.6);--crm-h-sh:0 1px 0 rgba(255,255,255,.2),0 2px 3px rgba(0,0,0,.55),0 6px 16px rgba(0,0,0,.55),0 0 24px rgba(120,170,255,.25);"
                      "--crm-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.25);"
                      "--crm-shadow-lg:inset 0 1px 0 rgba(255,255,255,.10),0 22px 48px -14px rgba(0,0,0,.7),0 0 0 1px rgba(59,139,255,.22);"
                      "--crm-glow1:rgba(47,155,255,.24);--crm-glow2:rgba(88,213,255,.12);--crm-glow3:rgba(232,200,157,.10);--crm-sun:rgba(232,200,157,.16);--crm-mullion:rgba(189,235,255,.025);",
              "light": "--crm-glass:rgba(255,255,255,.66);--crm-glass2:rgba(255,255,255,.78);--crm-glass-solid:rgba(255,255,255,.95);--crm-edge:rgba(37,99,235,.15);"
-                      "--crm-hi:rgba(255,255,255,.95);--crm-grid:rgba(37,99,235,.045);--crm-tshadow:none;"
+                      "--crm-hi:rgba(255,255,255,.95);--crm-grid:rgba(37,99,235,.045);--crm-tshadow:none;--crm-tab-sh:none;--crm-h-sh:0 1px 0 #fff,0 3px 8px rgba(30,64,175,.18);"
                       "--crm-shadow:inset 0 1px 0 #fff,0 10px 28px -12px rgba(30,64,175,.25),0 2px 6px rgba(16,24,40,.06);"
                       "--crm-shadow-lg:inset 0 1px 0 #fff,0 20px 40px -14px rgba(30,64,175,.35),0 0 0 1px rgba(37,99,235,.18);"
                       "--crm-glow1:rgba(59,130,246,.16);--crm-glow2:rgba(34,211,238,.12);--crm-glow3:rgba(245,181,74,.10);--crm-sun:rgba(244,196,106,.18);--crm-mullion:rgba(37,99,235,.03);"}
