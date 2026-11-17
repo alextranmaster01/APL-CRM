@@ -16006,14 +16006,8 @@ if t3:
         st.button("✕ Đóng" if _q_panel else "▾", key="toggle_panel_q", help="Ẩn bảng lịch sử" if _q_panel else "Hiện bảng lịch sử",
                   on_click=panel_cb("_panel_q", None if _q_panel else "history"))
       if _q_panel:
-        h_view, h_search, h_admin = st.tabs(["📂 Xem / nạp báo giá cũ", "🔎 Tra cứu & trạng thái", "🛠️ Quản trị"])
+        h_view, h_search = st.tabs(["📂 Xem / nạp báo giá cũ", "🔎 Tra cứu & trạng thái"])   # 17/11 anh Alex: bỏ tab "Quản trị" (không có tác dụng)
     if _q_panel:
-      with h_admin:
-          # Xóa hết: mật khẩu CÁ NHÂN của người bấm (quyền danger) + ghi nhật ký – giống mọi nút xóa khác (user 30/10)
-          if not can("danger"): st.caption("Chỉ Giám đốc / Admin được xóa toàn bộ lịch sử báo giá.")
-          else:
-              st.info("Dùng ⚠️ Reset tab này (cuối menu trái) để xoá lịch sử kèm bản chụp và khôi phục an toàn.")
-
       with h_search:
           c_src1, c_src2 = st.columns(2)
           search_kw = c_src1.text_input("Nhập từ khóa", help="Tìm kiếm trong lịch sử")
