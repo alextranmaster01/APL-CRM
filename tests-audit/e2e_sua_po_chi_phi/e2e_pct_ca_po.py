@@ -20,6 +20,8 @@ with sync_playwright() as pw:
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p, 6000)
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
     gfind(p, "AN-1", wait)
+    g0 = p.locator("[data-testid=stDataFrame]:visible").filter(has_text="AN-1").first; bb0 = g0.bounding_box()   # quy tắc 15/11: tick PO mới hiện nút Sửa
+    p.mouse.move(bb0["x"] + 18, bb0["y"] + 55); p.wait_for_timeout(300); p.mouse.click(bb0["x"] + 18, bb0["y"] + 55); wait(p)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 5000)
     open_card(p)
     before = card(p); p.get_by_text("khoản chi phí").first.scroll_into_view_if_needed(); p.screenshot(path=out + "p1_truoc.png")
@@ -30,12 +32,16 @@ with sync_playwright() as pw:
     res = dict(o_end_user_ban_dau=start, end_truoc="90,000" in before, end_sau="180,000" in after, buyer_giu="160,000" in after,
                o_sau=p.locator("input[aria-label='End user (%)']").last.input_value(), loi=p.locator("[data-testid=stException]").count())
     # 💾 Lưu chi phí rồi mở lại PO: số mới phải nằm trong dữ liệu gốc (crm_shared_history.full_data = nguồn Chi phí/Dashboard)
-    p.get_by_role("button", name="Lưu chi phí").first.click(); wait(p, 6000)
-    msg = p.locator("[data-testid=stAlert]").filter(has_text="Đã cập nhật chi phí").count()
+    p.get_by_role("button", name="Lưu chi phí").first.click()
+    try: p.locator("[data-testid=stToast]").filter(has_text="Đã cập nhật chi phí").first.wait_for(timeout=20000); msg = 1   # 15/11: báo đã lưu = toast tự tắt
+    except Exception: msg = 0
+    wait(p, 3000)
     p.screenshot(path=out + "p3_luu.png", full_page=True)
     p.goto("http://localhost:8598/?s=tok-audit_gd"); wait(p, 6000)   # phiên mới: đọc lại từ DB
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
     gfind(p, "AN-1", wait)
+    g0 = p.locator("[data-testid=stDataFrame]:visible").filter(has_text="AN-1").first; bb0 = g0.bounding_box()   # quy tắc 15/11: tick PO mới hiện nút Sửa
+    p.mouse.move(bb0["x"] + 18, bb0["y"] + 55); p.wait_for_timeout(300); p.mouse.click(bb0["x"] + 18, bb0["y"] + 55); wait(p)
     p.get_by_role("button", name="Sửa PO khách").first.click(); wait(p, 5000)
     open_card(p); reopened = card(p); p.screenshot(path=out + "p4_mo_lai.png")
     res.update(bao_luu=msg, mo_lai_end="180,000" in reopened, mo_lai_o=p.locator("input[aria-label='End user (%)']").last.input_value(),
