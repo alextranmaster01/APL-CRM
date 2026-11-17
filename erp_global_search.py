@@ -46,7 +46,7 @@ SOURCES = (
     ('crm_customs_valuation_batches', 'Đợt phân bổ nhập khẩu', 'Tracking'),
     ('crm_company_expenses', 'Chi phí', 'Chi phí'),
 )
-FIELDS = set('customer customer_name customer_po partner supplier supplier_name short_name eng_name name title number po_no po_number supplier_po item_code item_name specs specification specifications sku alias_code code hev_code imv_code part_number model serial_no job_key quote_no invoice_no doc_no doc_type file_name awb awb_no tracking_no project_code project_name description note notes hs_code hs name_vn name_en cust_code supp_code customer_code tax_code brand manufacturer unit status date history_id'.split())
+FIELDS = set('customer customer_name customer_po partner supplier supplier_name short_name eng_name name title number po_no po_number supplier_po item_code item_name specs specification specifications sku alias_code code hev_code imv_code part_number model serial_no job_key quote_no invoice_no doc_no doc_type file_name awb awb_no tracking_no ref_no project_code project_name description note notes hs_code hs name_vn name_en cust_code supp_code customer_code tax_code brand manufacturer unit status date history_id'.split())
 FIELDS.update('part_no part_no_ manufacturer_part_number item_description product_name product_code ma_hang ten_hang quy_cach hs_description declaration_no shipment_no bill_no draft_key decl_no declaration_no customer_key current_po supplier_name item_description'.split())
 CODE_FIELDS = ('sku', 'item_code', 'alias_code', 'hev_code', 'imv_code', 'part_number')
 NESTED = {'config_data', 'items', 'rows', 'lines', 'quote_df', 'data', 'order_data', 'full_data', 'params', 'line_items'}
