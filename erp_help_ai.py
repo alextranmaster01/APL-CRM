@@ -175,6 +175,7 @@ def ask_gemini(q, page_now, guide_txt, _key, model="", timeout=None):
             except RuntimeError as exc:   # 17/11: 503 quá tải / 429 hết hạn mức của 1 model → thử model khác, không bỏ cuộc ngay
                 if not str(exc)[:3] in ("429", "500", "502", "503", "504"): raise
                 busy.append(exc); _GOOD[:] = [n for n in _GOOD if n != m]
+                if len(busy) >= 2: raise exc   # tối đa 1 model dự phòng: không đốt thêm hạn mức
                 recovery = next((n for n in ("gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest") if n not in seen and n not in pending), None)
                 if recovery: pending.insert(0, recovery)
                 continue
@@ -228,13 +229,29 @@ def _secret(name):
         return str(v or "").strip().strip('"').strip()
     except Exception: return ""
 
+_QUOTA = {"until": 0.0}   # 17/11: hết hạn mức → nhớ trong tiến trình, không gọi Gemini lại cho tới khi hết hạn chờ
+
+def quota_out():
+    return time.time() < _QUOTA["until"]
+
+def mark_quota(err):
+    """429: hạn mức theo phút → nghỉ 60s; theo ngày → nghỉ 1 giờ."""
+    e = str(err)
+    if e.startswith("429"): _QUOTA["until"] = time.time() + (3600 if re.search(r"per ?day|daily|PerDay", e, re.I) else 60)
+
+def google_url(q):
+    from urllib.parse import quote_plus
+    return "https://www.google.com/search?q=" + quote_plus((q or "").strip())
+
+QUOTA_MSG = "Gemini hết hạn mức miễn phí – Admin bật thanh toán (billing) cho key ở aistudio.google.com để dùng không giới hạn"
+
 def why(err):
     """Lý do Gemini chưa chạy, bằng chữ dễ hiểu (hiện nhỏ dưới câu trả lời)."""
     e = str(err)
     if isinstance(err, httpx.TimeoutException): return "Gemini trả lời quá chậm (vượt thời gian chờ sau khi thử model dự phòng); đang hiển thị hướng dẫn có sẵn"
     if not e: return ""
     if "API key not valid" in e or e.startswith("400"): return "key Gemini sai – dán lại đúng key trong Secrets rồi Reboot app"
-    if e.startswith("429"): return "Gemini hết hạn mức miễn phí, thử lại sau ít phút"
+    if e.startswith("429"): return QUOTA_MSG
     if e.startswith("403"): return "key Gemini bị chặn hoặc chưa bật Gemini API cho project của key"
     if e.startswith("timeout"): return "Gemini trả lời quá chậm, thử hỏi lại"
     if e.startswith(("500", "502", "503", "504")): return "dịch vụ Gemini tạm thời lỗi hoặc quá tải; đang hiển thị hướng dẫn có sẵn"
@@ -269,6 +286,7 @@ def answer(q, page_now=""):
     hits = search(q, secs, 4)
     key = _secret("GEMINI_API_KEY")
     err = "" if key else "chưa thấy GEMINI_API_KEY trong Secrets"
+    if key and quota_out(): key, err = "", QUOTA_MSG   # đang hết hạn mức: 0 lần gọi API, trả từ khoá + link Google
     if key and is_code(q) and not _strong(q, hits):   # 17/11 anh Alex: gõ mã hàng/part number → đi thẳng Google, không hỏi hướng dẫn
         r = _web(q, page_now)
         if r.get("src") == "web": return r
@@ -288,11 +306,14 @@ def answer(q, page_now=""):
             if a: return {"text": a, "page": pg or (sec["page"] if sec and sec["page"] != "-" else _page(hits)), "src": "ai",
                           "imgs": sec["imgs"] if sec else []}
         except Exception as e:
-            err = why(e)   # hết hạn mức / mạng lỗi / key sai → tìm từ khoá + báo lý do
-            if not hits:   # hướng dẫn không có gì → thử Google (model khác, có thể còn chạy)
+            mark_quota(e); err = why(e)   # hết hạn mức / mạng lỗi / key sai → tìm từ khoá + báo lý do
+            if not hits and not quota_out():   # hướng dẫn không có gì → thử Google (model khác, có thể còn chạy)
                 r = _web(q, page_now)
                 if r.get("src") == "web": return r
-    if not hits: return {"text": "Chưa tìm thấy trong hướng dẫn. Thử gõ khác (vd: \"đặt hàng NCC\", \"xuất hóa đơn\") hoặc hỏi Giám đốc/Admin.", "page": None, "src": "none", "err": err}
+    if not hits:
+        t = ("Mã hàng này không có trong hướng dẫn app – bấm 🔎 Mở Google bên dưới để tra." if is_code(q) else
+             "Chưa tìm thấy trong hướng dẫn. Thử gõ khác (vd: \"đặt hàng NCC\", \"xuất hóa đơn\"), bấm 🔎 Mở Google, hoặc hỏi Giám đốc/Admin.")
+        return {"text": t, "page": None, "src": "none", "err": err}
     h = hits[0]
     return {"text": f"**{h['title']}**\n\n{h['text']}", "page": _page(hits), "src": "kw", "err": err, "imgs": h["imgs"]}
 
@@ -327,11 +348,14 @@ def _ask_dialog(nav_pages, labels, page_now):
     if pg in nav_pages and pg != page_now and st.button(f"➡ Mở tab {labels.get(pg, pg)}", key="help_go", type="primary"):
         st.session_state["_pending_nav"] = pg; st.rerun()   # chạy lại cả app → hộp tự đóng, sang đúng tab
     if a["src"] != "ai": st.caption("Tìm theo từ khoá trong hướng dẫn" + (f" · Gemini chưa chạy: {a['err']}" if a.get("err") else "."))
-    if a.get("q") and st.button("🌐 Tìm thêm trên Google", key="help_web", type="tertiary"):
+    if a.get("q") and (quota_out() or not _secret("GEMINI_API_KEY")):   # hết hạn mức: mở Google sẵn từ khoá, 0 lần gọi API
+        st.link_button("🔎 Mở Google tìm: " + a["q"][:40], google_url(a["q"]))
+    elif a.get("q") and st.button("🌐 Tìm thêm trên Google", key="help_web", type="tertiary"):
         import erp_web_search as W
         with st.spinner("Đang tìm trên Google…"):
             w = W.web_search(a["q"])
-        if "err" in w: st.caption("Chưa tìm được trên Google: " + w["err"])
+        if "err" in w:
+            st.caption("Chưa tìm được trên Google: " + w["err"]); st.link_button("🔎 Mở Google tìm: " + a["q"][:40], google_url(a["q"]))
         else: st.session_state["_help_ans"] = {**w, "q": a["q"]}; st.rerun(scope="fragment")
     if a["src"] != "ai" and "Người dùng" in nav_pages:
         if st.button("Kiểm tra kết nối Gemini", key="help_check_gemini"):
