@@ -2136,12 +2136,26 @@ html body .stApp [data-testid=stLayoutWrapper]:has(>.st-key-crm_header),
 html body .stApp [data-testid=stElementContainer]:has(>.st-key-crm_header),
 html body .stApp .block-container [data-testid=stVerticalBlock]>.st-key-crm_header{position:sticky !important;top:0 !important;z-index:999 !important}
 html body .stApp .st-key-crm_header{padding-right:400px !important;background-color:var(--sti-midnight,rgb(10,22,38)) !important}
+}
+</style>
+"""
+
+# 17/11 anh Alex (điện thoại): huy hiệu Running cam hiện ở MỌI cỡ màn; khối Cấu hình chi phí & Công thức giá Báo giá xuống dòng vừa màn.
+V4_STYLE += r"""
+<style id="apl-dien-thoai-20261117">
 html body .stApp [data-testid=stStatusWidget]:has([data-testid=stStatusWidgetRunningIcon]){visibility:visible !important;opacity:1 !important;display:flex !important;align-items:center !important;gap:4px !important;background:rgb(255,176,32) !important;border-radius:8px !important;padding:0 8px 0 4px !important;height:26px !important;box-shadow:0 0 0 2px rgba(255,255,255,.5),0 0 14px rgba(255,176,32,.75) !important}
 html body .stApp [data-testid=stStatusWidget]:has([data-testid=stStatusWidgetRunningIcon])::after{content:"Đang chạy…";color:rgb(27,19,0);font:700 12.5px/1 Inter,sans-serif;white-space:nowrap}
 html body .stApp [data-testid=stStatusWidget] button{order:3 !important}
 html body .stApp [data-testid=stStatusWidget]::after{order:2}
 html body .stApp [data-testid=stStatusWidget] svg{color:rgb(27,19,0) !important;opacity:1 !important}
 html body .stApp [data-testid=stStatusWidget] :is(label,span,p,button){color:rgb(27,19,0) !important;font-weight:700 !important}
+@media (max-width:768px){
+html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock]{flex-wrap:wrap !important;row-gap:4px !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]{flex:1 1 calc(50% - 6px) !important;width:calc(50% - 6px) !important;min-width:calc(50% - 6px) !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]:is(:has([class*=st-key-q_z2_]),:has([class*=st-key-q_z3_])){flex:1 1 100% !important;width:100% !important;min-width:100% !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock]:has(.q-zone-h){display:none !important}
+html body .stApp .st-key-q_cfg_box [class*=st-key-q_z2_],html body .stApp .st-key-q_cfg_box [class*=st-key-q_z3_]{border-left:0 !important;padding-left:0 !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stWidgetLabel] p{white-space:normal !important}
 }
 </style>
 """
