@@ -1938,3 +1938,174 @@ html body .stApp.stApp [data-testid="stRadio"] label:not(:has(input:disabled)) p
 
 </style>
 """
+
+
+# 17/11 anh Alex: mỗi tab vừa mở phải vừa 1 màn ở zoom 100% (màn anh 1920x1080, Windows 150% = 1280x577 CSS).
+# Chỉ bố cục/khoảng cách, không đổi màu. Đo: tests-audit/e2e_vua_1_man/do_cao.py. Handoff: handoff/HANDOFF_20261117_vua-1-man-zoom-100.md
+V4_STYLE += r"""
+<style id="apl-vua-1-man-20261117">
+@media (min-width:769px) {
+
+html body .stApp .block-container{padding:0 1.1vw 10px !important}
+html body .stApp [data-testid=stHeader]{height:0 !important;min-height:0 !important}
+html body .stApp .block-container [data-testid=stVerticalBlock]{gap:6px !important}
+/* thanh dau sat mep tren, chua cho Share/☆/✏ cua Streamlit Cloud ben phai */
+html body .stApp .st-key-crm_header{margin:0 0 2px 0 !important;width:calc(100% - 150px) !important;padding:2px 8px !important;min-height:0 !important;border-radius:10px !important}
+html body .stApp .st-key-crm_header button{min-height:28px !important;max-height:30px !important;padding:2px 8px !important}
+html body .stApp .st-key-crm_header [data-baseweb=select]>div{min-height:28px !important}
+/* tieu de: nhan nho + ten tab cung 1 hang */
+html body .stApp .crm-sec{flex-direction:row !important;align-items:center !important;gap:10px !important;margin:0 !important}
+html body .stApp .crm-sec h2{font-size:18px !important;line-height:1.2 !important}
+html body .stApp .crm-eyebrow{font-size:10.5px !important;order:2;opacity:.85}
+/* o nhap / chon / nut thap hon */
+html body .stApp .block-container :is([data-baseweb=select]>div,[data-baseweb=input],[data-baseweb=base-input],[data-testid=stDateInput] [data-baseweb=input]){min-height:32px !important}
+html body .stApp .block-container :is([data-baseweb=input] input,[data-baseweb=base-input] input){padding-top:4px !important;padding-bottom:4px !important}
+html body .stApp .block-container [data-baseweb=select]>div>div{padding-top:2px !important;padding-bottom:2px !important}
+html body .stApp .block-container :is(.stButton,.stDownloadButton,[data-testid=stPopover]) button{min-height:32px !important;padding-top:2px !important;padding-bottom:2px !important}
+html body .stApp .block-container [data-testid=stWidgetLabel]{min-height:0 !important;margin-bottom:1px !important}
+html body .stApp .block-container [data-testid=stWidgetLabel] p{font-size:13px !important;line-height:1.25 !important}
+/* tab con / segmented */
+html body .stApp .block-container :is([data-testid=stButtonGroup],[data-testid=stSegmentedControl]) button{min-height:30px !important;padding-top:2px !important;padding-bottom:2px !important}
+html body .stApp .block-container [data-baseweb=tab-list]{margin-bottom:0 !important}
+html body .stApp .block-container [data-baseweb=tab]{height:32px !important;min-height:0 !important;padding-top:2px !important;padding-bottom:2px !important}
+html body .stApp .block-container [data-baseweb=tab-panel]{padding-top:6px !important}
+/* expander gon */
+html body .stApp .block-container [data-testid=stExpander] summary{padding-top:5px !important;padding-bottom:5px !important}
+html body .stApp .block-container [data-testid=stExpanderDetails]{padding-top:4px !important;padding-bottom:8px !important}
+/* dong chu nho / caption sat nhau */
+html body .stApp .block-container [data-testid=stCaptionContainer]{margin:0 !important;padding:0 !important;line-height:1.3 !important}
+html body .stApp .block-container [data-testid=stMarkdownContainer] p{margin-bottom:0 !important}
+html body .stApp .block-container [data-testid=stRadio] [role=radiogroup]{min-height:0 !important;gap:4px 18px !important}
+html body .stApp .block-container [data-testid=stRadio] label{padding:0 !important;min-height:0 !important}
+/* khung (container border) bot dem */
+html body .stApp .block-container [data-testid=stVerticalBlockBorderWrapper]>div,html body .stApp .block-container [data-testid=stLayoutWrapper]>[data-testid=stVerticalBlock][class*=border]{padding:8px 10px !important}
+/* the KPI thap hon */
+html body .stApp [data-testid=stMetric],html body .stApp .crm-kpi{min-height:0 !important;padding-top:8px !important;padding-bottom:8px !important}
+html body .stApp [class*="st-key-qa_"] button{min-height:56px !important}
+html body .stApp .crm-greet h1{font-size:24px !important;margin:0 !important}
+html body .stApp .crm-sec{min-height:28px}
+html body .stApp .crm-sec h2{line-height:28px !important}
+/* Bao gia: the CHI PHI 1 hang (nhan + 8 khoan + Tai chinh) */
+html body .stApp [class*=st-key-cost_card_]{padding:4px 10px !important}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stVerticalBlock],html body .stApp [class*=st-key-cost_card_][data-testid=stVerticalBlock]{flex-direction:row !important;flex-wrap:wrap;align-items:center}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(>[data-testid=stHorizontalBlock]){flex:0 0 340px;order:2}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has([data-testid=stExpander]){flex:1 1 300px;order:1}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(details[open]){flex-basis:100%;order:3}
+html body .stApp [class*=st-key-cost_card_] [data-testid=stHorizontalBlock]{flex-wrap:nowrap !important;align-items:center}
+html body .stApp [class*=st-key-cost_card_] [data-testid=stExpander]{flex:1 1 50%}
+html body .stApp [class*=st-key-cost_card_] [data-testid=stExpander]:has(details[open]){flex-basis:100%}
+html body .stApp .crm-selhint{font-size:12px;line-height:1.2}
+html body .stApp [class*=st-key-selslot_]{min-height:0 !important;gap:2px !important}
+html body .stApp .block-container [data-testid=stCheckbox] label,html body .stApp .block-container [data-testid=stToggle]{min-height:0 !important}
+/* select: chu can giua, chip khong cat */
+html body .stApp .block-container [data-baseweb=select]>div{align-items:center !important}
+html body .stApp .block-container [data-baseweb=tag]{max-width:none !important}
+html body .stApp .block-container [data-baseweb=tag] span{max-width:none !important;overflow:visible !important}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(>[data-testid=stHorizontalBlock]){flex:0 0 auto !important}
+html body .stApp [class*=st-key-cost_card_] [data-testid=stColumn]{width:auto !important;flex:0 0 auto !important;min-width:0 !important}
+html body .stApp [class*=st-key-cost_card_] [data-testid=stPopover] button{white-space:nowrap !important;min-width:110px}
+html body .stApp .block-container [data-testid=stHorizontalBlock]:has([data-testid=stToggle]){align-items:center !important}
+html body .stApp .block-container [data-testid=stToggle] label{padding:0 !important}
+html body .stApp .st-key-crm_header{min-height:0 !important}
+html body .stApp .st-key-crm_header button{min-height:26px !important;max-height:28px !important}
+html body .stApp .crm-sec{margin-bottom:2px !important}
+html body .stApp .crm-sec{margin-bottom:12px !important}
+html body .stApp .st-key-crm_header [data-testid=stHorizontalBlock]{min-height:0 !important}
+html body .stApp .st-key-crm_header .v4-head-location,html body .stApp .st-key-crm_header p{line-height:1.15 !important;margin:0 !important}
+html body .stApp .block-container .st-key-crm_header :is(.stButton,.stDownloadButton,[data-testid=stPopover]) button{min-height:28px !important;height:28px !important}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has([data-testid=stExpander]){min-width:0;flex:1 1 auto !important}
+html body .stApp [class*=st-key-cost_card_] > *{flex:0 0 100%;order:5}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has([data-testid=stExpander]){flex:1 1 0 !important;order:1}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(details[open]){flex:0 0 100% !important;order:3}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper]:has(>[data-testid=stHorizontalBlock]){width:auto !important;flex:0 0 auto !important;order:2 !important}
+html body .stApp [class*=st-key-cost_card_] > [data-testid=stLayoutWrapper] > [data-testid=stHorizontalBlock]{width:auto !important}
+/* Trung tam: the KPI thap, khoi gon */
+html body .stApp .v4-kpi{min-height:0 !important;padding:7px 12px !important;gap:2px !important;margin:0 !important}
+html body .stApp .v4-overview-heading{margin:0 !important;padding:0 !important}
+html body .stApp :is(.st-key-v4_priority,.st-key-v4_my_today,.st-key-v4_workflow,.st-key-v4_tracking,.st-key-v4_customer_share,.st-key-v4_fin_trend,.st-key-v4_recent,.st-key-v4_status,.st-key-v4_shortcuts){padding:6px 10px !important;min-height:0 !important}
+html body .stApp .st-key-v4_command_home [data-testid=stVerticalBlock]{gap:6px !important}
+/* Dashboard: loi chao nho, the KPI thap */
+html body .stApp .crm-hero h1{font-size:22px !important;line-height:1.2 !important;margin:0 !important;padding:0 !important}
+html body .stApp .crm-kpi{min-height:0 !important;padding:8px 12px !important}
+html body .stApp .crm-kpi .ico{width:34px !important;height:34px !important}
+html body .stApp .crm-kpi .val{font-size:20px !important}
+html body .stApp .sti-date-pill{padding:4px 10px !important}
+html body .stApp [data-testid=stForm]{padding:8px 10px !important}
+html body .stApp .block-container div.crm-kpi.crm-kpi{min-height:84px !important;height:auto !important;padding:8px 12px 10px !important}
+html body .stApp .block-container div.crm-kpi.crm-kpi .ico{top:8px !important;right:8px !important;bottom:auto !important;width:30px !important;height:30px !important;opacity:.8}
+html body .stApp .block-container div.crm-kpi.crm-kpi::after,html body .stApp .block-container div.crm-kpi.crm-kpi::before{display:none !important}
+html body .stApp [data-testid=stHorizontalBlock]:has(.crm-hero){align-items:center !important}
+/* Dashboard: loi chao + ngay + Quan tri 1 hang; dong giai thich chi phi -> vao ⓘ; nhan "Nam" vao trong o */
+html body .stApp .crm-hero{margin-bottom:8px !important}
+html body .stApp [data-testid=stHorizontalBlock]:has(.crm-hero) > [data-testid=stColumn]:last-child > [data-testid=stVerticalBlock]{flex-direction:row !important;align-items:center;justify-content:flex-end}
+html body .stApp .sti-date-pill{white-space:nowrap !important}
+/* === DOT 2 === */
+/* Menu trai: logo + tab sat tren, nut 1 dong */
+html body .stApp [data-testid=stSidebarHeader]{height:0 !important;min-height:0 !important;padding:0 !important;overflow:visible}
+html body .stApp [data-testid=stSidebarCollapseButton]{position:absolute !important;top:10px;right:8px;z-index:5}
+html body .stApp [data-testid=stSidebarUserContent]{padding-top:6px !important}
+html body .stApp .crm-sbbrand{padding:0 4px 4px !important}
+html body .stApp .crm-sbgrp{padding:8px 10px 3px !important}
+html body .stApp [data-testid=stSidebar] [data-testid=stVerticalBlock]{gap:4px !important}
+html body .stApp [data-testid=stSidebar] [class*="st-key-sb_nav_"] button{min-height:34px !important;padding:2px 10px !important}
+html body .stApp [data-testid=stSidebar] div[class*="st-key-sb_nav_"] div.stButton > button p{white-space:nowrap !important;font-size:13.5px !important}
+/* Dashboard: luoi deu */
+html body .stApp [data-testid=stHorizontalBlock]:has(.crm-kpi){align-items:stretch !important}
+html body .stApp [data-testid=stHorizontalBlock]:has(.crm-kpi) > [data-testid=stColumn] :is([data-testid=stVerticalBlock],[data-testid=stElementContainer],[data-testid=stMarkdown],[data-testid=stMarkdown]>div,[data-testid=stMarkdownContainer]){height:100% !important}
+html body .stApp .block-container div.crm-kpi.crm-kpi{height:100% !important;min-height:96px !important;box-sizing:border-box;display:flex;flex-direction:column}
+html body .stApp .block-container div.crm-kpi.crm-kpi .lbl{min-height:2.5em;line-height:1.25}
+html body .stApp [data-testid=stHorizontalBlock]:has([class*=st-key-card_dash_]){align-items:stretch !important}
+html body .stApp [data-testid=stColumn]:has(>[data-testid=stVerticalBlock]>[data-testid=stLayoutWrapper]>[class*=st-key-card_dash_]) > [data-testid=stVerticalBlock]{height:100% !important}
+html body .stApp [data-testid=stLayoutWrapper]:has(>[class*=st-key-card_dash_]){flex:1 1 auto !important;height:100% !important}
+html body .stApp [class*=st-key-card_dash_]{height:100% !important;box-sizing:border-box;padding:12px 14px !important}
+html body .stApp [class*=st-key-card_dash_] :is(h2,h3,.crm-sec h2){font-size:15px !important;line-height:1.3 !important}
+html body .stApp [class*=st-key-card_dash_] .crm-eyebrow{display:none !important}
+html body .stApp [class*=st-key-card_dash_] .crm-sec{margin-bottom:4px !important;min-height:0}
+html body .stApp [class*=st-key-card_dash_] [data-testid=stCaptionContainer] p{line-height:1.35 !important}
+html body .stApp [data-testid=stSidebar] [class*="st-key-sb_nav_"] button{padding-left:6px !important;padding-right:6px !important}
+html body .stApp [data-testid=stSidebar] div[class*="st-key-sb_nav_"] div.stButton > button p{font-size:12.5px !important}
+html body .stApp [data-testid=stSidebar] [class*="st-key-sb_nav_"] button::before{width:20px !important;height:20px !important;margin-right:6px !important}
+html body .stApp .crm-sbbrand{padding-right:34px !important}
+html body .stApp [data-testid=stSidebarCollapseButton]{top:14px !important;right:4px !important}
+html body .stApp .crm-sbgrp{line-height:1.2;margin-top:2px}
+html body .stApp [class*=st-key-card_dash_]{overflow:hidden}
+html body .stApp [class*=st-key-card_dash_] [data-baseweb=tab]{padding:0 8px !important;font-size:12.5px !important}
+html body .stApp [class*=st-key-card_dash_] [data-baseweb=tab] p{font-size:12.5px !important}
+html body .stApp [class*=st-key-card_dash_] [data-testid=stMarkdownContainer]{margin-bottom:0 !important}
+html body .stApp [class*=st-key-card_dash_] .crm-sec{padding-top:2px}
+html body .stApp .crm-sbbrand{font-size:19px !important;white-space:nowrap !important;padding-right:28px !important}
+html body .stApp .crm-sbbrand .crm-logo{width:34px !important;height:34px !important}
+html body .stApp .crm-sbgrp{padding:10px 10px 7px !important}
+html body .stApp [data-testid=stLayoutWrapper]:has(>[data-testid=stHorizontalBlock] .crm-kpi){margin-bottom:2px !important}
+html body .stApp [class*=st-key-card_dash_] [data-baseweb=tab-list]{flex-wrap:wrap !important}
+html body .stApp .sti-date-pill{width:auto !important;min-width:max-content !important}
+html body .stApp .block-container div.crm-kpi.crm-kpi{min-height:88px !important;padding-top:6px !important;padding-bottom:6px !important}
+html body .stApp [class*=st-key-card_dash_] [data-baseweb=tab-list]{overflow:visible !important;width:100% !important}
+html body .stApp [class*=st-key-card_dash_] [data-baseweb=tab-list] > *{flex-shrink:1}
+html body .stApp .st-key-subtab_dash_chart [role=radiogroup] > label{padding:3px 6px !important}
+html body .stApp .st-key-subtab_dash_chart [role=radiogroup] > label p{font-size:12px !important}
+html body .stApp [class*=st-key-card_dash_]{padding:10px 12px !important}
+html body .stApp [class*=st-key-card_dash_] [data-testid=stVerticalBlock]{gap:4px !important}
+html body .stApp .block-container div.crm-kpi.crm-kpi{min-height:92px !important}
+/* Dot 3: nhan nhom menu trai sat nhom cua no, cach nhom tren */
+html body .stApp [data-testid=stSidebar] [data-testid=stMarkdownContainer]{margin-bottom:0 !important}
+html body .stApp [data-testid=stSidebar] [data-testid=stElementContainer]:has(.crm-sbgrp){margin:0 !important}
+html body .stApp .crm-sbgrp{padding:12px 10px 1px !important;margin:0 !important;line-height:14px !important}
+html body .stApp .crm-sbgrp:first-of-type{}
+/* Dot 3: dong chu mo ta sat khoi no mo ta (bang/danh sach ben duoi), cach khoi tren */
+html body .stApp .block-container [data-testid=stCaptionContainer] p{margin:0 !important;padding:0 !important;line-height:1.35 !important}
+html body .stApp .block-container [data-testid=stElementContainer]:has(>[data-testid=stCaptionContainer]){margin-top:3px !important;margin-bottom:-4px !important}
+html body .stApp .block-container [data-testid=stCaptionContainer]{min-height:0 !important}
+html body .stApp .v4-overview-heading{margin-bottom:8px !important;display:block}
+html body .stApp .crm-sbbrand{padding-bottom:0 !important;margin-bottom:-6px !important}
+html body .stApp .block-container [data-testid=stForm]{margin-top:4px !important}
+/* Phần tử ẩn (stEmpty, iframe 0px, markdown chỉ chứa thẻ style/link) không chiếm khoảng cách đầu trang */
+html body .stApp .block-container > div > [data-testid=stVerticalBlock] > [data-testid=stElementContainer]:is(:has(> [data-testid=stEmpty]),:has(> [data-testid=stIFrame]),:has(> [data-testid=stMarkdown]):not(:has([data-testid=stMarkdownContainer] > :not(style,link)))){margin-bottom:-6px !important}
+html body .stApp .block-container > [data-testid=stVerticalBlock] > [data-testid=stElementContainer]:is(:has(> [data-testid=stEmpty]),:has(> [data-testid=stIFrame]),:has(> [data-testid=stMarkdown]):not(:has([data-testid=stMarkdownContainer] > :not(style,link)))){margin-bottom:-6px !important}
+html body .stApp .block-container [data-testid=stVerticalBlock] > [data-testid=stLayoutWrapper]:has(> [data-testid=stVerticalBlock]:empty){margin-bottom:-6px !important}
+html body .stApp .st-key-q_src_row{gap:8px 18px !important}
+html body .stApp .st-key-q_src_row [data-testid=stCaptionContainer]{margin:0 !important}
+
+}
+</style>
+"""

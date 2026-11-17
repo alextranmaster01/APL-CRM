@@ -14377,7 +14377,8 @@ if t1:
                 if st.button("➡️ Mở Quản lý PO", key="dash_to_po"):
                     st.session_state["_pending_nav"] = "Quản lý PO"
                     st.rerun()
-        sel_year = _yc[0].selectbox("Năm", ["Tất cả"] + years, key="dash_year")
+        sel_year = _yc[0].selectbox("Năm", ["Tất cả"] + years, key="dash_year", label_visibility="collapsed",
+                                   format_func=lambda y: "Mọi năm" if y == "Tất cả" else f"Năm {y}")   # 17/11: nhãn vào trong ô, bớt 1 hàng
         _yc[1].checkbox("Tính cả doanh số từ Kho hàng", value=True, key="dash_kho",
                         help="Cộng các dòng Kho có Khách + PO date + giá bán PO (PO cũ / PO chưa nhập vào app). PO đã lưu trong app không tính 2 lần."
                              + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else "")
@@ -14396,6 +14397,7 @@ if t1:
         # Profit already includes PO fees: only approved additional expenses reduce it.
         from erp_expenses import read_rows as read_company_expenses, summarize as summarize_expenses, profit_adjustment, ADDITIONAL, PENDING
         _expense_totals = None
+        _dash_cost_tip = ""   # 17/11: chữ giải thích chi phí → ⓘ trên thẻ "Lợi nhuận sau phí" (tab Tổng quan), để vừa 1 màn
         if can("see_cost") and can("see_price"):
             try:
                 if _company_expense_error: raise RuntimeError("Expense ledger unavailable")
@@ -14404,7 +14406,8 @@ if t1:
                     _company_po_cost = profit_base["Amount"].sum() - profit_total
                     _expense_delta = float(profit_adjustment(_company_expense_rows, db_hist.to_dict("records"), None if sel_year == "Tất cả" else sel_year))
                     profit_total += _expense_delta
-                st.caption((f"Tổng chi phí trên các dòng đã có giá vốn + chi bổ sung: **{fmt_num(_company_po_cost - _expense_delta)} VND** · " if profit_total is not None else "") + f"Chi bổ sung đã trừ: {float(_expense_totals[ADDITIONAL]):,.0f} VND · Chờ đối soát: {float(_expense_totals[PENDING]):,.0f} VND. Vận chuyển thực tế đã chốt PO thay khoản tạm tính; khoản đã trong giá vốn không trừ lần hai.")
+                _dash_cost_tip = re.sub(r"\*\*", "", (f"Tổng chi phí trên các dòng đã có giá vốn + chi bổ sung: **{fmt_num(_company_po_cost - _expense_delta)} VND** · " if profit_total is not None else "") + f"Chi bổ sung đã trừ: {float(_expense_totals[ADDITIONAL]):,.0f} VND · Chờ đối soát: {float(_expense_totals[PENDING]):,.0f} VND. Vận chuyển thực tế đã chốt PO thay khoản tạm tính; khoản đã trong giá vốn không trừ lần hai.")
+                if _dt != DASH_TABS[0]: st.caption(_dash_cost_tip)
                 if _expense_totals[PENDING]: st.warning("Còn chi phí chờ đối soát; lợi nhuận sau phí chưa chốt.")
             except Exception:
                 profit_total = None
@@ -14417,9 +14420,10 @@ if t1:
         margin_th = (profit_th / margin_base * 100) if profit_th is not None and margin_base > 0 else None
 
         # --- 3. KPI CARDS ---
-        def kpi(col, label, value, note, tone=""):
+        def kpi(col, label, value, note, tone="", tip=""):
             ico = next((i for k, i in (("Doanh thu", "chart_up"), ("Chi phí", "package"), ("Lợi nhuận", "moneybag"), ("Biên", "target"), ("Phải thu", "calendar"), ("Đơn đang", "truck")) if label.startswith(k)), "coin")
-            col.markdown(f'<div class="crm-kpi"><span class="ico" style="background-image:{ico3d(ico)}"></span><span class="lbl">{label}</span><span class="val">{value}</span>'
+            tip = f' <span class="crm-help" title="{_esc(tip)}">ⓘ</span>' if tip else ""
+            col.markdown(f'<div class="crm-kpi"><span class="ico" style="background-image:{ico3d(ico)}"></span><span class="lbl">{label}{tip}</span><span class="val">{value}</span>'
                          f'<span class="note {tone}">{note}</span></div>', unsafe_allow_html=True)
         SEE_COST, SEE_PRICE = can("see_cost"), can("see_price")      # Kế toán: không giá vốn/lãi · Admin: không giá bán/lãi
         LOCK = "🔒"
@@ -14432,7 +14436,7 @@ if t1:
                 # 16/11 anh Alex chọn: số chính = theo giá mua thật (bảng chi phí PO); theo giá khai HQ ở dòng phụ
                 kpi(c3, "Lợi nhuận sau phí", fmt_short(profit_th) if profit_th is not None else "—",
                     f"Theo báo giá (lãi thật) · sổ sách theo giá khai HQ {fmt_short(profit_total)}" if profit_th is not None else "Chưa đủ dữ liệu chi phí",
-                    "good" if profit_th is not None and profit_th > 0 else "bad" if profit_th is not None and profit_th < 0 else "")
+                    "good" if profit_th is not None and profit_th > 0 else "bad" if profit_th is not None and profit_th < 0 else "", tip=_dash_cost_tip)
                 kpi(c4, "Biên lợi nhuận", f"{margin_th:.1f}%" if margin_th is not None else "—",
                     f"Theo báo giá (lãi thật) · sổ sách theo giá khai HQ {margin_pct:.1f}% · trên {fmt_short(margin_base)}" if margin_th is not None else "Chưa có doanh số và lợi nhuận cùng nguồn",
                     "good" if margin_th is not None and margin_th >= 15 else "warn" if margin_th is not None and margin_th >= 10 else "bad" if margin_th is not None else "")
@@ -14478,7 +14482,7 @@ if t1:
                         st.caption("Chưa có dữ liệu PO để vẽ biểu đồ. Hãy lưu PO Khách hàng / PO Nhà cung cấp ở tab QUẢN LÝ PO.")
                     else:
                         # Chỉ vẽ biểu đồ đang chọn (st.tabs vẽ cả 4 mỗi lần bấm -> chậm ~1-2s)
-                        _CH = ["Doanh số theo tháng", "Theo năm", "Chi phí mua theo NCC", "Cơ cấu"]
+                        _CH = ["Theo tháng", "Theo năm", "Chi phí theo NCC", "Cơ cấu"]   # 17/11: nhãn ngắn để đủ 4 tab trong khối (trước "Cơ cấu" bị khuất)
                         _ch = subtabs("Biểu đồ", _CH, "dash_chart")
                         if _ch == _CH[0]:
                             if not rev.empty:
@@ -16259,8 +16263,11 @@ if t3:
     if st.session_state.get("_q_match_msg"): st.success(st.session_state.pop("_q_match_msg"))
     if "_q_reset_source" in st.session_state:
         st.session_state["q_input_source"] = st.session_state.pop("_q_reset_source")
-    q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
-                              key="q_input_source", label_visibility="collapsed")
+    # 17/11 anh Alex (vừa 1 màn zoom 100%): Nhập tay|Import + "N hạng mục…" + Đủ cột chung 1 hàng (2 ô sau điền ở phần bảng bên dưới)
+    with st.container(key="q_src_row", horizontal=True, vertical_alignment="center", gap="medium"):
+        q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
+                                  key="q_input_source", label_visibility="collapsed", width="content")
+        _q_src_cap, _q_src_full = st.container(width="stretch"), st.container(width="content")
     manual_source = q_input_source == "✍️ Nhập tay"
     workspace = (quote_mode, q_input_source)
     previous_workspace = st.session_state.get("_q_entry_context")
@@ -16889,7 +16896,7 @@ if t3:
             if c in df_display.columns: 
                 df_display[c] = df_display.apply(lambda x: (local_fmt_rmb(x[c]) if safe_str(x[c]) else "") if x["No"] != "TOTAL" else x[c], axis=1)
         
-        title, view = st.columns([4, 1])
+        title, view = _q_src_cap, _q_src_full
         title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
         compact = ["Select", "No", "Item code", "Item name", "Specs", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
@@ -21322,9 +21329,10 @@ if t_users:
         with c_new:
             st.markdown('<span class="crm-eyebrow">THÊM TÀI KHOẢN</span>', unsafe_allow_html=True)
             with st.form("f_new_user", clear_on_submit=True):
-                un = st.text_input("Tên đăng nhập (chữ thường không dấu)").strip().lower()
-                fn = st.text_input("Họ tên"); rl = st.selectbox("Vai trò", grant, index=grant.index("Sales"))
-                p1 = st.text_input("Mật khẩu ban đầu (≥ 8 ký tự)", type="password")
+                _f1, _f2 = st.columns(2); _f3, _f4 = st.columns(2)   # 17/11: 2 cột để tab vừa 1 màn
+                un = _f1.text_input("Tên đăng nhập", help="Chữ thường không dấu, số, . _ - (3–30 ký tự)").strip().lower()
+                fn = _f2.text_input("Họ tên"); rl = _f3.selectbox("Vai trò", grant, index=grant.index("Sales"))
+                p1 = _f4.text_input("Mật khẩu ban đầu (≥ 8 ký tự)", type="password")
                 if st.form_submit_button("Tạo tài khoản", type="primary"):
                     if not re.fullmatch(r"[a-z0-9._-]{3,30}", un): st.error("Tên đăng nhập 3–30 ký tự: chữ thường không dấu, số, . _ -")
                     elif any(safe_str(u.get("username")).lower() == un for u in users): st.error(f"'{un}' đã có.")
@@ -21336,8 +21344,9 @@ if t_users:
         with c_rs:
             st.markdown('<span class="crm-eyebrow">ĐẶT LẠI MẬT KHẨU</span>', unsafe_allow_html=True)
             with st.form("f_reset_pw", clear_on_submit=True):
-                who = st.selectbox("Tài khoản", [u["username"] for u in users if is_gd or u.get("role") != "Giám đốc"])
-                p2 = st.text_input("Mật khẩu mới (≥ 8 ký tự)", type="password")
+                _r1, _r2 = st.columns(2)
+                who = _r1.selectbox("Tài khoản", [u["username"] for u in users if is_gd or u.get("role") != "Giám đốc"])
+                p2 = _r2.text_input("Mật khẩu mới (≥ 8 ký tự)", type="password")
                 if st.form_submit_button("Đặt lại mật khẩu"):
                     if len(p2) < 8: st.error("Mật khẩu cần ít nhất 8 ký tự.")
                     else:
