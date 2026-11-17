@@ -9135,6 +9135,60 @@ def supplier_options(extra=()):
         if n and n != "TOTAL" and n.upper() not in up: out.append(n); up.add(n.upper())
     return out
 
+def pick_col(label, options, help="", **kw):
+    """17/11 anh Alex: cột CHỌN mà DÁN ĐƯỢC cả cột từ Excel (Ctrl+V) – ô chữ thay ô chọn; sau khi dán/gõ, paste_pick tự khớp tên đúng trong danh sách.
+    Dùng cho mọi bảng nhập nhiều dòng (Báo giá, PO, Dự án, Mã phụ…)."""
+    hint = ", ".join(map(str, list(options)[:6])) + ("…" if len(options) > 6 else "")
+    return st.column_config.TextColumn(label, help=" · ".join(x for x in (help, f"Dán cả cột từ Excel được. Gõ vài chữ đầu cũng tự khớp: {hint}") if x), **kw)
+
+def pick_index(options):
+    """{khóa so khớp: tên chuẩn} – dựng 1 lần cho cả cột."""
+    idx = {}
+    for o in options:
+        ok = norm_key(o)
+        if ok: idx.setdefault(ok, o)
+    return idx
+
+def pick_match(value, options, idx=None):
+    """Khớp 1 giá trị với danh sách: không phân biệt hoa thường/dấu/khoảng trắng; gõ/dán vài chữ đầu mà chỉ trúng 1 tên → tên đó.
+    Trả (tên chuẩn hoặc chữ đã gõ, khớp được?)."""
+    raw = safe_str(value).strip(); k = norm_key(raw)
+    if not k: return "", True
+    idx = pick_index(options) if idx is None else idx
+    if k in idx: return idx[k], True
+    hits = [o for ok, o in idx.items() if ok.startswith(k)] if len(k) >= 2 else []
+    if len(hits) == 1: return hits[0], True
+    return raw, False
+
+def paste_pick(df, cols):
+    """Chuẩn hoá các cột chọn sau khi dán/gõ (1 hàm chung mọi tab). cols = {cột: danh sách}. Không khớp -> GIỮ chữ đã dán (không mất dữ liệu)
+    và trả (df, {cột: [giá trị chưa có trong danh sách]}) để báo 1 lần cho cả lô."""
+    unknown = {}
+    if df is None or not len(df): return df, unknown
+    df = df.copy()
+    for c, opts in cols.items():
+        if c not in df.columns: continue
+        memo, bad, idx = {}, [], pick_index(opts)
+        def fix(v):
+            s = safe_str(v)
+            if s == "TOTAL": return v
+            if s not in memo: memo[s] = pick_match(s, opts, idx)
+            val, ok = memo[s]
+            if not ok and val not in bad: bad.append(val)
+            return val
+        df[c] = df[c].map(fix).astype(object)
+        if bad: unknown[c] = bad
+    return df, unknown
+
+def paste_pick_note(unknown, labels=None, strict=(), opts=None):
+    """1 dòng báo cho CẢ LÔ vừa dán: tên chưa có trong danh sách (NCC mới / gõ sai) – không hỏi từng dòng."""
+    for c, bad in unknown.items():
+        name = (labels or {}).get(c, c); shown = ", ".join(bad[:8]) + (f" … (+{len(bad) - 8})" if len(bad) > 8 else "")
+        if c in strict:
+            st.warning(f"{name}: {len(bad)} giá trị không có trong danh sách – **{shown}**. Sửa thành 1 trong: {', '.join(map(str, (opts or {}).get(c, [])))}", icon="⚠️")
+        else:
+            st.warning(f"🆕 {len(bad)} {name} mới (chưa có trong danh sách): **{shown}** – đúng là mới thì giữ nguyên, gõ sai thì sửa ô đó.", icon="🏭")
+
 CUSTOMS_EN_COL, VAT_NAME_COL, CUSTOMS_TABLE = "English name for customs", "Tên VAT", "crm_customs_names"
 ITEM_NAME_FIELDS = {CUSTOMS_EN_COL: "customs_name", VAT_NAME_COL: "vat_name"}   # cột trên bảng -> cột DB (1 bảng gốc theo mã hàng)
 
@@ -16930,11 +16984,13 @@ if t3:
         # global dynamic-editor wrapper's additional delete checkbox column.
         df_display[DEL_COL] = False
         col_cfg[DEL_COL] = None
-        col_cfg[CAT_COL] = st.column_config.SelectboxColumn(QUOTE_SHEET_LABELS[CAT_COL], options=PRODUCT_CATS, width=widths.get(CAT_COL, 140))
-        col_cfg[UNIT_COL] = st.column_config.SelectboxColumn(QUOTE_SHEET_LABELS[UNIT_COL], options=UNIT_OPTS, width=widths.get(UNIT_COL, 90))
+        # 17/11 anh Alex: cột chọn DÁN ĐƯỢC cả cột từ Excel (100 item không phải chọn từng dòng) – paste_pick tự khớp tên đúng
         _sup_opts = supplier_options(st.session_state.quote_df.get("Supplier", ()))
-        col_cfg["Supplier"] = st.column_config.SelectboxColumn(table_labels.get("Supplier", "Supplier"), options=["", *_sup_opts], width=widths.get("Supplier", 160),
-                                                               help="Bấm ô để chọn NCC, gõ chữ để lọc. NCC mới: tick dòng → ô 'NCC cho dòng đã chọn'")
+        _pick = {"Supplier": supplier_options(), CAT_COL: PRODUCT_CATS, UNIT_COL: UNIT_OPTS}
+        col_cfg[CAT_COL] = pick_col(QUOTE_SHEET_LABELS[CAT_COL], PRODUCT_CATS, width=widths.get(CAT_COL, 140))
+        col_cfg[UNIT_COL] = pick_col(QUOTE_SHEET_LABELS[UNIT_COL], UNIT_OPTS, width=widths.get(UNIT_COL, 90))
+        col_cfg["Supplier"] = pick_col(table_labels.get("Supplier", "Supplier"), _pick["Supplier"], width=widths.get("Supplier", 160),
+                                       help="Dán cả cột tên NCC từ Excel hoặc gõ vài chữ đầu (hua → HUAWEI TECH). Chọn từ danh sách: tick dòng → ô 'NCC cho dòng đã chọn'")
         # All editable numeric cells are text-capable to accept Excel-like formulas.
         for c in QUOTE_PRICE_VARS:
             if c in df_display: df_display[c] = df_display[c].map(lambda v: "" if not safe_str(v) else (f"{parse_number(v, 0):.12g}" if c == "Q'ty" else str(v)))
@@ -16946,6 +17002,8 @@ if t3:
                                   row_height=row_height, height=min(690, max(190, 45 + row_height * (len(df_display) + 1))),
                                   key=f"main_editor_{st.session_state.get('editor_ver', 0)}", hide_index=True)
         edited_df = quote_rescue_paste(edited_df, df_display)
+        edited_df, _unk = paste_pick(edited_df, _pick)
+        paste_pick_note(_unk, {"Supplier": "NCC", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, strict=(CAT_COL,), opts=_pick)
         synced = quote_sync_editor(edited_df, st.session_state.quote_df, params, customer_code, cat_default)
         before = st.session_state.quote_df.to_json(orient="records", force_ascii=False)
         after = synced.to_json(orient="records", force_ascii=False)
@@ -18096,8 +18154,7 @@ if t4:
             "Chênh PO-BG(VND)": st.column_config.TextColumn("Chênh PO-BG(VND)", disabled=True),
             PO_CHECK_COL: st.column_config.TextColumn(PO_CHECK_COL, width="medium", disabled=True,
                                                       help="Tự đối chiếu với lịch sử báo giá sau khi tính theo công thức Báo giá: ✅ khớp, hoặc số lệch Unit / AP / Total / SL"),
-            "Supplier": st.column_config.SelectboxColumn("Supplier", width="medium", options=supplier_options(st.session_state.po_main_df["Supplier"]),
-                                                         help="Bấm ô để chọn NCC, gõ chữ để lọc"),
+            "Supplier": pick_col("Supplier", supplier_options(), width="medium", help="Dán cả cột tên NCC từ Excel hoặc gõ vài chữ đầu – tự khớp tên trong Master data"),
             "Leadtime": st.column_config.TextColumn("Leadtime", width="small"),
             VAT_NAME_COL: st.column_config.TextColumn(VAT_NAME_COL, width="medium", help="Tên tiếng Việt xuất hoá đơn VAT – nhập 1 lần theo mã hàng, Hóa đơn / PO NCC / Kho dùng chung"),
             CUSTOMS_EN_COL: st.column_config.TextColumn(CUSTOMS_EN_COL, width="medium", help="Tên tiếng Anh chuẩn để khai hải quan – nhập 1 lần theo mã hàng, Báo giá / PO NCC / Kiện hàng / Invoice(HQ) dùng chung"),
@@ -18108,9 +18165,9 @@ if t4:
             "Transportation": st.column_config.TextColumn("Vận chuyển", width="small"),
             "Import tax(%)": st.column_config.TextColumn("Thuế NK", width="small"),
             "Q'ty": st.column_config.TextColumn("Q'ty", width="small"),
-            CAT_COL: st.column_config.SelectboxColumn(CAT_COL, options=PRODUCT_CATS, width="small", help="Loại hàng – để xem doanh số theo loại ở Dashboard"),
-            LOGO_COL: st.column_config.SelectboxColumn(LOGO_COL, options=LOGO_OPTS, width="small", help="Hàng có logo không – bắt buộc trước khi XÁC NHẬN PO / Đặt NCC"),
-            DECL_COL: st.column_config.SelectboxColumn(DECL_COL, options=CUSTOMS_PROVIDERS, width="small", help="Khai báo hải quan bằng phương án nào – thành 'Đơn vị khai báo' mặc định ở Kiện hàng / Invoice(HQ)"),
+            CAT_COL: pick_col(CAT_COL, PRODUCT_CATS, width="small", help="Loại hàng – để xem doanh số theo loại ở Dashboard"),
+            LOGO_COL: pick_col(LOGO_COL, LOGO_OPTS, width="small", help="Hàng có logo không – bắt buộc trước khi XÁC NHẬN PO / Đặt NCC"),
+            DECL_COL: pick_col(DECL_COL, CUSTOMS_PROVIDERS, width="small", help="Khai báo hải quan bằng phương án nào – thành 'Đơn vị khai báo' mặc định ở Kiện hàng / Invoice(HQ)"),
         }
         for c in cols_fmt_vnd + cols_fmt_rmb:
             if c not in col_cfg:
@@ -18162,7 +18219,13 @@ if t4:
                                      _crm_edit_costs=True, _crm_cost_pct=lambda: po_cost_pct_bar((g_end, g_buy, g_tax, g_vat, g_mgmt, g_pay)),
                                      key=f"po_editor_fix_string_fmt_{st.session_state.get('po_editor_ver', 0)}")
 
-        # Sync Logic
+        # Sync Logic – 17/11: cột chọn dán cả cột từ Excel → tự khớp tên (1 hàm chung paste_pick)
+        _pick = {"Supplier": supplier_options(), CAT_COL: PRODUCT_CATS, LOGO_COL: LOGO_OPTS, DECL_COL: CUSTOMS_PROVIDERS}
+        _strict = (CAT_COL, LOGO_COL, DECL_COL)
+        _raw_po = edited_po
+        edited_po, _unk = paste_pick(edited_po, _pick)
+        _po_fixed = any((edited_po[c].map(safe_str) != _raw_po[c].map(safe_str)).any() for c in _pick if c in edited_po)   # đã đổi chữ dán → tên chuẩn
+        paste_pick_note(_unk, {"Supplier": "NCC"}, strict=_strict, opts=_pick)
         df_new = edited_po[edited_po["No"] != "TOTAL"].reset_index(drop=True)
         if len(df_new) == len(st.session_state.po_main_df):      # công thức trong ô kiểu Excel (=BUY*1.2, kéo xuống) – tính theo từng dòng
             df_new = df_new.astype(object); n_bad_f = 0
@@ -18229,7 +18292,9 @@ if t4:
                         st.session_state.po_main_df.at[i, k] = safe_str(row_n[k]); has_change = True
             if has_change:
                 st.session_state.po_main_df = recalculate_po_logic_final(st.session_state.po_main_df)
+                if _po_fixed: bump_po_editor()
                 st.rerun()
+            if _po_fixed: bump_po_editor(); st.rerun()   # bảng hiện ngay tên chuẩn (Có logo, DHL…) thay chữ vừa dán
 
         _po = st.session_state.po_main_df
         _po_sel = _po["✅"].apply(is_true) if "✅" in _po.columns else pd.Series(False, index=_po.index)
@@ -20049,10 +20114,12 @@ if t6:
                                      "alias_code": safe_str(a.get("alias_code"))} for a in als] or [], columns=["partner_type", "partner", "code_type", "alias_code"])
                 note("Vd: KH | HANSOL | HEV CODE | 02006-NOZZL-002  ·  KH | IMV | IMV CODE | 1039116000  ·  NCC | KAMI | Part No | KM-BELT-15")
                 aed = st.data_editor(adf, num_rows="dynamic", hide_index=True, width="stretch", key=f"ed_alias_{sku}_{st.session_state.get('ver_alias', 0)}",
-                                     column_config={"partner_type": st.column_config.SelectboxColumn("Loại", options=["KH", "NCC"]),
-                                                    "partner": st.column_config.SelectboxColumn("Khách / NCC", options=partners),
+                                     column_config={"partner_type": pick_col("Loại", ["KH", "NCC"]),
+                                                    "partner": pick_col("Khách / NCC", partners),
                                                     "code_type": st.column_config.TextColumn("Tên loại mã (vd HEV CODE)"),
                                                     "alias_code": st.column_config.TextColumn("Mã")})
+                aed, _unk = paste_pick(aed, {"partner_type": ["KH", "NCC"], "partner": partners})   # dán cả cột từ Excel → tự khớp tên
+                paste_pick_note(_unk, {"partner_type": "Loại", "partner": "Khách / NCC"}, strict=("partner_type",), opts={"partner_type": ["KH", "NCC"]})
                 _ok_al = del_ok("alias", len(als) - sum(1 for r in aed.to_dict("records") if safe_str(r.get("alias_code"))), "mã bí danh")
                 if st.button("💾 Lưu mã bí danh", key="btn_save_alias") and del_pass(_ok_al):
                     clash = []
@@ -20698,11 +20765,12 @@ if t7:
                                    column_config={"item_code": st.column_config.TextColumn("Mã / P/N"),
                                                   "description": st.column_config.TextColumn("Mô tả hạng mục", width="large"),
                                                   "specs": "Specs", "qty": st.column_config.NumberColumn("SL ước tính", min_value=0),
-                                                  "unit": st.column_config.SelectboxColumn("ĐVT", options=UNIT_OPTS),
+                                                  "unit": pick_col("ĐVT", UNIT_OPTS),
                                                   "supplier_asked": st.column_config.TextColumn("NCC đã hỏi"),
                                                   "est_price": st.column_config.NumberColumn("Giá vốn ước tính (VND)", format="localized", min_value=0),
                                                   "note": "Ghi chú", "status": "Trạng thái", "quote_no": "Số BG",
                                                   "image_link": st.column_config.LinkColumn("Ảnh", display_text="🖼")})
+            ed_it, _unk = paste_pick(ed_it, {"unit": UNIT_OPTS}); paste_pick_note(_unk, {"unit": "ĐVT"})   # dán cả cột ĐVT từ Excel
             c1, c2, c3 = st.columns([1, 1, 2])
             _ok_it = del_ok(f"it_{sel}", gone(_items, ed_it.to_dict("records")) + cleared(f"ed_prj_items_{sel}", df_it), "dòng / ô dữ liệu")
             if c1.button("💾 Lưu hạng mục", key=f"btn_it_save_{sel}", type="primary") and del_pass(_ok_it):

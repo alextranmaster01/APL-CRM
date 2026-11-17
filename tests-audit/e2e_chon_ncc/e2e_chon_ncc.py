@@ -23,9 +23,8 @@ with sync_playwright() as pw:
     res["ten_hq_tu_dien_theo_ma"] = "Proximity sensor" in txt()
     res["ten_vat_tu_dien_theo_ma"] = "Cảm biến tiệm cận" in txt()
     g = grid(); g.scroll_into_view_if_needed(); wait(p, 800); bb = g.bounding_box()
-    # 1. Bấm ô NCC dòng 1, gõ "hua" -> hiện HUAWEI TECH -> Enter chọn
+    # 1. Bấm ô NCC dòng 1, gõ "hua" -> Enter -> tự khớp HUAWEI TECH (17/11: ô chữ dán được cả cột)
     p.mouse.dblclick(bb["x"] + 520, bb["y"] + 50); p.wait_for_timeout(800); p.keyboard.type("hua"); p.wait_for_timeout(800)
-    res["go_hua_hien_ncc"] = p.get_by_text("HUAWEI TECH").count() > 0
     p.screenshot(path=out + "ncc_1_go_loc.png")
     p.keyboard.press("Enter"); wait(p, 3000)
     res["chon_ncc_luu_vao_bang"] = "HUAWEI TECH" in txt()
