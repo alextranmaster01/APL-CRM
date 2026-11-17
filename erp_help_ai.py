@@ -60,6 +60,8 @@ def search(q, secs, k=2):
 PROMPT = ("Bạn là trợ lý hướng dẫn dùng phần mềm APL CRM (công ty bán máy móc tự động hoá, bán dẫn). "
           "Chỉ dựa vào HƯỚNG DẪN bên dưới. Trả lời tiếng Việt, ngắn gọn (tối đa 120 từ), dạng các bước đánh số 1. 2. 3., "
           "ghi rõ tab › tab con › tên nút. Không bịa nút hay tab không có trong hướng dẫn; không biết thì nói chưa có trong hướng dẫn và gợi ý hỏi Giám đốc/Admin. "
+          "Câu hỏi KHÔNG phải cách dùng app (kiến thức bên ngoài: thông số/cân nặng part number, mã HS, thuế, tỷ giá, hãng, tin tức...) "
+          "= chỉ trả đúng 1 chữ WEB, không gì khác. "
           "Câu hỏi dạng tình huống (vd 'chưa có biên bản giao hàng', 'PO bị trễ') = hỏi cách làm việc đó: tìm mục liên quan và hướng dẫn. "
           "Chưa rõ đối tượng hoặc thao tác thì hỏi một câu làm rõ, không trả hướng dẫn của một trang không liên quan. "
           "Hai dòng cuối cùng ghi đúng dạng 'MỤC: <tiêu đề>' (phần sau dấu | của mục '## <khoá trang> | <tiêu đề>' "
@@ -243,6 +245,11 @@ def answer(q, page_now=""):
             rel = "".join(f"## {h['page']} | {h['title']}\n{h['text']}\n\n" for h in hits[:3])
             ctx = (f"MỤC LIÊN QUAN NHẤT (tìm theo từ khoá):\n{rel}TOÀN BỘ HƯỚNG DẪN:\n" if rel else "") + txt
             a, pg, ti = ask_gemini(q, page_now, ctx, key, _secret("GEMINI_MODEL"))
+            if re.fullmatch(r"\W*WEB\W*", a or "", re.I) or (_no_info(a) and not hits):   # câu hỏi ngoài app → Google Search
+                import erp_web_search as W   # import lười: không nặng lúc tải app
+                w = W.web_search(q)
+                if "err" not in w: return w
+                err, a = w["err"], ""
             if hits and _no_info(a): a = ""   # Gemini nói "chưa có" nhưng hướng dẫn có mục khớp → hiện mục đó
             sec = next((x for x in secs if ti and fold(ti) in (fold(x["title"]), fold(x["page"] + " | " + x["title"]))), None) or \
                   next((x for x in secs if ti and fold(ti)[:20] in fold(x["title"])), None) or (hits[0] if hits else None)
@@ -272,15 +279,24 @@ def _ask_dialog(nav_pages, labels, page_now):
         q = st.text_input("Hỏi", key=f"help_q{st.session_state.get('_help_open', 0)}", max_chars=MAX_Q, placeholder="Vd: Làm sao đặt hàng NCC?", label_visibility="collapsed")
         if st.form_submit_button("Hỏi", type="primary") and q.strip():
             with st.spinner("Đang tìm câu trả lời…"):
-                st.session_state["_help_ans"] = answer(q, labels.get(page_now, page_now))
+                st.session_state["_help_ans"] = {**answer(q, labels.get(page_now, page_now)), "q": q}
     a = st.session_state.get("_help_ans")
     if not a:
-        st.caption("Hỏi cách dùng app bằng tiếng Việt. Không gõ tên khách, giá hay số liệu."); return
+        st.caption("Hỏi cách dùng app, hoặc hỏi kiến thức ngoài (spec, cân nặng part number…) – tự tìm trên Google. Không gõ tên khách, giá hay số liệu."); return
+    if a["src"] == "web":
+        import erp_web_search as W
+        W.show(a); return
     st.markdown(a["text"])
     pg = a.get("page")
     if pg in nav_pages and pg != page_now and st.button(f"➡ Mở tab {labels.get(pg, pg)}", key="help_go", type="primary"):
         st.session_state["_pending_nav"] = pg; st.rerun()   # chạy lại cả app → hộp tự đóng, sang đúng tab
     if a["src"] != "ai": st.caption("Tìm theo từ khoá trong hướng dẫn" + (f" · Gemini chưa chạy: {a['err']}" if a.get("err") else "."))
+    if a.get("q") and st.button("🌐 Tìm thêm trên Google", key="help_web", type="tertiary"):
+        import erp_web_search as W
+        with st.spinner("Đang tìm trên Google…"):
+            w = W.web_search(a["q"])
+        if "err" in w: st.caption("Chưa tìm được trên Google: " + w["err"])
+        else: st.session_state["_help_ans"] = {**w, "q": a["q"]}; st.rerun(scope="fragment")
     if a["src"] != "ai" and "Người dùng" in nav_pages:
         if st.button("Kiểm tra kết nối Gemini", key="help_check_gemini"):
             st.json(model_diagnostics())

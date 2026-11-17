@@ -61,6 +61,21 @@ with sync_playwright() as pw:
     check("Hỏi lại câu cũ cùng tab: dùng lại câu trả lời, không gọi API lần nữa", n1 == 2 and n_call() == 2, (n1, n_call()))
     check("Đang ở đúng tab thì không hiện nút mở tab", pop.get_by_role("button", name="➡ Mở tab Quản lý PO").count() == 0)
     check("Không lỗi trên trang", not p.locator("[data-testid=stException]").count())
+    # 17/11 câu hỏi ngoài app → Google Search (cùng key), có nguồn ngắn
+    p.keyboard.press("Escape"); wait(p, 800); n0 = n_call()
+    pop = ask(p, "Cân nặng xi lanh SMC MXQ12-20?"); t = pop.inner_text()
+    web = [json.loads(l) for l in open("/tmp/gemini_sent.jsonl", encoding="utf-8")][n0:]
+    check("Câu hỏi ngoài app → tìm Google, hiện câu trả lời + 🌐 Nguồn + gợi ý Google", "0,3 kg" in t and "🌐 Nguồn" in t and "smcworld.com" in t
+          and pop.locator("a[href='https://example.com/smc']").count() == 1 and "SMC MXQ12-20 weight" in t, t[:300])
+    check("Lượt Google: tools google_search, không gửi file hướng dẫn", len(web) == 2 and web[1]["body"]["tools"] == [{"google_search": {}}]
+          and "HƯỚNG DẪN" not in json.dumps(web[1]["body"], ensure_ascii=False), len(web))
+    p.screenshot(path=OUT + "ask_3_google.png")
+    p.keyboard.press("Escape"); wait(p, 800)
+    pop = ask(p, "xuất hóa đơn cho khách"); n2 = n_call()
+    check("Câu trả lời app có nút 🌐 Tìm thêm trên Google", pop.get_by_role("button", name="🌐 Tìm thêm trên Google").count() == 1)
+    pop.get_by_role("button", name="🌐 Tìm thêm trên Google").click(); wait(p, 2500)
+    check("Bấm 🌐 → hiện kết quả Google trong hộp, không chạy lại cả app", "🌐 Nguồn" in p.locator("[data-testid=stDialog]").last.inner_text() and n_call() == n2 + 1)
+    p.keyboard.press("Escape"); wait(p, 800)
     # Gemini lỗi mạng / hết hạn mức → tìm từ khoá
     p.goto("http://localhost:8595/?s=tok-audit_gd"); wait(p, 8000)
     pop = ask(p, "xuất hóa đơn cho khách")

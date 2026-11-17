@@ -138,3 +138,41 @@ def test_gemini_says_no_info_but_guide_has_it(monkeypatch):
     a = H.answer("chưa có biên bản giao hàng cần làm gì?", "")
     assert a["src"] == "kw" and a["page"] == "Tracking" and "biên bản" in a["text"] and not a["err"] and a["imgs"]
     assert "MỤC LIÊN QUAN NHẤT" in sent[0] and sent[0].index("Giao hàng cho khách và biên bản giao") < sent[0].index("TOÀN BỘ HƯỚNG DẪN")
+
+def test_outside_question_uses_google_search(monkeypatch):
+    import erp_web_search as W
+    H.ask_gemini.clear(); W._cached.clear(); H._GOOD.clear(); sent = []
+    web = {"candidates": [{"content": {"parts": [{"text": "SMC MXQ12-20 nặng khoảng 0,3 kg."}]},
+            "groundingMetadata": {"groundingChunks": [{"web": {"uri": "https://x/r1", "title": "smcworld.com"}}, {"web": {"uri": "https://x/r2", "title": "smcworld.com"}}],
+                                  "searchEntryPoint": {"renderedContent": "<div>chip</div>"}}}]}
+    def post(url, headers, json, timeout):
+        sent.append(json)
+        return R(200, web if json.get("tools") else {"candidates": [{"content": {"parts": [{"text": "WEB"}]}}]})
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("Cân nặng xi lanh SMC MXQ12-20?", "Báo giá")
+    assert a["src"] == "web" and "0,3 kg" in a["text"] and a["sources"] == [("smcworld.com", "https://x/r1")] and a["chips"]
+    wb = sent[-1]
+    assert wb["tools"] == [{"google_search": {}}] and wb["contents"][0]["parts"][0]["text"] == "Cân nặng xi lanh SMC MXQ12-20?"
+    assert H.guide()[0][:200] not in str(wb)   # không gửi cả file hướng dẫn lên lượt tìm web
+    n = len(sent); H.answer("Cân nặng xi lanh SMC MXQ12-20?", "Báo giá"); assert len(sent) == n   # lặp lại: cache, 0 gọi API
+
+def test_app_question_does_not_search_web(monkeypatch):
+    H.ask_gemini.clear(); sent = []
+    def post(url, headers, json, timeout):
+        sent.append(json); return R(200, {"candidates": [{"content": {"parts": [{"text": "1. Bấm 🏭 Đặt hàng NCC\nMỤC: -\nTAB: Quản lý PO"}]}}]})
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    assert H.answer("Làm sao đặt NCC?", "Việc của tôi")["src"] == "ai" and not any(j.get("tools") for j in sent)
+
+def test_web_error_falls_back_to_keywords(monkeypatch):
+    import erp_web_search as W
+    H.ask_gemini.clear(); W._cached.clear()
+    def post(url, headers, json, timeout):
+        return R(429, {"error": {"message": "quota"}}) if json.get("tools") else R(200, {"candidates": [{"content": {"parts": [{"text": "WEB"}]}}]})
+    monkeypatch.setattr(H.httpx, "post", post); monkeypatch.setattr(H, "_secret", lambda n: "K" if n == "GEMINI_API_KEY" else "")
+    a = H.answer("Làm sao đặt hàng NCC tỷ giá?", "")
+    assert a["src"] == "kw" and "hạn mức" in a["err"]
+
+def test_web_module_lazy():
+    import subprocess, sys
+    out = subprocess.run([sys.executable, "-c", "import sys, erp_help_ai; print('erp_web_search' in sys.modules)"], capture_output=True, text=True, cwd=str(Path(H.__file__).parent))
+    assert out.stdout.strip() == "False"   # không import lúc tải app
