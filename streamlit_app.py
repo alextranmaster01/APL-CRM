@@ -11528,11 +11528,15 @@ def render_repair_jobs():
     rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
     show = [r for r in rows if not search or norm_key(search) in norm_key(" ".join(safe_str(r.get(c)) for c in ("job_key","item_name","specs","serial_no","customer","supplier")))]
     labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
-              "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
+              "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","return_due_on":"Hạn trả khách","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
     display=[]
     for r in show:
         record={label:r.get(c) for c,label in labels.items() if c != "repair_cost" or can("see_cost")}
         warranty=repair_warranty(r)
+        due=parse_date(r.get("return_due_on"))
+        if due and not r.get("delivered_on"):
+            left=(due-vn_now().date()).days
+            record["Hạn trả còn"] = f"Quá {abs(left)} ngày" if left<0 else ("Hôm nay" if left==0 else f"{left} ngày")
         record.update({"Trạng thái":repair_stage(r),"Kết quả":"Chưa có" if r.get("repair_success") is None else ("Thành công" if is_true(r.get("repair_success")) else "Không sửa được"),
                        "BH đến":warranty["end"].isoformat() if warranty["end"] else "", "BH còn ngày":warranty["days"],"Yêu cầu BH":r.get("warranty_claim_on")})
         display.append(record)
@@ -11562,8 +11566,97 @@ def render_repair_jobs():
     elif original.get("warranty_required"): note("Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
     if original.get("expected_return_on") and not original.get("returned_on") and days_left(original["expected_return_on"]) < 0:
         st.warning("Phiếu đã quá ngày dự kiến nhận về; cần kiểm tra với NCC.")
+    if original.get("return_due_on") and not original.get("delivered_on") and days_left(original["return_due_on"]) <= 0:
+        st.warning("Đến / quá hạn cam kết trả hàng cho khách.")
     editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
     if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
+    if not selected and editable:
+        with st.expander("📷 Nhập hàng loạt từ ảnh Carry Out", expanded=True):
+            from carryout_ocr import parse_grid, valid_quantity, sparse_table, extract_deadline
+            import hashlib
+            from PIL import Image
+            pics=st.file_uploader("Ảnh chứng từ (tối đa 4 ảnh, 5 MB/ảnh)",type=["png","jpg","jpeg","webp"],accept_multiple_files=True,key="repair_ocr_files_"+key)
+            sig=tuple(hashlib.sha256(p.getvalue()).hexdigest() for p in (pics or []))
+            slot="_repair_ocr_"+key
+            draft=st.session_state.get(slot)
+            if draft and draft["sig"] != sig:
+                st.session_state.pop(slot,None); draft=None
+            if st.button("🔎 Đọc ảnh",key="repair_ocr_read_"+key,disabled=not pics):
+                try:
+                    if len(pics)>4 or any(p.size>5*1024*1024 for p in pics): raise ValueError("Tối đa 4 ảnh, 5 MB/ảnh.")
+                    import pytesseract
+                    cmd=find_tesseract()
+                    if not cmd: raise ValueError("Chưa cài Tesseract.")
+                    pytesseract.pytesseract.tesseract_cmd=cmd
+                    langs=_ocr_langs()
+                    if not {"vie","eng","chi_sim"}.issubset(langs): raise ValueError("Thiếu gói OCR Việt/Anh/Trung.")
+                    out=[]
+                    with st.spinner("Đang đọc chứng từ..."):
+                        for i,p in enumerate(pics):
+                            img=Image.open(io.BytesIO(p.getvalue())).convert("RGB")
+                            img.thumbnail((3000,3000))
+                            found=sparse_table(img,"vie+eng+chi_sim")
+                            if not found:
+                                words,hl,vl,H,W=_ocr_words(img,"vie+eng+chi_sim")
+                                found=parse_grid(_ocr_grid(words,hl,vl,H,W))
+                                due=extract_deadline(pytesseract.image_to_string(img,lang="vie+eng+chi_sim",config="--psm 11").splitlines())
+                                for row in found: row["return_due_on"]=due.isoformat() if due else ""
+                            if not found: raise ValueError(f"Ảnh {p.name}: chưa nhận ra bảng có tên, SL và serial/quy cách. Chụp rõ tiêu đề và thử lại.")
+                            for row in found:
+                                row["Ảnh nguồn"]=i+1; row.setdefault("ocr_warning",""); row.setdefault("unit","")
+                                out.append(row)
+                    draft={"sig":sig,"rows":out,"version":uuid.uuid4().hex,"uploaded":{}}
+                    st.session_state[slot]=draft
+                except Exception as e:
+                    st.session_state.pop(slot,None); draft=None; st.error(str(e))
+            if draft:
+                st.caption("Kiểm tra đủ dòng, số lượng và serial theo ảnh gốc; ô chưa đọc được để trống. Mỗi dòng tạo một phiếu riêng.")
+                with st.form("repair_ocr_confirm_"+draft["version"]):
+                    edited=st.data_editor(pd.DataFrame(draft["rows"]).astype({"qty":"float64"}),hide_index=True,use_container_width=True,num_rows="fixed",disabled=["Ảnh nguồn","ocr_warning"],column_config={
+                        "item_name":st.column_config.TextColumn("Tên hàng"),"qty":st.column_config.NumberColumn("Số lượng",min_value=0.001),
+                        "serial_no":st.column_config.TextColumn("Serial No"),"specs":st.column_config.TextColumn("Quy cách / Model"),"unit":st.column_config.TextColumn("ĐVT"),"return_due_on":st.column_config.TextColumn("Hạn trả khách (YYYY-MM-DD)"),"ocr_warning":st.column_config.TextColumn("Cần kiểm tra")})
+                    options=[""]+sorted({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers") if safe_str(r.get("short_name"))})
+                    cust=st.selectbox("Khách hàng (áp dụng cả lô)",options)
+                    day=st.date_input("Ngày nhận hàng",value=vn_now().date(),format="DD/MM/YYYY")
+                    confirmed=st.checkbox("Đã đối chiếu từng dòng với chứng từ gốc")
+                    batch_save=st.form_submit_button("💾 Lưu toàn bộ phiếu",type="primary")
+                if batch_save:
+                    try:
+                        if not confirmed: raise ValueError("Cần xác nhận đã đối chiếu ảnh gốc.")
+                        payloads=[]
+                        for i,row in enumerate(edited.to_dict("records")):
+                            name=safe_str(row.get("item_name")).strip()
+                            serial=safe_str(row.get("serial_no")).strip()
+                            specs=safe_str(row.get("specs")).strip()
+                            q=row.get("qty")
+                            if not name or not (serial or specs) or not valid_quantity(q): raise ValueError(f"Dòng {i+1}: thiếu tên, số lượng hợp lệ hoặc serial/quy cách.")
+                            due_text=safe_str(row.get("return_due_on")).strip(); due=parse_date(due_text)
+                            if due_text and (not due or due<day): raise ValueError(f"Dòng {i+1}: hạn trả không hợp lệ hoặc trước ngày nhận.")
+                            payload=dict(job_key=key+"-"+str(i+1).zfill(3),item_name=name,serial_no=serial,specs=specs,qty=float(q),unit=safe_str(row.get("unit")) or "EA",customer=cust,supplier="",received_on=day.isoformat(),return_due_on=due.isoformat() if due else None,repair_cost=0,warranty_required=False,warranty_months=0,created_by=CURRENT_USER["username"],updated_at=datetime.utcnow().isoformat()+"Z")
+                            errors=validate_repair(payload)
+                            if errors: raise ValueError(f"Dòng {i+1}: "+" ".join(errors))
+                            payloads.append((payload,int(row["Ảnh nguồn"])-1))
+                        if not payloads: raise ValueError("Không có dòng hàng.")
+                        # Upload photo once per source document, reuse immutable reference for its rows.
+                        for i in sorted({i for _,i in payloads}):
+                            p=pics[i]
+                            cache_key=(cust,day.year,i)
+                            if cache_key not in draft["uploaded"]:
+                                image=Image.open(io.BytesIO(p.getvalue())).convert("RGB")
+                                image.thumbnail((1600,1600))
+                                buf=io.BytesIO(); image.save(buf,format="JPEG",quality=88); buf.seek(0)
+                                _,fid=upload_to_drive_structured(buf,["GIAO_NHAN",str(day.year),safe_fname(cust),key],sig[i][:12]+".jpg",public=False)
+                                if not fid: raise ValueError("Ảnh chưa lưu được lên Drive; chưa ghi phiếu.")
+                                draft["uploaded"][cache_key]=dict(file_id=fid,file_name=p.name,sha256=sig[i])
+                        for payload,i in payloads: payload["images"]=[draft["uploaded"][(cust,day.year,i)]]
+                        db_insert("crm_repair_jobs",[p for p,_ in payloads])
+                        st.session_state.pop(slot,None); st.session_state.pop(edit_slot,None)
+                        st.session_state["_repair_new_close"]=True
+                        st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
+                        st.toast(f"Đã lưu {len(payloads)} phiếu giao nhận.")
+                        st.rerun()
+                    except Exception as e: st.error(f"Chưa xác nhận lưu lô: {e}. Kiểm tra danh sách trước khi thử lại.")
+                return
     with st.form("repair_form_"+key):   # 16/11: lưới chuẩn 4 cột đều (grid_row) -> mọi ô thẳng hàng
         customers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers")} | {safe_str(original.get("customer"))}) - {""})
         suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
@@ -11592,6 +11685,7 @@ def render_repair_jobs():
         claim=d.date_input("Ngày yêu cầu bảo hành",value=parse_date(original.get("warranty_claim_on")),format="DD/MM/YYYY")
         a,b=grid_row(1,1)
         delivered=a.date_input("Ngày gửi trả khách",value=parse_date(original.get("delivered_on")),format="DD/MM/YYYY")
+        return_due=st.date_input("Hạn cam kết trả khách",value=parse_date(original.get("return_due_on")),format="DD/MM/YYYY")
         methods=["","Taxi","Xe ghép","CPN","Giao tận nơi","Lái xe công ty","Khác"]
         method=b.selectbox("Phương thức gửi khách",methods,index=methods.index(safe_str(original.get("delivery_method"))) if original.get("delivery_method") in methods else 0)
         note=st.text_area("Ghi chú",value=safe_str(original.get("note")))
@@ -11605,7 +11699,9 @@ def render_repair_jobs():
         payload=dict(job_key=key,item_name=name.strip(),specs=specs.strip(),serial_no=serial.strip(),qty=qty,unit=unit.strip(),customer=customer,supplier=supplier,
                      received_on=received,sent_on=sent,expected_return_on=expected,returned_on=returned,repair_success=None if result==result_opts[0] else result==result_opts[1],
                      repair_cost=cost,warranty_required=required,warranty_months=int(months),warranty_claim_on=claim,delivered_on=delivered,delivery_method=method,note=note)
+        payload["return_due_on"]=return_due.isoformat() if return_due else None
         errors=validate_repair(payload)
+        if return_due and return_due<received: errors.append("Hạn trả khách không được trước ngày nhận.")
         if len(photos or [])>4 or any(getattr(p,"size",len(p.getvalue()))>5*1024*1024 for p in photos or []): errors.append("Mỗi lần tối đa 4 ảnh, mỗi ảnh không quá 5 MB.")
         if errors: st.error(" ".join(errors))
         else:
