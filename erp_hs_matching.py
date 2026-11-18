@@ -31,12 +31,21 @@ def similarity(query, text):
     if not hit: return 0.0
     return .75*hit/len(q)+.25*hit/len(t)
 
+def part_token(value):
+    """Strip a human-readable suffix, not meaningful model punctuation."""
+    return str(value or '').split(' (',1)[0].strip()
+
+def conflicting_use(query, desc):
+    q=normalize(query); d=normalize(desc)
+    wave=('wave solder','han song'); placement=('pick and place','smt placement','gan linh kien','hut linh kien','vacuum nozzle')
+    return (any(x in q for x in wave) and any(x in d for x in placement)) or (any(x in q for x in placement) and any(x in d for x in wave))
+
 def rank(query, part, saved, declarations, master, tariff, limit=8):
     """Exact part tokens outrank fuzzy descriptions; conflicting HS remain visible."""
     index={r['hs_code']:r for r in tariff if r.get('source_sha')==SOURCE and code8(r.get('hs_code'))}
     if len(index)!=CODE_COUNT: raise ValueError('Biểu thuế chưa đủ hoặc chưa được phát hành')
     evidence=defaultdict(list); scores={}
-    part=normalize(part)
+    part=normalize(part_token(part))
     if not part and re.fullmatch(r'[A-Za-z0-9._/-]+',query.strip()) and re.search(r'\d',query): part=normalize(query)
     def add(hs,score,source,desc,tax=None):
         hs=code8(hs)
@@ -50,6 +59,7 @@ def rank(query, part, saved, declarations, master, tariff, limit=8):
             norm=normalize(desc)
             exact=bool(part and re.search(r'(?<![a-z0-9])'+re.escape(part)+r'(?![a-z0-9])',norm))
             sim=similarity(query,desc)
+            if conflicting_use(query,desc): continue
             if exact or sim>=.35: add(row.get(hskey),3+sim if exact else 1+sim,source,desc,row.get(taxkey))
     exact_hs=code8(query)
     for hs,row in ([(exact_hs,index[exact_hs])] if exact_hs in index else index.items()):
@@ -143,9 +153,16 @@ def render(st, fetch_rows, item, saved, en, specs, origin):
         if sum(r['score']>=3 for r in matches)>1:
             st.warning('Có mã lịch sử mâu thuẫn; cần kiểm tra.')
         labels={r['hs']:r for r in matches}
-        hs=st.selectbox('Mã HS đề xuất',list(labels),index=None,key='hs_match_hs_'+str(abs(hash(fingerprint))),format_func=lambda k:k+' · '+labels[k]['evidence'][0]['source'])
+        hs=st.selectbox('Mã HS đề xuất (đổi để xem phương án khác)',list(labels),index=0,key='hs_match_hs_'+str(abs(hash(fingerprint))),format_func=lambda k:k+' · '+labels[k]['evidence'][0]['source'])
         if hs:
             r=labels[hs]; opts=options(r['payload'])
+            evidence=r['evidence'][0]
+            history=evidence.get('historical_tax')
+            mfn=list(dict.fromkeys(str(v.get('raw')) for v in opts if v['name']=='MFN' and v.get('raw') not in (None,'')))
+            st.markdown(f"**HS {hs}** · {evidence['source']}")
+            st.caption('Thuế lịch sử: '+(str(history).rstrip('%')+'%' if history is not None else 'chưa rõ')+' · MFN 2026 tham khảo: '+(' / '.join(mfn) if mfn else 'chưa rõ'))
+            st.write(evidence['description'])
+            if r['score']<3: st.warning('Chỉ khớp mô tả gần giống; chưa xác minh đúng loại hàng hoặc model.')
             with st.expander('Căn cứ & biểu thuế chi tiết',expanded=False):
                 st.dataframe([{'Nguồn':e['source'],'Mô tả':e['description'],'Thuế lịch sử':e['historical_tax']} for e in r['evidence']],hide_index=True)
                 if opts:

@@ -139,7 +139,7 @@ def _items(sources):
 def render(st, sources, fetch_rows, names, key_of, upsert, actor="unknown"):
     """Compact item lookup; reveal confirmation only on explicit action."""
     items = _items(sources)
-    lab = {k: " · ".join(x for x in (v["code"], v["name"][:60]) if x) for k, v in items.items()}
+    lab = {k: " · ".join(dict.fromkeys(x for x in (v["code"], v["name"][:60]) if x)) for k, v in items.items()}
     pick = st.selectbox("Mặt hàng", sorted(items, key=lab.get), index=None, format_func=lambda k: lab.get(k, k), key="hs_item",
                         accept_new_options=True, placeholder="Gõ mã hàng / tên hàng (chọn từ PO NCC hoặc gõ hàng mới)…",
                         label_visibility="collapsed")
@@ -147,26 +147,38 @@ def render(st, sources, fetch_rows, names, key_of, upsert, actor="unknown"):
         st.caption("Bước tiếp: chọn mặt hàng ▸ xem mã HS đã khai trước đây ▸ ✨ Hỏi AI nếu chưa có ▸ trả lời câu hỏi (nếu có) ▸ 💾 Lưu cho mã hàng.");return
     it = items.get(pick) or {"code": "", "name": pick, "specs": "", "brand": ""}
     ikey = key_of(it["code"], it["name"]); saved = names().get(ikey) or {}
-    with st.expander("Thông số kỹ thuật & xuất xứ", expanded=False):
+    details_key=f"hs_details_{ikey}"
+    data_key=f"hs_details_data_{ikey}"
+    en,origin,specs=st.session_state.get(data_key,(saved.get("customs_name", ""),"China",it["specs"]))
+    if st.button("Ẩn thông số" if st.session_state.get(details_key) else "Thông số kỹ thuật & xuất xứ",key=f"hs_details_toggle_{ikey}"):
+        st.session_state[details_key]=not st.session_state.get(details_key,False)
+    if st.session_state.get(details_key):
         c1, c2 = st.columns(2)
-        en = c1.text_input("English name for customs", saved.get("customs_name", ""), key=f"hs_en_{ikey}")
-        origin = c2.text_input("Xuất xứ", "China", key=f"hs_origin_{ikey}")
-        specs = st.text_area("Thông số / mô tả (chất liệu, công dụng, điện áp…)", it["specs"], key=f"hs_specs_{ikey}", height=80)
+        en = c1.text_input("Tên khai hải quan (tiếng Anh)", en, key=f"hs_en_{ikey}")
+        origin = c2.text_input("Xuất xứ", origin, key=f"hs_origin_{ikey}")
+        specs = st.text_area("Thông số / mô tả (chất liệu, công dụng, điện áp…)", specs, key=f"hs_specs_{ikey}", height=80)
+        st.session_state[data_key]=(en,origin,specs)
     text = " ".join((it["code"], it["name"], en, specs))
     try: cands = candidates(text, saved, fetch_rows("crm_customs_lines"), fetch_rows("crm_import_data"))
     except Exception: cands = candidates(text, saved)
-    if cands:
+    from erp_hs_matching import conflicting_use
+    cands=[c for c in cands if not conflicting_use(text,c['desc'])]
+    if cands and not st.session_state.get('hs_match_result'):
         c = cands[0]
         rate = "Chưa rõ" if c["tax_pct"] is None else f"{c['tax_pct']:g}%"
         st.caption(f"HS {c['hs_code']} · Thuế {rate} · {c['src']} (tham khảo)")
         with st.expander("Lịch sử & nguồn đối chiếu", expanded=False):
             st.dataframe([{"Mã HS": c["hs_code"], "Thuế NK %": c["tax_pct"], "Nguồn": c["src"], "Mô tả đã khai": c["desc"]} for c in cands], hide_index=True, width="stretch")
-    else: st.caption("Chưa có mã HS nào đã khai cho hàng giống thế này → tra cứu biểu thuế 2026 bên dưới.")
+    elif not st.session_state.get('hs_match_result'): st.caption("Chưa có mã HS lịch sử phù hợp.")
     from erp_hs_matching import render as render_matching
     edit_key = f"hs_edit_{ikey}"
     if st.session_state.get("hs_match_result"):
         st.session_state.pop(edit_key, None)
+    old_result=st.session_state.get('hs_match_result')
     selection = render_matching(st, fetch_rows, it, saved, en, specs, origin)
+    if st.session_state.get('hs_match_result') is not old_result and st.session_state.get('hs_match_result'):
+        st.session_state[details_key]=False
+        st.rerun()
     if selection:
         st.session_state[edit_key] = True
     if not st.session_state.get(edit_key):

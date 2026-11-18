@@ -19,6 +19,8 @@ class MatchingTests(unittest.TestCase):
             def caption(self,*a): pass
             def warning(self,*a): pass
             def dataframe(self,*a,**kw): pass
+            def markdown(self,*a): pass
+            def write(self,*a): pass
             def selectbox(self,*a,**kw): return self.selected
             def rerun(self): raise Rerun()
         ui=UI(); item={'name':'motor','code':'M1'}
@@ -57,6 +59,14 @@ class MatchingTests(unittest.TestCase):
         self.assertFalse(M.effective_now('31/12/2999'))
         self.assertFalse(M.effective_now(''))
         self.assertEqual(M.code8('0101.21.00'),'01012100')
+    def test_conflicting_nozzle_application(self):
+        self.assertTrue(M.conflicting_use('nozzle for wave soldering','vòi hút dùng cho máy gắn linh kiện'))
+        self.assertEqual(M.part_token('114609 (Vòi phun 4609)'),'114609')
+        rates=[tariff('73269099','steel articles'),tariff('85159090','soldering machine parts')]
+        history=[{'name_in_supplier':'114609 vòi hút dùng cho máy gắn linh kiện','hscode':'73269099'}]
+        with patch.object(M,'CODE_COUNT',2):
+            result=M.rank('nozzle for wave soldering','114609 (Vòi phun 4609)',{},[],history,rates)
+            self.assertFalse(any(any(e['source']=='Master Data' for e in r['evidence']) for r in result))
     def test_incomplete_release(self):
         with self.assertRaises(ValueError): M.verified_release(lambda _:[])
         with self.assertRaises(ValueError): M.rank('motor','',{},[],[],[])

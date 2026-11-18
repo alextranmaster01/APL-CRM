@@ -114,6 +114,59 @@ def lookup(db, code):
     return rows, result
 
 
+def _translate_public_text(text):
+    """Translate public search snippets only; no ERP records or API key."""
+    import httpx
+    from html.parser import HTMLParser
+    class TranslationParser(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.depth=0; self.parts=[]
+        def handle_starttag(self, tag, attrs):
+            if self.depth: self.depth+=1
+            elif tag=='div' and set(dict(attrs).get('class','').split()) & {'result-container','t0'}: self.depth=1
+        def handle_endtag(self, tag):
+            if self.depth: self.depth-=1
+        def handle_data(self, data):
+            if self.depth: self.parts.append(data)
+    response=httpx.get('https://translate.google.com/m',params={'sl':'auto','tl':'vi','q':text},timeout=httpx.Timeout(5.0,connect=3.0))
+    response.raise_for_status()
+    parser=TranslationParser(); parser.feed(response.text)
+    translated=''.join(parser.parts).strip()
+    if not translated: raise ValueError('Không có bản dịch')
+    return translated
+
+
+from functools import lru_cache
+
+@lru_cache(maxsize=512)
+def _catalogue_vi(text):
+    if not text: return ''
+    # Mask technical identifiers and numeric values, then require every marker back.
+    tokens=[]
+    def mask(m):
+        tokens.append(m.group()); return f'ZXQ{len(tokens)-1}QXZ'
+    protected=re.sub(r'(?<!\w)(?:[A-Za-z0-9]+(?:[-./][A-Za-z0-9]+)*)(?!\w)',lambda m:mask(m) if any(c.isdigit() for c in m.group()) or (len(m.group())>1 and m.group().isupper()) else m.group(),text)
+    translated=_translate_public_text(protected)
+    for i,token in enumerate(tokens):
+        marker=f'ZXQ{i}QXZ'
+        if translated.count(marker)!=1: raise ValueError('Không bảo toàn thông số')
+        translated=translated.replace(marker,token)
+    return translated
+
+
+def catalogue_vi(entries):
+    """Vietnamese display rows; preserve links and explicitly label failed fields."""
+    from concurrent.futures import ThreadPoolExecutor
+    def translate(text):
+        try: return _catalogue_vi(text)
+        except Exception: return 'Chưa dịch được — bản gốc: '+text if text else ''
+    entries=list(entries)[:5]
+    texts=[raw(r.get(k)) for r in entries for k in ('title','description')]
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        translated=list(pool.map(translate,texts))
+    return [{'Tiêu đề':translated[2*i],'Mô tả':translated[2*i+1],'Nguồn':r['url']} for i,r in enumerate(entries)]
+
+
 def search_products(query):
     """On-demand discovery only; results are evidence, not classifications."""
     from ddgs import DDGS
@@ -122,9 +175,10 @@ def search_products(query):
         return []
     with DDGS(timeout=8) as d:
         entries=d.text(q+" datasheet manufacturer specification",max_results=5)
-        return [{"title":raw(x.get("title")),"url":raw(x.get("href")),
+        results=[{"title":raw(x.get("title")),"url":raw(x.get("href")),
                  "description":raw(x.get("body"))[:500]} for x in entries
                 if raw(x.get("href")).startswith(("https://","http://"))][:5]
+    return catalogue_vi(results)
 
 
 def render(st):
@@ -170,3 +224,4 @@ def render(st):
         saved=st.session_state.get("tariff_v2_results")
         if saved and saved[0]==query:
             st.dataframe(saved[1],hide_index=True)
+
