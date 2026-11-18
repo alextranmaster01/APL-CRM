@@ -11564,6 +11564,87 @@ def render_repair_jobs():
         st.warning("Phiếu đã quá ngày dự kiến nhận về; cần kiểm tra với NCC.")
     editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
     if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
+    if not selected and editable:
+        with st.expander("📷 Nhập hàng loạt từ ảnh Carry Out", expanded=True):
+            from carryout_ocr import parse_grid, valid_quantity
+            import hashlib
+            from PIL import Image
+            pics=st.file_uploader("Ảnh chứng từ (tối đa 4 ảnh, 5 MB/ảnh)",type=["png","jpg","jpeg","webp"],accept_multiple_files=True,key="repair_ocr_files_"+key)
+            sig=tuple(hashlib.sha256(p.getvalue()).hexdigest() for p in (pics or []))
+            slot="_repair_ocr_"+key
+            draft=st.session_state.get(slot)
+            if draft and draft["sig"] != sig:
+                st.session_state.pop(slot,None); draft=None
+            if st.button("🔎 Đọc ảnh",key="repair_ocr_read_"+key,disabled=not pics):
+                try:
+                    if len(pics)>4 or any(p.size>5*1024*1024 for p in pics): raise ValueError("Tối đa 4 ảnh, 5 MB/ảnh.")
+                    import pytesseract
+                    cmd=find_tesseract()
+                    if not cmd: raise ValueError("Chưa cài Tesseract.")
+                    pytesseract.pytesseract.tesseract_cmd=cmd
+                    langs=_ocr_langs()
+                    if not {"vie","eng","chi_sim"}.issubset(langs): raise ValueError("Thiếu gói OCR Việt/Anh/Trung.")
+                    out=[]
+                    with st.spinner("Đang đọc chứng từ..."):
+                        for i,p in enumerate(pics):
+                            img=Image.open(io.BytesIO(p.getvalue())).convert("RGB")
+                            img.thumbnail((3000,3000))
+                            words,hl,vl,H,W=_ocr_words(img,"vie+eng+chi_sim")
+                            found=parse_grid(_ocr_grid(words,hl,vl,H,W))
+                            if not found: raise ValueError(f"Ảnh {p.name}: chưa nhận ra bảng có tên, SL và serial/quy cách. Chụp rõ tiêu đề và thử lại.")
+                            for row in found:
+                                row["Ảnh nguồn"]=i+1
+                                out.append(row)
+                    draft={"sig":sig,"rows":out,"version":uuid.uuid4().hex,"uploaded":{}}
+                    st.session_state[slot]=draft
+                except Exception as e:
+                    st.session_state.pop(slot,None); draft=None; st.error(str(e))
+            if draft:
+                st.caption("Kiểm tra đủ dòng, số lượng và serial theo ảnh gốc; ô chưa đọc được để trống. Mỗi dòng tạo một phiếu riêng.")
+                with st.form("repair_ocr_confirm_"+draft["version"]):
+                    edited=st.data_editor(pd.DataFrame(draft["rows"]).astype({"qty":"float64"}),hide_index=True,use_container_width=True,num_rows="fixed",disabled=["Ảnh nguồn"],column_config={
+                        "item_name":st.column_config.TextColumn("Tên hàng"),"qty":st.column_config.NumberColumn("Số lượng",min_value=0.001),
+                        "serial_no":st.column_config.TextColumn("Serial No"),"specs":st.column_config.TextColumn("Quy cách / Model")})
+                    options=[""]+sorted({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers") if safe_str(r.get("short_name"))})
+                    cust=st.selectbox("Khách hàng (áp dụng cả lô)",options)
+                    day=st.date_input("Ngày nhận hàng",value=vn_now().date(),format="DD/MM/YYYY")
+                    confirmed=st.checkbox("Đã đối chiếu từng dòng với chứng từ gốc")
+                    batch_save=st.form_submit_button("💾 Lưu toàn bộ phiếu",type="primary")
+                if batch_save:
+                    try:
+                        if not confirmed: raise ValueError("Cần xác nhận đã đối chiếu ảnh gốc.")
+                        payloads=[]
+                        for i,row in enumerate(edited.to_dict("records")):
+                            name=safe_str(row.get("item_name")).strip()
+                            serial=safe_str(row.get("serial_no")).strip()
+                            specs=safe_str(row.get("specs")).strip()
+                            q=row.get("qty")
+                            if not name or not (serial or specs) or not valid_quantity(q): raise ValueError(f"Dòng {i+1}: thiếu tên, số lượng hợp lệ hoặc serial/quy cách.")
+                            payload=dict(job_key=key+"-"+str(i+1).zfill(3),item_name=name,serial_no=serial,specs=specs,qty=float(q),unit="EA",customer=cust,supplier="",received_on=day.isoformat(),repair_cost=0,warranty_required=False,warranty_months=0,created_by=CURRENT_USER["username"],updated_at=datetime.utcnow().isoformat()+"Z")
+                            errors=validate_repair(payload)
+                            if errors: raise ValueError(f"Dòng {i+1}: "+" ".join(errors))
+                            payloads.append((payload,int(row["Ảnh nguồn"])-1))
+                        if not payloads: raise ValueError("Không có dòng hàng.")
+                        # Upload photo once per source document, reuse immutable reference for its rows.
+                        for i in sorted({i for _,i in payloads}):
+                            p=pics[i]
+                            cache_key=(cust,day.year,i)
+                            if cache_key not in draft["uploaded"]:
+                                image=Image.open(io.BytesIO(p.getvalue())).convert("RGB")
+                                image.thumbnail((1600,1600))
+                                buf=io.BytesIO(); image.save(buf,format="JPEG",quality=88); buf.seek(0)
+                                _,fid=upload_to_drive_structured(buf,["GIAO_NHAN",str(day.year),safe_fname(cust),key],sig[i][:12]+".jpg",public=False)
+                                if not fid: raise ValueError("Ảnh chưa lưu được lên Drive; chưa ghi phiếu.")
+                                draft["uploaded"][cache_key]=dict(file_id=fid,file_name=p.name,sha256=sig[i])
+                        for payload,i in payloads: payload["images"]=[draft["uploaded"][(cust,day.year,i)]]
+                        db_insert("crm_repair_jobs",[p for p,_ in payloads])
+                        st.session_state.pop(slot,None); st.session_state.pop(edit_slot,None)
+                        st.session_state["_repair_new_close"]=True
+                        st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
+                        st.toast(f"Đã lưu {len(payloads)} phiếu giao nhận.")
+                        st.rerun()
+                    except Exception as e: st.error(f"Chưa xác nhận lưu lô: {e}. Kiểm tra danh sách trước khi thử lại.")
+                return
     with st.form("repair_form_"+key):   # 16/11: lưới chuẩn 4 cột đều (grid_row) -> mọi ô thẳng hàng
         customers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers")} | {safe_str(original.get("customer"))}) - {""})
         suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
