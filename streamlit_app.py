@@ -4864,7 +4864,24 @@ def calc_eta(order_date_str, leadtime_val):
         return dt_exp.strftime("%d/%m/%Y")
     except: return ""
 
+def _read_quote_history(page_size):
+    """Read every saved quote using the unique, indexed history row ID."""
+    rows, last_id = [], None
+    while True:
+        query = supabase.table("crm_quotations_log").select("*").order("winrate_row_id").limit(page_size)
+        if last_id is not None:
+            query = query.gt("winrate_row_id", last_id)
+        page = query.execute().data
+        if page is None:
+            raise ValueError("Không nhận được dữ liệu lịch sử báo giá.")
+        if not page:
+            return rows
+        rows.extend(page)
+        last_id = page[-1]["winrate_row_id"]
+
+
 def _read_table(table, page_size=1000):
+    if table == "crm_quotations_log": return _read_quote_history(page_size)
     rows, start = [], 0
     while True:
         batch = supabase.table(table).select("*").range(start, start + page_size - 1).execute().data or []
@@ -4874,6 +4891,7 @@ def _read_table(table, page_size=1000):
 
 def _read_table_parallel(table, page_size=1000):
     """Như _read_table (cùng các trang range 0-999, 1000-1999...) nhưng tải các trang SONG SONG: bảng 5.000 dòng 5 lượt -> ~1 lượt."""
+    if table == "crm_quotations_log": return _read_quote_history(page_size)
     first = supabase.table(table).select("*", count="exact").range(0, page_size - 1).execute()
     rows, total = list(first.data or []), getattr(first, "count", None)
     if len(rows) < page_size: return rows
@@ -16259,16 +16277,6 @@ if t3:
                   st.caption(f"Đã chọn: {hist_row['quote_no']} · {hist_row['customer']}")
                   _history_actions = st.container(horizontal=True, vertical_alignment="center", gap="small")
                   _reload_history = _history_actions.button("↻ Nạp lại", key="btn_load_old_quote", help="Nạp lại báo giá đang chọn vào bảng tính và mở preview")
-                  if can("danger") and pw_button("🗑 Xóa phiên bản", f"qh_delete_{sel_quote_hist}", _history_actions,
-                                                help=f"Xóa riêng {hist_row['quote_no']} của {hist_row['customer']}; cần mật khẩu xác nhận"):
-                      try:
-                          supabase.table("crm_quotations_log").delete().eq("customer", safe_str(hist_row['customer'])).eq("quote_no", safe_str(hist_row['quote_no'])).eq("date", safe_str(hist_row['date'])).execute()
-                          clear_deleted_quote_cache(safe_str(hist_row['customer']), safe_str(hist_row['quote_no']))
-                          st.session_state.pop(f"qh_delete_{sel_quote_hist}_pw", None)
-                          st.toast(f"Đã xóa phiên bản {hist_row['quote_no']}", icon="🗑️")
-                          st.rerun()
-                      except Exception:
-                          st.error("Không xóa được phiên bản báo giá. Vui lòng thử lại.")
                   config_loaded = {}
                   if hist_row.get('config_data'):
                       try: config_loaded = json.loads(hist_row['config_data'])
