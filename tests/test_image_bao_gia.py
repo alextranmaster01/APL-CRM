@@ -23,6 +23,11 @@ class T(unittest.TestCase):
     def test_upload_gan_kho_dong_chua_anh(self):
         link, n = g["quote_image_upload"](PNG, [{"Item code": "A1", "Item name": "X", "Specs": ""}])
         self.assertIn("NEWNEW", link); self.assertEqual(n, 1); self.assertEqual([u[0] for u in self.upd], [1])   # dòng 2 đã có ảnh: giữ, dòng 3 khác item
+    def test_upload_ghi_de_khi_dong_y(self):
+        link, n = g["quote_image_upload"](PNG, [{"Item code": "A1", "Item name": "X", "Specs": ""}], overwrite=True)
+        self.assertEqual(n, 2); self.assertEqual(sorted(u[0] for u in self.upd), [1, 2])   # đồng ý ghi đè: cả dòng Kho đã có ảnh
+    def test_hoi_ghi_de(self):
+        for t in ('"✅ Ghi đè"', '"Không"', '"🖼 Thêm ảnh"', "overwrite=over"): self.assertIn(t, SRC)
     def test_lay_tu_kho(self):
         df, n = g["quote_fill_images"](pd.DataFrame([{"Item code": "A1", "Item name": "X", "Specs": ""}, {"Item code": "ZZ", "Item name": "Q", "Specs": ""}]))
         self.assertEqual(n, 1); self.assertIn("OLDOLD", df.loc[0, "Image"]); self.assertFalse(df.loc[1, "Image"])
