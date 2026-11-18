@@ -4990,7 +4990,7 @@ PREFETCH_SEED = {k: tuple(v.split()) for k, v in {
     'Quản lý PO': 'crm_customers crm_customs_decl crm_customs_valuation_lines crm_payments crm_po_archive crm_po_follow crm_purchases crm_receipts crm_sales_assignments crm_settings crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
     'Dự án': 'crm_customers crm_customs_decl crm_payments crm_po_follow crm_projects crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders',
     'Tracking': 'crm_bill_inbox crm_customs_decl crm_documents crm_payments crm_po_follow crm_purchases crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders',
-    'Giao nhận & sửa chữa': 'crm_customs_decl crm_payments crm_po_follow crm_receipts crm_repair_jobs crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders',
+    'Giao nhận & sửa chữa': 'crm_customs_decl crm_payments crm_po_follow crm_receipts crm_repair_projects crm_repair_jobs crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders',
     'Hóa đơn & Chứng từ': 'crm_customers crm_customs_decl crm_documents crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
     'Chi phí': 'crm_customers crm_customs_decl crm_customs_valuation_lines crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
     'Kho hàng': 'crm_customs_decl crm_payments crm_po_follow crm_purchases crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
@@ -11524,9 +11524,97 @@ def render_repair_jobs():
     import uuid
     _rp_l, _rp_r = page_head("Repair/Warranty/Carryout", "Repair/Warranty/Carryout", both=True)
     if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
-    with _rp_l: search = open_or_new("repair_search", "Gõ số phiếu / serial: có thì mở, chưa có thì tạo phiếu mới")   # thanh hành động: TRÁI
+    editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
+    with _rp_l: search = open_or_new("repair_search", "Tìm dự án / khách hàng / serial / tên hàng")
     rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
-    show = [r for r in rows if not search or norm_key(search) in norm_key(" ".join(safe_str(r.get(c)) for c in ("job_key","item_name","specs","serial_no","customer","supplier")))]
+    projects=fetch_all_rows("crm_repair_projects")
+    if _RUN_CACHE.get("_err_crm_repair_projects"): return
+    from erp_expenses import _picked
+    groups={}
+    for r in rows: groups.setdefault(r.get("project_key"),[]).append(r)
+    matches=[]
+    q=norm_key(search)
+    for p in projects:
+        items=groups.get(p["project_key"],[])
+        text=" ".join(safe_str(p.get(k)) for k in ("project_name","customer","project_key"))
+        text+=" "+" ".join(safe_str(r.get(c)) for r in items for c in ("job_key","item_name","specs","serial_no"))
+        if q and q not in norm_key(text): continue
+        due=[parse_date(r.get("return_due_on")) for r in items if not r.get("delivered_on") and parse_date(r.get("return_due_on"))]
+        matches.append({"ID":p["project_key"],"Tên dự án":p["project_name"],"Khách hàng":p["customer"],"Số item":len(items),"Đã trả":sum(bool(r.get("delivered_on")) for r in items),"Hạn gần nhất":min(due).isoformat() if due else ""})
+    i=_picked(st,pd,pd.DataFrame(matches),"repair_project_tbl",[],"Chọn 1 dự án để mở hồ sơ.",cfg={"ID":None}) if matches else None
+    if i is None:
+        if editable and st.toggle("＋ Tạo dự án mới",key="repair_create_project"):
+            with st.form("repair_project_create_form"):
+                title=st.text_input("Tên dự án")
+                customers=[""]+sorted({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers") if safe_str(r.get("short_name"))})
+                cust=st.selectbox("Khách hàng",customers)
+                submitted=st.form_submit_button("Tạo dự án",type="primary")
+            if submitted:
+                if not title.strip() or not cust: st.error("Nhập tên dự án và khách hàng.")
+                else:
+                    try:
+                        pid="RP-"+uuid.uuid4().hex
+                        db_insert("crm_repair_projects",[dict(project_key=pid,project_name=title.strip(),customer=cust,created_by=CURRENT_USER["username"])])
+                        st.session_state["repair_project_tbl__pick"]=pid; st.session_state["repair_project_tbl__v"]=st.session_state.get("repair_project_tbl__v",0)+1
+                        st.session_state["_repair_new_close"]=True; st.toast("Đã tạo dự án."); st.rerun()
+                    except Exception as e: st.error(f"Chưa tạo được dự án: {e}")
+        return
+    project_key=matches[i]["ID"]
+    project=next(p for p in projects if p["project_key"]==project_key)
+    if st.session_state.get("_repair_active_project")!=project_key:
+        st.session_state["_repair_active_project"]=project_key
+        st.session_state.pop("_repair_edit_base",None)
+        st.session_state["repair_tbl__pick"]=None
+        st.session_state["repair_new_open"]=False
+    show=groups.get(project_key,[])
+    if editable:
+        with st.expander("✏️ Đổi tên dự án",expanded=False):
+            with st.form("repair_project_rename_"+project_key):
+                title=st.text_input("Tên dự án",value=project["project_name"])
+                renamed=st.form_submit_button("Lưu tên")
+            if renamed:
+                if not title.strip(): st.error("Tên dự án không được trống.")
+                else:
+                    try:
+                        res=supabase.table("crm_repair_projects").update(dict(project_name=title.strip(),updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
+                        if not res.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
+                        st.toast("Đã đổi tên."); st.rerun()
+                    except Exception as e: st.error(str(e))
+    with st.expander("📎 Chứng từ dự án · ảnh/PDF",expanded=False):
+        import hashlib
+        docs=project.get("documents") or []
+        if not isinstance(docs,list): docs=[]
+        known={d.get("file_id"):d for d in docs if d.get("file_id")}
+        for item in show:
+            old=item.get("images") or []
+            if isinstance(old,str):
+                try: old=json.loads(old)
+                except Exception: old=[]
+            for d in old:
+                if d.get("file_id"): known.setdefault(d["file_id"],d)
+        for fid,d in known.items():
+            st.link_button("📄 "+safe_str(d.get("file_name") or fid),"https://drive.google.com/file/d/"+fid+"/view")
+        if editable:
+            with st.form("repair_project_docs_"+project_key):
+                uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","pdf"],accept_multiple_files=True)
+                do_upload=st.form_submit_button("Lưu chứng từ dự án")
+            if do_upload:
+                try:
+                    if not uploads: raise ValueError("Chọn file.")
+                    if len(uploads)>10 or any(f.size>20*1024*1024 for f in uploads): raise ValueError("Tối đa 10 file, mỗi file 20 MB.")
+                    new=list(docs); hashes={d.get("sha256") for d in known.values()}
+                    for f in uploads:
+                        data=f.getvalue(); digest=hashlib.sha256(data).hexdigest()
+                        if digest in hashes: continue
+                        ext=f.name.rsplit(".",1)[-1].lower()
+                        _,fid=upload_to_drive_structured(io.BytesIO(data),["GIAO_NHAN","PROJECTS",project_key],digest[:20]+"."+ext,public=False)
+                        if not fid: raise ValueError("File chưa lưu được lên Drive.")
+                        new.append(dict(file_id=fid,file_name=f.name,sha256=digest)); hashes.add(digest)
+                    result=supabase.table("crm_repair_projects").update(dict(documents=new,updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
+                    if not result.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
+                    st.toast("Đã lưu chứng từ."); st.rerun()
+                except Exception as e: st.error(str(e))
+    st.markdown("**Danh sách item**")
     labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
               "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","return_due_on":"Hạn trả khách","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
     display=[]
@@ -11545,8 +11633,8 @@ def render_repair_jobs():
     from erp_expenses import _picked
     _i = _picked(st, pd, pd.DataFrame(display), "repair_tbl", ["Giá sửa"], "Tick 1 phiếu để mở / cập nhật (bỏ tick ẩn form).") if display else None
     selected = display[_i]["Phiếu"] if _i is not None else ""
-    _q = safe_str(search).strip()
-    _exact = _q and any(norm_key(_q) in (norm_key(r.get("job_key")), norm_key(r.get("serial_no"))) for r in rows)
+    _q = ""
+    _exact = False
     if not selected:
         if _q and not _exact:
             st.info(f"Chưa có phiếu cho «{_q}» → điền phiếu nhận hàng mới bên dưới (đã điền sẵn Serial).")
@@ -11616,7 +11704,7 @@ def render_repair_jobs():
                         "item_name":st.column_config.TextColumn("Tên hàng"),"qty":st.column_config.NumberColumn("Số lượng",min_value=0.001),
                         "serial_no":st.column_config.TextColumn("Serial No"),"specs":st.column_config.TextColumn("Quy cách / Model"),"unit":st.column_config.TextColumn("ĐVT"),"return_due_on":st.column_config.TextColumn("Hạn trả khách (YYYY-MM-DD)"),"ocr_warning":st.column_config.TextColumn("Cần kiểm tra")})
                     options=[""]+sorted({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers") if safe_str(r.get("short_name"))})
-                    cust=st.selectbox("Khách hàng (áp dụng cả lô)",options)
+                    cust=project["customer"]; st.caption("Khách hàng: "+cust)
                     day=st.date_input("Ngày nhận hàng",value=vn_now().date(),format="DD/MM/YYYY")
                     confirmed=st.checkbox("Đã đối chiếu từng dòng với chứng từ gốc")
                     batch_save=st.form_submit_button("💾 Lưu toàn bộ phiếu",type="primary")
@@ -11632,7 +11720,7 @@ def render_repair_jobs():
                             if not name or not (serial or specs) or not valid_quantity(q): raise ValueError(f"Dòng {i+1}: thiếu tên, số lượng hợp lệ hoặc serial/quy cách.")
                             due_text=safe_str(row.get("return_due_on")).strip(); due=parse_date(due_text)
                             if due_text and (not due or due<day): raise ValueError(f"Dòng {i+1}: hạn trả không hợp lệ hoặc trước ngày nhận.")
-                            payload=dict(job_key=key+"-"+str(i+1).zfill(3),item_name=name,serial_no=serial,specs=specs,qty=float(q),unit=safe_str(row.get("unit")) or "EA",customer=cust,supplier="",received_on=day.isoformat(),return_due_on=due.isoformat() if due else None,repair_cost=0,warranty_required=False,warranty_months=0,created_by=CURRENT_USER["username"],updated_at=datetime.utcnow().isoformat()+"Z")
+                            payload=dict(project_key=project_key,job_key=key+"-"+str(i+1).zfill(3),item_name=name,serial_no=serial,specs=specs,qty=float(q),unit=safe_str(row.get("unit")) or "EA",customer=cust,supplier="",received_on=day.isoformat(),return_due_on=due.isoformat() if due else None,repair_cost=0,warranty_required=False,warranty_months=0,created_by=CURRENT_USER["username"],updated_at=datetime.utcnow().isoformat()+"Z")
                             errors=validate_repair(payload)
                             if errors: raise ValueError(f"Dòng {i+1}: "+" ".join(errors))
                             payloads.append((payload,int(row["Ảnh nguồn"])-1))
@@ -11658,7 +11746,7 @@ def render_repair_jobs():
                     except Exception as e: st.error(f"Chưa xác nhận lưu lô: {e}. Kiểm tra danh sách trước khi thử lại.")
                 return
     with st.form("repair_form_"+key):   # 16/11: lưới chuẩn 4 cột đều (grid_row) -> mọi ô thẳng hàng
-        customers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers")} | {safe_str(original.get("customer"))}) - {""})
+        customers=[project["customer"]]
         suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
         a,b,c,d=grid_row()
         name=a.text_input("Name",value=safe_str(original.get("item_name")))
@@ -11667,7 +11755,7 @@ def render_repair_jobs():
         qty=d.number_input("Số lượng",min_value=0.001,value=to_float(original.get("qty")) or 1.0,step=1.0)
         a,b,c,d=grid_row()
         unit=a.text_input("Đơn vị tính",value=safe_str(original.get("unit")) or "EA")
-        customer=b.selectbox("Khách hàng",customers,index=customers.index(safe_str(original.get("customer"))))
+        customer=b.selectbox("Khách hàng",customers,index=0,disabled=True)
         supplier=c.selectbox("Nhà cung cấp sửa",suppliers,index=suppliers.index(safe_str(original.get("supplier"))))
         received=d.date_input("Ngày nhận từ khách",value=parse_date(original.get("received_on")) or vn_now().date(),format="DD/MM/YYYY")
         a,b,c,d=grid_row()
@@ -11696,7 +11784,7 @@ def render_repair_jobs():
         try: images=json.loads(images)
         except Exception: images=[]
     if saved:
-        payload=dict(job_key=key,item_name=name.strip(),specs=specs.strip(),serial_no=serial.strip(),qty=qty,unit=unit.strip(),customer=customer,supplier=supplier,
+        payload=dict(project_key=project_key,job_key=key,item_name=name.strip(),specs=specs.strip(),serial_no=serial.strip(),qty=qty,unit=unit.strip(),customer=customer,supplier=supplier,
                      received_on=received,sent_on=sent,expected_return_on=expected,returned_on=returned,repair_success=None if result==result_opts[0] else result==result_opts[1],
                      repair_cost=cost,warranty_required=required,warranty_months=int(months),warranty_claim_on=claim,delivered_on=delivered,delivery_method=method,note=note)
         payload["return_due_on"]=return_due.isoformat() if return_due else None
