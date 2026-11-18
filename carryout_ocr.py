@@ -18,7 +18,7 @@ HEADERS = {k: {normalize(x) for x in v.split('|')} for k, v in {
     'specs': 'Specs|Specification|Specifications|Model|Model no|Part number|P/N|PN|Part no|Quy cách|Thông số|Mã hàng|Mã sản phẩm|型号|规格|规格型号|料号|物料编码|型號|規格',
 }.items()}
 HEADERS['item_name'].update({'tenhanghoa','tenhanghea'})
-HEADERS['qty'].update({'6lugng','solugng'})
+HEADERS['qty'].update({'6lugng','solugng','selugng'})
 HEADERS['serial_no'].add('serialt')
 HEADERS['unit'] = {normalize(x) for x in ('Unit','UOM','Đơn vị','ĐVT','单位','Bon vi')}
 
@@ -41,7 +41,7 @@ def extract_deadline(lines):
     return next(iter(found)) if len(found)==1 else None
 
 
-def sparse_table(image, lang):
+def _sparse_table_once(image, lang):
     """Recover table from full-page photos with sparse OCR and slanted rows."""
     import pytesseract
     from PIL import ImageOps
@@ -67,6 +67,15 @@ def sparse_table(image, lang):
         for f,keys in HEADERS.items():
             if norm in keys or (f=='specs' and norm.startswith(('quycach','quycech','specification'))):return f
         return None
+    # Sparse OCR sometimes joins adjacent header cells in one line.
+    for ids in groups.values():
+        for j,i in enumerate(ids):
+            for end in range(j+1,min(len(ids),j+4)+1):
+                subset=ids[j:end]; t=' '.join(d['text'][k] for k in subset)
+                if not field(t):continue
+                x0=min(d['left'][k] for k in subset); y0=min(d['top'][k] for k in subset)
+                x1=max(d['left'][k]+d['width'][k] for k in subset); y1=max(d['top'][k]+d['height'][k] for k in subset)
+                if not any(r['box']==(x0,y0,x1,y1) for r in lines):lines.append(dict(t=t,x=(x0+x1)/2,y=(y0+y1)/2,h=y1-y0,box=(x0,y0,x1,y1),header_only=True))
     anchors=[r for r in lines if field(r['t'])=='item_name']
     for anchor in anchors:
         h=max(anchor['h'],8); hdr={'item_name':anchor}
@@ -80,13 +89,14 @@ def sparse_table(image, lang):
         hy=y(a); columns=sorted(hdr,key=lambda f:hdr[f]['x'])
         # Nearest column center, with generous bounds around outer columns only.
         def col(r):return min(columns,key=lambda f:abs(r['x']-hdr[f]['x']))
-        qtys=sorted([r for r in lines if col(r)=='qty' and abs(r['x']-b['x'])<max(2*h,25) and y(r)>hy+h and valid_quantity(r['t'])],key=y)
+        # Anchor on item names rather than qty: a damaged digit must not drop a row.
+        qtys=sorted([r for r in lines if not r.get('header_only') and col(r)=='item_name' and y(r)>hy+h and any(ch.isalpha() for ch in r['t'])],key=y)
         out=[]; last=hy
         for q in qtys:
             if y(q)-last>max(8*h,100):break
-            row={f:'' for f in HEADERS}; row['qty']=float(q['t']); evidence={}
+            row={f:'' for f in HEADERS}; row['qty']=None; evidence={'item_name':[q]}
             for r in lines:
-                if abs(y(r)-y(q))>1.2*h or r is q:continue
+                if r.get('header_only') or abs(y(r)-y(q))>1.2*h or r is q:continue
                 f=col(r)
                 if f=='qty' or abs(r['x']-hdr[f]['x'])>max(8*h,100):continue
                 if r['x']<min(v['x'] for v in hdr.values())-4*h:continue
@@ -94,6 +104,15 @@ def sparse_table(image, lang):
                 evidence.setdefault(f,[]).append(r)
             for f,rs in evidence.items(): row[f]=' '.join(r['t'] for r in sorted(rs,key=lambda r:r['x']))
             if not row['item_name'] or not(row['serial_no'] or row['specs']):break
+            # Read quantity again in the column cell, without inferring a default.
+            cx=b['x']; cy=y(q)+slope*(cx-a['x']); half=max(h*1.4,18)
+            cell=ImageOps.autocontrast(image.crop((int(max(0,cx-half)),int(max(0,cy-h*0.8)),int(min(image.width,cx+half)),int(min(image.height,cy+h*0.8)))).convert('L'))
+            cell=cell.resize((cell.width*5,cell.height*5))
+            qt=pytesseract.image_to_string(cell,lang='eng',config='--psm 7 -c tessedit_char_whitelist=0123456789.,').strip()
+            if re.fullmatch(r'\d+(?:[.,]\d{1,2})?',qt) and valid_quantity(qt.replace(',','.')):row['qty']=float(qt.replace(',','.'))
+            if row['qty'] is None:
+                raw=[r for r in lines if not r.get('header_only') and col(r)=='qty' and abs(r['x']-cx)<half and abs(y(r)-y(q))<=h and re.fullmatch(r'\d+(?:[.,]\d{1,2})?',r['t'])]
+                if len(raw)==1 and valid_quantity(raw[0]['t'].replace(',','.')):row['qty']=float(raw[0]['t'].replace(',','.'))
             # Re-read serial crops; disagreement is explicit, not silently corrected.
             for f in ('serial_no','item_name'):
                 rs=evidence.get(f,[])
@@ -114,6 +133,16 @@ def sparse_table(image, lang):
             out.append(row);last=y(q)
         if out:return out
     return []
+
+
+def sparse_table(image, lang):
+    rows = _sparse_table_once(image, lang)
+    if lang == 'eng' or (rows and all(valid_quantity(r.get('qty')) for r in rows)):
+        return rows
+    # Mixed language OCR can corrupt Latin headers; retry English independently.
+    other = _sparse_table_once(image, 'eng')
+    score = lambda rs: (sum(valid_quantity(r.get('qty')) for r in rs), len(rs))
+    return other if score(other) > score(rows) else rows
 
 
 def parse_grid(grid):
