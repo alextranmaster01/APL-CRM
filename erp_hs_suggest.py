@@ -138,6 +138,8 @@ def _items(sources):
 
 def render(st, sources, fetch_rows, names, key_of, upsert, actor="unknown"):
     """Chọn/gõ mặt hàng → lịch sử HS (không gọi API) → ✨ Hỏi AI (hỏi lại nếu chưa rõ) → xác nhận → 💾 Lưu theo mã hàng."""
+    from erp_hs_tariff import render as render_tariff_preview
+    render_tariff_preview(st)
     items = _items(sources)
     lab = {k: " · ".join(x for x in (v["code"], v["name"][:60]) if x) for k, v in items.items()}
     pick = st.selectbox("Mặt hàng", sorted(items, key=lab.get), index=None, format_func=lambda k: lab.get(k, k), key="hs_item",
@@ -196,3 +198,4 @@ def default(saved, res, cands):
     if res and res.get("hs_code"): return {"hs_code": res["hs_code"], "tax_pct": res.get("tax_pct"), "note": res.get("reason", "")[:200]}
     c = (cands or [{}])[0]
     return {"hs_code": c.get("hs_code", ""), "tax_pct": c.get("tax_pct"), "note": ""}
+
