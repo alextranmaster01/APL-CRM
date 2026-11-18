@@ -1,5 +1,6 @@
 import unittest
 import ast
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 import erp_hs_matching as M
@@ -7,6 +8,31 @@ import erp_hs_matching as M
 def tariff(code,text): return {'source_sha':M.SOURCE,'hs_code':code,'search_text':text,'payload':{'rows':[],'fta':{}}}
 
 class MatchingTests(unittest.TestCase):
+    def test_compact_search_and_selection(self):
+        class Rerun(Exception): pass
+        class UI:
+            def __init__(self): self.session_state={}; self.click=None; self.selected=None; self.buttons=[]
+            def button(self,label,key=None,**kw):
+                self.buttons.append(key); return self.click==key and not kw.get('disabled',False)
+            def spinner(self,*a): return nullcontext()
+            def expander(self,*a,**kw): return nullcontext()
+            def caption(self,*a): pass
+            def warning(self,*a): pass
+            def dataframe(self,*a,**kw): pass
+            def selectbox(self,*a,**kw): return self.selected
+            def rerun(self): raise Rerun()
+        ui=UI(); item={'name':'motor','code':'M1'}
+        tables={'crm_tariff_reference_v2':[tariff('85011090','motor')], 'crm_tariff_release_v2':[], 'crm_customs_lines':[], 'crm_import_data':[{'name_in_supplier':'M1 motor','hscode':'85011090','import_tax_percent':'10'}]}
+        def run(): return M.render(ui,tables.__getitem__,item,{},'','','China')
+        with patch.object(M,'CODE_COUNT',1):
+            self.assertIsNone(run()); self.assertEqual(ui.buttons,['hs_match_run'])
+            ui.click='hs_match_run'; self.assertIsNone(run())
+            ui.click='hs_match_apply'; ui.selected='85011090'
+            with self.assertRaises(Rerun): run()
+            self.assertNotIn('hs_match_result',ui.session_state)
+            ui.click=None; ui.buttons=[]
+            self.assertEqual(run(),{'hs_code':'85011090','tax_pct':None,'note':'Mã đề xuất; thuế cần xác minh'})
+            self.assertEqual(ui.buttons,['hs_match_run'])
     def test_ui_uses_matching_not_gemini(self):
         tree=ast.parse((Path(__file__).resolve().parents[1]/'erp_hs_suggest.py').read_text(encoding='utf-8'))
         render=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='render')
