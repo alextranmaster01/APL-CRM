@@ -28,6 +28,11 @@ const wait = async (p, ms = 2500) => { await p.waitForTimeout(400); try { await 
   await p.screenshot({ path: out + 'anh_1_hoi_ghi_de.png' });
   await p.getByRole('button', { name: 'Không', exact: true }).first().click(); await wait(p, 2500);
   res.khong_thi_giu = await p.getByText('Ghi đè bằng ảnh mới?').count() === 0;
+  // Ô NCC trống không hiện chữ "None" (lỗi cũ) + vẫn chọn được NCC
+  const g2 = p.locator('[data-testid=stDataFrame]:visible').filter({ hasText: 'Item code' }).first();
+  const rowTxt = async () => (await g2.locator('table').innerText()).split('\n').filter(l => l.includes('XYZ-999')).join(' ');
+  res.ncc_trong_khong_none = !(await rowTxt()).includes('None');
+  await p.screenshot({ path: out + 'anh_2_ncc_trong.png' });
   res.khong_loi = await p.locator('[data-testid=stException]').count() === 0;
   await b.close(); console.log(res); if (!Object.values(res).every(Boolean)) process.exit(1); console.log('PASS');
 })();

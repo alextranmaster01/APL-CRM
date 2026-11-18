@@ -484,6 +484,11 @@ def _wrap_rows(fn):
                 config["pinned"] = c in leading
                 money_column_format(df, c, config)
             kw["column_config"], kw["column_order"] = cfg, visible
+            # 18/11: ô chọn (pick_col) để trống -> Streamlit vẽ chữ xám "None"; đổi trống thành " " (option trống của pick_col, safe_str đọc lại = "")
+            _blank = [c for c in visible if c in df.columns and " " in ((cfg.get(c) or {}).get("type_config") or {}).get("options", [])]
+            if _blank and isinstance(data, pd.DataFrame):
+                data = data.copy()
+                for c in _blank: data[c] = data[c].map(lambda v: v if safe_str(v) else " ")
             kw["width"] = "stretch"
             if str(kw.get("key") or "").startswith("data_editor_inventory_"):
                 # Warehouse density is explicitly user-controlled. Avoid scanning
@@ -503,6 +508,11 @@ def _wrap_rows(fn):
                 n = min(len(df) + (kw.get("num_rows") == "dynamic"), 10)
                 kw["height"] = (n + 1) * kw["row_height"] + 3 + 16
             result = fn(data, *a, **kw)
+            if _blank and isinstance(result, pd.DataFrame):   # trả lại giá trị trống GỐC (None / "") -> người gọi so sánh không thấy đổi giả
+                for c in _blank:
+                    if c in result.columns:
+                        m = result[c].map(lambda v: isinstance(v, str) and v == " ")
+                        if m.any(): result = result.copy(); result.loc[m, c] = [df[c].get(i, "") if i in df.index else "" for i in result.index[m]]
             if changes and isinstance(result,pd.DataFrame) and len(result)==len(df):
                 result=result.astype(object).copy()
                 for idx,c,value in changes:
@@ -9411,7 +9421,7 @@ def supplier_options(extra=()):
 def pick_col(label, options, help="", **kw):
     """17/11 anh Alex: cột CHỌN dùng chung mọi bảng nhập – vẫn là ô chọn danh sách (bấm chọn / gõ lọc) và như Excel:
     Ctrl+C/Ctrl+V tên đúng danh sách, kéo nút góc dưới phải ô để điền xuống. Tên khác hoa thường / NCC mới: nút 📋 Dán cả cột (paste_col_box)."""
-    return st.column_config.SelectboxColumn(label, options=["", *dict.fromkeys(o for o in options if safe_str(o))],
+    return st.column_config.SelectboxColumn(label, options=[" ", *dict.fromkeys(o for o in options if safe_str(o))],   # " " = ô trống (không hiện chữ None)
                                             help=" · ".join(x for x in (help, "Bấm chọn / gõ lọc · Ctrl+C, Ctrl+V · kéo góc dưới phải ô để điền xuống như Excel") if x), **kw)
 
 def paste_col_box(get_df, set_df, cols, key, labels=None, tick=None):
