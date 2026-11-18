@@ -6371,22 +6371,26 @@ def quote_line_images(qdf, cache=None):
             if cache.get(l) is None: cache[l] = quote_image_fetch(l)
     return {i: cache[l] for i, l in enumerate(links) if l and cache.get(l)}
 
-def quote_image_upload(data, rows):
-    """Upload ảnh tay cho các dòng báo giá -> Google Drive (thư mục ảnh SP chung với Kho). Item trong Kho cùng mã/tên+specs
-    mà CHƯA có ảnh thì gắn luôn (một dữ liệu gốc: lần sau báo giá / PO tự có ảnh). Trả (link, số dòng Kho được gắn)."""
+def quote_image_kho_rows(rows):
+    """Dòng Kho (crm_purchases) cùng item với các dòng báo giá: cùng mã (Item code / mã 2) hoặc cùng tên+specs."""
+    keys = {norm_key(r.get(c)) for r in rows for c in ("Item code", "Item code 2") if norm_key(r.get(c))}
+    ns = {norm_key(r.get("Item name")) + "|" + norm_key(r.get("Specs")) for r in rows if norm_key(r.get("Item name"))}
+    return [k for k in fetch_all_rows("crm_purchases")
+            if {norm_key(k.get(c)) for c in ("item_code", "hev_code", "imv_code")} & keys or norm_key(k.get("item_name")) + "|" + norm_key(k.get("specs")) in ns]
+
+def quote_image_upload(data, rows, overwrite=False):
+    """Upload ảnh tay cho các dòng báo giá -> Google Drive (thư mục ảnh SP chung với Kho) và gắn vào Kho cùng item
+    (một dữ liệu gốc: lần sau báo giá / PO tự có ảnh). overwrite=False: chỉ dòng Kho CHƯA có ảnh; True (người dùng đã đồng ý ghi đè): mọi dòng.
+    Trả (link, số dòng Kho được gắn)."""
     from PIL import Image as _Image
     im = _Image.open(io.BytesIO(data)).convert("RGB"); im.thumbnail((1600, 1600))
     b = io.BytesIO(); im.save(b, "JPEG", quality=92)
     code = re.sub(r"[^A-Za-z0-9_-]+", "_", safe_str(rows[0].get("Item code")) or safe_str(rows[0].get("Item name")))[:40] if rows else ""
     link, _fid = upload_to_drive_simple(io.BytesIO(b.getvalue()), "CRM_PRODUCT_IMAGES", f"BG_{code or 'item'}_{vn_now():%Y%m%d%H%M%S}.jpg")
     if not link: return "", 0
-    keys = {norm_key(r.get(c)) for r in rows for c in ("Item code", "Item code 2") if norm_key(r.get(c))}
-    ns = {norm_key(r.get("Item name")) + "|" + norm_key(r.get("Specs")) for r in rows if norm_key(r.get("Item name"))}
     n = 0
-    for k in fetch_all_rows("crm_purchases"):
-        if safe_str(k.get("image_path")).lower().startswith("http"): continue
-        if not ({norm_key(k.get(c)) for c in ("item_code", "hev_code", "imv_code")} & keys
-                or norm_key(k.get("item_name")) + "|" + norm_key(k.get("specs")) in ns): continue
+    for k in quote_image_kho_rows(rows):
+        if safe_str(k.get("image_path")).lower().startswith("http") and not overwrite: continue
         try: db_update("crm_purchases", {"image_path": link, "image_source": "upload", "image_auto": "ok"}, "id", k.get("id")); n += 1
         except Exception: pass
     return link, n
@@ -16622,6 +16626,7 @@ if t3:
         # 17/11 anh Alex: Remark bật/tắt như VAT & Nego – bật: cột Remark hiện trên bảng + Review + file báo giá; tắt: ẩn hết (giữ chữ đã gõ)
         _zr = _z3[1].container(horizontal=True, vertical_alignment="center", gap="small")   # Remark + Image cùng 1 hàng
         # 18/11 anh Alex: Image bật/tắt như Remark – khách nào cần ảnh thì bật; bật lần đầu tự lấy ảnh từ Kho cho dòng chưa có ảnh
+        if st.session_state.pop("_q_image_turn_on", False): st.session_state["q_image_on"] = True
         image_on = _zr.toggle("Image", key="q_image_on", help="Bật: thêm cột ảnh sản phẩm vào bảng + Review + file báo giá (tự lấy ảnh từ Kho theo item; "
                               "tick dòng → 📷 upload ảnh tay). Tắt: ẩn khỏi bảng và file (ảnh đã gắn vẫn giữ).")
         remark_on = _zr.toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
@@ -17386,18 +17391,32 @@ if t3:
                 st.session_state.pop("q_sup_pick", None)
             st.selectbox("NCC cho dòng đã chọn", _sup_opts, index=None, key="q_sup_pick", placeholder="🏭 NCC cho dòng đã chọn (gõ để tìm / thêm mới)",
                          accept_new_options=True, on_change=_set, label_visibility="collapsed", width=300)
-        def _q_img():   # 18/11 Image bật: tick dòng -> 🖼 Ảnh: upload tay / lấy lại từ Kho / bỏ ảnh (chỉ trong báo giá này)
-            q = st.session_state.quote_df; idx = list(q.index[sel.values])
-            cur = next((safe_str(q.at[i, IMAGE_COL]) for i in idx if IMAGE_COL in q and safe_str(q.at[i, IMAGE_COL])), "")
-            with st.popover("🖼 Ảnh", help="Gắn ảnh cho dòng đã chọn: upload tay hoặc lấy từ Kho"):
-                if cur: st.image(drive_img_url(cur, 400), width=160)
-                f = st.file_uploader("Upload ảnh (png / jpg)", type=["png", "jpg", "jpeg", "webp"], key=f"q_img_up_{st.session_state.get('editor_ver', 0)}")
-                if f and st.button(f"💾 Gắn ảnh cho {len(idx)} dòng", key="btn_q_img_save", type="primary"):
-                    link, n_kho = quote_image_upload(f.getvalue(), [q.loc[i].to_dict() for i in idx])
-                    if link:
-                        q.loc[idx, IMAGE_COL] = link; q.loc[idx, "__img_try"] = True; bump_editor()
-                        st.toast(f"Đã gắn ảnh cho {len(idx)} dòng" + (f" · lưu luôn vào Kho {n_kho} dòng chưa có ảnh" if n_kho else ""), icon="🖼"); st.rerun()
-                    else: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive.")
+        def _q_img():   # 18/11 anh Alex: nút 🖼 Thêm ảnh luôn hiện – tick dòng → upload; dòng đã có ảnh (báo giá / Kho) thì HỎI ghi đè
+            q = st.session_state.quote_df; idx = list(q.index[sel.values]) if len(sel) == len(q) else []
+            with st.popover("🖼 Thêm ảnh", help="Tick dòng trong bảng → upload ảnh (lưu Google Drive + Kho). Ảnh cũ chỉ bị thay khi bạn bấm Ghi đè."):
+                if not idx: st.caption("Tick dòng cần gắn ảnh trong bảng trước."); return
+                rows = [q.loc[i].to_dict() for i in idx]
+                cur = next((safe_str(r.get(IMAGE_COL)) for r in rows if safe_str(r.get(IMAGE_COL))), "")
+                if cur: st.image(drive_img_url(cur, 400), width=160, caption="Ảnh hiện tại")
+                uk = f"q_img_up_{st.session_state.get('editor_ver', 0)}_{st.session_state.get('_q_img_up_ver', 0)}"
+                f = st.file_uploader("Upload ảnh (png / jpg)", type=["png", "jpg", "jpeg", "webp"], key=uk)
+                def _save(over):
+                    link, n_kho = quote_image_upload(f.getvalue(), rows, overwrite=over)
+                    if not link: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive."); return
+                    q.loc[idx, IMAGE_COL] = link; q.loc[idx, "__img_try"] = True; bump_editor()
+                    if not params.get("image"): st.session_state["_q_image_turn_on"] = True   # chưa bật Image -> tự bật để thấy cột ảnh
+                    st.toast(f"Đã lưu ảnh cho {len(idx)} dòng" + (f" · Kho {n_kho} dòng" if n_kho else ""), icon="🖼"); st.rerun()
+                if f:
+                    n_q = sum(1 for r in rows if safe_str(r.get(IMAGE_COL)))
+                    n_k = sum(1 for k in quote_image_kho_rows(rows) if safe_str(k.get("image_path")).lower().startswith("http"))
+                    if n_q or n_k:
+                        _has = ", ".join(t for t in ((f"{n_q} dòng báo giá" if n_q else ""), (f"{n_k} dòng Kho cùng item" if n_k else "")) if t)
+                        st.warning(f"⚠️ Đã có ảnh ({_has}). Ghi đè bằng ảnh mới?")
+                        _c = st.container(horizontal=True, gap="small")
+                        if _c.button("✅ Ghi đè", key="btn_q_img_over", type="primary"): _save(True)
+                        if _c.button("Không", key="btn_q_img_keep"):
+                            st.session_state["_q_img_up_ver"] = st.session_state.get("_q_img_up_ver", 0) + 1; st.toast("Giữ ảnh cũ", icon="↩"); st.rerun()
+                    elif st.button(f"💾 Lưu ảnh cho {len(idx)} dòng", key="btn_q_img_save", type="primary"): _save(False)
                 _b = st.container(horizontal=True, gap="small")
                 if _b.button("📦 Lấy từ Kho", key="btn_q_img_kho", help="Lấy lại ảnh Kho theo mã / tên + specs của item"):
                     q2, n = quote_fill_images(q, idx, overwrite=True); q2.loc[idx, "__img_try"] = True
@@ -17406,9 +17425,8 @@ if t3:
                 if cur and _b.button("🗑 Bỏ ảnh", key="btn_q_img_del", help="Bỏ ảnh khỏi báo giá này (ảnh trong Kho giữ nguyên)"):
                     q.loc[idx, IMAGE_COL] = ""; q.loc[idx, "__img_try"] = True; bump_editor(); st.rerun()
         selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_slot_q,
-                      extra=(lambda: (_q_sup(), _q_img())) if params.get("image") else _q_sup,
-                      total=len(st.session_state.quote_df),
-                      tools=lambda: paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
+                      extra=_q_sup, total=len(st.session_state.quote_df),
+                      tools=lambda: _q_img() or paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
                                                   _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select"),
                       on_clear=set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on)))
     # 6. TOOLBAR & SAVING

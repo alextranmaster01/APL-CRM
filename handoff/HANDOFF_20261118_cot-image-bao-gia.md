@@ -12,3 +12,9 @@ tests/test_image_bao_gia.py (5), tests-audit/e2e_image_bao_gia/apptest_image.py 
 - e2e_image.py (Playwright chụp màn hình) chưa chạy (máy thiếu playwright).
 - Chưa merge: bộ phân loại chặn lệnh merge → anh bấm merge PR. Dừng vì anh báo còn 1% token tuần.
 - Lịch sử chi tiết chưa hiện cột ảnh.
+
+## Lần 2 (18/11 9:25) – nút 🖼 Thêm ảnh + hỏi ghi đè
+- Nút "🖼 Thêm ảnh" LUÔN hiện cạnh ☑ Tất cả (không cần bật Image trước; lưu ảnh xong tự bật Image qua `_q_image_turn_on`). Chưa tick dòng → nhắc tick.
+- Upload: dòng báo giá hoặc Kho cùng item đã có ảnh → cảnh báo + [✅ Ghi đè] [Không]. Ghi đè = thay cả ảnh Kho cùng item (`quote_image_upload(overwrite=True)`, `quote_image_kho_rows`); Không = giữ ảnh cũ. Chưa có ảnh → 💾 Lưu ảnh.
+- Test: tests/test_image_bao_gia.py (7), tests-audit/e2e_image_bao_gia/e2e_them_anh.js (Playwright Node, cần serve.py 8598 + http.server 8599 + .streamlit/secrets.toml giả). Ảnh: audit/them_anh_bao_gia_20261118/.
+- Lỗi thấy sẵn (không phải PR này): cột NCC dòng không khớp Kho hiện chữ "None".
