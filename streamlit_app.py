@@ -11253,7 +11253,7 @@ def workflow_focus_selection(kind, options, widget_key, key_fn=lambda x: x):
 
 # 31/10 đơn giản hóa menu: "Báo cáo quản trị" nằm trong Dashboard, "Invoice(HQ)" thành tab của Giao nhận (quyền vẫn theo ROLE_PAGES)
 # 31/10 v2: Kiện hàng + Invoice HQ về 1 tab ở Tracking; Issue thành tab của Việc hôm nay (Admin không có Việc hôm nay -> vẫn có trang Issue)
-NAV_LABELS = {"Việc hôm nay": "Việc của tôi", "Giao nhận & sửa chữa": "Sửa chữa & bảo hành"}   # chỉ đổi chữ hiển thị; khoá trang/quyền giữ nguyên (15/11: khỏi lẫn với giao hàng ở Tracking)
+NAV_LABELS = {"Việc hôm nay": "Việc của tôi", "Giao nhận & sửa chữa": "Repair/Warranty/Carryout"}   # chỉ đổi chữ hiển thị; khoá trang/quyền giữ nguyên (15/11: khỏi lẫn với giao hàng ở Tracking)
 NAV_MERGED = {"Báo cáo quản trị": "Dashboard", "Invoice(HQ)": "Tracking", "Issue": "Việc hôm nay"}
 NAV_ORDER = ["Trung tâm công việc", "Việc hôm nay", "Dashboard", "Báo giá", "Quản lý PO", "Dự án", "Tracking", "Giao nhận & sửa chữa",
              "Hóa đơn & Chứng từ", "Chi phí", "Kho hàng", "Master data", "Issue", "Người dùng"]
@@ -11522,7 +11522,7 @@ def repair_image_bytes(file_id):
 
 def render_repair_jobs():
     import uuid
-    _rp_l, _rp_r = page_head("SỬA CHỮA · BẢO HÀNH", "Sửa chữa & bảo hành", both=True)
+    _rp_l, _rp_r = page_head("Repair/Warranty/Carryout", "Repair/Warranty/Carryout", both=True)
     if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
     with _rp_l: search = open_or_new("repair_search", "Gõ số phiếu / serial: có thì mở, chưa có thì tạo phiếu mới")   # thanh hành động: TRÁI
     rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
