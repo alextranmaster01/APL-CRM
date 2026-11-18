@@ -153,41 +153,26 @@ def render(st, sources, fetch_rows, names, key_of, upsert, actor="unknown"):
     en = c1.text_input("English name for customs", saved.get("customs_name", ""), key=f"hs_en_{ikey}")
     origin = c2.text_input("Xuất xứ", "China", key=f"hs_origin_{ikey}")
     specs = st.text_area("Thông số / mô tả (chất liệu, công dụng, điện áp…)", it["specs"], key=f"hs_specs_{ikey}", height=80)
-    text = " ".join((it["name"], en, specs))
+    text = " ".join((it["code"], it["name"], en, specs))
     try: cands = candidates(text, saved, fetch_rows("crm_customs_lines"), fetch_rows("crm_import_data"))
     except Exception: cands = candidates(text, saved)
     if cands:
         st.markdown("**Mã HS đã khai trước đây (ưu tiên):**")
         st.dataframe([{"Mã HS": c["hs_code"], "Thuế NK %": c["tax_pct"], "Nguồn": c["src"], "Mô tả đã khai": c["desc"]} for c in cands],
                      hide_index=True, width="stretch")
-    else: st.caption("Chưa có mã HS nào đã khai cho hàng giống thế này → bấm ✨ Hỏi AI.")
-    sk = f"hs_ai_{ikey}"; S = st.session_state.setdefault(sk, {"qa": [], "res": None})
-    item = {"name": it["name"], "en": en, "specs": specs, "brand": it["brand"], "origin": origin}
-    res = S["res"]
-    if res and res.get("questions"):
-        st.markdown("**AI cần thêm thông tin – trả lời để ra mã chuẩn hơn:**")
-        ans = [(q, st.text_input(q, key=f"hs_ans_{ikey}_{len(S['qa'])}_{i}")) for i, q in enumerate(res["questions"])]
-    else: ans = []
-    if st.button("✨ Trả lời & hỏi lại AI" if ans else "✨ Hỏi AI mã HS & thuế", key=f"hs_ask_{ikey}"):
-        qa = S["qa"] + [(q, a) for q, a in ans if a.strip()]
-        with st.spinner("Đang hỏi AI…"):
-            r, err = ask(item, qa, cands)
-        if r: S.update(qa=qa, res=r); st.rerun()
-        st.warning("AI chưa trả lời được: " + err + ". Dùng mã đã khai ở trên hoặc nhập tay.")
-    if res:
-        ftxt = f" · Form E {res['tax_form_e_pct']:g}%" if res.get("tax_form_e_pct") is not None else ""
-        tx = "?" if res["tax_pct"] is None else f"{res['tax_pct']:g}"
-        st.info(f"AI gợi ý **{res['hs_code'] or '?'}** · thuế NK {tx}%{ftxt} · độ chắc: {res['confidence'] or '?'}\n\n{res['reason']}")
-    top = default(saved, res, cands)
-    st.caption("Kiểm lại rồi bấm Lưu (AI có thể sai; thuế theo Biểu thuế hiện hành):")
+    else: st.caption("Chưa có mã HS nào đã khai cho hàng giống thế này → tra cứu biểu thuế 2026 bên dưới.")
+    from erp_hs_matching import render as render_matching
+    selection = render_matching(st, fetch_rows, it, saved, en, specs, origin)
+    top = selection or default(saved, None, [])
+    st.caption("Chọn mã HS và mức thuế đã kiểm tra, hoặc nhập tay. Chỉ ghi khi bấm Lưu.")
     f1, f2, f3 = st.columns([1, 1, 2]); v = abs(hash((top["hs_code"], top["tax_pct"], top["note"])))   # gợi ý mới → ô điền lại theo gợi ý mới
     hs = f1.text_input("Mã HS ✎", top["hs_code"], key=f"hs_code_{ikey}_{v}")
-    tax = f2.number_input("Thuế NK % ✎", 0.0, 100.0, float(top["tax_pct"] or 0), 0.5, key=f"hs_tax_{ikey}_{v}", format="%g")
+    tax = f2.number_input("Thuế NK % ✎", 0.0, 100.0, float(top["tax_pct"]) if top["tax_pct"] is not None else None, 0.5, key=f"hs_tax_{ikey}_{v}", format="%g")
     note = f3.text_input("Ghi chú", top["note"], key=f"hs_note_{ikey}_{v}")
-    if st.button("💾 Lưu cho mã hàng", key=f"hs_save_{ikey}", type="primary", disabled=not hs_clean(hs)):
+    if st.button("💾 Lưu cho mã hàng", key=f"hs_save_{ikey}", type="primary", disabled=not hs_clean(hs) or tax is None):
         try:
             save(upsert, ikey, it["code"], it["name"], hs, tax, note, actor, en)
-            st.session_state.pop(sk, None); st.toast(f"Đã lưu HS {hs_clean(hs)} · thuế {tax:g}% cho {it['code'] or it['name']}"); st.rerun()
+            st.session_state.pop("hs_match_selection", None); st.toast(f"Đã lưu HS {hs_clean(hs)} · thuế {tax:g}% cho {it['code'] or it['name']}"); st.rerun()
         except Exception as e: st.error("Không lưu được: " + str(e)[:200])
 
 
@@ -198,4 +183,5 @@ def default(saved, res, cands):
     if res and res.get("hs_code"): return {"hs_code": res["hs_code"], "tax_pct": res.get("tax_pct"), "note": res.get("reason", "")[:200]}
     c = (cands or [{}])[0]
     return {"hs_code": c.get("hs_code", ""), "tax_pct": c.get("tax_pct"), "note": ""}
+
 

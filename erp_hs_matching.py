@@ -98,7 +98,7 @@ def options(payload):
 
 def verified_release(fetch_rows):
     release=[r for r in fetch_rows('crm_tariff_release_v2') if r.get('source_sha')==SOURCE and r.get('code_count')==CODE_COUNT]
-    if not release: raise ValueError('Chưa có bản biểu thuế đã đối soát')
+    if not release: raise ValueError('Biểu thuế chưa được đối soát và phát hành; không tự áp dụng thuế.')
     return fetch_rows('crm_tariff_reference_v2')
 
 def render(st, fetch_rows, item, saved, en, specs, origin):
@@ -113,13 +113,16 @@ def render(st, fetch_rows, item, saved, en, specs, origin):
             st.session_state.pop('hs_match_result',None)
             try:
                 with st.spinner('Đang đối chiếu lịch sử và biểu thuế…'):
-                    data=verified_release(fetch_rows)
+                    release_ok=bool([r for r in fetch_rows('crm_tariff_release_v2') if r.get('source_sha')==SOURCE and r.get('code_count')==CODE_COUNT])
+                    data=fetch_rows('crm_tariff_reference_v2')
                     result=rank(query,item.get('code'),saved,fetch_rows('crm_customs_lines'),fetch_rows('crm_import_data'),data)
-                st.session_state['hs_match_result']=(fingerprint,result)
+                st.session_state['hs_match_result']=(fingerprint,result,release_ok)
             except Exception as e: st.warning('Chưa tra cứu được: '+str(e)[:160])
         state=st.session_state.get('hs_match_result')
         if state and state[0]==fingerprint:
             matches=state[1]
+            release_ok=len(state)>2 and state[2]
+            if not release_ok: st.warning('Biểu thuế chưa được phát hành: chỉ xem tham khảo, chưa được áp dụng thuế từ biểu.')
             if not matches: st.warning('Chưa có đề xuất đủ căn cứ. Bổ sung model, công dụng hoặc vật liệu.')
             else:
                 if sum(r['score']>=3 for r in matches)>1: st.warning('Nhiều mã HS khớp mã hàng lịch sử; phải đối chiếu mô tả và điều kiện, không tự chọn.')
@@ -133,7 +136,7 @@ def render(st, fetch_rows, item, saved, en, specs, origin):
                     else:
                         for desc in (r['payload'] or {}).get('supplement',[]): st.caption(desc.get('context',''))
                         st.dataframe([{'Biểu thuế':v.get('name'),'Mức gốc':v.get('raw'),'Văn bản':v.get('legal'),'Hiệu lực':v.get('effective'),'Điều kiện':v.get('condition'),'Ô Excel':f"{v.get('sheet')}!{v.get('column')}{v.get('row')}"} for v in opts],hide_index=True)
-                        selectable=[v for v in opts if v['name']!='VAT' and numeric(v.get('raw')) is not None and v.get('legal') and effective_now(v.get('effective'))]
+                        selectable=[v for v in opts if release_ok and v['name']!='VAT' and numeric(v.get('raw')) is not None and v.get('legal') and effective_now(v.get('effective'))]
                         p=st.selectbox('Chọn mức thuế NK sau khi xác minh điều kiện',list(range(len(selectable))),index=None,key='hs_match_rate_'+hs+str(abs(hash(fingerprint))),format_func=lambda i:f"{selectable[i]['name']} · {selectable[i]['raw']}% · {selectable[i]['sheet']}!{selectable[i]['column']}{selectable[i]['row']}")
                         confirmed=st.checkbox('Đã xác minh loại thuế, hiệu lực, xuất xứ/C/O và mô tả hàng',key='hs_match_verify_'+hs+str(abs(hash((fingerprint,p)))))
                         if st.button('Đưa mã và thuế vào ô xác nhận',disabled=p is None or not confirmed,key='hs_match_apply'):
@@ -152,3 +155,4 @@ def render(st, fetch_rows, item, saved, en, specs, origin):
                 st.dataframe(web[1],hide_index=True)
         choice=st.session_state.get('hs_match_selection')
         return choice[1] if choice and choice[0]==fingerprint else None
+
