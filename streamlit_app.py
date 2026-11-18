@@ -19260,6 +19260,32 @@ def render_receipts(pays, receipts):
                     close_done("rcp_del"); st.rerun()
                 except Exception as e: st.error(f"Lỗi xóa phiếu thu: {str(e)[:300]}")
 
+def _payment_table_fold(label, key, selection_key, grid_key, force_open=False):
+    """Full-width payment table, closed until needed; clear selection on close."""
+    state = "_erp_section_" + key
+    if force_open:
+        st.session_state[state] = True
+    opened = bool(st.session_state.get(state, False))
+    if st.button(("▴  " if opened else "▾  ") + label, key="erp_section_btn_" + key, width="stretch"):
+        if opened:
+            _close_payment_table(key, selection_key, grid_key)
+        else:
+            st.session_state[state] = True
+        st.rerun()
+    return opened
+
+def _close_payment_table(key, selection_key, grid_key):
+    st.session_state["_erp_section_" + key] = False
+    st.session_state.pop("_payment_seen_" + key, None)
+    clear_action_grid(selection_key, grid_key)
+
+def _payment_table_selection(key, selected, selection_key, grid_key):
+    if selected is not None:
+        st.session_state["_payment_seen_" + key] = True
+    elif st.session_state.get("_payment_seen_" + key):
+        _close_payment_table(key, selection_key, grid_key)
+        st.rerun()
+
 def render_payments(one=False):
     """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking). one=True: chỉ form PO đang xử lý."""
     if (_n_rel := urgent_release()): st.toast(f"📦 Hàng NK đã về: {_n_rel} PO giao gấp đã mở xuất HĐ", icon="✅")
@@ -19333,73 +19359,75 @@ def render_payments(one=False):
                 close_done("inv_cus", "inv_no_batch", "inv_file_batch", f"ed_inv_{_ic}")   # xong HĐ → xoá số HĐ/file cũ, tránh ghi nhầm lần sau
                 time.sleep(0.5); st.rerun()
     if not df_pay_active.empty:
-        c1, c2 = st.columns([1, 2])
         # Use immutable DB row IDs, not DataFrame indices which change after payment.
         _pay_ids = [safe_str(r.get("id")) for r in df_pay_active.to_dict("records")]
         _pay_counts = collections.Counter(_pay_ids)
         _pay_by_id = {sid: i for sid, i in zip(_pay_ids, df_pay_active.index) if sid and _pay_counts[sid] == 1}
         _focus_pay = st.session_state.get("_workflow_focus") or {}
+        _pay_focus_open = False
         if _focus_pay.get("kind") == "payment":
             _matches = [sid for sid, i in _pay_by_id.items() if po_key(df_pay_active.loc[i, "po_no"]) == po_key(_focus_pay.get("po"))
                         and (not _focus_pay.get("customer") or po_key(df_pay_active.loc[i, "partner"]) == po_key(_focus_pay["customer"]))]
             if len(_matches) == 1:
                 st.session_state["sel_pay_row"] = _matches[0]
                 st.session_state.pop("_workflow_focus", None)
-        with c2:
+                _pay_focus_open = True
+        if _payment_table_fold(f"💸 Cập nhật thanh toán ({len(df_pay_active)} PO)", "pay_active", "sel_pay_row", "payment_action_grid", force_open=_pay_focus_open or (one and "_erp_section_pay_active" not in st.session_state)):
+            _pay_action = st.container()
             st.caption("Tick PO để cập nhật thanh toán ngay.")
             _pay_selected = action_grid(po_stage_style(df_pay_active.drop(columns=[c for c in ["id", "created_at"] if c in df_pay_active.columns]), ("po_no",), legend="hd"),
                                         _pay_ids, "sel_pay_row", "payment_action_grid")
-        with c1:
-            st.markdown('<span class="crm-eyebrow">CẬP NHẬT THANH TOÁN</span>', unsafe_allow_html=True)
+            _payment_table_selection("pay_active", _pay_selected, "sel_pay_row", "payment_action_grid")
             _pay_index = _pay_by_id.get(_pay_selected)
-            if _pay_index is not None:
-                row_p = df_pay_active.loc[_pay_index]
-                sel_p = safe_str(row_p.get("po_no"))
-                _payment_conflict = len({safe_str(r.get("partner")).strip().casefold() for r in df_pay.to_dict("records")
-                                         if po_key(r.get("po_no")) == po_key(sel_p)}) > 1
-                if _payment_conflict:
-                    st.error("⛔ Số PO này xuất hiện ở nhiều khách hàng. Không thể tự đối chiếu chứng từ/hóa đơn an toàn. Hãy xử lý xung đột trước.")
-                _pay_widget_id = row_p.get("id")
-                _due_preview, term_txt = payment_due_date(row_p.get("partner", ""), datetime.now().date())
-                st.caption(f"Payment term của {row_p.get('partner', '')}: **{term_txt}** (Master Data → Khách hàng)")
-                inv = st.text_input("Số Hóa Đơn", value=safe_str(row_p.get('invoice_no')), key=f"inp_inv_pay_{_pay_widget_id}")
-                inv_date = st.date_input("Ngày xuất hóa đơn", value=parse_date(row_p.get("invoice_date")) or datetime.now().date(), format="DD/MM/YYYY", key=f"inv_date_pay_{_pay_widget_id}")
-                ops_p = ["Đợi xuất hóa đơn", "Đợi thanh toán", PAID_STATUS]
-                st_p = safe_str(row_p.get('payment_status'))
-                new_st_p = st.selectbox("Trạng thái", ops_p, index=ops_p.index(st_p) if st_p in ops_p else 0, key=f"sel_st_pay_{_pay_widget_id}")
-                paid_day=st.date_input("Ngày nhận thanh toán thực tế",value=parse_date(row_p.get("payment_date")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"paid_act_{_pay_widget_id}")
-                st.caption(f"Hạn TT hiện tại: {safe_str(row_p.get('eta_payment')) or '—'}")
-                _pdocs = _docs_po.get(po_key(sel_p), [])
-                st.caption(f"📎 Chứng từ PO: {doc_po_summary(_pdocs)}")
-                _has_inv = lambda no: any(d.get("doc_type") == "Hóa đơn GTGT" and safe_str(d.get("doc_no")).strip() == no for d in _pdocs)
-                inv_f = st.file_uploader("📎 File hoá đơn (PDF / XML) – bắt buộc khi ghi số HĐ mới; tự lưu vào Hóa đơn & Chứng từ",
-                                         accept_multiple_files=True, key=f"inv_file_pay_{_pay_widget_id}")
-
-                if st.button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay", disabled=_payment_conflict or _pay_widget_id is None):
-                    _need_f = new_st_p != "Đợi xuất hóa đơn" and inv.strip() and not _has_inv(inv.strip())
-                    if new_st_p != "Đợi xuất hóa đơn" and urgent_waiting(row_p.to_dict()):
-                        st.error("⚡ PO giao gấp – hàng NK chưa về, chưa xuất HĐ được. Hàng về rồi thì mở ở mục ⚡ Giao gấp phía trên.")
-                    elif new_st_p != "Đợi xuất hóa đơn" and not inv.strip():
-                        st.error("Nhập Số Hóa Đơn trước khi chuyển sang 'Đợi thanh toán'!")
-                    elif _need_f and not inv_f:
-                        st.error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) cho số HĐ này – chưa lưu gì.")
-                    elif inv_f and not (_dl := doc_link_po([sel_p], inv_f, "Hóa đơn GTGT", row_p.get("partner", ""), inv.strip(), inv_date,
-                                                           to_float(row_p.get("amount"))))[0]:
-                        st.error(f"☁️ {_dl[1]} – CHƯA lưu, thử lại.")
-                    else:
-                        load_p = {"invoice_no": inv.strip(), "payment_status": new_st_p}
-                        if new_st_p != "Đợi xuất hóa đơn":
-                            # Hạn thanh toán = ngày hóa đơn + payment term của khách
-                            load_p["invoice_date"] = inv_date.strftime("%d/%m/%Y")
-                            load_p["eta_payment"] = payment_due_date(row_p.get("partner", ""), inv_date)[0].strftime("%d/%m/%Y")
-                        load_p["payment_date"] = paid_day.strftime("%d/%m/%Y") if new_st_p == PAID_STATUS else ""
-                        db_update("crm_payments", load_p, "id", _pay_widget_id)
-                        st.toast("Đã lưu! (Nếu 'Đã nhận', đơn chuyển xuống mục ✅ Đã thu xong)", icon="✅")
-                        clear_action_grid("sel_pay_row", "payment_action_grid")  # xong phiếu này → ẩn form
-                        time.sleep(1.0)
-                        st.rerun()
-
-                note("Cần hủy hoặc sửa công nợ? Liên hệ kế toán/quản trị; không xóa riêng dòng thanh toán khỏi PO.")
+            with _pay_action:
+                if _pay_index is not None:
+                    row_p = df_pay_active.loc[_pay_index]
+                    sel_p = safe_str(row_p.get("po_no"))
+                    _payment_conflict = len({safe_str(r.get("partner")).strip().casefold() for r in df_pay.to_dict("records")
+                                             if po_key(r.get("po_no")) == po_key(sel_p)}) > 1
+                    if _payment_conflict:
+                        st.error("⛔ Số PO này xuất hiện ở nhiều khách hàng. Không thể tự đối chiếu chứng từ/hóa đơn an toàn. Hãy xử lý xung đột trước.")
+                    _pay_widget_id = row_p.get("id")
+                    _due_preview, term_txt = payment_due_date(row_p.get("partner", ""), datetime.now().date())
+                    st.caption(f"Payment term của {row_p.get('partner', '')}: **{term_txt}** (Master Data → Khách hàng)")
+                    inv = st.text_input("Số Hóa Đơn", value=safe_str(row_p.get('invoice_no')), key=f"inp_inv_pay_{_pay_widget_id}")
+                    inv_date = st.date_input("Ngày xuất hóa đơn", value=parse_date(row_p.get("invoice_date")) or datetime.now().date(), format="DD/MM/YYYY", key=f"inv_date_pay_{_pay_widget_id}")
+                    ops_p = ["Đợi xuất hóa đơn", "Đợi thanh toán", PAID_STATUS]
+                    st_p = safe_str(row_p.get('payment_status'))
+                    new_st_p = st.selectbox("Trạng thái", ops_p, index=ops_p.index(st_p) if st_p in ops_p else 0, key=f"sel_st_pay_{_pay_widget_id}")
+                    paid_day=st.date_input("Ngày nhận thanh toán thực tế",value=parse_date(row_p.get("payment_date")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"paid_act_{_pay_widget_id}")
+                    st.caption(f"Hạn TT hiện tại: {safe_str(row_p.get('eta_payment')) or '—'}")
+                    _pdocs = _docs_po.get(po_key(sel_p), [])
+                    st.caption(f"📎 Chứng từ PO: {doc_po_summary(_pdocs)}")
+                    _has_inv = lambda no: any(d.get("doc_type") == "Hóa đơn GTGT" and safe_str(d.get("doc_no")).strip() == no for d in _pdocs)
+                    inv_f = st.file_uploader("📎 File hoá đơn (PDF / XML) – bắt buộc khi ghi số HĐ mới; tự lưu vào Hóa đơn & Chứng từ",
+                                             accept_multiple_files=True, key=f"inv_file_pay_{_pay_widget_id}")
+    
+                    if st.button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay", disabled=_payment_conflict or _pay_widget_id is None):
+                        _need_f = new_st_p != "Đợi xuất hóa đơn" and inv.strip() and not _has_inv(inv.strip())
+                        if new_st_p != "Đợi xuất hóa đơn" and urgent_waiting(row_p.to_dict()):
+                            st.error("⚡ PO giao gấp – hàng NK chưa về, chưa xuất HĐ được. Hàng về rồi thì mở ở mục ⚡ Giao gấp phía trên.")
+                        elif new_st_p != "Đợi xuất hóa đơn" and not inv.strip():
+                            st.error("Nhập Số Hóa Đơn trước khi chuyển sang 'Đợi thanh toán'!")
+                        elif _need_f and not inv_f:
+                            st.error("📎 Bắt buộc đính kèm file hoá đơn (PDF / XML) cho số HĐ này – chưa lưu gì.")
+                        elif inv_f and not (_dl := doc_link_po([sel_p], inv_f, "Hóa đơn GTGT", row_p.get("partner", ""), inv.strip(), inv_date,
+                                                               to_float(row_p.get("amount"))))[0]:
+                            st.error(f"☁️ {_dl[1]} – CHƯA lưu, thử lại.")
+                        else:
+                            load_p = {"invoice_no": inv.strip(), "payment_status": new_st_p}
+                            if new_st_p != "Đợi xuất hóa đơn":
+                                # Hạn thanh toán = ngày hóa đơn + payment term của khách
+                                load_p["invoice_date"] = inv_date.strftime("%d/%m/%Y")
+                                load_p["eta_payment"] = payment_due_date(row_p.get("partner", ""), inv_date)[0].strftime("%d/%m/%Y")
+                            load_p["payment_date"] = paid_day.strftime("%d/%m/%Y") if new_st_p == PAID_STATUS else ""
+                            db_update("crm_payments", load_p, "id", _pay_widget_id)
+                            st.toast("Đã lưu! (Nếu 'Đã nhận', đơn chuyển xuống mục ✅ Đã thu xong)", icon="✅")
+                            _close_payment_table("pay_active", "sel_pay_row", "payment_action_grid")  # xong phiếu này → ẩn bảng và form
+                            time.sleep(1.0)
+                            st.rerun()
+    
+                    note("Cần hủy hoặc sửa công nợ? Liên hệ kế toán/quản trị; không xóa riêng dòng thanh toán khỏi PO.")
     else:
         st.success("👏 Tuyệt vời! Không còn đơn nào nợ tiền/chưa xử lý.")
     if not one: render_paid_done(df_pay)
@@ -19504,12 +19532,13 @@ def render_bbgh():
 def render_paid_done(df_pay):
     """Đã thu xong (15/11: chuyển từ Tracking › Lịch sử về đây – tiền là việc của Hóa đơn & Chứng từ). Hồ sơ đủ của PO: Quản lý PO › ✅ Hoàn tất."""
     df_h = df_pay[df_pay.apply(lambda r: is_paid_row(r.to_dict()), axis=1)] if not df_pay.empty else df_pay
-    with st.expander(f"✅ Đã thu xong ({len(df_h)} PO)", expanded=False):
+    if _payment_table_fold(f"✅ Đã thu xong ({len(df_h)} PO)", "pay_done", "sel_p_hist_edit", "paid_action_grid"):
         if df_h.empty: st.caption("Chưa có PO nào đã thu đủ tiền."); return
         note("Hồ sơ đầy đủ của PO đã xong (hóa đơn, biên bản, phiếu thu, trả NCC): Quản lý PO › ✅ Hoàn tất.")
         _hist_ids = [safe_str(r.get("id")) for r in df_h.to_dict("records")]
         _hist_id = action_grid(po_stage_style(df_h.drop(columns=[c for c in ["id", "created_at"] if c in df_h.columns]), ("po_no",), legend="hd"),
                                _hist_ids, "sel_p_hist_edit", "paid_action_grid")
+        _payment_table_selection("pay_done", _hist_id, "sel_p_hist_edit", "paid_action_grid")
         if _hist_id and _hist_ids.count(_hist_id) == 1:
             p_hist_idx = df_h.index[_hist_ids.index(_hist_id)]
             note("Chỉ đưa dòng đã chọn về 'Đợi thanh toán'. Không xóa công nợ khỏi lịch sử.")
@@ -19518,7 +19547,7 @@ def render_paid_done(df_pay):
                 if _row.get("id") is None: st.error("Không có ID của dòng công nợ: không thể sửa an toàn.")
                 else:
                     db_update("crm_payments", {"payment_status": "Đợi thanh toán", "payment_date": ""}, "id", _row["id"])
-                    clear_action_grid("sel_p_hist_edit", "paid_action_grid"); st.rerun()
+                    _close_payment_table("pay_done", "sel_p_hist_edit", "paid_action_grid"); st.rerun()
 
 # --- TAB 5: TRACKING & PAYMENT (PHIÊN BẢN FINAL - TỰ ĐỘNG CHUYỂN LỊCH SỬ) ---
 # =============================================================================
