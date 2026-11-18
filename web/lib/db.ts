@@ -16,6 +16,26 @@ export type Row = Record<string, any>;
 export async function fetchAll(table: string, cols = "*"): Promise<Row[]> {
   if (MOCK) return mockRows(table);
   const out: Row[] = [];
+  if (table === "crm_quotations_log") {
+    // Include the cursor even when a caller requests only selected columns.
+    const includeCursor = cols !== "*" && !cols.split(",").map((col) => col.trim()).includes("winrate_row_id");
+    const selected = includeCursor ? `${cols},winrate_row_id` : cols;
+    let cursor: number | undefined;
+    for (;;) {
+      let page = sb().from(table).select(selected).order("winrate_row_id").limit(1000);
+      if (cursor !== undefined) page = page.gt("winrate_row_id", cursor);
+      const { data, error } = await page;
+      if (error || !data) throw new Error(`${table}: ${error?.message ?? "Không nhận được dữ liệu."}`);
+      const rows = data as unknown as Row[];
+      if (rows.length === 0) return out;
+      cursor = rows[rows.length - 1].winrate_row_id;
+      if (includeCursor) {
+        for (const { winrate_row_id, ...row } of rows) out.push(row);
+      } else {
+        out.push(...rows);
+      }
+    }
+  }
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb().from(table).select(cols).range(from, from + 999);
     if (error) throw new Error(`${table}: ${error.message}`);

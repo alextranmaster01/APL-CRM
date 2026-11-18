@@ -190,6 +190,8 @@ DATA_CHANGES_20261106 = {
     # 16/11 tìm chung dữ liệu nghiệp vụ mọi tab (tests/test_universal_search.py, test_global_search_wiring.py) + bố cục in báo giá (tests/test_quote_print_layout.py)
     "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     "fill_entity_quote", "quote_autofit_sheet",
+    # 18/11 Báo giá cột Image + nút gạt (handoff/HANDOFF_20261118_cot-image-bao-gia.md)
+    "quote_kho_image_link", "quote_kho_image_maps", "quote_fill_images", "quote_image_fetch", "quote_line_images", "quote_image_upload", "quote_image_kho_rows", "xl_put_image", "quote_table_geometry",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
