@@ -6191,20 +6191,12 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     if info.get("warranty"): put_warranty(ws, info["warranty"], skip=(hdr, total_r - 1))
     # 7) Ảnh sản phẩm (tùy chọn): cột Hình ảnh của form; form không có cột ảnh -> thêm cột 'Image' bên phải bảng
     if add_images and any(ln.get("image") for ln in lines):
-        from openpyxl.drawing.image import Image as XLImage
-        from PIL import Image as _PIL
         ic = cols.get("image")
         if not ic:
             ic = last_col + 1; h = ws.cell(hdr, ic); h.value = "Image"; h._style = _copy(ws.cell(hdr, last_col)._style)
             ws.column_dimensions[L(ic)].width = 16
         for i, ln in enumerate(lines):
-            if not ln.get("image"): continue
-            try:
-                im = _PIL.open(io.BytesIO(ln["image"])).convert("RGB"); im.thumbnail((110, 80))
-                b = io.BytesIO(); im.save(b, "PNG"); b.seek(0)
-                xi = XLImage(b); xi.anchor = f"{L(topleft(start + i, ic)[1])}{start + i}"; ws.add_image(xi)
-                ws.row_dimensions[start + i].height = max(ws.row_dimensions[start + i].height or 15, 64)
-            except Exception: pass
+            if ln.get("image"): xl_put_image(ws, start + i, topleft(start + i, ic)[1], ln["image"])
     # 8) Con dấu công ty dưới form (ô 'Authorized signature' / 'Signed by' / 'Giám đốc')
     if seal:
         from openpyxl.drawing.image import Image as XLImage
@@ -6322,24 +6314,95 @@ def xlsx_to_pdf(data, timeout=90):
         out = _os.path.join(d, "quote.pdf")
         return open(out, "rb").read() if _os.path.exists(out) else None
 
-def quote_line_images(qdf):
-    """{vị trí dòng: bytes ảnh} – ảnh sản phẩm trong Kho (Google Drive) của hàng cùng mã / cùng tên+specs. Dùng khi khách cần ảnh trên báo giá."""
+def quote_kho_image_link(r, maps=None):
+    """Link ảnh Kho (crm_purchases.image_path) của 1 dòng báo giá: cùng mã (Item code / mã 2 / Specs) hoặc cùng tên+specs; không có -> ""."""
+    by_code, by_ns = maps or quote_kho_image_maps()
+    return next((by_code[norm_key(c)] for c in (r.get("Item code"), r.get("Item code 2"), r.get("Specs")) if norm_key(c) in by_code), None) \
+        or by_ns.get(norm_key(r.get("Item name")) + "|" + norm_key(r.get("Specs"))) or ""
+
+def quote_kho_image_maps():
     by_code, by_ns = {}, {}
     for k in fetch_all_rows("crm_purchases"):
         if not safe_str(k.get("image_path")).lower().startswith("http"): continue
         for c in (k.get("item_code"), k.get("hev_code"), k.get("imv_code")):
             if norm_key(c): by_code.setdefault(norm_key(c), k["image_path"])
         by_ns.setdefault(norm_key(k.get("item_name")) + "|" + norm_key(k.get("specs")), k["image_path"])
-    out, cache = {}, {}
-    for i, r in enumerate(qdf.to_dict("records")):
-        link = next((by_code[norm_key(c)] for c in (r.get("Item code"), r.get("Item code 2"), r.get("Specs")) if norm_key(c) in by_code), None) \
-               or by_ns.get(norm_key(r.get("Item name")) + "|" + norm_key(r.get("Specs")))
-        m = _DRIVE_ID_RE.search(safe_str(link)) if link else None
-        if not m: continue
-        if m.group(1) not in cache:
-            fh = download_from_drive(m.group(1)); cache[m.group(1)] = fh.getvalue() if fh else None
-        if cache[m.group(1)]: out[i] = cache[m.group(1)]
-    return out
+    return by_code, by_ns
+
+def quote_fill_images(df, rows=None, overwrite=False):
+    """18/11: điền cột Image từ Kho cho các dòng (mặc định: mọi dòng chưa có ảnh). Trả (df, số dòng đã điền)."""
+    df = df.copy()
+    if IMAGE_COL not in df.columns: df[IMAGE_COL] = ""
+    maps, n = quote_kho_image_maps(), 0
+    for i in (df.index if rows is None else rows):
+        if safe_str(df.at[i, IMAGE_COL]) and not overwrite: continue
+        link = quote_kho_image_link(df.loc[i].to_dict(), maps)
+        if link: df.at[i, IMAGE_COL] = link; n += 1
+    return df, n
+
+def quote_image_fetch(link, cache=None, drive=True):
+    """bytes ảnh của 1 link (Drive: ảnh xem trước 400px qua link công khai, không được thì tải file gốc; link web: tải thẳng). Lỗi -> None."""
+    link = safe_str(link)
+    if not link.lower().startswith("http"): return None
+    if cache is not None and link in cache: return cache[link]
+    import httpx
+    data = None
+    try:
+        r = httpx.get(drive_img_url(link, 400), timeout=15, follow_redirects=True)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image"): data = r.content
+    except Exception: pass
+    if data is None and drive:   # Drive API không an toàn đa luồng -> chỉ gọi ở luồng chính
+        m = _DRIVE_ID_RE.search(link)
+        fh = download_from_drive(m.group(1)) if m else None
+        data = fh.getvalue() if fh else None
+    if cache is not None: cache[link] = data
+    return data
+
+def quote_line_images(qdf, cache=None):
+    """{vị trí dòng: bytes ảnh} theo cột Image của báo giá (link Drive). 200 dòng: tải song song, link trùng chỉ tải 1 lần."""
+    from concurrent.futures import ThreadPoolExecutor
+    links = [safe_str(r.get(IMAGE_COL)) for r in qdf.to_dict("records")]
+    cache = {} if cache is None else cache
+    todo = [l for l in dict.fromkeys(links) if l and l not in cache]
+    if todo:
+        with ThreadPoolExecutor(8) as ex:
+            for l, b in zip(todo, ex.map(lambda x: quote_image_fetch(x, drive=False), todo)): cache[l] = b
+        for l in todo:
+            if cache.get(l) is None: cache[l] = quote_image_fetch(l)
+    return {i: cache[l] for i, l in enumerate(links) if l and cache.get(l)}
+
+def quote_image_upload(data, rows):
+    """Upload ảnh tay cho các dòng báo giá -> Google Drive (thư mục ảnh SP chung với Kho). Item trong Kho cùng mã/tên+specs
+    mà CHƯA có ảnh thì gắn luôn (một dữ liệu gốc: lần sau báo giá / PO tự có ảnh). Trả (link, số dòng Kho được gắn)."""
+    from PIL import Image as _Image
+    im = _Image.open(io.BytesIO(data)).convert("RGB"); im.thumbnail((1600, 1600))
+    b = io.BytesIO(); im.save(b, "JPEG", quality=92)
+    code = re.sub(r"[^A-Za-z0-9_-]+", "_", safe_str(rows[0].get("Item code")) or safe_str(rows[0].get("Item name")))[:40] if rows else ""
+    link, _fid = upload_to_drive_simple(io.BytesIO(b.getvalue()), "CRM_PRODUCT_IMAGES", f"BG_{code or 'item'}_{vn_now():%Y%m%d%H%M%S}.jpg")
+    if not link: return "", 0
+    keys = {norm_key(r.get(c)) for r in rows for c in ("Item code", "Item code 2") if norm_key(r.get(c))}
+    ns = {norm_key(r.get("Item name")) + "|" + norm_key(r.get("Specs")) for r in rows if norm_key(r.get("Item name"))}
+    n = 0
+    for k in fetch_all_rows("crm_purchases"):
+        if safe_str(k.get("image_path")).lower().startswith("http"): continue
+        if not ({norm_key(k.get(c)) for c in ("item_code", "hev_code", "imv_code")} & keys
+                or norm_key(k.get("item_name")) + "|" + norm_key(k.get("specs")) in ns): continue
+        try: db_update("crm_purchases", {"image_path": link, "image_source": "upload", "image_auto": "ok"}, "id", k.get("id")); n += 1
+        except Exception: pass
+    return link, n
+
+def xl_put_image(ws, row, col, data, box=(110, 80)):
+    """Chèn ảnh thu nhỏ vào ô (row, col), dòng cao >= 64pt. Ảnh lỗi -> bỏ qua."""
+    from openpyxl.drawing.image import Image as XLImage
+    from openpyxl.utils import get_column_letter as L
+    from PIL import Image as _PIL
+    try:
+        im = _PIL.open(io.BytesIO(data)).convert("RGB"); im.thumbnail(box)
+        b = io.BytesIO(); im.save(b, "PNG"); b.seek(0)
+        xi = XLImage(b); xi.anchor = f"{L(col)}{row}"; ws.add_image(xi)
+        ws.row_dimensions[row].height = max(ws.row_dimensions[row].height or 15, 64)
+        return True
+    except Exception: return False
 
 # Form PO CHUẨN của mình (user 24/10): PO khách mỗi công ty 1 kiểu -> app đọc file / ảnh / PDF của khách rồi ghi vào 1 form cố định
 # (giống form báo giá APL). File PO gốc (PDF / Excel / ảnh) vẫn lưu nguyên trên Drive.
@@ -6518,7 +6581,7 @@ def quote_content_sig(recs):
             p = cfg.get("params") or {}
             forms = grp.get(key[1], [])
             cache[key] = (p, json.dumps({"params": {k: parse_number(p.get(k), CIT_DEFAULT if k == "cit" else 0)
-                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark")},
+                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark", "image")},
                               "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms}, sort_keys=True))
         p, signature = cache[key]
         rates = tuple(parse_number(record.get(field), p.get(key, 0)) for field, key in
@@ -9026,7 +9089,7 @@ QUOTE_SHEET_LABELS = {
     "Buyer(%)": "Buyer (VND)", "Import tax(%)": "Import tax (VND)", "VAT": "VAT (VND)",
     "Transportation": "Transportation (VND)", "Management fee(%)": "Management fee (VND)",
     "Payback(%)": "Payback (VND)", "Profit(VND)": "Profit (VND)", "Profit(%)": "Profit (%)",
-    "Supplier": "NCC", "Leadtime": "Leadtime", "English name for customs": "English name for customs", "Tên VAT": "Tên VAT", "Remark": "Remark"}
+    "Supplier": "NCC", "Leadtime": "Leadtime", "English name for customs": "English name for customs", "Tên VAT": "Tên VAT", "Remark": "Remark", "Image": "Image"}
 QUOTE_PRICE_VARS = {"Q'ty": "QTY", "Buying price(RMB)": "RMB", "Exchange rate": "RATE",
                     "Buying price(VND)": "BUY", "AP price(VND)": "AP", "Unit price(VND)": "UNIT", "Nego price(VND)": "NEGO"}
 # 17/11 anh Alex: nút gạt Nego (mặc định tắt). Bật: cột Nego price ngay sau Unit price = giá bán THỰC (thành tiền, lãi, PO).
@@ -9064,6 +9127,7 @@ def quote_vat_out(params):
     """% VAT ghi lên báo giá gửi khách (0 = chưa gồm VAT, như cũ)."""
     return parse_number((params or {}).get("vat_out"), 0)
 REMARK_COL = "Remark"   # 17/11: ghi chú từng dòng gửi khách (nút gạt Remark)
+IMAGE_COL = "Image"     # 18/11: link ảnh SP từng dòng (nút gạt Image) – tự lấy từ Kho hoặc upload tay; bảng + Review + file BG
 QUOTE_EDIT_FIELDS = ["Item code", "Item name", "Specs", "English name for customs", "Tên VAT", "Loại hàng", "ĐVT", "Supplier", "Leadtime", REMARK_COL, *QUOTE_PRICE_VARS]
 
 def quote_row_active(row):
@@ -9111,6 +9175,7 @@ def quote_restore_costs(config):
     if vo > 0: st.session_state["q_vat_rate"] = "10" if vo >= 9 else "8"
     st.session_state["q_nego_on"] = bool(params.get("nego"))
     st.session_state["q_remark_on"] = bool(params.get("remark"))
+    st.session_state["q_image_on"] = bool(params.get("image"))
     if config.get("input_source") in ("✍️ Nhập tay", "📥 Import Excel/CSV"):
         st.session_state["q_input_source"] = config["input_source"]
     st.session_state["_q_restore_costs"] = True
@@ -9556,6 +9621,7 @@ def quote_table_geometry(df, labels, compact=False):
     widths, height = {}, 36
     for col in df.columns:
         label = labels.get(col, col)
+        if col == "Image": widths[col] = 64; height = max(height, 48); continue   # link ảnh: không tính chiều cao theo chữ
         header = units(label) * 7 + 38
         samples = [safe_str(v) for v in df[col].tolist() if safe_str(v)]
         body = max([units(t) for t in samples] + [0]) * 7 + 24
@@ -15740,7 +15806,7 @@ if t3:
     # -> trước đây 'Import Excel' tự về 'Nhập tay' và bảng đang điền biến mất). Giữ bản sao, quay lại thì trả về.
     _q_shadow = st.session_state.setdefault("_q_widget_keep", {})
     for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct",
-               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on"):
+               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on"):
         if _k in st.session_state: _q_shadow[_k] = st.session_state[_k]
         elif _k in _q_shadow: st.session_state[_k] = _q_shadow[_k]
     # --- A. CÁC HÀM HỖ TRỢ NỘI BỘ ---
@@ -16554,10 +16620,24 @@ if t3:
         vat_rate = _zv.selectbox("VAT ghi báo giá", ["8", "10"], key="q_vat_rate", format_func=lambda v: f"{v}%",
                                  label_visibility="collapsed", width=72)
         # 17/11 anh Alex: Remark bật/tắt như VAT & Nego – bật: cột Remark hiện trên bảng + Review + file báo giá; tắt: ẩn hết (giữ chữ đã gõ)
-        remark_on = _z3[1].toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
+        _zr = _z3[1].container(horizontal=True, vertical_alignment="center", gap="small")   # Remark + Image cùng 1 hàng
+        # 18/11 anh Alex: Image bật/tắt như Remark – khách nào cần ảnh thì bật; bật lần đầu tự lấy ảnh từ Kho cho dòng chưa có ảnh
+        image_on = _zr.toggle("Image", key="q_image_on", help="Bật: thêm cột ảnh sản phẩm vào bảng + Review + file báo giá (tự lấy ảnh từ Kho theo item; "
+                              "tick dòng → 📷 upload ảnh tay). Tắt: ẩn khỏi bảng và file (ảnh đã gắn vẫn giữ).")
+        remark_on = _zr.toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
         nego_on = _z3[2].toggle("Nego", key="q_nego_on",
                                 help="Bật: thêm cột Nego price (giá sau giảm) ngay sau Unit price. Thành tiền, lãi, PO tính theo Nego; dòng để trống Nego = theo Unit price.")
-        params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on))
+        params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on), image=bool(image_on))
+        if image_on and not st.session_state.quote_df.empty:   # Image bật: dòng MỚI (chưa thử) tự lấy ảnh Kho 1 lần; ảnh đã gắn/đã bỏ giữ nguyên
+            _qd = st.session_state.quote_df
+            _new = [i for i in _qd.index if not safe_str(_qd.at[i, IMAGE_COL] if IMAGE_COL in _qd else "")
+                    and not is_true(_qd.at[i, "__img_try"] if "__img_try" in _qd else False)]
+            if _new:
+                _qd, _n_img = quote_fill_images(_qd, _new)
+                _qd.loc[_new, "__img_try"] = True
+                st.session_state.quote_df = _qd
+                st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+                if _n_img: st.toast(f"Đã lấy {_n_img} ảnh từ Kho", icon="🖼")
         if st.session_state.get("_q_nego_prev", False) != bool(nego_on):   # bật/tắt Nego -> tính lại thành tiền + lãi ngay
             st.session_state["_q_nego_prev"] = bool(nego_on)
             if not st.session_state.quote_df.empty:
@@ -17221,17 +17301,17 @@ if t3:
                           f"**Tổng gồm VAT {local_fmt_vnd(_sub + round(_sub * _vo / 100))}** VND")
         else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
-        compact = ["Select", "No", "Item code", "Item name", "Specs", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
+        compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
                    "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Total price(VND)", REMARK_COL,
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
-        hand = [c for c in ("Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)",
+        hand = [c for c in (IMAGE_COL, "Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)",
                             "AP price(VND)", "Unit price(VND)", NEGO_COL, "Leadtime", REMARK_COL, CAT_COL) if c in visible]
         visible = quote_first + hand + [c for c in visible if c not in quote_first and c not in hand]
-        _off = {c for c, k in ((NEGO_COL, "nego"), (REMARK_COL, "remark")) if not params.get(k)}
-        visible = [c for c in visible if c not in _off]   # Nego/Remark tắt: ẩn hẳn cột (lọc SAU khi xếp thứ tự, 'hand' không thêm lại)
+        _off = {c for c, k in ((NEGO_COL, "nego"), (REMARK_COL, "remark"), (IMAGE_COL, "image")) if not params.get(k)}
+        visible = [c for c in visible if c not in _off]   # Nego/Remark/Image tắt: ẩn hẳn cột (lọc SAU khi xếp thứ tự, 'hand' không thêm lại)
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
             table_labels.update({"Supplier": "Nhà cung cấp", "Buying price(RMB)": "Giá mua (RMB)", "Buying price(VND)": "Giá vốn (VND)", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán", NEGO_COL: "Nego price",
@@ -17239,12 +17319,14 @@ if t3:
                                  "VAT": "VAT", "Transportation": "Vận chuyển", "Management fee(%)": "Quản lý", "Payback(%)": "Payback", "Profit(VND)": "Lãi", "Profit(%)":"Lãi (%)"})
         widths, row_height = quote_table_geometry(df_display[visible], table_labels, compact=not full_cols)
         for col in df_display:
-            if col not in (CAT_COL, UNIT_COL, "Select"):
+            if col not in (CAT_COL, UNIT_COL, "Select", IMAGE_COL):
                 df_display[col] = df_display[col].map(lambda v: "" if not safe_str(v) else v)
+        if IMAGE_COL in df_display: df_display[IMAGE_COL] = df_display[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
         col_cfg = {c: st.column_config.TextColumn(table_labels.get(c, c), width=widths.get(c, 160),
                    disabled=c not in QUOTE_EDIT_FIELDS, help=QUOTE_SHEET_LABELS.get(c, c))
                    for c in df_display.columns}
         col_cfg["Select"] = st.column_config.CheckboxColumn("✓", width=48)
+        col_cfg[IMAGE_COL] = st.column_config.ImageColumn("Image", width=64, help="Ảnh SP gửi khách – tự lấy từ Kho; tick dòng → 📷 Ảnh để upload / lấy lại / bỏ ảnh")
         # Streamlit moves pinned columns ahead of all others: pin the entire
         # requested leading group so selection stays at the far left.
         for c in quote_first:
@@ -17304,15 +17386,37 @@ if t3:
                 st.session_state.pop("q_sup_pick", None)
             st.selectbox("NCC cho dòng đã chọn", _sup_opts, index=None, key="q_sup_pick", placeholder="🏭 NCC cho dòng đã chọn (gõ để tìm / thêm mới)",
                          accept_new_options=True, on_change=_set, label_visibility="collapsed", width=300)
-        selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_slot_q, extra=_q_sup,
+        def _q_img():   # 18/11 Image bật: tick dòng -> 🖼 Ảnh: upload tay / lấy lại từ Kho / bỏ ảnh (chỉ trong báo giá này)
+            q = st.session_state.quote_df; idx = list(q.index[sel.values])
+            cur = next((safe_str(q.at[i, IMAGE_COL]) for i in idx if IMAGE_COL in q and safe_str(q.at[i, IMAGE_COL])), "")
+            with st.popover("🖼 Ảnh", help="Gắn ảnh cho dòng đã chọn: upload tay hoặc lấy từ Kho"):
+                if cur: st.image(drive_img_url(cur, 400), width=160)
+                f = st.file_uploader("Upload ảnh (png / jpg)", type=["png", "jpg", "jpeg", "webp"], key=f"q_img_up_{st.session_state.get('editor_ver', 0)}")
+                if f and st.button(f"💾 Gắn ảnh cho {len(idx)} dòng", key="btn_q_img_save", type="primary"):
+                    link, n_kho = quote_image_upload(f.getvalue(), [q.loc[i].to_dict() for i in idx])
+                    if link:
+                        q.loc[idx, IMAGE_COL] = link; q.loc[idx, "__img_try"] = True; bump_editor()
+                        st.toast(f"Đã gắn ảnh cho {len(idx)} dòng" + (f" · lưu luôn vào Kho {n_kho} dòng chưa có ảnh" if n_kho else ""), icon="🖼"); st.rerun()
+                    else: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive.")
+                _b = st.container(horizontal=True, gap="small")
+                if _b.button("📦 Lấy từ Kho", key="btn_q_img_kho", help="Lấy lại ảnh Kho theo mã / tên + specs của item"):
+                    q2, n = quote_fill_images(q, idx, overwrite=True); q2.loc[idx, "__img_try"] = True
+                    st.session_state.quote_df = q2; bump_editor()
+                    st.toast(f"Kho có ảnh cho {n}/{len(idx)} dòng", icon="📦"); st.rerun()
+                if cur and _b.button("🗑 Bỏ ảnh", key="btn_q_img_del", help="Bỏ ảnh khỏi báo giá này (ảnh trong Kho giữ nguyên)"):
+                    q.loc[idx, IMAGE_COL] = ""; q.loc[idx, "__img_try"] = True; bump_editor(); st.rerun()
+        selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_slot_q,
+                      extra=(lambda: (_q_sup(), _q_img())) if params.get("image") else _q_sup,
                       total=len(st.session_state.quote_df),
                       tools=lambda: paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
                                                   _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select"),
                       on_clear=set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on)))
     # 6. TOOLBAR & SAVING
-    CUSTOMER_COLS = (["No", "Item code", "Item name", "Specs", "Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
+    CUSTOMER_COLS = (["No", "Item code", "Item name", "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
                      + ["Total price(VND)", "Leadtime"] + ([REMARK_COL] if params.get("remark") else []))
     vat_out = quote_vat_out(params)
+    _img_on = bool(params.get("image"))
+    q_imgs = lambda qdf: quote_line_images(qdf, st.session_state.setdefault("_q_img_cache", {})) if _img_on else {}   # ảnh đã tải giữ lại cho lần xuất sau
 
     def build_quote_workbook(qdf):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
@@ -17329,7 +17433,7 @@ if t3:
             if fh_e:
                 crow = next((c for c in cust_db.to_dict("records") if safe_str(c.get("short_name")) == cust_name), {}) if not cust_db.empty else {}
                 lts = [safe_str(x) for x in qdf.get("Leadtime", pd.Series(dtype=str)).tolist() if safe_str(x)]
-                imgs = quote_line_images(qdf) if st.session_state.get("q_add_img") else {}
+                imgs = q_imgs(qdf)
                 lines = [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("Specs"), "qty": local_parse_money(r.get("Q'ty")),
                           "unit": safe_str(r.get(UNIT_COL)) or "EA", "price": local_parse_money(r.get("Unit price(VND)")), "nego": local_parse_money(r.get(NEGO_COL)),
                           "note": safe_str(r.get(REMARK_COL)) if params.get("remark") else "",
@@ -17343,7 +17447,7 @@ if t3:
                                      "address2": safe_str(crow.get("address_2")), "contact": safe_str(crow.get("contact_person")),
                                      "phone": safe_str(crow.get("phone")), "is_epe": safe_str(crow.get("is_epe"))}}
                 return load_workbook(io.BytesIO(fill_entity_quote(fh_e.getvalue(), entity, info, lines,
-                                                                   add_images=bool(st.session_state.get("q_add_img"))))), f"form pháp nhân {entity}"
+                                                                   add_images=_img_on))), f"form pháp nhân {entity}"
             st.warning(f"⚠️ Chưa có form báo giá của pháp nhân {entity} (Master data › Template, tên QUOTE-{entity}) "
                        + ("hoặc không tải được từ Drive" if ent_id else "") + " – đang xuất form mặc định.")
         if not df_tmpl.empty and {"template_name", "file_id"}.issubset(df_tmpl.columns):
@@ -17392,6 +17496,10 @@ if t3:
                 xl_insert_col(ws, tc + 1, tc, start - 1); ws.cell(start - 1, tc + 1).value = "Remark"
                 for i, row in enumerate(qdf.to_dict('records')): ws.cell(start + i, tc + 1).value = safe_str(row.get(REMARK_COL)) or None
                 tc += 1
+            if _img_on:                                             # Image bật: thêm cột Image cuối bảng, ảnh thu nhỏ từng dòng
+                xl_insert_col(ws, tc + 1, tc, start - 1); ws.cell(start - 1, tc + 1).value = "Image"
+                for i, b in q_imgs(qdf).items(): xl_put_image(ws, start + i, tc + 1, b)
+                tc += 1
             put_warranty(ws, warranty, skip=(start, start + n - 1))
             quote_autofit_sheet(ws, start - 1, start + n - 1, tc)
             put_document_number(ws, quote_no, header_row=start - 1)
@@ -17407,25 +17515,26 @@ if t3:
         has2 = False   # trống -> không in cột
         # Mã hiện trên báo giá = mã của KHÁCH (HEV CODE / IMV CODE...), không bao giờ in SKU nội bộ hay NCC
         hdr = ["No", lbls[0] if lbls else "Item code"] + ([lbls[1] if len(lbls) > 1 else "Customer code"] if has2 else []) + \
-              ["Item name", "Specs", "Q'ty", "Unit price (VND)"] + (["Nego price (VND)"] if params.get("nego") else []) + ["Amount (VND)", "Leadtime"] + (["Remark"] if params.get("remark") else [])
+              ["Item name", "Specs"] + (["Image"] if _img_on else []) + ["Q'ty", "Unit price (VND)"] + (["Nego price (VND)"] if params.get("nego") else []) + ["Amount (VND)", "Leadtime"] + (["Remark"] if params.get("remark") else [])
         ws.append(hdr)
         for c in ws[ws.max_row]: c.font = bold
         for row in qdf.to_dict('records'):
             ws.append([row.get("No"), row.get("Item code")] + ([safe_str(row.get("Item code 2"))] if has2 else []) +
-                      [row.get("Item name"), row.get("Specs"), local_parse_money(row.get("Q'ty")),
+                      [row.get("Item name"), row.get("Specs")] + ([""] if _img_on else []) + [local_parse_money(row.get("Q'ty")),
                        local_parse_money(row.get("Unit price(VND)"))]
                       + ([local_parse_money(row.get(NEGO_COL)) or local_parse_money(row.get("Unit price(VND)"))] if params.get("nego") else [])
                       + [local_parse_money(row.get("Total price(VND)")), safe_str(row.get("Leadtime"))]
                       + ([safe_str(row.get(REMARK_COL))] if params.get("remark") else []))
         _pad = [""] * (1 if params.get("nego") else 0)
         _sub = qdf["Total price(VND)"].apply(local_parse_money).sum()
-        ws.append(["TOTAL", ""] + ([""] if has2 else []) + ["", "", qdf["Q'ty"].apply(local_parse_money).sum(), ""] + _pad + [_sub, ""])
+        _ip = [""] if _img_on else []                           # Image bật: cột ảnh sau Specs
+        ws.append(["TOTAL", ""] + ([""] if has2 else []) + ["", ""] + _ip + [qdf["Q'ty"].apply(local_parse_money).sum(), ""] + _pad + [_sub, ""])
         for c in ws[ws.max_row]: c.font = bold
         _n_tot = 1
         if vat_out:
             _v = round(_sub * vat_out / 100)
-            ws.append([f"VAT {vat_out:g}%", ""] + ([""] if has2 else []) + ["", "", "", ""] + _pad + [_v, ""])
-            ws.append(["TOTAL (INCL. VAT)", ""] + ([""] if has2 else []) + ["", "", "", ""] + _pad + [_sub + _v, ""])
+            ws.append([f"VAT {vat_out:g}%", ""] + ([""] if has2 else []) + ["", "", "", ""] + _ip + _pad + [_v, ""])
+            ws.append(["TOTAL (INCL. VAT)", ""] + ([""] if has2 else []) + ["", "", "", ""] + _ip + _pad + [_sub + _v, ""])
             for c in ws[ws.max_row]: c.font = bold
             _n_tot = 3
         ws.append([]); ws.append(["Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT); Tổng cộng đã gồm VAT. / Unit prices exclude VAT; total includes VAT."
@@ -17433,7 +17542,7 @@ if t3:
         _wn = re.sub(r"\D", "", warranty)
         ws.append([f"Bảo hành / Warranty: {warranty} ({_wn} months)"])
         from openpyxl.utils import get_column_letter as _gcl
-        _W = {"No": 6, "Item name": 30 if not has2 else 18, "Specs": 30, "Q'ty": 8, "Unit price (VND)": 16, "Nego price (VND)": 16, "Amount (VND)": 18, "Leadtime": 12, "Remark": 26}
+        _W = {"No": 6, "Item name": 30 if not has2 else 18, "Specs": 30, "Q'ty": 8, "Unit price (VND)": 16, "Nego price (VND)": 16, "Amount (VND)": 18, "Leadtime": 12, "Remark": 26, "Image": 17}
         for i, h in enumerate(hdr):
             ws.column_dimensions[_gcl(i + 1)].width = _W.get(h, 18)
         # In / PDF rõ ràng: chữ 11, viền bảng, số có dấu phẩy, tiêu đề bảng nền xám + lặp lại mỗi trang
@@ -17450,6 +17559,8 @@ if t3:
                 if r == h_row: cell.fill = PatternFill("solid", fgColor="E8ECEF"); cell.font = Font(bold=True, size=11)
                 elif isinstance(cell.value, (int, float)): cell.number_format = "#,##0.##" if cc == hdr.index("Q'ty") + 1 else "#,##0"
         quote_autofit_sheet(ws, h_row, h_row + len(qdf), n_cols)
+        if _img_on:
+            for i, b in q_imgs(qdf).items(): xl_put_image(ws, h_row + 1 + i, hdr.index("Image") + 1, b)
         _qc = hdr.index("Q'ty")                                  # chữ TOTAL / VAT x% / TOTAL (INCL. VAT) gộp ô trái -> không bị gãy chữ ở cột No
         for r in range(h_row + len(qdf) + 1, h_row + len(qdf) + 1 + _n_tot):
             if _qc > 1: ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=_qc)
@@ -17476,15 +17587,14 @@ if t3:
             if "Q'ty" in df_review.columns: df_review["Q'ty"] = df_review["Q'ty"].apply(fmt_num)
             df_review = pd.concat([df_review, pd.DataFrame([{"No": "TOTAL", "Q'ty": fmt_num(total_qty), "Total price(VND)": local_fmt_vnd(total_price)}])], ignore_index=True)
             df_review["No"] = df_review["No"].astype(str)
-            st.dataframe(df_review, width="stretch", hide_index=True)
+            if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
+            st.dataframe(df_review, width="stretch", hide_index=True, column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small")})
             if vat_out:
                 _vat_amt = round(total_price * vat_out / 100)
                 st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
                             f'💰 TỔNG GỒM VAT: {local_fmt_vnd(total_price + _vat_amt)} VND</div>', unsafe_allow_html=True)
             else: st.markdown(f'<div class="total-view">💰 TỔNG CỘNG: {local_fmt_vnd(total_price)} VND (chưa gồm VAT)</div>', unsafe_allow_html=True)
 
-        c_exp.checkbox("🖼 Chèn ảnh SP", key="q_add_img", help="Khách cần ảnh: chèn ảnh sản phẩm (từ Kho / Google Drive) vào báo giá – "
-                       "vào cột Hình ảnh của form, form không có cột ảnh thì thêm cột 'Image'")
         if st.session_state.get("_q_ap_warn"):   # giữ nhắc AP qua rerun sau khi lưu
             st.warning(st.session_state.pop("_q_ap_warn"))
         # 16/11 anh Alex: báo giá Torex có file trên Drive (đã XUẤT) nhưng không có trong Lịch sử vì chưa bấm 💾 LƯU.
