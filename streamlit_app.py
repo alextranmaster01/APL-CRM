@@ -511,7 +511,7 @@ def _wrap_rows(fn):
             if _blank and isinstance(result, pd.DataFrame):   # trả lại giá trị trống GỐC (None / "") -> người gọi so sánh không thấy đổi giả
                 for c in _blank:
                     if c in result.columns:
-                        m = pd.Series([isinstance(v, str) and v == " " for v in result[c]], index=result.index, dtype=bool)
+                        m = result[c].eq(" ").fillna(False)
                         if m.any(): result = result.copy(); result.loc[m, c] = [df[c].get(i, "") if i in df.index else "" for i in result.index[m]]
             if changes and isinstance(result,pd.DataFrame) and len(result)==len(df):
                 result=result.astype(object).copy()
