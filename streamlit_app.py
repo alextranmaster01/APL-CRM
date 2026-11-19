@@ -11902,49 +11902,6 @@ def supplier_po_text(rows, rmb=False, po_no="", order_date=""):
         lines = [intro, f"PO: {cell_text(po_no)}-{cell_text(order_date)}", ""] + lines
     return "\n".join(lines) + "\n"
 
-def supplier_po_simple_xlsx(rows, rmb, po_no, order_date):
-    """Supplier-facing Excel: six columns, no conversational greeting."""
-    from openpyxl.styles import Font, Alignment, PatternFill
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "PO NCC"
-    ws.append([f"PO: {po_no}-{order_date}"])
-    ws["A1"].data_type = "s"
-    ws.merge_cells("A1:F1")
-    ws["A1"].font = Font(bold=True, size=13)
-    ws.append(["No", "Item Name", "Specs / Part Number", "Q'ty", "Unit Price", "Amount"])
-    price_col = "Buying price(RMB)" if rmb else "Buying price(VND)"
-    total = 0.0
-    for i, row in enumerate(rows, 1):
-        name = safe_str(row.get("Item name"))
-        code = safe_str(row.get("Item code"))
-        if code and name and not re.search(r"(?<![A-Za-z0-9])" + re.escape(code) + r"(?![A-Za-z0-9])", name, re.I):
-            name += " " + code
-        specs = safe_str(row.get("SPECS")) or safe_str(row.get("Specs")) or code or "N/A"
-        qty, price = to_float(row.get("Q'ty")), to_float(row.get(price_col))
-        amount = qty * price
-        total += amount
-        ws.append([i, name or code, specs, qty, price, amount])
-        for col in (2, 3):
-            ws.cell(ws.max_row, col).data_type = "s"
-            ws.cell(ws.max_row, col).alignment = Alignment(wrap_text=True, vertical="top")
-        for col in (4, 5, 6):
-            ws.cell(ws.max_row, col).number_format = "#,##0.##"
-    ws.append(["TOTAL AMOUNT", None, None, None, None, total])
-    ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=5)
-    ws.cell(ws.max_row, 6).number_format = "#,##0.##"
-    for cell in ws[2]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="24466A")
-    for cell in ws[ws.max_row]:
-        cell.font = Font(bold=True)
-    for col, width in zip("ABCDEF", (8, 42, 32, 12, 18, 18)):
-        ws.column_dimensions[col].width = width
-    ws.freeze_panes = "A3"
-    out = io.BytesIO()
-    wb.save(out)
-    return out.getvalue()
-
 def po_stock_match(rows, code, name, specs, aliases=None, customer=""):
     """Resolve exact SKU/partner aliases, then canonical codes; never fuzzy-match an item."""
     key = norm_key(code)
@@ -19158,6 +19115,7 @@ if t4:
             if _perr: raise ValueError("⛔ Chưa lưu PO NCC: " + "; ".join(_perr) + ".")
             old_ids = [r["id"] for r in olds if r.get("id") is not None]
             new_ids, renamed = [], []   # ghi PO NCC mới trước; xong hết mới xóa bản cũ, lỗi giữa chừng -> gỡ phần mới + trả số tracking cũ
+            tmpl = template_bytes("QUOTE-APL")   # form PO NCC = form báo giá APL (user 26/10)
             created, outs = [], []
             try:
                 for idx, (supp_name, group) in enumerate(groups, 1):
@@ -19179,7 +19137,21 @@ if t4:
                              "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))} for r in group.to_dict('records')]
                     new_ids += _inserted_ids(db_insert("db_supplier_orders", with_line_keys(recs, "db_supplier_orders")))
                     rmb = group["Buying price(RMB)"].apply(to_float).sum() > 0
-                    data = supplier_po_simple_xlsx(group.to_dict("records"), rmb, ncc_po, today_s)
+                    data = None
+                    if tmpl:
+                        try:
+                            lts = [safe_str(x) for x in group["Leadtime"].tolist() if safe_str(x)] if "Leadtime" in group.columns else []
+                            data = fill_supplier_po(tmpl, "APL", ncc_po,
+                                {"short": supp_name, "name": safe_str(srow.get("eng_name")) or safe_str(srow.get("vn_name")) or supp_name,
+                                 "address": safe_str(srow.get("address_1")), "contact": safe_str(srow.get("contact_person")), "phone": safe_str(srow.get("phone"))},
+                                [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("SPECS"), "qty": to_float(r.get("Q'ty")), "unit": "EA",
+                                  "price": to_float(r.get("Buying price(RMB)" if rmb else "Buying price(VND)"))} for r in group.to_dict("records")],
+                                "CNY" if rmb else "VND", leadtime=max(lts, key=leadtime_days) if lts else "")
+                        except Exception as e: st.session_state["_ncc_form_err"] = str(e)[:200]
+                    if data is None:                                                          # chưa có form QUOTE-APL -> file bảng đơn giản
+                        data = _wb_from(group, cols_ncc, "PO NCC", ["TOTAL", "", "", "", group["Q'ty"].apply(to_float).sum(), "",
+                                        group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""],
+                                        head=[["PO No.", ncc_po, "", "Date", today_s], [PO_NCC_NOTE], []]).getvalue()
                     fname = f"{safe_fname(ncc_po)}.xlsx"
                     try:
                         link = store_supplier_po_file(ncc_po,supp_name,curr_po,cust_name,fname,data)
