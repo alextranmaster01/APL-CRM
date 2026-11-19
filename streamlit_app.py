@@ -11892,7 +11892,7 @@ def supplier_po_text(rows, rmb=False, po_no="", order_date=""):
         flags = [bool(re.search(r"\b(?:repair(?:ing|ed|s)?|sửa\s+chữa)\b", cell_text(row.get("Item name")), re.I)) for row in rows]
         intro = ("Please help me repair" if flags and all(flags) else
                  "Please help me order and repair" if any(flags) else "Please help me order")
-        lines = [intro, f"{cell_text(po_no)}-{cell_text(order_date)}", ""] + lines
+        lines = [intro, f"PO: {cell_text(po_no)}-{cell_text(order_date)}", ""] + lines
     return "\n".join(lines) + "\n"
 
 def supplier_po_simple_xlsx(rows, rmb, po_no, order_date):
@@ -11901,7 +11901,7 @@ def supplier_po_simple_xlsx(rows, rmb, po_no, order_date):
     wb = Workbook()
     ws = wb.active
     ws.title = "PO NCC"
-    ws.append([f"{po_no}-{order_date}"])
+    ws.append([f"PO: {po_no}-{order_date}"])
     ws["A1"].data_type = "s"
     ws.merge_cells("A1:F1")
     ws["A1"].font = Font(bold=True, size=13)
