@@ -19762,6 +19762,45 @@ def po_follow_groups(rows, today=None):
                                    else "Cần giao" if pending else "Đã giao")))
     return result
 
+def render_delivery_batch_preview(rows):
+    """STAGING: lập đợt giao nháp; chưa ghi nhận giao hàng hoặc thay đổi kho."""
+    from delivery_batch import plan, remaining
+    with st.expander("🚚 Giao hàng gộp (STAGING · lập nháp)", expanded=False):
+        st.caption("Chọn khách hàng → chọn item từ nhiều PO → nhập SL giao. Chỉ xem trước, chưa chốt giao.")
+        mine = globals().get("MY_CUSTOMERS") or []
+        open_lines = [r for r in rows if safe_str(r.get("status")) != "delivered" and safe_str(r.get("po_no"))
+                      and safe_str(r.get("customer")) and (not mine or any(customer_match(c, r.get("customer")) for c in mine))]
+        customers = sorted(set(safe_str(r["customer"]).strip() for r in open_lines))
+        if not customers:
+            st.caption("Không có PO chờ giao.")
+            return
+        cus = st.selectbox("Khách hàng", [""] + customers, key="batch_preview_customer")
+        if not cus: return
+        chosen = [r for r in open_lines if safe_str(r["customer"]).strip() == cus]
+        try:
+            table = pd.DataFrame([{"ID": r["id"], "Chọn": False, "PO": r["po_no"], "Mã": safe_str(r.get("item_code")),
+                                   "Tên": safe_str(r.get("item_name")), "SL còn": float(remaining(r)), "SL giao": 0.0}
+                                  for r in chosen if remaining(r) > 0])
+        except ValueError as e:
+            st.error(str(e)); return
+        if table.empty: return
+        edited = st.data_editor(table, key="batch_preview_lines_" + cus, hide_index=True, width="stretch",
+                                disabled=["ID","PO","Mã","Tên","SL còn"],
+                                column_config={"ID": None, "Chọn": st.column_config.CheckboxColumn("Chọn"),
+                                               "SL giao": st.column_config.NumberColumn("SL giao", min_value=0.0)})
+        picks = {r["ID"]: r["SL giao"] for r in edited.to_dict("records") if r["Chọn"]}
+        if not picks: return
+        try:
+            lines = plan(chosen, cus, picks)
+        except ValueError as e:
+            st.warning(str(e)); return
+        st.metric("PO trong đợt", len({r["po_no"] for r in lines}))
+        st.caption(f"{len(lines)} dòng hàng · Tổng SL: {sum(r['qty'] for r in lines)}")
+        st.dataframe(pd.DataFrame([{"PO":r["po_no"],"Mã":r["item_code"],"Tên":r["item_name"],
+                                    "SL giao":float(r["qty"]),"SL còn sau giao":float(r["remaining"])}
+                                   for r in lines]), hide_index=True, width="stretch")
+        st.info("Chưa kích hoạt xác nhận giao: cần hoàn tất kiểm thử giao dịch, tồn kho, hóa đơn và chứng từ.")
+
 def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
@@ -19802,6 +19841,7 @@ def render_po_follow():
     if not rows:
         st.caption("Chưa có PO nào – bấm ⟳ Đồng bộ PO để lấy PO từ file theo dõi."); return
 
+    render_delivery_batch_preview(rows)
     for r in rows: r["_lv"], r["_lbl"], r["_n"] = follow_status(r, today)
     open_rows = [r for r in rows if r["_lv"] not in ("done", "late")]
     order_groups = po_follow_groups(rows, today)
