@@ -13878,15 +13878,6 @@ def render_po_register(bar=None):
         st.session_state.pop("_po_tools_identity", None)
         st.session_state["_po_action_panel"] = ""
         # 15/11 anh Alex: gõ đúng số PO chỉ lọc, tick dòng mới mở chi tiết
-    _fs = st.session_state.pop("_po_focus_select", None)     # đến từ hồ sơ PO / Việc của tôi: chọn sẵn đúng PO
-    if _fs and mode == "PO khách":
-        _g = next((g for g in visible if po_key(g["number"]) == po_key(_fs)), None)
-        if _g: st.session_state["_po_reg_selected"] = (_g["key"], "")
-    elif _fs and mode == "PO NCC":            # việc "Đặt NCC": chọn sẵn PO NCC + mở khung 🏭 kiểm item / file / xác nhận
-        _i = next((i for i in identities if po_key(i[1]) == po_key(_fs)), None)
-        if _i:
-            st.session_state["_po_reg_selected"] = _i; st.session_state["po_supplier_pick"] = _i[1]
-            st.session_state["_po_action_panel"] = st.session_state.pop("_po_focus_panel", "") or ""
     _wf = st.session_state.get("_workflow_focus") or {}
     if mode == "PO NCC" and _wf.get("kind") == "ncc_order" and not any(po_key(i[1]) == po_key(_wf.get("po")) for i in identities):
         st.error(f"🛒 PO NCC **{_esc(_wf.get('po'))}** chưa có nội dung đặt hàng (chưa tạo từ PO khách nên chưa có item / file để gửi NCC). "
@@ -13925,7 +13916,59 @@ def render_po_register(bar=None):
         _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}d9;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
     st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
                  width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
+    render_po_workflow_actions()   # danh sách: chưa chọn PO → không có thao tác (tick 1 dòng = mở chế độ làm việc, ẩn danh sách)
+
+
+def is_po_workspace_active(ss=None):
+    """LUẬT BẤT BIẾN (Inverse Guard, anh Alex 20/11): 1 cờ duy nhất cho tab Quản lý PO.
+    True = đang làm việc chi tiết (xem/sửa PO cũ · tạo PO tay · upload/nhập nháp PO từ file) → CẤM render danh sách + bộ lọc.
+    Danh sách PO CHỈ render khi cờ = False. Trạng thái mới → thêm vào ĐÂY, không thêm điều kiện ẩn ở chỗ khác."""
+    ss = st.session_state if ss is None else ss
+    draft = ss.get("po_main_df")
+    return bool(ss.get("_po_editor_open") or ss.get("_po_reg_selected") or ss.get("_po_from_quote")
+                or (draft is not None and not getattr(draft, "empty", True)))
+
+
+def po_workspace_reset():
+    """← Quay lại danh sách PO: đưa MỌI trạng thái chọn / tạo / upload về False (cờ is_po_workspace_active = False)."""
+    reset_po_workspace()
+    ss = st.session_state
+    for k in ("_po_reg_selected", "_po_tools_identity", "_po_focus_select", "_po_focus_panel", "_po_load_buy_choices", "_po_load_msgs"):
+        ss.pop(k, None)
+    ss["_po_editor_open"] = False
+    ss["_po_action_panel"] = ""
+    ss["_po_reg_version"] = ss.get("_po_reg_version", 0) + 1
+    ss["po_editor_ver"] = ss.get("po_editor_ver", 0) + 1
+
+
+def po_resolve_focus_select():
+    """Đến từ hồ sơ PO / Việc của tôi (_po_focus_select): chọn sẵn đúng PO TRƯỚC khi quyết định chế độ (danh sách hay làm việc)."""
+    ss = st.session_state
+    fs = ss.pop("_po_focus_select", None)
+    if not fs: return
+    if ss.get("_po_mode_next"): ss["po_register_mode"] = ss.pop("_po_mode_next")
+    mode = ss.get("po_register_mode")
+    if mode == "PO NCC":   # việc "Đặt NCC": chọn sẵn PO NCC + mở khung 🏭 kiểm item / file / xác nhận
+        r = next((r for r in fetch_all_rows("db_supplier_orders") if po_key(r.get("po_number")) == po_key(fs)), None)
+        if r:
+            ss["_po_reg_selected"] = (po_register_key(r.get("customer"), r.get("customer_po")), safe_str(r.get("po_number")))
+            ss["po_supplier_pick"] = safe_str(r.get("po_number"))
+            ss["_po_action_panel"] = ss.pop("_po_focus_panel", "") or ""
+    else:
+        g = next((g for g in cached_po_groups() if po_key(g["number"]) == po_key(fs)), None)
+        if g: ss["_po_reg_selected"] = (g["key"], "")
+
+
+def render_po_workspace_detail():
+    """Chế độ XEM 1 PO cũ (cờ is_po_workspace_active): chỉ hồ sơ PO + thao tác, KHÔNG vẽ danh sách / bộ lọc."""
     selected = st.session_state.get("_po_reg_selected")
+    if not selected: return
+    mode = st.session_state.get("po_register_mode") or PO_REG_MODES[0]
+    done_mode = mode == PO_DONE
+    if done_mode: mode = "PO khách"
+    suppliers = fetch_all_rows("db_supplier_orders")
+    tracking = fetch_all_rows("crm_tracking")
+    visible = cached_po_groups()
     chosen = next((g for g in visible if selected and g["key"] == selected[0]), None)
     if chosen:
         with st.container(horizontal=True, vertical_alignment="center", key="po_reg_head"):
@@ -13967,6 +14010,8 @@ def render_po_register(bar=None):
         _nr = [r for r in suppliers if safe_str(r.get("po_number")) == selected[1] and po_register_key(r.get("customer"), r.get("customer_po")) == selected[0]]
         if _nr: po_delete_btn(safe_str(_nr[0].get("customer")), selected[1], safe_str(_nr[0].get("supplier")), safe_str(_nr[0].get("customer_po")), key="regncc")
         st.dataframe(po_stage_style(pd.DataFrame(_nr), ("po_number", "customer_po"), legend=False), hide_index=True, width="stretch")
+    else:
+        st.info("PO này không còn trong danh sách (đã xoá / đổi số). Bấm ← Quay lại danh sách PO.")
     render_po_workflow_actions(chosen, selected[1] if selected else "")
 
 

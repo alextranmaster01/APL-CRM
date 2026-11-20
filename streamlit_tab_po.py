@@ -320,13 +320,14 @@ def _render():
         "po_reg_sources", "po_reg_sales", "po_reg_stages", "po_reg_alerts",
         "po_reg_ncc_states", "po_reg_only_stage",
     )
-    if po_state.get("_po_from_quote"):
-        po_state["_po_editor_open"] = True
-    elif po_state.get("_po_focus_select"):
-        po_state["_po_editor_open"] = False
-    elif pending_header or "_po_editor_open" not in po_state:
-        draft = po_state.get("po_main_df")
-        po_state["_po_editor_open"] = pending_header or (draft is not None and not draft.empty)
+    # LUẬT BẤT BIẾN (Inverse Guard, anh Alex 20/11 – CLAUDE.md): 1 cờ is_po_workspace_active().
+    # False → CHỈ danh sách + bộ lọc. True → CẤM render danh sách/bộ lọc; chỉ header ← Quay lại + đúng 1 việc (xem PO cũ HOẶC tạo/sửa/upload nháp).
+    po_resolve_focus_select()
+    if po_state.get("_po_from_quote") or pending_header: po_state["_po_editor_open"] = True
+    draft = po_state.get("po_main_df")
+    if draft is not None and not draft.empty and not po_state.get("_po_reg_selected"): po_state["_po_editor_open"] = True
+    is_active = is_po_workspace_active()
+    view_only = is_active and not po_state.get("_po_editor_open")   # xem 1 PO cũ (tick dòng / mở từ việc khác)
 
     def keep_widget_values(keys):
         # Streamlit dọn widget không render. Giữ bộ lọc và đầu phiếu khi chuyển màn hình.
@@ -334,46 +335,35 @@ def _render():
             if widget_key in po_state:
                 po_state[widget_key] = po_state[widget_key]
 
-    # 20/11 UI (Gate 1 duyệt): tiêu đề theo chế độ – LIST "Quản lý PO" · CREATE "Tạo PO mới" · DETAIL "<Số PO> · Chi tiết PO"
     _po_head_no = safe_str((po_state.get("_po_edit_identity") or ("", ""))[1])
-    if po_state.get("_po_editor_open"):
-        sec("PO", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới")
-    else:
-        sec("PO", "Chi tiết PO" if po_state.get("_po_reg_selected") else "Quản lý PO")
-    if not po_state.get("_po_editor_open"):
+    if not is_active:
+        sec("PO", "Quản lý PO")
         keep_widget_values(
             key for key in list(po_state)
             if key in ("po_no_input_val", "po_cust_sel", "po_date_val", "po_overwrite", "po_all_logo", "po_all_decl", "po_paste_c", "po_paste_t")
             or key.startswith(("gtax_", "gend_", "gbuy_", "gvat_", "gmgmt_", "gpay_", "po_pct_"))
         )
-        if po_state.get("_po_reg_selected"):
-            filters = [safe_str(po_state.get(key)) for key in ("po_search_kw", "po_f_cust", "po_f_year", "po_f_mon")]
-            summary = " · ".join(value for value in filters if value and value != "Tất cả")
-            _po_bl = st.expander(f"Danh sách và bộ lọc · {summary or 'Mặc định'}", expanded=False)
-        else:
-            _po_bl, _po_br = action_bar("po")
-            draft = po_state.get("po_main_df")
-            has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
-            _po_br.button("Tiếp tục PO đang sửa" if has_draft else "＋ Nhập PO mới", key="po_open_editor",
-                          type="primary", on_click=panel_cb("_po_editor_open", True))
-        render_po_register(bar=_po_bl)
+        _po_bl, _po_br = action_bar("po")
+        has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel"))
+        _po_br.button("Tiếp tục PO đang sửa" if has_draft else "＋ Nhập PO mới", key="po_open_editor",
+                      type="primary", on_click=panel_cb("_po_editor_open", True))
+        render_po_register(bar=_po_bl)   # danh sách CHỈ render ở đây, khi cờ = False
         return
 
     keep_widget_values(register_keys)
-
-    def back_to_po_list():
-        po_state["_po_editor_open"] = False
-        for key in ("_po_reg_selected", "_po_tools_identity"):
-            po_state.pop(key, None)
-        po_state["_po_action_panel"] = ""
-        po_state["_po_reg_version"] = po_state.get("_po_reg_version", 0) + 1
+    if view_only:
+        sec("PO", "Chi tiết PO")
+    else:
+        sec("PO", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới")
 
     _po_bl, _po_br = action_bar("po")
-    _po_bl.button("← Quay lại danh sách PO", key="po_back_to_register", on_click=back_to_po_list)
+    _po_bl.button("← Quay lại danh sách PO", key="po_back_to_register", on_click=po_workspace_reset,
+                  help="Huỷ PO đang xem / bản nháp đang nhập / file vừa upload và quay về danh sách PO")
+    if view_only:
+        render_po_workspace_detail(); return
     with _po_br:
         _lab = " · ".join(x for x in [safe_str(po_state.get("po_no_input_val")), safe_str(po_state.get("po_cust_sel"))] if x)
         po_menu = st.popover(_lab or "Thông tin PO", help="Số PO, khách hàng và ngày PO")
-        draft = po_state.get("po_main_df")
         po_import = st.popover("Tải file PO" if draft is None or draft.empty else "Thao tác khác")
         if po_import.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
             reset_po_workspace(); bump_po_editor()
