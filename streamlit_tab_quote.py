@@ -566,6 +566,35 @@ def _render():
                         with st.expander(f"Chi phí đã lưu · {_saved_cost_summary}", expanded=False):
                             st.write({k.upper(): clean_config_for_ui.get(k, 0) for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr")})
 
+                    # 20/11 (Gate 1 duyệt): 🗑 Xoá báo giá đang chọn – hàng điều hướng trên cùng; mật khẩu + bản chụp khôi phục được.
+                    # Giám đốc: mọi báo giá. Sales: khách mình phụ trách vào ngày báo giá (bảng gán Sales; khách chưa gán -> sales_owner) hoặc BG do mình lưu.
+                    # Báo giá đã có item TRÚNG / gắn PO: khoá (xoá / sửa PO trước). DB kiểm tra lại cùng quy tắc (crm_recover_data).
+                    _qd_c, _qd_q, _qd_d = safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), safe_str(hist_row.get("date"))
+                    _qd_role, _qd_me = safe_str(CURRENT_USER.get("role")), safe_str(CURRENT_USER.get("username"))
+                    def _quote_owned():
+                        if _qd_me in {safe_str(v) for v in hist_rows.get("created_by", pd.Series(dtype=str))}: return True
+                        _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
+                        if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
+                        return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
+                    if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
+                        _q_more_h = st.popover("🗑 Xóa báo giá cũ", help="Xóa đúng phiên bản đang chọn, có mật khẩu và bản khôi phục.")
+                        _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
+                                   and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
+                        if _qd_won:
+                            _q_more_h.caption("🔒 Không xoá được: báo giá đã có item TRÚNG (PO " + ", ".join(sorted({safe_str(o.get("po_no")) or "?" for o in _qd_won}))
+                                              + "). Xoá / sửa PO ở Quản lý PO trước để không lệch doanh số, giá vốn.")
+                        else:
+                            from crm_recovery_ui import quick_delete
+                            quick_delete(st, _raw_supabase, _qd_me, verify_password,
+                                         lambda c=_qd_c, q=_qd_q: (recovery_invalidate(), clear_deleted_quote_cache(c, q)),
+                                         f"qh_delete_{sel_quote_hist}", "quote", f"báo giá {_qd_q} · {_qd_c}",
+                                         {"quotes": [{"customer": _qd_c, "quote_no": _qd_q, "date": _qd_d}]},
+                                         note="Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào. "
+                                              "Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá.",
+                                         box=_q_more_h)
+                    elif _qd_role == "Sales":
+                        st.caption(f"ℹ️ Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
+
                     # Bảng chi tiết lấy thẳng từ DB (config_data.full_data) -> không phụ thuộc file trên Drive nữa
                     if full_data:
                         _history_actions = st.container(horizontal=True, vertical_alignment="center", gap="small")
@@ -575,9 +604,10 @@ def _render():
                             if _quick_edit:
                                 st.session_state.pop("_q_history_quick_edit", None)
                                 st.session_state.pop(f"qh_pick_{sel_quote_hist}", None)
+                                st.session_state.pop(f"qh_cost_{sel_quote_hist}", None)
                             else:
                                 st.session_state["_q_history_quick_edit"] = sel_quote_hist
-                            st.rerun()
+                            rerun_local(st)
                         df_full = pd.DataFrame(full_data)
                         show_cols = [c for c in ["No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)", "AP price(VND)",
                                                  LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
@@ -587,11 +617,9 @@ def _render():
                         _qb, _qc = quote_base(hist_row["quote_no"]), safe_str(hist_row["customer"]).lower()
                         _ocs = [_oc_idx.get((_qc, _qb, quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs")))) for it in full_data]
                         if _quick_edit:
-                            show_cols = [c for c in show_cols if c not in ("Total price(VND)", "Profit(VND)", "Profit(%)")]
+                            show_cols = [c for c in show_cols if c not in ("AP price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)")]
                         _pick = df_full[show_cols].copy()
-                        if _quick_edit:
-                            for _k, _col in _line_cost_inputs.items():
-                                _pick[_col] = [_line_cost_value(row, _k, clean_config_for_ui) for row in full_data]
+ 
                         _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
                         _nw = _sts.count("won")
                         _pick.insert(0, "Trạng thái", [outcome_label(o, hist_row.get("date"), batch=_nw > 0) for o in _ocs])
@@ -601,7 +629,7 @@ def _render():
                         st.caption(f"Báo giá {hist_row['quote_no']}: {len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
                         # Native numeric money cells keep thousands separators after every edit.
                         _history_money_cols = [c for c in ("Buying price(VND)", "AP price(VND)", LIST_COL,
-                                                            "Unit price(VND)", "Total price(VND)", "Profit(VND)", *_line_cost_inputs.values()) if c in _pick.columns]
+                                                            "Unit price(VND)", "Total price(VND)", "Profit(VND)") if c in _pick.columns]
                         for _c in _pick.columns:
                             if _c in _history_money_cols:
                                 _pick[_c] = _pick[_c].apply(local_parse_money).astype(float)
@@ -611,12 +639,27 @@ def _render():
                         _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
                                                   height=min(680, max(300, 80 + 68 * len(_pick))),
                                                   disabled=[c for c in _pick.columns if c not in
-                                                            (("Chọn", "Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)", *_line_cost_inputs.values()) if _quick_edit else ("Chọn",))],
+                                                            (("Chọn", "Q'ty", "Buying price(VND)", "Unit price(VND)") if _quick_edit else ("Chọn",))],
                                                   column_config={**_history_money_cfg, "Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
                                                                  "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                  "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
                         _preview_dirty = False
                         if _quick_edit:
+                            st.markdown("**8 khoản chi phí · sửa trực tiếp từng dòng**")
+                            st.caption("GAP điều chỉnh qua giá AP; các khoản còn lại sửa tỷ lệ % hoặc tiền vận chuyển. Thành tiền và lợi nhuận tự tính bên dưới.")
+                            _cost_fields = ("AP price(VND)", *_line_cost_inputs.values())
+                            _cost_grid = pd.DataFrame([{"No": safe_str(row.get("No")) or str(i+1), "Item name": safe_str(row.get("Item name")),
+                                "AP price(VND)": local_parse_money(row.get("AP price(VND)")),
+                                **{col: _line_cost_value(row, k, clean_config_for_ui) for k, col in _line_cost_inputs.items()}}
+                                for i, row in enumerate(full_data)])
+                            _cost_labels = {"AP price(VND)": "AP → GAP (VND)", "Ship/dòng": "Vận chuyển (VND)"}
+                            _cost_live = st.data_editor(_cost_grid, hide_index=True, width="stretch",
+                                key=f"qh_cost_{sel_quote_hist}", disabled=["No", "Item name"],
+                                column_config={c: st.column_config.NumberColumn(_cost_labels.get(c, c), format="localized") for c in _cost_fields},
+                                height=min(340, max(110, 45+36*len(_cost_grid))))
+                            _pick_ed = _pick_ed.copy()
+                            for _col in _cost_fields:
+                                _pick_ed[_col] = _cost_live[_col].to_numpy()
                             _preview_df = df_full.copy(deep=True)
                             for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)", *_line_cost_inputs.values()):
                                 if _field in _pick_ed:
@@ -640,7 +683,7 @@ def _render():
                                 if _c in _preview_show: _preview_show[_c] = _preview_show[_c].apply(lambda v: local_fmt_vnd(local_parse_money(v)))
                             st.dataframe(_preview_show, hide_index=True, width="stretch", height=min(260, 38 + 35 * (len(_preview_show) + 1)))
                             if _preview_dirty:
-                                st.info("Giá đã thay đổi. Áp dụng vào bảng tính và lưu bản mới trước khi chuyển PO.")
+                                st.info("Giá hoặc chi phí đã thay đổi. Áp dụng vào bảng tính và lưu bản mới trước khi chuyển PO.")
                         _preview_apply = _quick_edit and st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
                         if _preview_apply:
                             df_full = _preview_df
@@ -753,34 +796,6 @@ def _render():
                             if fh:
                                 if fname.lower().endswith('.csv'): st.dataframe(pd.read_csv(fh), width="stretch")
                                 else: st.dataframe(pd.read_excel(fh), width="stretch")
-                    # 20/11 (Gate 1 duyệt): 🗑 Xoá báo giá đang chọn – hàng điều hướng trên cùng; mật khẩu + bản chụp khôi phục được.
-                    # Giám đốc: mọi báo giá. Sales: khách mình phụ trách vào ngày báo giá (bảng gán Sales; khách chưa gán -> sales_owner) hoặc BG do mình lưu.
-                    # Báo giá đã có item TRÚNG / gắn PO: khoá (xoá / sửa PO trước). DB kiểm tra lại cùng quy tắc (crm_recover_data).
-                    _qd_c, _qd_q, _qd_d = safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), safe_str(hist_row.get("date"))
-                    _qd_role, _qd_me = safe_str(CURRENT_USER.get("role")), safe_str(CURRENT_USER.get("username"))
-                    def _quote_owned():
-                        if _qd_me in {safe_str(v) for v in hist_rows.get("created_by", pd.Series(dtype=str))}: return True
-                        _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
-                        if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
-                        return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
-                    if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
-                        _q_more_h = _history_nav.popover("🗑 Xoá báo giá", help="Xoá báo giá đang chọn (cần mật khẩu, khôi phục được)")
-                        _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
-                                   and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
-                        if _qd_won:
-                            _q_more_h.caption("🔒 Không xoá được: báo giá đã có item TRÚNG (PO " + ", ".join(sorted({safe_str(o.get("po_no")) or "?" for o in _qd_won}))
-                                              + "). Xoá / sửa PO ở Quản lý PO trước để không lệch doanh số, giá vốn.")
-                        else:
-                            from crm_recovery_ui import quick_delete
-                            quick_delete(st, _raw_supabase, _qd_me, verify_password,
-                                         lambda c=_qd_c, q=_qd_q: (recovery_invalidate(), clear_deleted_quote_cache(c, q)),
-                                         f"qh_delete_{sel_quote_hist}", "quote", f"báo giá {_qd_q} · {_qd_c}",
-                                         {"quotes": [{"customer": _qd_c, "quote_no": _qd_q, "date": _qd_d}]},
-                                         note="Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào. "
-                                              "Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá.",
-                                         box=_q_more_h)
-                    elif _qd_role == "Sales":
-                        st.caption(f"ℹ️ Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
                 try: _qd_snaps = _list_backups(("quote",)) if CURRENT_USER.get("role") == "Giám đốc" and not sel_quote_hist else []
                 except Exception: _qd_snaps = []
                 if _qd_snaps:   # chỉ ở màn danh sách, chỉ khi thật sự có bản chụp chưa khôi phục (không chiếm chỗ)
