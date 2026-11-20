@@ -561,6 +561,8 @@ def _render():
                         except Exception: _oc_idx = {}
                         _qb, _qc = quote_base(hist_row["quote_no"]), safe_str(hist_row["customer"]).lower()
                         _ocs = [_oc_idx.get((_qc, _qb, quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs")))) for it in full_data]
+                        if _quick_edit:
+                            show_cols = [c for c in show_cols if c not in ("Total price(VND)", "Profit(VND)", "Profit(%)")]
                         _pick = df_full[show_cols].copy()
                         _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
                         _nw = _sts.count("won")
@@ -579,19 +581,34 @@ def _render():
                                                   column_config={"Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
                                                                  "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                  "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
-                        _preview_apply = _quick_edit and st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
-                        if _preview_apply:
-                            df_full = df_full.copy()
+                        _preview_dirty = False
+                        if _quick_edit:
+                            _preview_df = df_full.copy(deep=True)
                             for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)"):
                                 if _field in _pick_ed:
                                     for _idx in range(len(df_full)):
                                         _new = local_parse_money(_pick_ed.iloc[_idx][_field])
                                         if _new != local_parse_money(df_full.iloc[_idx].get(_field)):
-                                            df_full.at[df_full.index[_idx], _field] = _new
-                                            _formulas = df_full.iloc[_idx].get("__formulas")
+                                            _preview_dirty = True
+                                            _preview_df.at[_preview_df.index[_idx], _field] = _new
+                                            _formulas = _preview_df.iloc[_idx].get("__formulas")
                                             if isinstance(_formulas, dict):
-                                                df_full.at[df_full.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
-                            df_full = quote_calculate(df_full, dict(clean_config_for_ui, nego=False))   # bản lưu: Unit price đã là giá thực
+                                                _preview_df.at[_preview_df.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
+                            if _preview_dirty:
+                                _preview_df = quote_calculate(_preview_df, dict(clean_config_for_ui, nego=False))
+                            _preview_total = _preview_df["Total price(VND)"].apply(local_parse_money).sum()
+                            st.metric("Tổng tiền báo giá (VND) · xem trước", local_fmt_vnd(_preview_total))
+                            _preview_cols = [c for c in ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)") if c in _preview_df.columns]
+                            _preview_show = _preview_df[_preview_cols].copy()
+                            for _c in ("Unit price(VND)", "Total price(VND)", "Profit(VND)"):
+                                if _c in _preview_show: _preview_show[_c] = _preview_show[_c].apply(local_fmt_vnd)
+                            st.dataframe(_preview_show, hide_index=True, width="stretch", height=min(260, 38 + 35 * (len(_preview_show) + 1)))
+                            if _preview_dirty:
+                                st.info("Giá đã thay đổi. Áp dụng vào bảng tính và lưu bản mới trước khi chuyển PO.")
+                        _preview_apply = _quick_edit and st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
+                        if _preview_apply:
+                            df_full = _preview_df
+
                         _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
                         _qa = qa_cfg(); _qa_st = QA.status(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]))
                         _qa_lock = bool(_qa_st) and not QA.can_send(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), CURRENT_USER.get("role", ""))
@@ -603,10 +620,10 @@ def _render():
                         _pb = st.container(horizontal=True, vertical_alignment="center", gap="small")
                         _can_decide = bool(_sel_lines) and all(_sts[i] in ("pending", "expired") for i in _sel_lines)
                         _can_order = bool(_sel_lines) and all(_sts[i] != "lost" for i in _sel_lines)
-                        _go_po = _can_decide and not _qa_lock and _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary",
+                        _go_po = _can_decide and not _qa_lock and _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary", disabled=_preview_dirty,
                                             help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
                                                                           "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
-                        _go_ncc = _can_order and _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc",
+                        _go_ncc = _can_order and _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", disabled=_preview_dirty,
                                              help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
                         _can_reset = can("danger") and any(_ocs[i] for i in _sel_lines)
                         _po_no_q = ""
@@ -615,7 +632,7 @@ def _render():
                             if _can_order:
                                 _po_no_q = _more_history.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
                         # Ghi TRÚNG ngay theo số PO khách, không cần tạo đơn (PR #45)
-                        if _can_decide and not _qa_lock and _more_history.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not _po_no_q.strip(),
+                        if _can_decide and not _qa_lock and _more_history.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=_preview_dirty or not _po_no_q.strip(),
                                       help="Nhập Số PO khách rồi bấm: item đã chọn -> trạng thái TRÚNG"):
                             _wd = pd.DataFrame([{"_quote_no": safe_str(hist_row["quote_no"]), "Item code": safe_str(full_data[i].get("Item code")),
                                                  "Item name": safe_str(full_data[i].get("Item name")), "SPECS": safe_str(full_data[i].get("Specs")),
