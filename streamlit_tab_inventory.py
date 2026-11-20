@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     CACHE_TTL,
     CURRENT_USER,
@@ -747,7 +750,7 @@ def render(
                                 tot = {"total_buying_price_rmb": round(rmb * q, 2), "total_buying_price_vnd": round(vnd * q, 0)} if "buying_price_vnd" in same else {}
                                 db_update("crm_purchases", {**same, **tot}, "id", oid)
                         st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
-                        st.toast(f"Đã lưu {len(changes)} dòng!", icon="✅"); st.rerun()
+                        st.toast(f"Đã lưu {len(changes)} dòng!", icon="✅"); rerun_local(st)
                     except Exception as e: st.error(f"Lỗi lưu: {e}")
 
             # --- THANH HÀNH ĐỘNG KHI TICK DÒNG: sao chép / xóa (cần mật khẩu) ---
@@ -774,12 +777,12 @@ def render(
                 if hist and not can("danger"):         # dòng lịch sử PO: chỉ Giám đốc / Admin xóa được
                     st.error(f"🔒 {len(hist)} dòng đã chọn là LỊCH SỬ PO – chỉ Giám đốc / Admin được xóa."); return
                 supabase.table("crm_purchases").delete().in_("id", _sel_ids).execute()
-                st.toast(f"Đã xóa {len(_sel_ids)} dòng", icon="🗑️"); st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.rerun()
+                st.toast(f"Đã xóa {len(_sel_ids)} dòng", icon="🗑️"); st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; rerun_local(st)
             def _inv_copy():
                 src = [dict(r) for r in fetch_all_rows("crm_purchases") if r.get("id") in set(_sel_ids)]
                 for r in src: r.pop("id", None); r.pop("created_at", None)
                 if src: db_insert("crm_purchases", src)
-                st.toast(f"Đã sao chép {len(src)} dòng", icon="📋"); st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.rerun()
+                st.toast(f"Đã sao chép {len(src)} dòng", icon="📋"); st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; rerun_local(st)
             def _inv_img():   # tick dòng (cả dòng gộp) -> XOÁ ảnh sai / upload ảnh đúng; áp cho mọi dòng cùng ảnh / cùng item
                 if not _sel_ids: return
                 tgt = image_targets(_inv_rows, _sel_ids)
@@ -800,7 +803,7 @@ def render(
                                 try: db_update("crm_purchases", pay, "id", r.get("id"))
                                 except Exception: db_update("crm_purchases", {"image_path": "", "image_source": ""}, "id", r.get("id"))
                             st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1
-                            st.toast(f"Đã xoá ảnh ở {len(has_img)} dòng", icon="🗑️"); st.rerun()
+                            st.toast(f"Đã xoá ảnh ở {len(has_img)} dòng", icon="🗑️"); rerun_local(st)
                         st.divider()
                     f = st.file_uploader("Ảnh đúng (thay / thêm mới)", type=["png", "jpg", "jpeg", "webp"], key=f"inv_img_up_{_sel_ids[0]}")
                     if f and st.button(f"💾 Lưu ảnh cho {len(tgt)} dòng", key="btn_inv_img_save", type="primary"):
@@ -814,7 +817,7 @@ def render(
                                 for rid in tgt:
                                     try: db_update("crm_purchases", {"image_path": link, "image_source": "upload", "image_auto": "ok"}, "id", rid)
                                     except Exception: db_update("crm_purchases", {"image_path": link}, "id", rid)
-                                st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.toast("Đã lưu ảnh lên Google Drive", icon="🖼️"); st.rerun()
+                                st.session_state["inv_ver"] = st.session_state.get("inv_ver", 0) + 1; st.toast("Đã lưu ảnh lên Google Drive", icon="🖼️"); rerun_local(st)
                             else: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive.")
                         except Exception as e: st.error(f"Ảnh lỗi: {e}")
             clear_ticks = set_ticks("inv_ver", f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}", "Select")

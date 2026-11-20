@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     ADMIN_PASS,
     CURRENT_USER,
@@ -175,7 +178,7 @@ def render(
             db_insert(table, [rec])
             if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
             st.session_state[f"_msg_{key}"] = f"Đã thêm {rec['short_name']}" + (f" (mã kín {code})" if code else "")
-            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
+            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; rerun_local(st)
 
         with action_bar(f"md_{key}")[1]:
             q = search_box(f"q_{key}", f"Tìm {who}…")
@@ -253,7 +256,7 @@ def render(
                             audit("reset danh sách", table, f"xóa {len(rows)} dòng")
                             st.session_state.pop(f"_panel_{key}", None)
                             st.session_state[f"_msg_{key}"] = f"Đã xóa toàn bộ {len(rows)} {who} – import lại ở ⋯ Công cụ › Import."
-                            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
+                            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; rerun_local(st)
                         else: st.error("Sai mật khẩu – chưa xóa.")
                 else: render_partner_import(table, title, key)
 
@@ -292,13 +295,13 @@ def render(
                 recs.append(rec)
             db_insert(table, recs)
             st.session_state[f"_msg_{key}"] = f"Đã sao chép {len(recs)} {who} (thêm '(copy)' – sửa tên viết tắt rồi Lưu)."
-            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
+            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; rerun_local(st)
 
         def _delete():
             ids = [r["id"] for r in sel if r.get("id") is not None and pd.notna(r.get("id"))]
             if ids: supabase.table(table).delete().in_("id", ids).execute()
             st.session_state[f"_msg_{key}"] = f"Đã xóa {len(ids)} {who}: {', '.join(safe_str(r.get('short_name')) for r in sel)[:200]}"
-            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; st.rerun()
+            st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; rerun_local(st)
 
         selection_bar(len(sel), f"sel_{key}", on_delete=_delete if can("danger") or CURRENT_USER["role"] in ("Sales", "Kế toán") else None,
                       on_copy=_copy, what=who, slot=_slot_m,
@@ -465,7 +468,7 @@ def render(
                 if safe_str(r["vat_pct"]) != safe_str(o["vat_pct"]): pay["vat_pct"] = to_float(r["vat_pct"])
                 if is_true(r["misa_synced"]) != is_true(o["misa_synced"]): pay["misa_synced"] = "Y" if is_true(r["misa_synced"]) else ""
                 if pay: db_update("crm_items", pay, "id", r["id"]); n += 1
-            st.session_state["_msg_sku"] = f"✅ Đã lưu {n} mã hàng."; st.session_state["ver_sku"] = st.session_state.get("ver_sku", 0) + 1; st.rerun()
+            st.session_state["_msg_sku"] = f"✅ Đã lưu {n} mã hàng."; st.session_state["ver_sku"] = st.session_state.get("ver_sku", 0) + 1; rerun_local(st)
 
         with st.expander("➕ TẠO MÃ HÀNG MỚI (khi hàng chưa có trong MISA)", expanded=False):
             f1, f2, f3, f4 = grid_row(1, 3, 3, 1, n=8)
@@ -542,7 +545,7 @@ def render(
                                                         "code_type": safe_str(r.get("code_type")), "alias_code": safe_str(r.get("alias_code")),
                                                         "alias_name": ""} for r in rows_new])
                         st.session_state["_msg_sku"] = (f"✅ Đã lưu {len(rows_new)} mã bí danh cho {sku}." if rows_new else f"✅ Đã xoá hết mã bí danh của {sku}.")
-                        st.session_state["ver_alias"] = st.session_state.get("ver_alias", 0) + 1; st.rerun()
+                        st.session_state["ver_alias"] = st.session_state.get("ver_alias", 0) + 1; rerun_local(st)
 
         with st.expander("🔗 GẮN MÃ MISA CHO BẢNG GIÁ MUA (Kho) – gợi ý tự động theo tên", expanded=False):
             buys = [b for b in fetch_all_rows("crm_purchases") if not safe_str(b.get("sku"))]
@@ -572,7 +575,7 @@ def render(
                     ok = [r for r in sed.to_dict("records") if is_true(r["OK"]) and safe_str(r["Gợi ý SKU"]).upper() in valid]
                     for r in ok: db_update("crm_purchases", {"sku": safe_str(r["Gợi ý SKU"]).upper()}, "id", r["id"])
                     st.session_state["_msg_sku"] = f"✅ Đã gắn mã chuẩn cho {len(ok)} dòng giá mua."; st.session_state["_sugg_on"] = False
-                    st.session_state["ver_sugg"] = st.session_state.get("ver_sugg", 0) + 1; st.rerun()
+                    st.session_state["ver_sugg"] = st.session_state.get("ver_sugg", 0) + 1; rerun_local(st)
 
         if len(not_synced):
             _misa_df = pd.DataFrame({"Mã hàng": not_synced["sku"], "Tên hàng": not_synced["item_name"], "Quy cách": not_synced["specs"],
@@ -704,7 +707,7 @@ def render(
                 else: st.error(f"❌ Upload form QUOTE-{ent} lên Google Drive thất bại.")
             st.session_state["_msg_eq"] = ("✅ Đã lưu lịch sử: " + "; ".join(done) if done else "Không có báo giá mới.") + \
                 (f" · Bỏ qua (đã có, giống hệt): {', '.join(same)}" if same else "") + (f" · Đã lưu form: {', '.join(msg_f)}" if msg_f else "")
-            st.session_state["ver_eq"] = st.session_state.get("ver_eq", 0) + 1; st.rerun()
+            st.session_state["ver_eq"] = st.session_state.get("ver_eq", 0) + 1; rerun_local(st)
 
     # ------------------------------------------------------------------ IMPORT MISA
     def render_misa_import():

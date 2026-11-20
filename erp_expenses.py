@@ -6,6 +6,7 @@ import hashlib
 import json
 import erp_customs_profit as HQ
 from erp_grid import grid_row
+from crm_tab_fragment import rerun_local
 
 CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Khác']
 ADDITIONAL = 'Chi bổ sung'
@@ -493,7 +494,7 @@ def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None):
     if new != cur:
         st.session_state[pk] = ids[new] if new is not None else None
         st.session_state[key + '__v'] = ver + 1
-        st.rerun()
+        rerun_local(st)
     return cur
 
 def _esc_hook(st):
@@ -758,7 +759,7 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
         if _save_batch(st, client, insert, refresh, user, rows, nonce):
             txt = f"Đã lưu: {cus}{' · PO ' + str(po).strip() if po else ''} · {cat} · {detail.strip()} · {money(total)} VND"
             st.session_state.update({k('reset'): True, **({'_exp_saved_msg': True, '_exp_saved_txt': txt} if prefix == 'exp' else {k('msg'): txt})})
-            refresh(); st.rerun()
+            refresh(); rerun_local(st)
 
 def _template(pd, io, customers, pos):
     buf = io.BytesIO()
@@ -852,7 +853,7 @@ def _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, custo
         if _save_batch(st, client, insert, refresh, user, rows):
             st.session_state.update(_exp_saved_msg=True, _exp_saved_txt=f'Đã lưu {len(rows)} khoản chi từ Excel · {money(total)} VND')
             st.session_state['_exp_up'] = st.session_state.get('_exp_up', 0) + 1
-            refresh(); st.rerun()
+            refresh(); rerun_local(st)
 
 def _saved_panel(st, pd, client, refresh, user, filtered, base64):
     with st.expander('Xem bill · lịch sử · đổi phân loại · đối soát'):
@@ -882,7 +883,7 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
                 try:
                     check_saved(targets, category=saved_category)
                     client.rpc('crm_classify_company_expenses', {'p_rows': [{'id': r['id'], 'category': r['category']} for r in targets], 'p_category': saved_category, 'p_actor': user}).execute()
-                    refresh(); st.rerun()
+                    refresh(); rerun_local(st)
                 except ValueError as exc: st.error(str(exc))
                 except Exception: st.error('Không cập nhật được phân loại; làm mới để kiểm tra dữ liệu mới nhất.')
         new_scope = st.selectbox('Hạch toán sau đối soát', SCOPES)
@@ -895,6 +896,6 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
                     check_saved(targets, scope=new_scope)
                     validate_actual_shipping(client, [{**r,'scope':new_scope} for r in targets])
                     client.rpc('crm_reconcile_company_expenses', {'p_rows': [{'id': r['id'], 'scope': r['scope']} for r in targets], 'p_scope': new_scope, 'p_actor': user}).execute()
-                    refresh(); st.rerun()
+                    refresh(); rerun_local(st)
                 except ValueError as exc: st.error(str(exc))
                 except Exception: st.error('Đối soát không thành công; dữ liệu có thể đã được người khác sửa. Làm mới và thử lại.')

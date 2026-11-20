@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     DOC_MOVE_COLS,
     DOC_ROOT,
@@ -126,7 +129,7 @@ def render(
                         if not _ff: st.error("Chưa chọn file. Chưa lưu gì.")
                         else:
                             _ok, _err = doc_link_po([_fr["PO"]], _ff, _ft, _fr["Khách"], _inv)
-                            if _ok: st.session_state["_doc_msg"] = f"Đã lưu {_ft} cho PO {_fr['PO']}."; st.rerun()
+                            if _ok: st.session_state["_doc_msg"] = f"Đã lưu {_ft} cho PO {_fr['PO']}."; rerun_local(st)
                             st.error(_err)
             _only = st.toggle(f"Chỉ PO còn thiếu ({_n_miss})", value=False, key="doc_po_miss", help="16/11: mặc định hiện ĐỦ mọi PO; bật để chỉ xem PO còn thiếu chứng từ")
             # Giữ PO đang xử lý (render_payments đã pop _workflow_focus ở tab Thanh toán) cho tới khi bấm "Xem toàn bộ"
@@ -246,7 +249,7 @@ def render(
                     if bad: st.error(f"Ngày không đúng dạng dd/mm/yyyy, chưa lưu: {', '.join(bad)}")
                     else:
                         st.session_state["_doc_msg"] = f"Đã lưu {n_ch} chứng từ." if n_ch else "Không có thay đổi."
-                        st.session_state["doc_ed_ver"] = _ver + 1; st.rerun()
+                        st.session_state["doc_ed_ver"] = _ver + 1; rerun_local(st)
                 if _pick:
                     if st.button(f"⬇️ Chuẩn bị tải {len(_pick)} file", key="btn_doc_dl"):
                         if len(_pick) == 1:
@@ -260,7 +263,7 @@ def render(
                         if not st.session_state["_doc_dl"]: st.error("Không tải được file từ Drive.")
                     if pw_button(f"🗑 Cho {len(_pick)} chứng từ vào thùng rác", "btn_doc_trash"):
                         doc_trash(_pick); st.session_state["_doc_msg"] = f"Đã cho {len(_pick)} chứng từ vào 🗑 Thùng rác (khôi phục được)."
-                        st.session_state["doc_ed_ver"] = _ver + 1; st.rerun()
+                        st.session_state["doc_ed_ver"] = _ver + 1; rerun_local(st)
                 if st.session_state.get("_doc_dl"):
                     _b, _n = st.session_state["_doc_dl"]
                     st.download_button(f"💾 Tải về: {_n}", _b, file_name=_n, key="btn_doc_dl_get", type="primary")
@@ -278,7 +281,7 @@ def render(
             _rb = [r for r in _bin if r["id"] in {x["id"] for x in ed_b.to_dict("records") if is_true(x.get("pick"))}]
             if st.button(f"♻️ Khôi phục {len(_rb)} chứng từ", key="btn_doc_restore", disabled=not _rb):
                 doc_trash(_rb, restore=True); st.session_state["_doc_msg"] = f"Đã khôi phục {len(_rb)} chứng từ."
-                st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; st.rerun()
+                st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; rerun_local(st)
             if _rb and can("danger"):
                 with st.expander(f"🔥 Xoá hẳn {len(_rb)} chứng từ (phải sao lưu trước)"):
                     _ids = sorted(r["id"] for r in _rb)
@@ -293,7 +296,7 @@ def render(
                         if _got and pw_button(f"🔥 Bước 3: Xoá hẳn {len(_rb)} chứng từ", "btn_doc_purge"):
                             doc_purge(_rb, _pz[1]); st.session_state.pop("_doc_purge", None)
                             st.session_state["_doc_msg"] = f"Đã xoá hẳn {len(_rb)} chứng từ (sao lưu: {_pz[1]}; Drive giữ trong thùng rác 30 ngày, Mega vẫn còn)."
-                            st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; st.rerun()
+                            st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; rerun_local(st)
                     else: st.caption("Bấm Bước 1 để tạo bản sao lưu đúng các chứng từ đang tick.")
 
     with d_bak:

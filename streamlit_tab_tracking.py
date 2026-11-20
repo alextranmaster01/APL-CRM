@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     BILL_INBOX,
     BILL_OPEN,
@@ -233,13 +236,13 @@ def render(
                                                "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
                 tg_event(f"rcv:{pn}:{int(time.time())}", f"📦 Nhận hàng PO NCC <b>{tg_esc(pn)}</b>: " + ("ĐỦ" if full else "<b>THIẾU</b> – chờ đợt sau"), "po")
                 st.session_state.update(_qc_open=safe_str(i0.get("customer_po")), _erp_section_tracking_qc=True)
-                st.toast("Đã lưu SL nhận → kiểm QC ở khung 🧪 QC." + ("" if full else " Còn thiếu → xem bảng Matching ở trang PO."), icon="✅"); time.sleep(0.3); st.rerun()
+                st.toast("Đã lưu SL nhận → kiểm QC ở khung 🧪 QC." + ("" if full else " Còn thiếu → xem bảng Matching ở trang PO."), icon="✅"); time.sleep(0.3); rerun_local(st)
             if _open and _rb.button("📦 Xác nhận hàng ĐÃ VỀ KHO (đủ hết)", key="btn_rcv_pn", type="primary"):
                 for r in items: db_update("db_supplier_orders", {"qty_received": to_float(r.get("qty"))}, "id", r["id"])
                 db_update("crm_tracking", {"status": "Arrived", "last_update": datetime.now().strftime("%d/%m/%Y")}, "po_no", trk_r["po_no"])
                 tg_event(f"trk:{pn}", f"📦 Hàng về PO NCC <b>{tg_esc(pn)}</b> · {tg_esc(i0.get('supplier'))} → PO khách <b>{tg_esc(i0.get('customer_po'))}</b>", "po")
                 st.session_state.update(_qc_open=safe_str(i0.get("customer_po")), _erp_section_tracking_qc=True)   # bước tiếp: QC đúng hàng vừa về
-                st.toast("Đã ghi hàng về kho → kiểm QC ở khung 🧪 QC (đã mở sẵn đúng PO). Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'.", icon="✅"); time.sleep(0.3); st.rerun()
+                st.toast("Đã ghi hàng về kho → kiểm QC ở khung 🧪 QC (đã mở sẵn đúng PO). Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'.", icon="✅"); time.sleep(0.3); rerun_local(st)
 
     def _trk_index(pos):
         """Chữ để tìm của từng PO đang theo dõi: dòng Tracking + dòng hàng PO NCC/PO khách (part no, name, specs, mã đơn, bill…). Chỉ đọc cache."""
@@ -310,7 +313,7 @@ def render(
                                 st.error("⛔ PO có nhiều đối tác, không tự chọn. Hãy đối chiếu khách hàng.")
                             else:
                                 st.session_state["_tracking_pending_grid_po"] = _picked_po
-                                st.rerun()
+                                rerun_local(st)
             if sel_po is not None:
               with st.container(border=True, key="trk_form"):
                 _alert_ctx = st.session_state.get("_tracking_focus_context") or {}
@@ -422,7 +425,7 @@ def render(
                             follow_mark_delivered(sel_po, actual_day, load.get("proof_folder", ""), load.get("proof_files", ""))
                         st.toast("Đã lưu!", icon="✅")
                         time.sleep(0.5)
-                        st.rerun()
+                        rerun_local(st)
 
                 if can("danger"):   # PO tạo nhầm: xoá cả PO + dữ liệu liên quan (không xoá riêng dòng Tracking)
                     po_delete_btn(safe_str(curr.get("partner")), sel_po, safe_str(curr.get("partner")) if otype == "NCC" else "", key="trk")
@@ -449,7 +452,7 @@ def render(
                 _pn = pn_parse(b_po) or sv_clean_po(b_po)
                 if not safe_str(b_awb): st.error("Thiếu số bill / AWB.")
                 elif not bill_apply(_pn, b_awb, b_car, "Nhập tay"): st.error(f"❌ Không có PO NCC {_pn} trong Tracking.")
-                else: st.toast(f"Đã gán bill {safe_str(b_awb).upper()} → {_pn} (Đang vận chuyển).", icon="✅"); time.sleep(0.3); st.rerun()
+                else: st.toast(f"Đã gán bill {safe_str(b_awb).upper()} → {_pn} (Đang vận chuyển).", icon="✅"); time.sleep(0.3); rerun_local(st)
             _pend = [r for r in bill_inbox_rows() if safe_str(r.get("status")) == "pending"]
             if _pend:
                 st.markdown(f"**📧 Bill từ email chưa khớp PO: {len(_pend)}** – chọn PO NCC rồi bấm Gán")
@@ -462,4 +465,4 @@ def render(
                             key=f"bill_pick_{r['id']}")
                     if _sel and safe_str(r.get("awb")) and st.button("Gán", key=f"btn_bill_pick_{r['id']}"):
                         bill_apply(_sel, r["awb"], safe_str(r.get("carrier")) or "DHL", "Email DHL: hàng đã về VN, chờ thông quan", "email")
-                        db_update(BILL_INBOX, {"status": "matched", "po_no": _sel, "files": ""}, "id", r["id"]); st.rerun()
+                        db_update(BILL_INBOX, {"status": "matched", "po_no": _sel, "files": ""}, "id", r["id"]); rerun_local(st)
