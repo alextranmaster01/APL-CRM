@@ -377,6 +377,9 @@ def cost_overview_data(df, cfg=None):
 def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_editor=None):
     rows,costs,totals=cost_overview_data(df,cfg)
     if not costs:return []
+    # 20/11 UI (duyệt): bảng chưa có hạng mục thật (chỉ dòng trống) -> ẩn hẳn dải chi phí / Tài chính, bảng nhập trồi lên sát thanh công cụ
+    if not any(safe_str(r.get("Item code")) or safe_str(r.get("Item name")) or parse_number(r.get("Buying price(VND)"),0)>0 or parse_number(r.get("Buying price(RMB)"),0)>0
+               for r in rows.to_dict("records")):return []
     finance=finance or {}
     changes=[]
     with st.container(border=True,key="cost_card_"+identity):

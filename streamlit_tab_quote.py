@@ -77,11 +77,21 @@ def _render():
     global xlsx_buffer
     # 16/11 anh Alex: sang tab khác rồi quay lại KHÔNG mất lựa chọn đang làm (Streamlit xoá state của ô không hiện ở trang khác
     # -> trước đây 'Import Excel' tự về 'Nhập tay' và bảng đang điền biến mất). Giữ bản sao, quay lại thì trả về.
+    _q_panel = st.session_state.get("_panel_q")
     _q_shadow = st.session_state.setdefault("_q_widget_keep", {})
     for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct",
-               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on"):
-        if _k in st.session_state: _q_shadow[_k] = st.session_state[_k]
-        elif _k in _q_shadow: st.session_state[_k] = _q_shadow[_k]
+               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on",
+               "f_ap", "f_unit", "target_pct", "rfq_append", "nk_short", "nk_name", "nk_term",
+               "qh_cust", "qh_year", "qh_month",
+               *(f"q_cat_default_{mode}" for mode in ("🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ")),
+               *(f"input_{field}" for field in ("end", "buy", "tax", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr"))):
+        if _k in st.session_state:
+            _q_shadow[_k] = st.session_state[_k]
+            _is_filter = _k in ("qh_cust", "qh_year", "qh_month")
+            _hidden = (not _q_panel or bool(st.session_state.get("qh_sel"))) if _is_filter else bool(_q_panel)
+            if _hidden: st.session_state[_k] = st.session_state[_k]
+        elif _k in _q_shadow:
+            st.session_state[_k] = _q_shadow[_k]
     # --- A. CÁC HÀM HỖ TRỢ NỘI BỘ ---
     def local_parse_money(val):
         # Hiểu cả cách gõ VN: 500.000 / 1.234.567,5 / 12,5 / 500k / 1,5tr
@@ -135,20 +145,22 @@ def _render():
 
     # --- 2 MẢNG BÁO GIÁ (theo workflow): Hàng mới / Sửa chữa & Dịch vụ. Mỗi mảng giữ bảng tính riêng ---
     QUOTE_MODES = ["🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ"]
-    # Quy tắc bố cục (docs/QUY_TAC_BO_CUC.md): tiêu đề 1 hàng; thanh hành động: trái = loại báo giá; phải = Số tự động · KH mới · Nháp · Lịch sử · ⋯ (Xoá bảng)
     _q_title = st.container()
-    qh_l, qh_r = action_bar("quote")
-    with qh_l:
-        url_restore("quote_mode", QUOTE_MODES)
-        quote_mode = st.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
-    with qh_r:
-        _q_actions_bar = st.container(horizontal=True, width="content", vertical_alignment="center", gap="small")
-        _slot_drafts = st.container(horizontal=True, width="content")
-        st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"), help="Tìm, mở lại, sửa báo giá đã lưu")
-        _q_more = more_menu(help="Xoá bảng đang làm")
+    url_restore("quote_mode", QUOTE_MODES)
+    if _q_panel:
+        quote_mode = st.session_state.get("quote_mode", QUOTE_MODES[0])
+        if "quote_mode" in st.session_state:
+            st.session_state["quote_mode"] = quote_mode
+    else:
+        qh_l, qh_r = action_bar("quote")
+        quote_mode = qh_l.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
+        with qh_r:
+            st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"), help="Tìm, mở lại, sửa báo giá đã lưu")
+            _slot_drafts = st.container(horizontal=True, width="content")
+            _q_more = st.popover("⋯ Thao tác khác")
     is_service = quote_mode == QUOTE_MODES[1]
     with _q_title:
-        sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Làm báo giá",
+        sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Lịch sử báo giá" if _q_panel else "Soạn thảo báo giá",
             help=("Sửa chữa & Dịch vụ: thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn (VND)." if is_service else
                   "Chọn khách → import RFQ hoặc thêm hạng mục → đặt giá bằng công thức / % lãi mục tiêu → Lưu lịch sử / Xuất báo giá. "
                   "Bảng tự lưu nháp; bấm 🗂 Lịch sử báo giá để tìm báo giá đã lưu."))
@@ -195,9 +207,9 @@ def _render():
         if toast: st.session_state["_q_match_msg"] = toast
         st.rerun()
 
-    _all_drafts = fetch_all_rows("crm_quote_drafts")
+    _all_drafts = fetch_all_rows("crm_quote_drafts") if not _q_panel else []
     # 16/11 anh Alex: F5 / mất mạng / phiên mới -> TỰ MỞ LẠI báo giá đang làm dở của chính mình (≤ 24h), không phải tìm trong 'Nháp'
-    if not st.session_state.get(f"_q_auto_restored_{quote_mode}"):
+    if not _q_panel and not st.session_state.get(f"_q_auto_restored_{quote_mode}"):
         st.session_state[f"_q_auto_restored_{quote_mode}"] = True
         if st.session_state.quote_df.empty:
             _me_d, _cut = CURRENT_USER.get("username", ""), (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
@@ -209,7 +221,7 @@ def _render():
                     _open_draft(d, f"↩️ Đã mở lại báo giá đang làm dở ({len(_dd['rows'])} dòng, lưu lúc {safe_str(d.get('updated_at'))[11:16]}) – không mất dữ liệu đã điền.")
     drafts = sorted([d for d in _all_drafts if d.get("quote_mode") == quote_mode and d.get("draft_key") != st.session_state.get(quote_draft_slot(quote_mode))],
                     key=lambda d: safe_str(d.get("updated_at")), reverse=True)[:30]
-    if drafts:
+    if drafts and not _q_panel:
         with _slot_drafts, st.popover(f"📝 Nháp ({len(drafts)})", help="Báo giá đang làm dở (tự lưu) – mở lại khi lỡ tải lại trang"):
             def _lbl(d):
                 try: n = len(json.loads(d.get("data") or "{}").get("rows", []))
@@ -360,357 +372,375 @@ def _render():
     # -------------------------------------------------------------------------
     # UI TAB 3
     # -------------------------------------------------------------------------
-    # Tiêu đề luôn hiện; mũi tên cạnh tiêu đề đóng/mở lịch sử, không xóa lựa chọn.
-    _q_panel = st.session_state.get("_panel_q")
-    with (st.container(key="card_panel_q") if _q_panel else st.empty()):   # layout 14/11: đóng thì ẩn hẳn (nút 🗂 trên thanh công cụ mở lại), không còn 2 chỗ cùng 1 việc
-      if _q_panel:
-       with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-        st.markdown('<span class="crm-eyebrow">LỊCH SỬ & TRA CỨU BÁO GIÁ</span>', unsafe_allow_html=True, width="content")
-        st.button("✕ Đóng" if _q_panel else "▾", key="toggle_panel_q", help="Ẩn bảng lịch sử" if _q_panel else "Hiện bảng lịch sử",
-                  on_click=panel_cb("_panel_q", None if _q_panel else "history"))
-      if _q_panel:
-        h_view, h_search = st.tabs(["📂 Xem / nạp báo giá cũ", "🔎 Tra cứu & trạng thái"])   # 17/11 anh Alex: bỏ tab "Quản trị" (không có tác dụng)
+    def _back_to_quote_history():
+        st.session_state.pop("qh_sel", None)
+        st.session_state.pop("_qh_sel_seen", None)
+        st.session_state.pop("_qh_autoload", None)
+        st.session_state.pop("_q_history_quick_edit", None)
+
+    def _close_quote_history():
+        _back_to_quote_history()
+        st.session_state.pop("_panel_q", None)
+
     if _q_panel:
-      with h_search:
-          c_src1, c_src2 = st.columns(2)
-          search_kw = c_src1.text_input("Nhập từ khóa", help="Tìm kiếm trong lịch sử")
-          up_src = c_src2.file_uploader("Hoặc Import Excel kiểm tra", type=["xlsx"], key="src_up")
-        
-          if st.button("Kiểm tra trạng thái"):
-              df_hist = load_data("crm_quotations_log")
-              df_po = load_data("db_customer_orders")
-              df_items = load_data("crm_purchases") 
-              item_map = {}
-              if not df_items.empty:
-                  for r in df_items.to_dict('records'):
-                      k = clean_key(r['item_code'])
-                      item_map[k] = f"{safe_str(r['item_name'])} {safe_str(r['specs'])}"
-              po_map = {}
-              if not df_po.empty:
-                  for r in df_po.to_dict('records'):
-                      k = f"{clean_key(r['customer'])}_{clean_key(r['item_code'])}"
-                      po_map[k] = r['po_number']
-              results = []
-              if search_kw and not df_hist.empty:
-                  def check_row(row):
-                      kw = search_kw.lower()
-                      if kw in str(row.get('customer','')).lower(): return True
-                      if kw in str(row.get('quote_no','')).lower(): return True
-                      if kw in str(row.get('item_code','')).lower(): return True
-                      code = clean_key(row['item_code'])
-                      info = item_map.get(code, "").lower()
-                      if kw in info: return True
-                      return False
-        
-                  mask = df_hist.apply(check_row, axis=1)
-                  found = df_hist[mask]
-                  for _, r in found.iterrows():
-                      key = f"{clean_key(r['customer'])}_{clean_key(r['item_code'])}"
-                      results.append({
-                          "Trạng thái": "✅ Đã báo giá", "Customer": r['customer'], "Date": r['date'],
-                          "Item Code": r['item_code'], "Info": item_map.get(clean_key(r['item_code']), ""), 
-                          "Unit Price": local_fmt_vnd(r['unit_price']), "Quote No": r['quote_no'], "PO No": po_map.get(key, "---")
-                      })
-              if up_src:
-                  try:
-                      df_check = pd.read_excel(up_src, dtype=str).fillna("")
-                      cols_check = {clean_key(c): c for c in df_check.columns}
-                      for i, r in df_check.iterrows():
-                          code = ""
-                          for k, col in cols_check.items():
-                              if "code" in k: code = safe_str(r[col])
-                          match = pd.DataFrame()
-                          if not df_hist.empty and code: match = df_hist[df_hist['item_code'].str.contains(code, case=False, na=False)]
-                          if not match.empty:
-                              for _, m in match.iterrows():
-                                  key = f"{clean_key(m['customer'])}_{clean_key(m['item_code'])}"
-                                  results.append({
-                                      "Trạng thái": "✅ Đã báo giá", "Customer": m['customer'], "Date": m['date'],
-                                      "Item Code": m['item_code'], "Info": item_map.get(clean_key(m['item_code']), ""),
-                                      "Unit Price": local_fmt_vnd(m['unit_price']), "Quote No": m['quote_no'], "PO No": po_map.get(key, "---")
-                                  })
-                          else: results.append({"Trạng thái": "❌ Chưa báo giá", "Item Code": code, "Customer": "---", "Date": "---", "Unit Price": "---", "Quote No": "---", "PO No": "---"})
-                  except Exception as e: st.error(f"Lỗi file: {e}")
-              if results: st.dataframe(pd.DataFrame(results), width="stretch")
-              else: st.caption("Không tìm thấy kết quả.")
+        with st.container(key="card_panel_q"):
+            _history_nav = st.container(horizontal=True, vertical_alignment="center", gap="small")
+            _history_nav.button("✕ Đóng lịch sử", key="toggle_panel_q", on_click=_close_quote_history)
+            _history_view = st.container()
+            if not st.session_state.get("qh_sel"):
+                h_view, h_search = _history_view.tabs(["📂 Danh sách báo giá", "🔎 Tra cứu & trạng thái"])
+    if _q_panel and not st.session_state.get("qh_sel"):
+        with h_search:
+            c_src1, c_src2 = st.columns(2)
+            search_kw = c_src1.text_input("Nhập từ khóa", help="Tìm kiếm trong lịch sử")
+            with c_src2.popover("Thao tác khác"):
+                up_src = st.file_uploader("Hoặc Import Excel kiểm tra", type=["xlsx"], key="src_up")
 
-      with h_view:
-          df_hist_idx = load_data("crm_quotations_log", order_by="date")
-          if not df_hist_idx.empty:
-              for c in ["date", "customer", "quote_no", "config_data"]:
-                  if c not in df_hist_idx.columns: df_hist_idx[c] = ""
-              df_hist_idx['display'] = df_hist_idx.apply(lambda x: f"{x['date']} | {x['customer']} | Quote: {x['quote_no']}", axis=1)
-              _history_selected = bool(st.session_state.get("qh_sel"))
-              with st.expander("📋 Danh sách lịch sử báo giá" + (" · mở để chọn báo giá khác" if _history_selected else " · chọn báo giá"), expanded=not _history_selected):
-                  # Tìm mọi thông tin đã lưu, giữ toàn bộ dòng/tổng của báo giá khớp.
-                  # + lọc Năm / Tháng; tìm thêm theo HEV/IMV code trong Kho (PR #45)
-                  _hc1, _hc2, _hc3, _hc4 = st.columns([1.4, 0.7, 0.7, 2.2], vertical_alignment="bottom")
-                  _all = "(Tất cả)"
-                  _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
-                  _years = sorted({d[:4] for d in df_hist_idx["date"].astype(str) if d[:4].isdigit()}, reverse=True)
-                  _fcust = _hc1.selectbox("Khách hàng", [_all] + _custs_h, key="qh_cust")
-                  _fyear = _hc2.selectbox("Năm", [_all] + _years, key="qh_year")
-                  _fmonth = _hc3.selectbox("Tháng", [_all] + [f"{m:02d}" for m in range(1, 13)], key="qh_month")
-                  with _hc4: _fq_no = search_box("qh_qno", "Số báo giá, item, specs…")   # 15/11: gõ ở 🔍 chung
-                  _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
-                  _dfh = filter_quote_hist(_dfh, *("" if v == _all else v for v in (_fcust, _fyear, _fmonth)))
-                  _dfh_txt = quote_history_search(_dfh, _fq_no)
-                  if _fq_no.strip():      # gộp thêm báo giá khớp HEV/IMV code của item trong Kho
-                      _kho_hit = filter_quote_hist(_dfh, kw=_fq_no, kho_rows=fetch_all_rows("crm_purchases"))
-                      _dfh = _dfh[_dfh.index.isin(_dfh_txt.index) | _dfh.index.isin(_kho_hit.index)]
-                  else: _dfh = _dfh_txt
-                  if not _dfh.empty:
-                      _sum = (_dfh.assign(_tot=_dfh.get("total_price_vnd", 0)).groupby(["date", "customer", "quote_no"], as_index=False)
-                              .agg(**{"Người lưu": ("created_by" if "created_by" in _dfh.columns else "quote_no",
-                                                  lambda x: ", ".join(sorted({safe_str(v) for v in x if safe_str(v)})) if "created_by" in _dfh.columns else ""),
-                                     "Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
-                              .sort_values("date", ascending=False))
-                      _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
-                      try: _oc_all = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
-                      except Exception: _oc_all = {}
-                      _keys = {}
-                      for _h in _dfh.to_dict("records"):
-                          _keys.setdefault((_h.get("date"), _h.get("customer"), _h.get("quote_no")), []).append(quote_item_key(_h.get("item_code"), _h.get("item_name"), _h.get("specs")))
-                      _sum["Kết quả"] = [quote_result(_keys.get((d, c, q), []), _oc_all, c, q, d) for d, c, q in zip(_sum["date"], _sum["customer"], _sum["quote_no"])]
-                      _sum = _sum.reset_index(drop=True)
-                      st.caption("👆 Bấm 1 dòng (số báo giá) để mở toàn bộ nội dung và sửa luôn trong bảng tính bên dưới. "
-                                 "Đổi giá rồi bấm 💾 LƯU -> tự lưu bản sửa đổi -R1, -R2…; không đổi gì thì không lưu.")
-                      def _qh_unpick():   # bỏ chọn -> bảng trống, không giữ báo giá cũ
-                          _old_q = safe_str(st.session_state.get("qh_sel")).rpartition("Quote: ")[2]
-                          clear_quote_history_selection()
-                          if _old_q and safe_str(st.session_state.get("q_no")) == _old_q:   # bảng tính đang là BG vừa bỏ chọn -> làm trống luôn
-                              st.session_state.quote_df = pd.DataFrame(); st.session_state.show_review = False
-                              st.session_state["q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)
-                              st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-                      _sum, _, _qh_one = pick_view(_sum, [f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records")],
-                                          st.session_state.get("qh_sel") or None, _qh_unpick, "qh")
-                      _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
-                      def _open_history_selection(displays=_history_displays):
-                          # Capture the event before any app rerun; rows belong to the rendered list.
-                          if _qh_one: _qh_unpick(); return   # bấm lại dòng đang chọn = bỏ tick
-                          rows = [] if (_selr := sel_row(st.session_state.get("qh_sum", {}))) is None else [_selr]
-                          if rows and 0 <= rows[0] < len(displays):
-                              selected = displays[rows[0]]
-                              st.session_state["_qh_sel_seen"] = selected
-                              st.session_state["qh_sel"] = selected
-                              st.session_state["_qh_autoload"] = selected
-                          else: _qh_unpick()
-                      _ev = st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
-                                         height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
-                                         selection_mode=ROW_PICK, key="qh_sum_one" if _qh_one else "qh_sum")
-                      _rows_sel = [] if (_qh_one or (_selr := sel_row(_ev)) is None) else [_selr]
-                      if _rows_sel and _rows_sel[0] < len(_sum):
-                          _r = _sum.iloc[_rows_sel[0]]
-                          _disp = f"{_r['date']} | {_r['customer']} | Quote: {_r['quote_no']}"
-                          if st.session_state.get("_qh_sel_seen") != _disp:      # bấm dòng mới -> mở + nạp vào bảng tính để sửa
-                              st.session_state["_qh_sel_seen"] = _disp
-                              st.session_state["qh_sel"] = _disp; st.session_state["_qh_autoload"] = _disp
-                              st.rerun()
-                  else:
-                      st.caption("Không tìm thấy báo giá phù hợp.")
-              _opts_h = list(df_hist_idx['display'].unique())
-              if st.session_state.get("qh_sel") not in [""] + _opts_h: st.session_state["qh_sel"] = ""
-              sel_quote_hist = st.session_state.get("qh_sel", "")
-              if sel_quote_hist:
-                  hist_rows = df_hist_idx[df_hist_idx['display'] == sel_quote_hist]
-                  _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
-                  hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
-                  st.caption(f"Đã chọn: {hist_row['quote_no']} · {hist_row['customer']}")
-                  _history_actions = st.container(horizontal=True, vertical_alignment="center", gap="small")
-                  _reload_history = _history_actions.button("↻ Nạp lại", key="btn_load_old_quote", help="Nạp lại báo giá đang chọn vào bảng tính và mở preview")
-                  config_loaded = {}
-                  if hist_row.get('config_data'):
-                      try: config_loaded = json.loads(hist_row['config_data'])
-                      except Exception: pass
-                  # cấu hình mới: {"params": {...}}; rất cũ: phẳng {"end":..}; giá cũ nhập từ Sheet: {"source": "import"} -> KHÔNG có cấu hình phí
-                  if not isinstance(config_loaded, dict): clean_config_for_ui = {}
-                  elif "params" in config_loaded: clean_config_for_ui = config_loaded["params"] or {}
-                  else: clean_config_for_ui = config_loaded if any(k in config_loaded for k in ("end", "buy", "tax", "pay", "mgmt")) else {}
-                  full_data = config_loaded.get("full_data", []) if isinstance(config_loaded, dict) else []
+            if st.button("Kiểm tra trạng thái"):
+                df_hist = load_data("crm_quotations_log")
+                df_po = load_data("db_customer_orders")
+                df_items = load_data("crm_purchases")
+                item_map = {}
+                if not df_items.empty:
+                    for r in df_items.to_dict('records'):
+                        k = clean_key(r['item_code'])
+                        item_map[k] = f"{safe_str(r['item_name'])} {safe_str(r['specs'])}"
+                po_map = {}
+                if not df_po.empty:
+                    for r in df_po.to_dict('records'):
+                        k = f"{clean_key(r['customer'])}_{clean_key(r['item_code'])}"
+                        po_map[k] = r['po_number']
+                results = []
+                if search_kw and not df_hist.empty:
+                    def check_row(row):
+                        kw = search_kw.lower()
+                        if kw in str(row.get('customer','')).lower(): return True
+                        if kw in str(row.get('quote_no','')).lower(): return True
+                        if kw in str(row.get('item_code','')).lower(): return True
+                        code = clean_key(row['item_code'])
+                        info = item_map.get(code, "").lower()
+                        if kw in info: return True
+                        return False
 
-                  if clean_config_for_ui:
-                      st.caption(f"📊 **CẤU HÌNH (ĐÃ LOAD):** " + " | ".join(f"{k.upper()}: {clean_config_for_ui.get(k, 0)}" for k in ["end", "buy", "tax", "vat", "pay", "mgmt", "trans"]))
-                      if sel_quote_hist != st.session_state.get('loaded_quote_id'):
-                          for k in ["end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit"]:
-                              v = str(clean_config_for_ui.get(k, "" if k == "rate" else f"{CIT_DEFAULT:g}" if k == "cit" else 0))
-                              if k == "rate" and v in ("0", "0.0"): v = ""
-                              st.session_state[f"pct_{k}"] = v
-                              st.session_state[f"input_{k}"] = v
-                              if k == "tax": st.session_state["_q_tax_seen"] = local_parse_money(v)   # giữ % thuế NK từng dòng của báo giá cũ
-                          for k in ("hqm", "vatr"):   # 17/11: M, R của báo giá cũ (chưa có -> mặc định 5 / 0)
-                              st.session_state[f"pct_{k}"] = st.session_state[f"input_{k}"] = f"{to_float(clean_config_for_ui.get(k, HQ_PCT_DEFAULT[k])):g}"
-                          st.session_state.loaded_quote_id = sel_quote_hist
-                          st.rerun()
+                    mask = df_hist.apply(check_row, axis=1)
+                    found = df_hist[mask]
+                    for _, r in found.iterrows():
+                        key = f"{clean_key(r['customer'])}_{clean_key(r['item_code'])}"
+                        results.append({
+                            "Trạng thái": "✅ Đã báo giá", "Customer": r['customer'], "Date": r['date'],
+                            "Item Code": r['item_code'], "Info": item_map.get(clean_key(r['item_code']), ""),
+                            "Unit Price": local_fmt_vnd(r['unit_price']), "Quote No": r['quote_no'], "PO No": po_map.get(key, "---")
+                        })
+                if up_src:
+                    try:
+                        df_check = pd.read_excel(up_src, dtype=str).fillna("")
+                        cols_check = {clean_key(c): c for c in df_check.columns}
+                        for i, r in df_check.iterrows():
+                            code = ""
+                            for k, col in cols_check.items():
+                                if "code" in k: code = safe_str(r[col])
+                            match = pd.DataFrame()
+                            if not df_hist.empty and code: match = df_hist[df_hist['item_code'].str.contains(code, case=False, na=False)]
+                            if not match.empty:
+                                for _, m in match.iterrows():
+                                    key = f"{clean_key(m['customer'])}_{clean_key(m['item_code'])}"
+                                    results.append({
+                                        "Trạng thái": "✅ Đã báo giá", "Customer": m['customer'], "Date": m['date'],
+                                        "Item Code": m['item_code'], "Info": item_map.get(clean_key(m['item_code']), ""),
+                                        "Unit Price": local_fmt_vnd(m['unit_price']), "Quote No": m['quote_no'], "PO No": po_map.get(key, "---")
+                                    })
+                            else: results.append({"Trạng thái": "❌ Chưa báo giá", "Item Code": code, "Customer": "---", "Date": "---", "Unit Price": "---", "Quote No": "---", "PO No": "---"})
+                    except Exception as e: st.error(f"Lỗi file: {e}")
+                if results: st.dataframe(pd.DataFrame(results), width="stretch")
+                else: st.caption("Không tìm thấy kết quả.")
 
-                  # Bảng chi tiết lấy thẳng từ DB (config_data.full_data) -> không phụ thuộc file trên Drive nữa
-                  if full_data:
-                      df_full = pd.DataFrame(full_data)
-                      show_cols = [c for c in ["No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)", "AP price(VND)",
-                                               LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
-                      # Chọn item TRÚNG PO -> Quản lý PO: giữ cấu hình và giá của đúng phiên bản báo giá này
-                      try: _oc_idx = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
-                      except Exception: _oc_idx = {}
-                      _qb, _qc = quote_base(hist_row["quote_no"]), safe_str(hist_row["customer"]).lower()
-                      _ocs = [_oc_idx.get((_qc, _qb, quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs")))) for it in full_data]
-                      _pick = df_full[show_cols].copy()
-                      _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
-                      _nw = _sts.count("won")
-                      _pick.insert(0, "Trạng thái", [outcome_label(o, hist_row.get("date"), batch=_nw > 0) for o in _ocs])
-                      # PO nhiều đợt: chỉ tick sẵn item đang CHỜ (chưa trúng / chưa trượt) -> đợt sau chọn phần còn lại; item hết hạn vẫn tick tay được
-                      _pick.insert(0, "Chọn", [x == "pending" for x in _sts])
-                      _nl = _sts.count("lost") + _sts.count("expired")
-                      st.caption(f"Báo giá {hist_row['quote_no']}: {len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
-                      for _c in _pick.columns:
-                          if _c != "Chọn": _pick[_c] = _pick[_c].apply(lambda v: (f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}")
-                                                                         if isinstance(v, (int, float)) and not isinstance(v, bool) else safe_str(v))
-                      _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
-                                                height=min(680, max(300, 80 + 68 * len(_pick))),
-                                                disabled=[c for c in _pick.columns if c not in ("Chọn", "Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)")],
-                                                column_config={"Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
-                                                               "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
-                                                               "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
-                      st.caption("Sửa số lượng, Giá vốn, AP, Giá bán trực tiếp; bấm Áp dụng bên dưới rồi LƯU ở bảng tính để tạo bản sửa đổi. Thành tiền và lợi nhuận được tính lại.")
-                      _preview_apply = st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
-                      if _preview_apply:
-                          df_full = df_full.copy()
-                          for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)"):
-                              if _field in _pick_ed:
-                                  for _idx in range(len(df_full)):
-                                      _new = local_parse_money(_pick_ed.iloc[_idx][_field])
-                                      if _new != local_parse_money(df_full.iloc[_idx].get(_field)):
-                                          df_full.at[df_full.index[_idx], _field] = _new
-                                          _formulas = df_full.iloc[_idx].get("__formulas")
-                                          if isinstance(_formulas, dict):
-                                              df_full.at[df_full.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
-                          df_full = quote_calculate(df_full, dict(clean_config_for_ui, nego=False))   # bản lưu: Unit price đã là giá thực
-                      _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
-                      _pc1, _pc2 = st.columns([1, 2], vertical_alignment="bottom")
-                      _po_no_q = _pc1.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
-                      _pb = _history_actions
-                      _qa = qa_cfg(); _qa_st = QA.status(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]))
-                      _qa_lock = bool(_qa_st) and not QA.can_send(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), CURRENT_USER.get("role", ""))
-                      if _qa_st == QA.REJECTED:
-                          _qa_d = QA.decision(qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), QA.content_sig(full_data)) or {}
-                          st.error(f"❌ Giám đốc TỪ CHỐI báo giá này ({safe_str(_qa_d.get('decided_by'))}): {safe_str(_qa_d.get('reason'))} – sửa giá rồi lưu lại để gửi duyệt.")
-                      elif _qa_st == QA.PENDING: st.warning(qa_block_msg(full_data, _qa))
-                      elif _qa_st == QA.APPROVED: st.caption("✅ Báo giá lãi thấp đã được Giám đốc duyệt.")
-                      _go_po = _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary",
-                                          disabled=not _sel_lines or _qa_lock, help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
-                                                                        "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
-                      _go_ncc = _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", disabled=not _sel_lines,
-                                           help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
-                      # Ghi TRÚNG ngay theo số PO khách, không cần tạo đơn (PR #45)
-                      if _pb.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not (_sel_lines and _po_no_q.strip()) or _qa_lock,
-                                    help="Nhập Số PO khách rồi bấm: item đã chọn -> trạng thái TRÚNG"):
-                          _wd = pd.DataFrame([{"_quote_no": safe_str(hist_row["quote_no"]), "Item code": safe_str(full_data[i].get("Item code")),
-                                               "Item name": safe_str(full_data[i].get("Item name")), "SPECS": safe_str(full_data[i].get("Specs")),
-                                               "Q'ty": local_parse_money(_pick_ed.iloc[i]["Q'ty"]) or local_parse_money(full_data[i].get("Q'ty"))}
-                                              for i in _sel_lines if i < len(full_data)])
-                          _n = record_quote_wins(safe_str(hist_row["customer"]), _po_no_q.strip(), _wd, CURRENT_USER["username"])
-                          st.toast(f"Đã ghi {_n} item TRÚNG · PO {_po_no_q.strip()}", icon="✅"); st.rerun()
-                      with _pb.popover(f"❌ Đánh dấu trượt ({len(_sel_lines)})", disabled=not _sel_lines,
-                                       help="Item không trúng PO: ghi lý do để sau này biết vì sao trượt"):
-                          _lr = st.selectbox("Lý do", LOST_REASONS, key="qh_lost_reason")
-                          _ln = st.text_input("Ghi chú (tùy chọn)", key="qh_lost_note")
-                          if st.button("Xác nhận TRƯỢT", key="btn_qh_lost", type="primary"):
-                              _have = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
-                              for i in _sel_lines:
-                                  it = full_data[i] if i < len(full_data) else {}
-                                  k = quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs"))
-                                  rec = {"quote_no": _qb, "quote_rev": safe_str(hist_row["quote_no"]), "customer": safe_str(hist_row["customer"]),
-                                         "item_key": k, "item_code": safe_str(it.get("Item code")), "item_name": safe_str(it.get("Item name")),
-                                         "status": "lost", "reason": _lr, "note": _ln.strip(), "po_no": "", "qty": 0,
-                                         "updated_by": CURRENT_USER["username"], "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
-                                  old_o = _have.get((_qc, _qb, k))
-                                  if old_o: db_update("crm_quote_outcomes", rec, "id", old_o.get("id"))
-                                  else: db_insert("crm_quote_outcomes", [rec])
-                              st.toast(f"Đã ghi {len(_sel_lines)} item TRƯỢT ({_lr})", icon="❌"); st.rerun()
-                      if can("danger") and any(_ocs[i] for i in _sel_lines) and pw_button("↩️ Bỏ trạng thái", "btn_qh_reset_oc", _pb,
-                                                                       help="Đưa item đã chọn về 'Chờ PO' (đánh dấu nhầm)"):
-                          ids = [_ocs[i].get("id") for i in _sel_lines if _ocs[i] and _ocs[i].get("id") is not None]
-                          if ids: supabase.table("crm_quote_outcomes").delete().in_("id", ids).execute()
-                          st.rerun()
-                      if (_go_po or _go_ncc) and _sel_lines:
-                          _lines = []
-                          for i in _sel_lines:
-                              it = full_data[i] if i < len(full_data) else {}
-                              _lines.append({"code": safe_str(it.get("Item code")), "name": safe_str(it.get("Item name")), "specs": safe_str(it.get("Specs")),
-                                             "qty": local_parse_money(_pick_ed.iloc[i]["Q'ty"]) or local_parse_money(it.get("Q'ty")) or 1.0,
-                                             "unit_price": local_parse_money(it.get("Unit price(VND)")),
-                                             "codes": ({"code2": safe_str(it.get("Item code 2"))} if safe_str(it.get("Item code 2")) else {}),
-                                             "leadtime": safe_str(it.get("Leadtime")), "customer": safe_str(hist_row["customer"]),
-                                             "po_no": _po_no_q.strip(), "ocr": False})
-                          st.session_state["_po_from_quote"] = {"customer": safe_str(hist_row["customer"]), "quote_no": safe_str(hist_row["quote_no"]),
-                                                                "po_no": _po_no_q.strip(), "lines": _lines, "open_parts": bool(_go_ncc)}
-                          st.session_state["_pending_nav"] = "Quản lý PO"
-                          st.rerun()
-                      _auto = st.session_state.get("_qh_autoload") == sel_quote_hist
-                      if _reload_history or _auto or _preview_apply:
-                          st.session_state.pop("_qh_autoload", None)
-                          df_load = df_full.drop(columns=[c for c in ["Profit_Pct_Raw"] if c in df_full.columns])
-                          if "Select" not in df_load.columns: df_load.insert(0, "Select", False)
-                          df_load["Select"] = False
-                          if not st.session_state.quote_df.empty: st.session_state.pop(quote_draft_slot(quote_mode), None)   # bảng đang làm dở giữ ở 📝 Nháp
-                          st.session_state.quote_df = quote_nego_load(df_load.reset_index(drop=True))
-                          quote_restore_costs(config_loaded)
-                          # Số BG + khách + pháp nhân + bảo hành của bản cũ -> lưu lại = bản sửa đổi của CHÍNH báo giá này (không thành báo giá mới)
-                          _hc = safe_str(hist_row["customer"])
-                          st.session_state["_pending_q_no"] = safe_str(hist_row["quote_no"])
-                          st.session_state["_pending_q_cust"] = _hc; st.session_state["_q_cfg_cust"] = _hc   # giữ cấu hình phí của bản này
-                          st.session_state["_pending_q_entity"] = config_loaded.get("entity") if config_loaded.get("entity") in ENTITIES else ""
-                          st.session_state["_pending_q_warranty"] = config_loaded.get("warranty") or WARRANTY_DEFAULT
-                          if config_loaded.get("code_labels"): st.session_state["quote_code_labels"] = config_loaded["code_labels"]
-                          st.session_state.show_review = True
-                          st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-                          st.toast(f"Đã mở {hist_row['quote_no']} để sửa – đổi giá rồi bấm 💾 LƯU (tự thành bản -R mới)", icon="📝")
-                          st.rerun()
-                  else:
-                      # Báo giá rất cũ không có full_data: hiển thị các dòng log trong DB
-                      cols_log = [c for c in ["item_code", "item_name", "specs", "qty", "unit_price", "total_price_vnd", "profit_vnd"] if c in hist_rows.columns]
-                      st.dataframe(hist_rows[cols_log], width="stretch", hide_index=True)
-                      q_no, cust = safe_str(hist_row['quote_no']), safe_str(hist_row['customer'])
-                      fid, fname, pid = search_file_in_drive_by_name(f"HIST_{q_no}_{cust}")
-                      if fid and st.button(f"📥 Tải file chi tiết trên Drive: {fname}"):
-                          fh = download_from_drive(fid)
-                          if fh:
-                              if fname.lower().endswith('.csv'): st.dataframe(pd.read_csv(fh), width="stretch")
-                              else: st.dataframe(pd.read_excel(fh), width="stretch")
-                  # 20/11 (Gate 1 duyệt): 🗑 Xoá báo giá đang chọn – trong ⋯ Thao tác khác, cuối hàng nút; mật khẩu + bản chụp khôi phục được.
-                  # Giám đốc: mọi báo giá. Sales: khách mình phụ trách vào ngày báo giá (bảng gán Sales; khách chưa gán -> sales_owner) hoặc BG do mình lưu.
-                  # Báo giá đã có item TRÚNG / gắn PO: khoá (xoá / sửa PO trước). DB kiểm tra lại cùng quy tắc (crm_recover_data).
-                  _qd_c, _qd_q, _qd_d = safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), safe_str(hist_row.get("date"))
-                  _qd_role, _qd_me = safe_str(CURRENT_USER.get("role")), safe_str(CURRENT_USER.get("username"))
-                  def _quote_owned():
-                      if _qd_me in {safe_str(v) for v in hist_rows.get("created_by", pd.Series(dtype=str))}: return True
-                      _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
-                      if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
-                      return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
-                  if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
-                      _q_more_h = _history_actions.popover("⋯ Thao tác khác", help="Việc ít dùng: xoá báo giá đang chọn")
-                      _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
-                                 and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
-                      if _qd_won:
-                          _q_more_h.caption("🔒 Không xoá được: báo giá đã có item TRÚNG (PO " + ", ".join(sorted({safe_str(o.get("po_no")) or "?" for o in _qd_won}))
-                                            + "). Xoá / sửa PO ở Quản lý PO trước để không lệch doanh số, giá vốn.")
-                      else:
-                          from crm_recovery_ui import quick_delete
-                          quick_delete(st, _raw_supabase, _qd_me, verify_password,
-                                       lambda c=_qd_c, q=_qd_q: (recovery_invalidate(), clear_deleted_quote_cache(c, q)),
-                                       f"qh_delete_{sel_quote_hist}", "quote", f"báo giá {_qd_q} · {_qd_c}",
-                                       {"quotes": [{"customer": _qd_c, "quote_no": _qd_q, "date": _qd_d}]},
-                                       note="Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào. "
-                                            "Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá.",
-                                       box=_q_more_h)
-                  elif _qd_role == "Sales":
-                      st.caption(f"ℹ️ Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
-              try: _qd_snaps = _list_backups(("quote",)) if CURRENT_USER.get("role") == "Giám đốc" else []
-              except Exception: _qd_snaps = []
-              if _qd_snaps:   # chỉ hiện khi thật sự có bản chụp chưa khôi phục (không chiếm chỗ)
-                  with st.expander(f"↩ Khôi phục báo giá đã xoá ({len(_qd_snaps)} bản chụp)", expanded=False):
-                      from crm_recovery_ui import render_restore
-                      render_restore(st, _raw_supabase, safe_str(CURRENT_USER.get("username")), verify_password, recovery_invalidate,
-                                     "qh_restore", ("quote",), _list_backups)
-          else: st.caption("Chưa có lịch sử.")
+    if _q_panel:
+        with (h_view if not st.session_state.get("qh_sel") else _history_view):
+            df_hist_idx = load_data("crm_quotations_log", order_by="date")
+            if not df_hist_idx.empty:
+                for c in ["date", "customer", "quote_no", "config_data"]:
+                    if c not in df_hist_idx.columns: df_hist_idx[c] = ""
+                df_hist_idx['display'] = df_hist_idx.apply(lambda x: f"{x['date']} | {x['customer']} | Quote: {x['quote_no']}", axis=1)
+                _opts_h = list(df_hist_idx["display"].unique())
+                if st.session_state.get("qh_sel") and st.session_state["qh_sel"] not in _opts_h:
+                    _back_to_quote_history()
+                    st.rerun()
+                sel_quote_hist = st.session_state.get("qh_sel", "")
+                if not sel_quote_hist:
+                    _all = "(Tất cả)"
+                    _hc4 = st.container()
+                    _filter_summary = " · ".join(f"{label} {st.session_state.get(key, _all)}"
+                                                 for label, key in (("Khách", "qh_cust"), ("Năm", "qh_year"), ("Tháng", "qh_month")))
+                    with st.expander(f"Bộ lọc nâng cao · {_filter_summary}", expanded=False):
+                        _hc1, _hc2, _hc3 = st.columns([2, 1, 1])
+                        _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
+                        _years = sorted({d[:4] for d in df_hist_idx["date"].astype(str) if d[:4].isdigit()}, reverse=True)
+                        _fcust = _hc1.selectbox("Khách hàng", [_all] + _custs_h, key="qh_cust")
+                        _fyear = _hc2.selectbox("Năm", [_all] + _years, key="qh_year")
+                        _fmonth = _hc3.selectbox("Tháng", [_all] + [f"{m:02d}" for m in range(1, 13)], key="qh_month")
+                    with _hc4:
+                        _fq_no = search_box("qh_qno", "Số báo giá, item, specs…")
+                    _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
+                    _dfh = filter_quote_hist(_dfh, *("" if v == _all else v for v in (_fcust, _fyear, _fmonth)))
+                    _dfh_txt = quote_history_search(_dfh, _fq_no)
+                    if _fq_no.strip():      # gộp thêm báo giá khớp HEV/IMV code của item trong Kho
+                        _kho_hit = filter_quote_hist(_dfh, kw=_fq_no, kho_rows=fetch_all_rows("crm_purchases"))
+                        _dfh = _dfh[_dfh.index.isin(_dfh_txt.index) | _dfh.index.isin(_kho_hit.index)]
+                    else: _dfh = _dfh_txt
+                    if not _dfh.empty:
+                        _sum = (_dfh.assign(_tot=_dfh.get("total_price_vnd", 0)).groupby(["date", "customer", "quote_no"], as_index=False)
+                                .agg(**{"Người lưu": ("created_by" if "created_by" in _dfh.columns else "quote_no",
+                                                    lambda x: ", ".join(sorted({safe_str(v) for v in x if safe_str(v)})) if "created_by" in _dfh.columns else ""),
+                                       "Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
+                                .sort_values("date", ascending=False))
+                        _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
+                        try: _oc_all = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
+                        except Exception: _oc_all = {}
+                        _keys = {}
+                        for _h in _dfh.to_dict("records"):
+                            _keys.setdefault((_h.get("date"), _h.get("customer"), _h.get("quote_no")), []).append(quote_item_key(_h.get("item_code"), _h.get("item_name"), _h.get("specs")))
+                        _sum["Kết quả"] = [quote_result(_keys.get((d, c, q), []), _oc_all, c, q, d) for d, c, q in zip(_sum["date"], _sum["customer"], _sum["quote_no"])]
+                        _sum = _sum.reset_index(drop=True)
+                        _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
+
+                        def _open_history_selection(displays=_history_displays):
+                            selected_row = sel_row(st.session_state.get("qh_sum", {}))
+                            if selected_row is not None and 0 <= selected_row < len(displays):
+                                selected = displays[selected_row]
+                                st.session_state["_qh_sel_seen"] = selected
+                                st.session_state["qh_sel"] = selected
+                                st.session_state.pop("_q_history_quick_edit", None)
+
+                        st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
+                                     height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
+                                     selection_mode=ROW_PICK, key="qh_sum")
+                    else:
+                        st.caption("Không tìm thấy báo giá phù hợp.")
+                else:
+                    hist_rows = df_hist_idx[df_hist_idx['display'] == sel_quote_hist]
+                    _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
+                    hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
+                    _history_nav.button("← Quay lại danh sách", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc")
+                    st.dataframe(hist_rows[["date", "customer", "quote_no"]].head(1).rename(
+                        columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}),
+                        hide_index=True, width="stretch", height=75, key="qh_sum_one", on_select=_back_to_quote_history,
+                          selection_mode=ROW_PICK)
+                    config_loaded = {}
+                    if hist_row.get('config_data'):
+                        try: config_loaded = json.loads(hist_row['config_data'])
+                        except Exception: pass
+                    # cấu hình mới: {"params": {...}}; rất cũ: phẳng {"end":..}; giá cũ nhập từ Sheet: {"source": "import"} -> KHÔNG có cấu hình phí
+                    if not isinstance(config_loaded, dict): clean_config_for_ui = {}
+                    elif "params" in config_loaded: clean_config_for_ui = config_loaded["params"] or {}
+                    else: clean_config_for_ui = config_loaded if any(k in config_loaded for k in ("end", "buy", "tax", "pay", "mgmt")) else {}
+                    full_data = config_loaded.get("full_data", []) if isinstance(config_loaded, dict) else []
+
+                    if clean_config_for_ui:
+                        _saved_cost_summary = " · ".join(f"{label} {clean_config_for_ui.get(key, 0)}"
+                                                         for label, key in (("Thuế NK", "tax"), ("VAT", "vat"), ("Tỷ giá RMB", "rate")))
+                        with st.expander(f"Chi phí đã lưu · {_saved_cost_summary}", expanded=False):
+                            st.write({k.upper(): clean_config_for_ui.get(k, 0) for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr")})
+
+                    # Bảng chi tiết lấy thẳng từ DB (config_data.full_data) -> không phụ thuộc file trên Drive nữa
+                    if full_data:
+                        _history_actions = st.container(horizontal=True, vertical_alignment="center", gap="small")
+                        _reload_history = _history_actions.button("↻ Nạp lại", key="btn_load_old_quote", help="Mở báo giá đã lưu trong bảng soạn thảo")
+                        _quick_edit = st.session_state.get("_q_history_quick_edit") == sel_quote_hist
+                        if _history_actions.button("Đóng sửa nhanh" if _quick_edit else "✏️ Sửa nhanh", key="qh_quick_edit"):
+                            if _quick_edit:
+                                st.session_state.pop("_q_history_quick_edit", None)
+                                st.session_state.pop(f"qh_pick_{sel_quote_hist}", None)
+                            else:
+                                st.session_state["_q_history_quick_edit"] = sel_quote_hist
+                            st.rerun()
+                        df_full = pd.DataFrame(full_data)
+                        show_cols = [c for c in ["No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)", "AP price(VND)",
+                                                 LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
+                        # Chọn item TRÚNG PO -> Quản lý PO: giữ cấu hình và giá của đúng phiên bản báo giá này
+                        try: _oc_idx = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
+                        except Exception: _oc_idx = {}
+                        _qb, _qc = quote_base(hist_row["quote_no"]), safe_str(hist_row["customer"]).lower()
+                        _ocs = [_oc_idx.get((_qc, _qb, quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs")))) for it in full_data]
+                        _pick = df_full[show_cols].copy()
+                        _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
+                        _nw = _sts.count("won")
+                        _pick.insert(0, "Trạng thái", [outcome_label(o, hist_row.get("date"), batch=_nw > 0) for o in _ocs])
+                        # PO nhiều đợt: chỉ tick sẵn item đang CHỜ (chưa trúng / chưa trượt) -> đợt sau chọn phần còn lại; item hết hạn vẫn tick tay được
+                        _pick.insert(0, "Chọn", [x == "pending" for x in _sts])
+                        _nl = _sts.count("lost") + _sts.count("expired")
+                        st.caption(f"Báo giá {hist_row['quote_no']}: {len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
+                        for _c in _pick.columns:
+                            if _c != "Chọn": _pick[_c] = _pick[_c].apply(lambda v: (f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}")
+                                                                           if isinstance(v, (int, float)) and not isinstance(v, bool) else safe_str(v))
+                        _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
+                                                  height=min(680, max(300, 80 + 68 * len(_pick))),
+                                                  disabled=[c for c in _pick.columns if c not in
+                                                            (("Chọn", "Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)") if _quick_edit else ("Chọn",))],
+                                                  column_config={"Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
+                                                                 "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
+                                                                 "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
+                        _preview_apply = _quick_edit and st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
+                        if _preview_apply:
+                            df_full = df_full.copy()
+                            for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)"):
+                                if _field in _pick_ed:
+                                    for _idx in range(len(df_full)):
+                                        _new = local_parse_money(_pick_ed.iloc[_idx][_field])
+                                        if _new != local_parse_money(df_full.iloc[_idx].get(_field)):
+                                            df_full.at[df_full.index[_idx], _field] = _new
+                                            _formulas = df_full.iloc[_idx].get("__formulas")
+                                            if isinstance(_formulas, dict):
+                                                df_full.at[df_full.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
+                            df_full = quote_calculate(df_full, dict(clean_config_for_ui, nego=False))   # bản lưu: Unit price đã là giá thực
+                        _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
+                        _qa = qa_cfg(); _qa_st = QA.status(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]))
+                        _qa_lock = bool(_qa_st) and not QA.can_send(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), CURRENT_USER.get("role", ""))
+                        if _qa_st == QA.REJECTED:
+                            _qa_d = QA.decision(qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), QA.content_sig(full_data)) or {}
+                            st.error(f"❌ Giám đốc TỪ CHỐI báo giá này ({safe_str(_qa_d.get('decided_by'))}): {safe_str(_qa_d.get('reason'))} – sửa giá rồi lưu lại để gửi duyệt.")
+                        elif _qa_st == QA.PENDING: st.warning(qa_block_msg(full_data, _qa))
+                        elif _qa_st == QA.APPROVED: st.caption("✅ Báo giá lãi thấp đã được Giám đốc duyệt.")
+                        _pb = st.container(horizontal=True, vertical_alignment="center", gap="small")
+                        _can_decide = bool(_sel_lines) and all(_sts[i] in ("pending", "expired") for i in _sel_lines)
+                        _can_order = bool(_sel_lines) and all(_sts[i] != "lost" for i in _sel_lines)
+                        _go_po = _can_decide and not _qa_lock and _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary",
+                                            help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
+                                                                          "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
+                        _go_ncc = _can_order and _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc",
+                                             help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
+                        _can_reset = can("danger") and any(_ocs[i] for i in _sel_lines)
+                        _po_no_q = ""
+                        if _can_order or _can_reset:
+                            _more_history = _pb.popover("Thao tác khác")
+                            if _can_order:
+                                _po_no_q = _more_history.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
+                        # Ghi TRÚNG ngay theo số PO khách, không cần tạo đơn (PR #45)
+                        if _can_decide and not _qa_lock and _more_history.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not _po_no_q.strip(),
+                                      help="Nhập Số PO khách rồi bấm: item đã chọn -> trạng thái TRÚNG"):
+                            _wd = pd.DataFrame([{"_quote_no": safe_str(hist_row["quote_no"]), "Item code": safe_str(full_data[i].get("Item code")),
+                                                 "Item name": safe_str(full_data[i].get("Item name")), "SPECS": safe_str(full_data[i].get("Specs")),
+                                                 "Q'ty": local_parse_money(_pick_ed.iloc[i]["Q'ty"]) or local_parse_money(full_data[i].get("Q'ty"))}
+                                                for i in _sel_lines if i < len(full_data)])
+                            _n = record_quote_wins(safe_str(hist_row["customer"]), _po_no_q.strip(), _wd, CURRENT_USER["username"])
+                            st.toast(f"Đã ghi {_n} item TRÚNG · PO {_po_no_q.strip()}", icon="✅"); st.rerun()
+                        if _can_decide:
+                            with _more_history.expander(f"❌ Đánh dấu trượt ({len(_sel_lines)})", expanded=False):
+                                _lr = st.selectbox("Lý do", LOST_REASONS, key="qh_lost_reason")
+                                _ln = st.text_input("Ghi chú (tùy chọn)", key="qh_lost_note")
+                                if st.button("Xác nhận TRƯỢT", key="btn_qh_lost", type="primary"):
+                                    _have = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
+                                    for i in _sel_lines:
+                                        it = full_data[i] if i < len(full_data) else {}
+                                        k = quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs"))
+                                        rec = {"quote_no": _qb, "quote_rev": safe_str(hist_row["quote_no"]), "customer": safe_str(hist_row["customer"]),
+                                               "item_key": k, "item_code": safe_str(it.get("Item code")), "item_name": safe_str(it.get("Item name")),
+                                               "status": "lost", "reason": _lr, "note": _ln.strip(), "po_no": "", "qty": 0,
+                                               "updated_by": CURRENT_USER["username"], "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+                                        old_o = _have.get((_qc, _qb, k))
+                                        if old_o: db_update("crm_quote_outcomes", rec, "id", old_o.get("id"))
+                                        else: db_insert("crm_quote_outcomes", [rec])
+                                    st.toast(f"Đã ghi {len(_sel_lines)} item TRƯỢT ({_lr})", icon="❌"); st.rerun()
+                        if _can_reset and pw_button("↩️ Bỏ trạng thái", "btn_qh_reset_oc", _more_history,
+                                                                         help="Đưa item đã chọn về 'Chờ PO' (đánh dấu nhầm)"):
+                            ids = [_ocs[i].get("id") for i in _sel_lines if _ocs[i] and _ocs[i].get("id") is not None]
+                            if ids: supabase.table("crm_quote_outcomes").delete().in_("id", ids).execute()
+                            st.rerun()
+                        if (_go_po or _go_ncc) and _sel_lines:
+                            _lines = []
+                            for i in _sel_lines:
+                                it = full_data[i] if i < len(full_data) else {}
+                                _lines.append({"code": safe_str(it.get("Item code")), "name": safe_str(it.get("Item name")), "specs": safe_str(it.get("Specs")),
+                                               "qty": local_parse_money(_pick_ed.iloc[i]["Q'ty"]) or local_parse_money(it.get("Q'ty")) or 1.0,
+                                               "unit_price": local_parse_money(it.get("Unit price(VND)")),
+                                               "codes": ({"code2": safe_str(it.get("Item code 2"))} if safe_str(it.get("Item code 2")) else {}),
+                                               "leadtime": safe_str(it.get("Leadtime")), "customer": safe_str(hist_row["customer"]),
+                                               "po_no": _po_no_q.strip(), "ocr": False})
+                            st.session_state["_po_from_quote"] = {"customer": safe_str(hist_row["customer"]), "quote_no": safe_str(hist_row["quote_no"]),
+                                                                  "po_no": _po_no_q.strip(), "lines": _lines, "open_parts": bool(_go_ncc)}
+                            st.session_state["_pending_nav"] = "Quản lý PO"
+                            st.rerun()
+                        if _reload_history or _preview_apply:
+                            if clean_config_for_ui:
+                                if sel_quote_hist != st.session_state.get('loaded_quote_id') or 'params' not in config_loaded:
+                                    for k in ["end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit"]:
+                                        v = str(clean_config_for_ui.get(k, "" if k == "rate" else f"{CIT_DEFAULT:g}" if k == "cit" else 0))
+                                        if k == "rate" and v in ("0", "0.0"): v = ""
+                                        st.session_state[f"pct_{k}"] = v
+                                        st.session_state[f"input_{k}"] = v
+                                        if k == "tax": st.session_state["_q_tax_seen"] = local_parse_money(v)   # giữ % thuế NK từng dòng của báo giá cũ
+                                    for k in ("hqm", "vatr"):   # 17/11: M, R của báo giá cũ (chưa có -> mặc định 5 / 0)
+                                        st.session_state[f"pct_{k}"] = st.session_state[f"input_{k}"] = f"{to_float(clean_config_for_ui.get(k, HQ_PCT_DEFAULT[k])):g}"
+                                    st.session_state.loaded_quote_id = sel_quote_hist
+                            df_load = df_full.drop(columns=[c for c in ["Profit_Pct_Raw"] if c in df_full.columns])
+                            if "Select" not in df_load.columns: df_load.insert(0, "Select", False)
+                            df_load["Select"] = False
+                            if not st.session_state.quote_df.empty: st.session_state.pop(quote_draft_slot(quote_mode), None)   # bảng đang làm dở giữ ở 📝 Nháp
+                            st.session_state.quote_df = quote_nego_load(df_load.reset_index(drop=True))
+                            quote_restore_costs(config_loaded)
+                            # Số BG + khách + pháp nhân + bảo hành của bản cũ -> lưu lại = bản sửa đổi của CHÍNH báo giá này (không thành báo giá mới)
+                            _hc = safe_str(hist_row["customer"])
+                            st.session_state["_pending_q_no"] = safe_str(hist_row["quote_no"])
+                            st.session_state["_pending_q_cust"] = _hc; st.session_state["_q_cfg_cust"] = _hc   # giữ cấu hình phí của bản này
+                            st.session_state["_pending_q_entity"] = config_loaded.get("entity") if config_loaded.get("entity") in ENTITIES else ""
+                            st.session_state["_pending_q_warranty"] = config_loaded.get("warranty") or WARRANTY_DEFAULT
+                            if config_loaded.get("code_labels"): st.session_state["quote_code_labels"] = config_loaded["code_labels"]
+                            st.session_state.show_review = False
+                            st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
+                            _close_quote_history()
+                            st.toast(f"Đã mở {hist_row['quote_no']} để sửa – đổi giá rồi bấm 💾 LƯU (tự thành bản -R mới)", icon="📝")
+                            st.rerun()
+                    else:
+                        # Báo giá rất cũ không có full_data: hiển thị các dòng log trong DB
+                        cols_log = [c for c in ["item_code", "item_name", "specs", "qty", "unit_price", "total_price_vnd", "profit_vnd"] if c in hist_rows.columns]
+                        st.dataframe(hist_rows[cols_log], width="stretch", hide_index=True)
+                        q_no, cust = safe_str(hist_row['quote_no']), safe_str(hist_row['customer'])
+                        fid, fname, pid = search_file_in_drive_by_name(f"HIST_{q_no}_{cust}")
+                        if fid and st.button(f"📥 Tải file chi tiết trên Drive: {fname}"):
+                            fh = download_from_drive(fid)
+                            if fh:
+                                if fname.lower().endswith('.csv'): st.dataframe(pd.read_csv(fh), width="stretch")
+                                else: st.dataframe(pd.read_excel(fh), width="stretch")
+                    # 20/11 (Gate 1 duyệt): 🗑 Xoá báo giá đang chọn – hàng điều hướng trên cùng; mật khẩu + bản chụp khôi phục được.
+                    # Giám đốc: mọi báo giá. Sales: khách mình phụ trách vào ngày báo giá (bảng gán Sales; khách chưa gán -> sales_owner) hoặc BG do mình lưu.
+                    # Báo giá đã có item TRÚNG / gắn PO: khoá (xoá / sửa PO trước). DB kiểm tra lại cùng quy tắc (crm_recover_data).
+                    _qd_c, _qd_q, _qd_d = safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), safe_str(hist_row.get("date"))
+                    _qd_role, _qd_me = safe_str(CURRENT_USER.get("role")), safe_str(CURRENT_USER.get("username"))
+                    def _quote_owned():
+                        if _qd_me in {safe_str(v) for v in hist_rows.get("created_by", pd.Series(dtype=str))}: return True
+                        _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
+                        if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
+                        return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
+                    if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
+                        _q_more_h = _history_nav.popover("🗑 Xoá báo giá", help="Xoá báo giá đang chọn (cần mật khẩu, khôi phục được)")
+                        _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
+                                   and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
+                        if _qd_won:
+                            _q_more_h.caption("🔒 Không xoá được: báo giá đã có item TRÚNG (PO " + ", ".join(sorted({safe_str(o.get("po_no")) or "?" for o in _qd_won}))
+                                              + "). Xoá / sửa PO ở Quản lý PO trước để không lệch doanh số, giá vốn.")
+                        else:
+                            from crm_recovery_ui import quick_delete
+                            quick_delete(st, _raw_supabase, _qd_me, verify_password,
+                                         lambda c=_qd_c, q=_qd_q: (recovery_invalidate(), clear_deleted_quote_cache(c, q)),
+                                         f"qh_delete_{sel_quote_hist}", "quote", f"báo giá {_qd_q} · {_qd_c}",
+                                         {"quotes": [{"customer": _qd_c, "quote_no": _qd_q, "date": _qd_d}]},
+                                         note="Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào. "
+                                              "Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá.",
+                                         box=_q_more_h)
+                    elif _qd_role == "Sales":
+                        st.caption(f"ℹ️ Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
+                try: _qd_snaps = _list_backups(("quote",)) if CURRENT_USER.get("role") == "Giám đốc" and not sel_quote_hist else []
+                except Exception: _qd_snaps = []
+                if _qd_snaps:   # chỉ ở màn danh sách, chỉ khi thật sự có bản chụp chưa khôi phục (không chiếm chỗ)
+                    with st.expander(f"↩ Khôi phục báo giá đã xoá ({len(_qd_snaps)} bản chụp)", expanded=False):
+                        from crm_recovery_ui import render_restore
+                        render_restore(st, _raw_supabase, safe_str(CURRENT_USER.get("username")), verify_password, recovery_invalidate,
+                                       "qh_restore", ("quote",), _list_backups)
+            else:
+                if st.session_state.get("qh_sel"):
+                    _back_to_quote_history()
+                    st.rerun()
+                st.caption("Chưa có lịch sử.")
+        return
 
 
     # 3. INPUTS CHÍNH
@@ -721,7 +751,13 @@ def _render():
     for _k in ("q_entity", "q_warranty"):        # nạp báo giá cũ / bản nháp -> pháp nhân + bảo hành của bản đó
         if f"_pending_{_k}" in st.session_state: st.session_state[_k] = st.session_state.pop(f"_pending_{_k}")
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
-    c0, c1, c_id, c2, c_w = st.columns([.8, 2, .9, 2, .8], vertical_alignment="bottom")
+    # 20/11 UI (duyệt): chưa chọn khách -> hàng trên chỉ 3 ô thao tác (Pháp nhân · Khách · Bảo hành);
+    # chọn khách xong mới hiện Mã KH (nhãn chữ, không ô khoá xám) + ô Số Báo Giá. q_no giữ qua _q_widget_keep khi tạm ẩn.
+    _q_has_cust = bool(safe_str(st.session_state.get("q_cust")))
+    if _q_has_cust:
+        c0, c1, c_id, c2, c_w = st.columns([.8, 2, .7, 2, .8], vertical_alignment="bottom")
+    else:
+        (c0, c1, c_w), c_id, c2 = st.columns([.8, 2, .8], vertical_alignment="bottom"), None, None
     # Pháp nhân: chọn NGAY TỪ ĐẦU (user 24/10) – quyết định form báo giá + tiền tố số BG; khách nào cũng báo được bằng PN nào
     # Pháp nhân KHÔNG bắt buộc khi làm báo giá (user 26/10): chọn khách là đủ để khớp mã / SKU / NCC; pháp nhân chỉ quyết định form + tiền tố số BG khi xuất
     entity = c0.selectbox("Pháp nhân", [""] + ENTITIES, key="q_entity", help="Không bắt buộc khi làm báo giá. Chọn khi xuất: form báo giá + số BG theo pháp nhân này")
@@ -730,13 +766,19 @@ def _render():
     cust_name = c1.selectbox("Chọn Khách Hàng", cust_opts, key="q_cust")
     customer_code = safe_str(customer_info(cust_name).get("cust_code")) if cust_name else ""
     st.session_state["q_customer_code"] = customer_code
-    c_id.text_input("Mã khách hàng", value=customer_code, disabled=True,
-                  help="Mã định danh trong Master data, tự cập nhật khi chọn khách hàng.")
-    if cust_name and not customer_code: c_id.caption("Chưa có mã trong Master data.")
+    if c_id is not None:
+        _q_code_html = _esc(customer_code) if customer_code else '<i style="font-weight:400;opacity:.7">Chưa có mã</i>'
+        c_id.markdown('<div title="Mã định danh trong Master data, tự cập nhật khi chọn khách hàng." style="display:flex;flex-direction:column;gap:4px;margin-bottom:14px">'
+                      '<span style="font-size:14px;opacity:.8">Mã khách hàng</span>'
+                      '<span style="min-height:38px;display:flex;align-items:center;font-weight:700">' + _q_code_html + '</span></div>',
+                      unsafe_allow_html=True)
     if not st.session_state.quote_df.empty:
         st.session_state.quote_df["Mã khách hàng"] = customer_code
-    quote_no = c2.text_input("Số Báo Giá", key="q_no", help="Có pháp nhân: gõ TÊN báo giá (vd VACUUM PAD) -> app tự thành <PN>-<tên>-<yyyymmdd>; "
-                             "lưu lại báo giá đã có -> bản sửa đổi -R1, -R2…")
+    if c2 is not None:
+        quote_no = c2.text_input("Số Báo Giá", key="q_no", help="Có pháp nhân: gõ TÊN báo giá (vd VACUUM PAD) -> app tự thành <PN>-<tên>-<yyyymmdd>; "
+                                 "lưu lại báo giá đã có -> bản sửa đổi -R1, -R2…")
+    else:
+        quote_no = safe_str(st.session_state.get("q_no"))
     if entity and quote_no.strip() and entity_quote_no(entity, quote_no) != quote_no.strip():
         st.session_state["_pending_q_no"] = entity_quote_no(entity, quote_no); st.rerun()
     warranty = c_w.selectbox("🛡 Bảo hành", WARRANTY_OPTS, key="q_warranty", help="In trên báo giá gửi khách; lưu cùng lịch sử báo giá")
@@ -748,9 +790,9 @@ def _render():
         nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
 
-    if _q_actions_bar.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
+    if _q_more.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
         st.session_state["_pending_q_no"] = suggest_quote_no(); st.rerun()
-    with _q_actions_bar.popover("＋ KH mới", help="Thêm khách chưa có trong danh sách"):
+    with _q_more.expander("＋ KH mới", expanded=False):
         nk_short = st.text_input("Tên viết tắt *", key="nk_short")
         nk_name = st.text_input("Tên công ty", key="nk_name")
         nk_term = st.text_input("Payment term (ngày)", value="30", key="nk_term")
@@ -766,6 +808,7 @@ def _render():
     if _q_more.button("🗑 Xoá bảng đang làm", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
         st.session_state["_q_reset_source"] = st.session_state.get("q_input_source", "✍️ Nhập tay")
         st.session_state["rfq_upload_ver"] = st.session_state.get("rfq_upload_ver",0)+1
+        _q_shadow.pop("rfq_upload", None)
         delete_draft()
         clear_quote_history_selection()
         st.session_state["_pending_q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)   # số BG cũ không theo sang báo giá mới
@@ -816,7 +859,17 @@ def _render():
 
     apply_all_costs = False
     # Cấu hình chi phí + Công thức giá: 2 nút XỔ XUỐNG gọn 1 hàng bên phải (user 26/10, kiểu menu ☰) – tóm tắt phí hiện bên trái
-    _cfg_bar = st.expander("⚙️ Cấu hình chi phí & Công thức giá", expanded=True)
+    _applied_costs = st.session_state.get(f"_quote_cost_profile_{quote_mode}", {}).get("params", {})
+    def _cost_value(field):
+        if (_applied_costs and not st.session_state.get("q_apply_costs")
+                and not st.session_state.get("_q_restore_costs")
+                and st.session_state.get("_q_cost_customer") == cust_name):
+            return _applied_costs.get(field, 0)
+        return local_parse_money(st.session_state.get(f"input_{field}", st.session_state.get(f"pct_{field}", "0")))
+    _cost_summary = f"Thuế NK {_cost_value('tax'):g}% · VAT {_cost_value('vat'):g}%"
+    _rate_summary = _cost_value("rate")
+    _cost_summary += f" · RMB {_rate_summary:g}" if _rate_summary else " · Tỷ giá theo kho"
+    _cfg_bar = st.expander(f"⚙️ Cấu hình chi phí & Công thức giá · {_cost_summary}", expanded=False)
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
         # 16/11 V2 anh Alex: LƯỚI thẳng hàng – trái 8 ô đơn vị (chi phí), phải Công thức giá + nút Apply cùng hàng.
         # gap=None + padding cột (CSS .st-key-q_cfg_box) -> ô rộng 2 đơn vị = đúng 2 ô 1 đơn vị => mép trên/dưới thẳng nhau.
@@ -915,8 +968,10 @@ def _render():
         # ③ VAT & Nego: bật mới có tác dụng ngay (không cần Apply). Giá vốn/lãi/Dashboard vẫn tính TRƯỚC VAT.
         _zv = _z3[0].container(horizontal=True, vertical_alignment="center", gap="small")   # VAT: nút gạt + % cùng 1 hàng
         vat_on = _zv.toggle("VAT", key="q_vat_on", help="Bật: báo giá + file xuất có dòng VAT và Tổng gồm VAT. Tắt: chưa gồm VAT (như cũ).")
-        vat_rate = _zv.selectbox("VAT ghi báo giá", ["8", "10"], key="q_vat_rate", format_func=lambda v: f"{v}%",
-                                 label_visibility="collapsed", width=72)
+        vat_rate = st.session_state.get("q_vat_rate", "8")
+        if vat_on:
+            vat_rate = _zv.selectbox("VAT ghi báo giá", ["8", "10"], key="q_vat_rate", format_func=lambda v: f"{v}%",
+                                     label_visibility="collapsed", width=72)
         # 17/11 anh Alex: Remark bật/tắt như VAT & Nego – bật: cột Remark hiện trên bảng + Review + file báo giá; tắt: ẩn hết (giữ chữ đã gõ)
         _zr = _z3[1].container(horizontal=True, vertical_alignment="center", gap="small")   # Remark + Image cùng 1 hàng
         # 18/11 anh Alex: Image bật/tắt như Remark – khách nào cần ảnh thì bật; bật lần đầu tự lấy ảnh từ Kho cho dòng chưa có ảnh
@@ -960,7 +1015,10 @@ def _render():
     with st.container(key="q_src_row", horizontal=True, vertical_alignment="center", gap="medium"):
         q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
                                   key="q_input_source", label_visibility="collapsed", width="content")
-        _q_src_cap, _q_src_full = st.container(width="stretch"), st.container(width="content")
+        _q_src_cap = st.container(width="stretch")
+        _slot_q = sel_slot("q")
+        # 20/11 (duyệt): tên riêng, không trùng "⋯ Thao tác khác" ở thanh trên – chỉ chứa việc với dòng hàng (Đủ cột, Dán cả cột, chọn dòng)
+        _q_src_full = st.popover("☰ Thao tác dòng hàng")
     manual_source = q_input_source == "✍️ Nhập tay"
     workspace = (quote_mode, q_input_source)
     previous_workspace = st.session_state.get("_q_entry_context")
@@ -976,8 +1034,23 @@ def _render():
     st.session_state["_q_entry_context"] = workspace
     st.session_state[f"_q_entry_source_{quote_mode}"] = q_input_source
     if not manual_source:
-        cf1, cf2 = st.columns([1, 2])
-        rfq = cf1.file_uploader("Upload RFQ (Excel / CSV / PDF / Ảnh)", type=["xlsx", "xls", "csv", "pdf", "png", "jpg", "jpeg","webp","bmp","tif","tiff"], key=f"rfq_file_{st.session_state.get('rfq_upload_ver',0)}")
+        cf2 = st.container()   # 20/11 (duyệt): chế độ Import -> ô tải RFQ hiện thẳng, không giấu trong menu
+        _rfq_key = f"rfq_file_{st.session_state.get('rfq_upload_ver',0)}"
+
+        def _remember_rfq():
+            _q_shadow["rfq_upload"] = (_rfq_key, st.session_state.get(_rfq_key))
+
+        rfq = cf2.file_uploader("Upload RFQ (Excel / CSV / PDF / Ảnh)", type=["xlsx", "xls", "csv", "pdf", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
+                                key=_rfq_key, on_change=_remember_rfq)
+        if rfq is not None:
+            _q_shadow["rfq_upload"] = (_rfq_key, rfq)
+        else:
+            _kept_key, _kept_file = _q_shadow.get("rfq_upload", (None, None))
+            if _kept_key == _rfq_key and _kept_file is not None:
+                rfq = _kept_file
+                if cf2.button(f"✕ Bỏ tệp {rfq.name}", key="q_forget_rfq"):
+                    _q_shadow.pop("rfq_upload", None)
+                    st.rerun()
         note("Tự tìm dòng tiêu đề (file có logo/tiêu đề phía trên vẫn đọc được). Cột: Item code / Part No / Mã hàng, "
                     "Item name / Description / Tên hàng, Specs / Quy cách, Q'ty / Quantity / Số lượng.", box=cf2)
         rfq_append = cf2.checkbox("➕ Thêm vào bảng đang làm (không xóa các dòng hiện có)", key="rfq_append")
@@ -1598,7 +1671,7 @@ def _render():
             _sub = st.session_state.quote_df["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in st.session_state.quote_df else 0
             title.caption(f"{len(st.session_state.quote_df)} hạng mục · Tiền hàng {local_fmt_vnd(_sub)} + VAT {_vo:g}% {local_fmt_vnd(round(_sub * _vo / 100))} = "
                           f"**Tổng gồm VAT {local_fmt_vnd(_sub + round(_sub * _vo / 100))}** VND")
-        else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Nhập hoặc dán vào bảng. Công thức: `=BUY*1.2`, `=AP*1.25`, `=RMB*RATE`. Đơn vị: VND.")
+        else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Đơn vị: VND")   # 20/11 (duyệt): bỏ chữ công thức (đã có ở Cấu hình chi phí & Công thức giá)
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
         compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
                    "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Total price(VND)", REMARK_COL,
@@ -1646,7 +1719,9 @@ def _render():
         for c in QUOTE_PRICE_VARS:
             if c in df_display: df_display[c] = df_display[c].map(lambda v: "" if not safe_str(v) else (f"{parse_number(v, 0):.12g}" if c == "Q'ty" else str(v)))
         if "No" in df_display: df_display["No"] = df_display["No"].map(lambda v: str(int(parse_number(v, 0))) if safe_str(v) else "")
-        _slot_q = sel_slot("q")
+        if manual_source:
+            def request_match(): st.session_state["_q_pending_match"] = True
+            _slot_q.button("🔗 Matching & tính giá tại bảng này", key="btn_q_man_add", type="primary", on_click=request_match)
         edited_df = st.data_editor(df_display, column_config=col_cfg, column_order=visible,
                                   _crm_finance={"cit":params.get("cit",CIT_DEFAULT),"nondeduct":nondeduct},
                                   num_rows="dynamic" if manual_source else "fixed", width="stretch",
@@ -1661,10 +1736,8 @@ def _render():
         if before != after:
             st.session_state.quote_df = synced
             st.rerun()
-        if manual_source:
-            def request_match(): st.session_state["_q_pending_match"] = True
-            st.button("🔗 Matching & tính giá tại bảng này", key="btn_q_man_add", type="primary", on_click=request_match)
-            if st.session_state.pop("_q_pending_match", False): match_working_quote()
+        if manual_source and st.session_state.pop("_q_pending_match", False):
+            match_working_quote()
 
         sel = st.session_state.quote_df["Select"].apply(is_true) if "Select" in st.session_state.quote_df.columns else pd.Series(dtype=bool)
         def _q_del():
@@ -1718,11 +1791,17 @@ def _render():
                     st.toast(f"Kho có ảnh cho {n}/{len(idx)} dòng", icon="📦"); st.rerun()
                 if cur and _b.button("🗑 Bỏ ảnh", key="btn_q_img_del", help="Bỏ ảnh khỏi báo giá này (ảnh trong Kho giữ nguyên)"):
                     q.loc[idx, IMAGE_COL] = ""; q.loc[idx, "__img_try"] = True; bump_editor(); st.rerun()
-        selection_bar(int(sel.sum()), "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_slot_q,
-                      extra=_q_sup, total=len(st.session_state.quote_df),
-                      tools=lambda: _q_img() or paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
-                                                  _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select"),
-                      on_clear=set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on)))
+        _clear_ticks = set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on))
+        _selected_count = int(sel.sum())
+        _row_count = len(st.session_state.quote_df)
+        with view:
+            paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
+                          _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select")
+            if _selected_count:
+                selection_bar(_selected_count, "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False,
+                              extra=_q_sup, total=_row_count, tools=_q_img, on_clear=_clear_ticks)
+            elif _row_count:
+                st.button("☑ Tất cả", key="sel_q_all", on_click=_clear_ticks, args=(True,))
     # 6. TOOLBAR & SAVING
     CUSTOMER_COLS = (["No", "Item code", "Item name", "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
                      + ["Total price(VND)", "Leadtime"] + ([REMARK_COL] if params.get("remark") else []))
@@ -1882,8 +1961,13 @@ def _render():
 
     if not st.session_state.quote_df.empty:
         st.divider()
-        c_rev = c_exp = c_sv = st.container(horizontal=True, vertical_alignment="center", gap="small")
-        if c_rev.button("🔍 REVIEW BÁO GIÁ"): st.session_state.show_review = True
+        c_rev = c_sv = st.container(horizontal=True, vertical_alignment="center", gap="small")
+        if c_rev.button("🔍 REVIEW BÁO GIÁ"):
+            st.session_state.show_review = True
+        # 20/11 (duyệt): 1 hàng 3 nút chính REVIEW · XUẤT · LƯU, không còn popover thứ 3; "Đóng bản xem trước" chỉ hiện khi đang xem trước
+        c_exp = c_rev
+        if st.session_state.get("show_review") and c_rev.button("✕ Đóng bản xem trước", key="q_close_review"):
+            st.session_state.show_review = False
 
         if st.session_state.get('show_review', False):
             st.write("### 📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)")
