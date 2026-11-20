@@ -98,6 +98,31 @@ def plan_delete(read, scope, identity=None, actor=''):
         table='db_customer_orders' if scope=='customer_po' else 'db_supplier_orders'
         choose(table,lambda r:key(r,fields) in wanted)
         if not chosen[table]:raise ValueError('PO không còn tồn tại. Hãy chọn lại.')
+    elif scope=='quote':
+        # 20/11 xoá 1 phiên bản báo giá (khách + số BG [+ ngày]); bản -R khác giữ nguyên. Chặn khi đã gắn PO.
+        quotes=[q for q in identity.get('quotes',[identity]) if isinstance(q,dict)]
+        wanted={(norm(q.get('customer')),norm(q.get('quote_no'))):norm(q.get('date')) for q in quotes}
+        if not wanted or any(not all(k) for k in wanted):raise ValueError('Chưa đủ khách / số báo giá để xác định chính xác báo giá.')
+        def is_quote(r):
+            k=(norm(r.get('customer')),norm(r.get('quote_no')))
+            return k in wanted and not str(r.get('history_id','')).startswith('IMP-') and (not wanted[k] or norm(r.get('date'))==wanted[k])
+        choose('crm_quotations_log',is_quote)
+        if not chosen['crm_quotations_log']:raise ValueError('Báo giá không còn tồn tại. Hãy chọn lại.')
+        rows=[baseline['crm_quotations_log'][i] for i in chosen['crm_quotations_log']]
+        hist={(norm(r.get('customer')),norm(r.get('history_id'))) for r in rows if norm(r.get('history_id'))}
+        linked=sorted({str(l.get('quote_no') or l.get('history_id')) for l in baseline['crm_po_quote_links']
+                       if (norm(l.get('customer_key')),norm(l.get('history_id'))) in hist or (norm(l.get('customer_key')),norm(l.get('quote_no'))) in wanted})
+        if linked:raise ValueError('Báo giá đã gắn PO ('+', '.join(linked)+'). Xoá / sửa PO ở Quản lý PO trước; chưa xoá dữ liệu.')
+        base=lambda q:re.sub(r'-r\d+$','',norm(q))
+        fams={(c,base(q)) for c,q in wanted}
+        won=sorted({str(o.get('po_no') or '?') for o in baseline['crm_quote_outcomes'] if norm(o.get('status'))=='won'
+                    and (norm(o.get('customer')),base(o.get('quote_no'))) in fams and (not norm(o.get('quote_rev')) or (norm(o.get('customer')),norm(o.get('quote_rev'))) in wanted)})
+        if won:raise ValueError('Báo giá đã có item TRÚNG (PO '+', '.join(won)+'). Xoá / sửa PO ở Quản lý PO trước; chưa xoá dữ liệu.')
+        # Kết quả trượt / chờ lưu theo SỐ BG GỐC (chung các bản -R): chỉ xoá khi không còn bản nào của báo giá đó.
+        left={(norm(r.get('customer')),base(r.get('quote_no'))) for i,r in enumerate(baseline['crm_quotations_log'])
+              if i not in chosen['crm_quotations_log'] and not str(r.get('history_id','')).startswith('IMP-')}
+        gone=fams-left
+        choose('crm_quote_outcomes',lambda r:(norm(r.get('customer')),base(r.get('quote_no'))) in gone and norm(r.get('status'))!='won')
     elif scope=='rows':
         table=identity.get('table');ids={str(x) for x in identity.get('ids',[]) if x is not None}
         if table not in ('crm_purchases','crm_projects'):raise ValueError('Bảng xoá dòng không hợp lệ.')
