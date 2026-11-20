@@ -118,7 +118,34 @@ def _render():
             if not (to_float(r.get("buying_price_rmb")) > 0 or to_float(r.get("buying_price_vnd")) > 0): continue
             rk = {normalize_match_str(r.get(f)) for f in ("item_code", "hev_code", "imv_code")} - {""}
             if (keys & rk) or (nn and normalize_match_str(r.get("item_name")) == nn and normalize_match_str(r.get("specs")) == ns): cand.append(r)
-        return max(cand, key=lambda r: (safe_str(r.get("po_date"))[:10], safe_str(r.get("created_at")), to_float(r.get("id")))) if cand else None
+        return max(cand, key=buy_order) if cand else None
+
+    def buy_date(r):
+        """Ngày giá mua: po_date (dd/mm/yyyy, yyyy-mm-dd, 'PO HY 04-Jan-2025') rồi ngày tạo. So chuỗi thô làm dòng import cũ thắng giá mới (20/11)."""
+        raw = safe_str(r.get("po_date"))
+        d = parse_date(raw) if re.match(r"\d", raw) else None
+        if not d:
+            m = re.search(r"(\d{1,2})[\s/-]+([A-Za-z]{3})[A-Za-z]*[\s/,-]+(\d{4})", raw)
+            try: d = datetime.strptime(f"{m[1]} {m[2]} {m[3]}", "%d %b %Y").date() if m else None
+            except ValueError: d = None
+        return d or parse_date(safe_str(r.get("created_at"))[:10]) or datetime.min.date()
+
+    buy_order = lambda r: (buy_date(r), safe_str(r.get("created_at")), to_float(r.get("id")))
+
+    def po_ncc_buy_rows():
+        """Lịch sử PO: giá mua thật trên PO NCC đã đặt (db_supplier_orders) dạng dòng Kho, để Tải PO tra cùng Kho (20/11)."""
+        return [{"item_code": r.get("item_code"), "item_name": r.get("item_name"), "specs": r.get("specs"),
+                 "buying_price_rmb": r.get("buying_price_rmb"), "exchange_rate": r.get("exchange_rate"), "buying_price_vnd": r.get("buying_price_vnd"),
+                 "supplier_name": r.get("supplier"), "leadtime": r.get("leadtime"), "po_date": r.get("order_date"), "created_at": r.get("created_at"),
+                 "id": to_float(r.get("id")), "_src": "PO NCC " + safe_str(r.get("po_number"))}
+                for r in _read_table("db_supplier_orders") if to_float(r.get("buying_price_vnd")) > 0 or to_float(r.get("buying_price_rmb")) > 0]
+
+    def latest_buy(rows, code, name, specs, codes, aliases, customer):
+        """Giá mua mới nhất (Kho + PO NCC) cho 1 item: khớp chính xác có giá trước, rồi khớp chặt po_stock_match."""
+        hit = kho_latest_buy(rows, code, name, specs, codes)
+        if hit: return hit
+        hit = po_stock_match(sorted(rows, key=buy_order, reverse=True), code, name, specs, aliases, customer)
+        return hit if hit and (to_float(hit.get("buying_price_rmb")) > 0 or to_float(hit.get("buying_price_vnd")) > 0) else None
 
     def bg_total(h):   # Total selling price của dòng báo giá (Total price(VND) lúc lưu)
         return to_float(h.get("total_price_vnd")) or to_float(h.get("total_price"))
@@ -458,7 +485,7 @@ def _render():
                     if _source_quote_no:
                         # Explicitly opened history: never silently restore a different revision.
                         hist_recs = [h for h in hist_recs if safe_str(h.get("quote_no")) == _source_quote_no]
-                    master_recs = po_stock_rows
+                    master_recs = po_stock_rows + po_ncc_buy_rows()   # Kho + Lịch sử PO NCC (20/11)
                     ordered_recs = fetch_all_rows("db_customer_orders")
                     alias_idx = build_alias_index()
                     has_price = lambda h: any(to_float(h.get(k)) > 0 for k in ("unit_price", "ap_price_vnd", "buying_price_vnd", "buying_price_rmb"))
@@ -489,7 +516,7 @@ def _render():
                                 candidates = [h for h in alias_hits if h.get("history_id") == alias_hits[0].get("history_id")]
                                 if len(candidates) == 1: match_hist = alias_hits[0]
                                 else: match_status = "ambiguous"
-                        match_master = None if match_hist or match_status == "ambiguous" or _source_quote_no else po_stock_match(master_recs,p_code,p_name,p_specs,alias_idx,eff_cust)
+                        match_master = None if match_hist or match_status == "ambiguous" or _source_quote_no else latest_buy(master_recs,p_code,p_name,p_specs,list((r.get("codes") or {}).values()),alias_idx,eff_cust)
 
                         buy_rmb = ex_rate = buy_vnd = ap_vnd = unit_price = 0.0
                         m_tax = m_end = m_buy = m_vat = m_mgmt = m_trans = m_pay = 0.0
@@ -522,21 +549,20 @@ def _render():
                             p_buy_ = to_float(hidden_cfg.get('buy', g_buy)) / 100.0; p_vat_ = to_float(hidden_cfg.get('vat', g_vat)) / 100.0
                             p_mgmt_ = to_float(hidden_cfg.get('mgmt', g_mgmt)) / 100.0; p_pay_ = to_float(hidden_cfg.get('pay', g_pay)) / 100.0
                         elif match_master:
-                            warning = "ℹ️ Chưa báo giá – giá mua lấy từ Kho"
+                            warning = "ℹ️ Chưa báo giá – giá mua lấy từ " + (safe_str(match_master.get("_src")) or "Kho")
                             supplier = safe_str(match_master.get('supplier_name')); leadtime = leadtime or safe_str(match_master.get('leadtime'))
                             buy_rmb = to_float(match_master.get('buying_price_rmb')); ex_rate = to_float(match_master.get('exchange_rate'))
                             buy_vnd = to_float(match_master.get('buying_price_vnd'))
                             if buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
                         if match_hist and not _fq and buy_rmb <= 0 and buy_vnd <= 0:
                             # BG cũ (vd import "GIÁ CŨ") không lưu giá mua -> lấy giá mua mới nhất của đúng item trong Kho (20/11)
-                            lb = kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) \
-                                 or po_stock_match(master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
-                            if lb and (to_float(lb.get("buying_price_rmb")) > 0 or to_float(lb.get("buying_price_vnd")) > 0):
+                            lb = latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values()), alias_idx, eff_cust)
+                            if lb:
                                 buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
                                 buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
                                 supplier = supplier or safe_str(lb.get("supplier_name"))
                                 leadtime = leadtime or safe_str(lb.get("leadtime"))
-                                warning = warning.replace(" | ⚠️ Báo giá chưa có giá mua", "") + " | 💰 Báo giá cũ chưa có giá mua – lấy từ Kho"
+                                warning = warning.replace(" | ⚠️ Báo giá chưa có giá mua", "") + " | 💰 Báo giá cũ chưa có giá mua – lấy từ " + (safe_str(lb.get("_src")) or "Kho")
                         if _fq:      # từ báo giá: chỉ lấy Kho để điền các ô còn THIẾU, không ghi đè số đã lưu
                             lb = (kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) or match_master) if not _source_quote_no or match_hist else None
                             if lb and match_status != "ambiguous":
