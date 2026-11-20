@@ -184,6 +184,9 @@ def render(st, sources, fetch_rows, names, key_of, upsert, actor="unknown"):
     if not st.session_state.get(edit_key):
         if st.button("Nhập / sửa thủ công", key=f"hs_manual_{ikey}"):
             st.session_state[edit_key] = True
+            # 20/11: còn kết quả tra cứu thì lượt sau bỏ chế độ sửa -> gõ 1 ký tự là mất ô nhập; nhập tay = ẩn kết quả
+            for k in ("hs_match_result", "hs_match_web_results"): st.session_state.pop(k, None)
+            st.rerun()
         else:
             return
     if st.button("Đóng xác nhận", key=f"hs_close_{ikey}"):
