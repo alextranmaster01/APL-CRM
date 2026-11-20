@@ -76,8 +76,16 @@ po3 = load_po("PO-RPT-3", [[1, "PONCC-9", "Đầu hút 9", "N9", 2, 600000], [2,
 p9, l5 = po3.get("PONCC-9", {}), po3.get("", {})
 res["3_lich_su_po_ncc"] = round(p9.get("Buying price(VND)", 0)) == 345000 and p9.get("Supplier") == "NCC PO CU" and "PO NCC" in safe(p9.get("Cảnh báo"))
 res["3_kho_lay_gia_moi_nhat"] = round(l5.get("Buying price(VND)", 0)) == 120000 and l5.get("Supplier") == "NCC MOI KHO"
+# 20/11 (3) ca thật anh Alex: BG ghi mã "213510\n (Vòi phun 3510)" / specs "Nozzle 2.0/4.5"; PO khách ghi mã 213510 + "Nozzle 2.0/4.5".
+# "3510" là tên tắt của chính P/N -> không được coi là kích thước khác.
+db["crm_quotations_log"].append({"id": 90100, "history_id": "RPT_NOZ", "date": "2026-11-01", "quote_no": "BG-RPT-NOZ", "customer": "REPEATCO",
+    "item_code": "213510\n (Vòi phun 3510)", "item_name": "213510\n (Vòi phun 3510)", "specs": "Nozzle 2.0/4.5", "qty": 2, "unit_price": 3500000,
+    "total_price_vnd": 7000000, "buying_price_rmb": 330, "exchange_rate": 4000, "buying_price_vnd": 1320000, "supplier_name": "01 AP TC SOURCE", "config_data": "{}"})
+po4 = load_po("PO-RPT-4", [[1, "213510", "Nozzle 2.0/4.5", "", 3, 3500000]])
+nz = po4.get("213510", {})
+res["4_noz_khop_bg"] = nz.get("Báo giá nguồn") == "BG-RPT-NOZ" and round(nz.get("Buying price(VND)", 0)) == 1320000 and nz.get("Supplier") == "01 AP TC SOURCE"
 res["khong_loi"] = not a.exception
 print(json.dumps(res, ensure_ascii=False, indent=1))
-print("canh_bao:", [safe(r.get("Cảnh báo")) for r in (t2, t7, o1, p9, l5)])
+print("canh_bao:", [safe(r.get("Cảnh báo")) for r in (t2, t7, o1, p9, l5, nz)])
 print("exc:", [str(e.message)[:300] for e in a.exception], [str(e.value)[:200] for e in a.error])
 sys.exit(0 if all(res.values()) else 1)
