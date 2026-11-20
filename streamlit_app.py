@@ -13800,6 +13800,11 @@ def render_po_register(bar=None):
     elif not visible and _kwpo:   # PO NCC chỉ có ở Tracking (chưa gắn PO khách): vẫn tìm ra + chỉ cách xử lý
         _orphan = next((r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and po_key(r.get("po_no")) == po_key(_kwpo)), None)
     table, identities = [], []
+    # 20/11 UI (Gate 1 duyệt): thang màu + dòng đếm là "khung danh sách" → giữ chỗ ở đây, chỉ vẽ khi CHƯA mở 1 PO (DETAIL ẩn LIST)
+    _reg_head, _reg_notes = st.container(), []
+    def _flush_reg_notes():
+        with _reg_head:
+            for _fn in _reg_notes: _fn()
     if mode == "PO khách":
         for g in visible:
             table.append({"Số PO": g["number"], "_stage": po_where(g, _is_done(g)), "Khách hàng": g["customer"], "Ngày PO": g["date"],
@@ -13809,10 +13814,10 @@ def render_po_register(bar=None):
                 "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"],
                 **({"Hoàn tất": (lambda x: "✅ Đủ" if x[0] >= x[1] else f"🟡 {x[0]}/{x[1]}")(PF.score(po_flow_of(g, flow=_flow)))} if done_mode else {})})
             identities.append((g["key"], ""))
-        if table: po_stage_legend()
+        if table: _reg_notes.append(po_stage_legend)
         if done_mode: table = [{"Số PO": r["Số PO"], "Hoàn tất": r["Hoàn tất"], **{k: v for k, v in r.items() if k not in ("Số PO", "Hoàn tất")}} for r in table]   # nhãn 🟡 x/8 ngay cạnh số PO
-        st.caption(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
-                   + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết."))
+        _reg_notes.append(lambda _t=(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
+                   + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết.")): st.caption(_t))
         if done_mode and table:
             st.download_button("⬇ Xuất Excel", lambda d=pd.DataFrame(table).drop(columns="_stage", errors="ignore"): xlsx_bytes({"PO hoan tat": d}), f"PO_HOAN_TAT_{datetime.now():%Y%m%d}.xlsx", key="dl_po_done")
     else:
@@ -13843,8 +13848,8 @@ def render_po_register(bar=None):
                 "Khách hàng": rows[0].get("customer", ""), "Số dòng": len(rows), "Giá mua (VND)": sum(to_float(r.get("total_vnd")) for r in rows),
                 "Giá mua (RMB)": sum(to_float(r.get("total_rmb")) for r in rows), "Đặt hàng": "Đã xác nhận" if tr.get("ordered_at") else "Chưa xác nhận", "Trạng thái nhận": ncc_state_label(tr)})
             identities.append((parent, number))
-        if table: po_stage_legend()
-        st.caption(f"{len(table)} PO NCC · Tiền mua VND/RMB tách riêng; không cộng vào doanh số PO khách.")
+        if table: _reg_notes.append(po_stage_legend)
+        _reg_notes.append(lambda _t=f"{len(table)} PO NCC · Tiền mua VND/RMB tách riêng; không cộng vào doanh số PO khách.": st.caption(_t))
     _oj = one_job() or (st.session_state.get("_workflow_focus") or {})
     if _oj.get("po") and table:   # CHẾ ĐỘ 1 VIỆC: chỉ PO liên quan việc đang xử lý (PO đó, PO khách gốc, PO NCC con)
         _par = ncc_parent_po(_oj["po"])
@@ -13886,12 +13891,14 @@ def render_po_register(bar=None):
                 "có ở Tracking nhưng chưa gắn PO khách nào nên chưa có item.")
         ncc_orphan_box(_orphan["po_no"])
     if not table:
+        _flush_reg_notes()
         if not _orphan: st.info("Không có PO phù hợp bộ lọc.")   # PO NCC mồ côi đã hiện 🔎 + ô PO khách gốc ở trên
         render_po_workflow_actions(); return
     def _po_unpick():
         for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
         st.session_state["_po_action_panel"] = ""; st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
     table, identities, _one = pick_view(table, identities, st.session_state.get("_po_reg_selected"), _po_unpick, "po_reg")
+    if not _one: _flush_reg_notes()
     widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}" + ("_one" if _one else "")
     def choose_po():
         event = st.session_state.get(widget_key, {})
