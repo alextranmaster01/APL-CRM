@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 SOURCE = Path(os.environ.get('TOREX_SOURCE', str(Path(__file__).resolve().parents[1] / 'streamlit_app.py')))
-TREE = ast.parse(SOURCE.read_text(encoding='utf-8'))
+TREE = ast.parse('\n'.join(_p.read_text(encoding='utf-8') for _p in [SOURCE, *sorted(SOURCE.parent.glob('streamlit_tab_*.py'))]))
 
 def node_with(text, kind=ast.If):
     return next(n for n in ast.walk(TREE) if isinstance(n, kind) and text in ast.unparse(n.test if kind is ast.If else n))
@@ -165,7 +165,7 @@ def test_next_run_exports_file_only_after_saved_history(flow):
 
 def test_open_history_preserves_toolbar_container():
     source = SOURCE
-    tree = ast.parse(source.read_text(encoding='utf-8'))
+    tree = TREE   # 20/11: gồm cả streamlit_tab_*.py
     header = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
         and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Attribute)
         and n.value.func.attr == 'container' and any(isinstance(t, ast.Name) and t.id in ('_qa','_q_actions_bar') for t in n.targets))
