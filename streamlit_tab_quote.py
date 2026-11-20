@@ -1,6 +1,9 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
 from types import FunctionType
 
 
+@crm_tab_fragment
 def render(app_globals):
     # These statements originally ran at the Streamlit entry point.
     # Keep bindings shared with entry-point helpers during this run.
@@ -8,6 +11,7 @@ def render(app_globals):
 
 
 def _render():
+    from crm_tab_fragment import rerun_local
     global CUSTOMER_COLS, FORMULA_HELP, PN_MATCH_TAG, QUOTE_MODES, ROUND_OPTS, _, _B, _F
     global _V, _age, _all, _all_drafts, _apm, _auto, _buy, _bv
     global _c, _cfg_bar, _cfg_left, _cfg_rows, _cheapest, _cidx, _custs_h, _cut
@@ -1795,7 +1799,7 @@ def _render():
         after = synced.to_json(orient="records", force_ascii=False)
         if before != after:
             st.session_state.quote_df = synced
-            st.rerun()
+            rerun_local(st)
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
 
@@ -1804,13 +1808,13 @@ def _render():
             q = st.session_state.quote_df[~sel].reset_index(drop=True)
             q["No"] = range(1, len(q) + 1)
             st.session_state.quote_df = q
-            bump_editor(); st.rerun()
+            bump_editor(); rerun_local(st)
         def _q_copy():
             dup = st.session_state.quote_df[sel].copy(); dup["Select"] = False
             q = pd.concat([st.session_state.quote_df.assign(Select=False), dup], ignore_index=True)
             q["No"] = range(1, len(q) + 1)
             st.session_state.quote_df = q
-            bump_editor(); st.rerun()
+            bump_editor(); rerun_local(st)
         def _q_sup():   # gán / gõ NCC mới cho các dòng đã tick
             def _set():
                 v = safe_str(st.session_state.get("q_sup_pick")).strip()
@@ -1832,7 +1836,7 @@ def _render():
                     if not link: st.error("☁️ Chưa lưu được lên Google Drive – kiểm tra kết nối Drive."); return
                     q.loc[idx, IMAGE_COL] = link; q.loc[idx, "__img_try"] = True; bump_editor()
                     if not params.get("image"): st.session_state["_q_image_turn_on"] = True   # chưa bật Image -> tự bật để thấy cột ảnh
-                    st.toast(f"Đã lưu ảnh cho {len(idx)} dòng" + (f" · Kho {n_kho} dòng" if n_kho else ""), icon="🖼"); st.rerun()
+                    st.toast(f"Đã lưu ảnh cho {len(idx)} dòng" + (f" · Kho {n_kho} dòng" if n_kho else ""), icon="🖼"); rerun_local(st)
                 if f:
                     n_q = sum(1 for r in rows if safe_str(r.get(IMAGE_COL)))
                     n_k = sum(1 for k in quote_image_kho_rows(rows) if safe_str(k.get("image_path")).lower().startswith("http"))
@@ -1842,15 +1846,15 @@ def _render():
                         _c = st.container(horizontal=True, gap="small")
                         if _c.button("✅ Ghi đè", key="btn_q_img_over", type="primary"): _save(True)
                         if _c.button("Không", key="btn_q_img_keep"):
-                            st.session_state["_q_img_up_ver"] = st.session_state.get("_q_img_up_ver", 0) + 1; st.toast("Giữ ảnh cũ", icon="↩"); st.rerun()
+                            st.session_state["_q_img_up_ver"] = st.session_state.get("_q_img_up_ver", 0) + 1; st.toast("Giữ ảnh cũ", icon="↩"); rerun_local(st)
                     elif st.button(f"💾 Lưu ảnh cho {len(idx)} dòng", key="btn_q_img_save", type="primary"): _save(False)
                 _b = st.container(horizontal=True, gap="small")
                 if _b.button("📦 Lấy từ Kho", key="btn_q_img_kho", help="Lấy lại ảnh Kho theo mã / tên + specs của item"):
                     q2, n = quote_fill_images(q, idx, overwrite=True); q2.loc[idx, "__img_try"] = True
                     st.session_state.quote_df = q2; bump_editor()
-                    st.toast(f"Kho có ảnh cho {n}/{len(idx)} dòng", icon="📦"); st.rerun()
+                    st.toast(f"Kho có ảnh cho {n}/{len(idx)} dòng", icon="📦"); rerun_local(st)
                 if cur and _b.button("🗑 Bỏ ảnh", key="btn_q_img_del", help="Bỏ ảnh khỏi báo giá này (ảnh trong Kho giữ nguyên)"):
-                    q.loc[idx, IMAGE_COL] = ""; q.loc[idx, "__img_try"] = True; bump_editor(); st.rerun()
+                    q.loc[idx, IMAGE_COL] = ""; q.loc[idx, "__img_try"] = True; bump_editor(); rerun_local(st)
         _clear_ticks = set_ticks("editor_ver", before=lambda on: st.session_state.quote_df.__setitem__("Select", on))
         _selected_count = int(sel.sum())
         _row_count = len(st.session_state.quote_df)
@@ -2295,7 +2299,7 @@ def _render():
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
                     if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
-                    st.rerun()
+                    rerun_local(st)
                 except _QuoteUnchanged as e:
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))
                     st.session_state["_q_newbuy_open"] = bool(_no_ncc)
@@ -2303,7 +2307,7 @@ def _render():
                     elif _n_kho or _no_ncc: st.session_state["_q_match_msg"] = f"ℹ️ Lịch sử báo giá không đổi (bản {e})." + _q_stock_msg(_n_kho, _no_ncc)
                     else:   # 16/11 anh Alex: giá mua + NCC giữ nguyên, lịch sử y hệt -> HỎI có ghi đè không
                         st.session_state["_q_overwrite_ask"] = {"prev": str(e), "cust": cust_name, "sig": hash(st.session_state.quote_df.to_json())}
-                    st.rerun()
+                    rerun_local(st)
                 except _QuoteNoTaken as e:
                     st.error(f"Số báo giá {quote_no.strip()} vừa được người khác lưu cho khách {e} – bấm '🔢 Số tự động' để lấy số mới rồi lưu lại.")
                 except Exception as e:
@@ -2334,11 +2338,11 @@ def _render():
                               before={"date": sorted({safe_str(h.get("date")) for h in _hist}), "kho_ids": _kids}, after={"date": _today})
                         st.session_state.pop("_q_overwrite_ask", None)
                         st.session_state["_quote_saved_msg"] = f"Đã ghi đè báo giá {_ow['prev']} ({len(_hids)} dòng) + {len(_kids)} giá mua Kho: ngày {vn_now():%d/%m/%Y}."
-                        st.rerun()
+                        rerun_local(st)
                     except Exception as e: st.error(f"Lỗi ghi đè: {e}")
                 if _owb.button("Không lưu", key="btn_q_overwrite_no"):
                     st.session_state.pop("_q_overwrite_ask", None)
-                    st.session_state["_quote_saved_msg"] = "Không lưu gì thêm – dữ liệu đã có sẵn."; st.rerun()
+                    st.session_state["_quote_saved_msg"] = "Không lưu gì thêm – dữ liệu đã có sẵn."; rerun_local(st)
 
     # --- TỰ ĐỘNG LƯU NHÁP: đang làm dở mà F5 / tắt trình duyệt / mất mạng không mất báo giá ---
     if not st.session_state.quote_df.empty:

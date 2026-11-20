@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     CURRENT_USER,
     DASH_TABS,

@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     CURRENT_USER,
     _RUN_CACHE,
@@ -141,7 +144,7 @@ def render(
                         try:
                             res=supabase.table("crm_repair_projects").update(dict(project_name=title.strip(),updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
                             if not res.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
-                            st.toast("Đã đổi tên."); st.rerun()
+                            st.toast("Đã đổi tên."); rerun_local(st)
                         except Exception as e: st.error(str(e))
         with st.expander("📎 Chứng từ dự án · ảnh/PDF",expanded=False):
             import hashlib
@@ -175,7 +178,7 @@ def render(
                             new.append(dict(file_id=fid,file_name=f.name,sha256=digest)); hashes.add(digest)
                         result=supabase.table("crm_repair_projects").update(dict(documents=new,updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
                         if not result.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
-                        st.toast("Đã lưu chứng từ."); st.rerun()
+                        st.toast("Đã lưu chứng từ."); rerun_local(st)
                     except Exception as e: st.error(str(e))
         st.markdown("**Danh sách item**")
         labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
@@ -210,7 +213,7 @@ def render(
             st.session_state["_repair_new_key"]="SC-"+vn_now().strftime("%Y%m%d")+"-"+uuid.uuid4().hex[:6].upper()
         original=st.session_state[edit_slot]; key=selected or st.session_state["_repair_new_key"]
         if selected and st.button("↻ Tải lại phiếu",key="repair_reload"):
-            st.session_state.pop(edit_slot,None); st.rerun()
+            st.session_state.pop(edit_slot,None); rerun_local(st)
         warranty=repair_warranty(original)
         if warranty["end"]:
             (st.success if warranty["days"]>=0 else st.warning)(f"Bảo hành từ {warranty['start']:%d/%m/%Y} đến {warranty['end']:%d/%m/%Y} · " + (f"còn {warranty['days']} ngày" if warranty["days"]>=0 else f"đã hết {-warranty['days']} ngày"))
@@ -305,7 +308,7 @@ def render(
                             st.session_state["_repair_new_close"]=True
                             st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
                             st.toast(f"Đã lưu {len(payloads)} phiếu giao nhận.")
-                            st.rerun()
+                            rerun_local(st)
                         except Exception as e: st.error(f"Chưa xác nhận lưu lô: {e}. Kiểm tra danh sách trước khi thử lại.")
                     return
         with st.form("repair_form_"+key):   # 16/11: lưới chuẩn 4 cột đều (grid_row) -> mọi ô thẳng hàng
@@ -376,7 +379,7 @@ def render(
                     save_repair_job(payload,original or None)
                     st.session_state.pop(edit_slot,None); st.session_state["repair_tbl__pick"]=key; st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
                     st.session_state["_repair_new_close"]=True
-                    st.toast("Đã lưu phiếu giao nhận."); st.rerun()
+                    st.toast("Đã lưu phiếu giao nhận."); rerun_local(st)
                 except Exception as e: st.error(f"Chưa lưu phiếu: {e}")
         if images and st.toggle(f"Xem ảnh hàng ({len(images)})",key="repair_show_photos_"+key):
             for photo in images:

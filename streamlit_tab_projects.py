@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     CURRENT_USER,
     IS_MOBILE,
@@ -273,7 +276,7 @@ def render(
                 for rid, pay in upd: db_update("crm_project_items", pay, "id", rid)
                 if dels: supabase.table("crm_project_items").delete().in_("id", dels).execute()
                 if ins or upd or dels: prj_log(sel, f"Hạng mục nháp: +{len(ins)} · sửa {len(upd)} · xoá {len(dels)}", "system")
-                st.session_state["_prj_msg"] = "Đã lưu hạng mục." if (ins or upd or dels) else "Không có thay đổi."; st.rerun()
+                st.session_state["_prj_msg"] = "Đã lưu hạng mục." if (ins or upd or dels) else "Không có thay đổi."; rerun_local(st)
             _to_q = prj_items_to_quote(_items)
             if c2.button(f"📤 Tạo báo giá ({len(_to_q)} dòng)", key=f"btn_it_quote_{sel}", disabled=not _to_q,
                          help="Đưa các hạng mục CHƯA báo giá sang trang Báo giá (khách = khách của dự án). Lưu báo giá xong, dự án tự gắn số BG."):
@@ -288,7 +291,7 @@ def render(
                     fimg = st.file_uploader("Ảnh", type=["png", "jpg", "jpeg", "webp"], key=f"it_img_up_{sel}")
                     if fimg and st.button("Lưu ảnh", key=f"btn_it_img_{sel}"):
                         lk, _ = upload_to_drive_simple(io.BytesIO(fimg.getvalue()), "CRM_PROJECT_IMAGES", f"ITEM_{safe_fname(sel)}_{pid}_{fimg.name}")
-                        if lk: db_update("crm_project_items", {"image_link": lk}, "id", pid); st.session_state["_prj_msg"] = "Đã gắn ảnh."; st.rerun()
+                        if lk: db_update("crm_project_items", {"image_link": lk}, "id", pid); st.session_state["_prj_msg"] = "Đã gắn ảnh."; rerun_local(st)
                         else: st.error("☁️ Chưa lưu được lên Google Drive.")
 
         # ---------- THỰC HIỆN: task + Gantt (lưu từng dòng) ----------
@@ -326,7 +329,7 @@ def render(
                 for rid, pay in upd: db_update("crm_project_tasks", pay, "id", rid)
                 if dels: supabase.table("crm_project_tasks").delete().in_("id", dels).execute()
                 if ins or upd or dels: db_update("crm_projects", {"updated_at": _now_s()}, "project_code", sel)
-                st.session_state["_prj_msg"] = "Đã lưu công việc." if (ins or upd or dels) else "Không có thay đổi."; st.rerun()
+                st.session_state["_prj_msg"] = "Đã lưu công việc." if (ins or upd or dels) else "Không có thay đổi."; rerun_local(st)
 
         # ---------- CHI PHÍ (chỉ Giám đốc) ----------
         if _is_gd:
@@ -352,7 +355,7 @@ def render(
                     for rid, pay in upd: db_update("crm_project_costs", pay, "id", rid)
                     if dels: supabase.table("crm_project_costs").delete().in_("id", dels).execute()
                     if n_bud != bud: db_update("crm_projects", {"budget_vnd": n_bud}, "project_code", sel)
-                    st.session_state["_prj_msg"] = "Đã lưu chi phí."; st.rerun()
+                    st.session_state["_prj_msg"] = "Đã lưu chi phí."; rerun_local(st)
                 # T11: Ngân sách vs thực tế (PO NCC + chi phí công ty gắn PO khách của dự án)
                 from erp_project_budget import budget_vs_actual, pct_text
                 try:

@@ -1,6 +1,9 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
 from types import FunctionType
 
 
+@crm_tab_fragment
 def render(app_globals):
     # These statements originally ran at the Streamlit entry point.
     # Keep bindings shared with entry-point helpers during this run.
@@ -8,6 +11,7 @@ def render(app_globals):
 
 
 def _render():
+    from crm_tab_fragment import rerun_local
     global HS, IMPC, PO_PCT, _, _ap, _apply_ch, _bc, _blocked
     global _bo, _c, _create_supplier_pos, _cur, _df, _df_bc, _ec, _ed_bc
     global _fb, _fm, _fn, _fq, _hist_hs, _hmemo, _ich_err, _k
@@ -922,18 +926,18 @@ def _render():
             if has_change:
                 st.session_state.po_main_df = recalculate_po_logic_final(st.session_state.po_main_df)
                 if _po_fixed: bump_po_editor()
-                st.rerun()
-            if _po_fixed: bump_po_editor(); st.rerun()   # bảng hiện ngay tên chuẩn (Có logo, DHL…) thay chữ vừa dán
+                rerun_local(st)
+            if _po_fixed: bump_po_editor(); rerun_local(st)   # bảng hiện ngay tên chuẩn (Có logo, DHL…) thay chữ vừa dán
 
         _po = st.session_state.po_main_df
         _po_sel = _po["✅"].apply(is_true) if "✅" in _po.columns else pd.Series(False, index=_po.index)
         def _po_del():
             q = _po[~_po_sel].reset_index(drop=True); q["No"] = range(1, len(q) + 1)
-            st.session_state.po_main_df = q; bump_po_editor(); st.rerun()
+            st.session_state.po_main_df = q; bump_po_editor(); rerun_local(st)
         def _po_copy():
             dup = _po[_po_sel].copy(); dup["✅"] = False
             q = pd.concat([_po.assign(**{"✅": False}), dup], ignore_index=True); q["No"] = range(1, len(q) + 1)
-            st.session_state.po_main_df = recalculate_po_logic_final(q); bump_po_editor(); st.rerun()
+            st.session_state.po_main_df = recalculate_po_logic_final(q); bump_po_editor(); rerun_local(st)
         with _slot_po, st.container(horizontal=True, vertical_alignment="center", gap="small"):
             clear_ticks = set_ticks("po_editor_ver", before=lambda on: st.session_state.po_main_df.__setitem__("✅", on))
             all_selected = bool(_po_sel.all())
@@ -1203,7 +1207,7 @@ def _render():
                         f"✅ Đã lưu PO {po_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!",
                         lnk, "",
                     )
-                    st.rerun()
+                    rerun_local(st)
                 except Exception as e: st.error(f"Lỗi lưu PO: {e}")
         if b_sales.button("💰 Chỉ lưu doanh số (không đặt NCC)", key="btn_po_sales_only", width="stretch",
                           help="PO không qua báo giá / PO cũ: chỉ lưu PO khách vào doanh số theo Ngày PO. Không tạo PO NCC, chi phí, tracking."):
@@ -1218,7 +1222,7 @@ def _render():
                         f"{_df['Total price(VND)'].apply(to_float).sum():,.0f} VND · ngày {today_s}.",
                         lnk, f"⚠️ {n0} dòng giá bán = 0 → chưa có doanh số. Sửa cột Unit price rồi lưu lại (ghi đè)." if n0 else "",
                     )
-                    st.rerun()
+                    rerun_local(st)
                 except Exception as e: st.error(f"Lỗi lưu PO: {e}")
         # PO đã lưu, báo giá quên/sai % chi phí: chỉ ghi lại chi phí chuẩn (crm_shared_history = nguồn Chi phí/Net Profit/Dashboard),
         # không đụng PO khách, PO NCC, lịch trả, tracking. Có nhật ký trước/sau.
@@ -1267,11 +1271,11 @@ def _render():
             if not _o.get("link") and st.button("☁️ Lưu lại PO NCC lên Drive",key=f"retry_ncc_{_o['po']}"):
                 try:
                     _o["link"] = store_supplier_po_file(_o["po"],_o["supplier"],st.session_state["po_no_input"],cust_name,_o["fname"],_o["data"])
-                    st.toast("Đã lưu PO NCC lên Drive."); st.rerun()
+                    st.toast("Đã lưu PO NCC lên Drive."); rerun_local(st)
                 except Exception as e: st.error(str(e))
             _tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==_o["po"] and r.get("order_type")=="NCC"),{})
             if not _tr.get("ordered_at"):
                 _ok_ncc = st.checkbox(f"Đã gửi file PO {_o['po']} cho NCC và NCC đã xác nhận đơn", key=f"confirm_ncc_out_{_o['po']}_chk")
                 if st.button("✅ Đã đặt hàng với NCC", key=f"confirm_ncc_out_{_o['po']}", disabled=not _ok_ncc):
-                    try: confirm_supplier_order(_o["po"]); st.toast("Đã xác nhận đặt hàng."); st.rerun()
+                    try: confirm_supplier_order(_o["po"]); st.toast("Đã xác nhận đặt hàng."); rerun_local(st)
                     except Exception as e: st.error(str(e))

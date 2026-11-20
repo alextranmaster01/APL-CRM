@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render_issue(
     DEL_COL,
     _iss_tab,
@@ -46,7 +49,7 @@ def render_issue(
         line = (f"{icon} Issue <b>{tg_esc(safe_str(new.get('description'))[:80])}</b> ({tg_esc(new.get('customer_name')) or '-'}): " + ", ".join(ch)) if ch else ""
         return pay, line
 
-    with _iss_tab:
+    with st.container():
         _iss_bar = page_head("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
         _iss = fetch_all_rows("crm_issues")
         _has_watch = not _iss or "watch" in _iss[0]
@@ -77,7 +80,7 @@ def render_issue(
                             db_insert("crm_issues", [rec])
                             tg_event(f"issue:new:{n_desc.strip()[:60]}", f"🆕 Issue mới <b>{tg_esc(n_desc.strip()[:100])}</b> · KH {tg_esc(n_cust) or '-'} · "
                                      f"PIC {tg_esc(n_pic) or 'chưa giao'}" + (" · 📌" if n_watch else ""), "issue")
-                            st.session_state["_iss_msg"] = "Đã tạo issue."; st.rerun()
+                            st.session_state["_iss_msg"] = "Đã tạo issue."; rerun_local(st)
         _view = _iss if _show_all else _open
         if not _view: st.caption("Không có issue đang mở. Bấm ➕ Issue mới để thêm.")
         else:
@@ -122,4 +125,4 @@ def render_issue(
                     db_update("crm_issues", pay, "id", r["id"]); n_ch += 1
                     if line: tg_event(f"issue:{r['id']}", line, "issue")
                 st.session_state["_iss_msg"] = (" · ".join(x for x in (f"Đã lưu {n_ch} issue" if n_ch else "", f"đã xoá {len(_del)} issue" if _del else "") if x).capitalize() + "."
-                                                if (n_ch or _del) else "Không có thay đổi."); st.rerun()
+                                                if (n_ch or _del) else "Không có thay đổi."); rerun_local(st)

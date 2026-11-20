@@ -1,3 +1,6 @@
+from crm_tab_fragment import crm_tab_fragment, rerun_local
+
+@crm_tab_fragment
 def render(
     CURRENT_USER,
     DEL_COL,
@@ -97,7 +100,7 @@ def render(
                     if ins: db_insert("crm_notify_recipients", [dict(x, email=safe_str(x.get("email")).lower(), active=safe_str(x.get("active")) or "Y") for x in ins])
                     for rid, pay in upd: db_update("crm_notify_recipients", pay, "id", rid)
                     if dels: supabase.table("crm_notify_recipients").delete().in_("id", dels).execute()
-                    st.session_state["_msg_users"] = "Đã lưu danh sách email."; st.rerun()
+                    st.session_state["_msg_users"] = "Đã lưu danh sách email."; rerun_local(st)
         st.divider()
         st.markdown('<span class="crm-eyebrow">TELEGRAM</span>', unsafe_allow_html=True)
         _cfg = tg_cfg(); _sh = _shared()
@@ -177,7 +180,7 @@ def render(
                         try: supabase.table("crm_sessions").delete().eq("username", un).execute()
                         except Exception: pass
                 st.session_state["_msg_users"] = f"Đã lưu {len(changes)} tài khoản" + (f", xoá {len(dels)}: {', '.join(dels)}." if dels else ".")
-                st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; st.rerun()
+                st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; rerun_local(st)
         c_new, c_rs = st.columns(2, gap="large")
         with c_new:
             st.markdown('<span class="crm-eyebrow">THÊM TÀI KHOẢN</span>', unsafe_allow_html=True)
@@ -193,7 +196,7 @@ def render(
                     else:
                         db_insert("crm_users", [{"username": un, "full_name": fn or un, "role": rl, "pw_hash": hash_pw(p1), "active": "Y"}])
                         st.session_state["_msg_users"] = f"Đã tạo {un} ({rl}). Gửi tên đăng nhập + mật khẩu ban đầu cho người dùng, nhắc đổi mật khẩu."
-                        st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; st.rerun()
+                        st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; rerun_local(st)
         with c_rs:
             st.markdown('<span class="crm-eyebrow">ĐẶT LẠI MẬT KHẨU</span>', unsafe_allow_html=True)
             with st.form("f_reset_pw", clear_on_submit=True):
