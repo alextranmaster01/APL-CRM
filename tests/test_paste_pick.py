@@ -1,6 +1,6 @@
 """17/11 anh Alex: cột chọn (NCC, Loại hàng, ĐVT, Logo, Khai báo…) DÁN ĐƯỢC cả cột từ Excel – tự khớp tên, báo 1 lần cho cả lô."""
 import ast, re, unicodedata, unittest, pandas as pd
-SRC = open("streamlit_app.py", encoding="utf-8").read()
+SRC = "\n".join(_p.read_text(encoding="utf-8") for _p in [__import__("pathlib").Path(".") / "streamlit_app.py", *sorted((__import__("pathlib").Path(".")).glob("streamlit_tab_*.py"))])
 g = {"pd": pd}
 g["safe_str"] = lambda v: "" if v is None or (isinstance(v, float) and v != v) else str(v)
 def nk(v):
