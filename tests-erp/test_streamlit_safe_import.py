@@ -6,7 +6,7 @@ from pathlib import Path
 import ast
 import unittest
 
-SOURCE = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+SOURCE = "\n".join(_p.read_text(encoding="utf-8") for _p in [Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
 
 
 class StreamlitSafeImportTests(unittest.TestCase):
