@@ -85,10 +85,11 @@ def _shipment_grid_height_ast():
     for node in ast.walk(func):
         if not isinstance(node, ast.Call):
             continue
-        if not isinstance(node.func, ast.Attribute) or node.func.attr != "dataframe":
+        # 18/11 (ef26c49): bảng tổng quan kiện là action_grid(..., prefix+'_overview_grid', height=...) để tick mở thao tác
+        if not isinstance(node.func, ast.Name) or node.func.id != "action_grid" or len(node.args) < 4:
             continue
         kw = {k.arg: k.value for k in node.keywords}
-        if isinstance(kw.get("key"), ast.Constant) and kw["key"].value == "shipments_overview_grid":
+        if "_overview_grid" in ast.unparse(node.args[3]) and "height" in kw:
             return kw["height"]
     raise AssertionError("Missing explicit row-aware shipment summary height")
 
@@ -110,7 +111,7 @@ def test_shipments_offer_compact_summary_and_complete_detail():
                  "Ngày gửi", "Dự kiến nhận", "Tiến độ"):
         assert item in code
     assert "shipments_complete_grid" in code
-    assert "shipments_overview_grid" in code
+    assert "prefix+'_overview_grid'" in code   # tick kiện mở thao tác (action_grid, ef26c49)
     assert "height=min(520, max(190, 44 + len(detail) * 36))" in code
     assert "column_order=" in code
     assert "shipment_save(" in code  # existing receiving workflow still present

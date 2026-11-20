@@ -11,13 +11,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKUP_SHA = "7396d4f707c5a48afe71382bf75ea99d3b7f985a"  # 08/11: commit code PR #201 (grid_focus_keeper chống treo). Merge PR bằng MERGE COMMIT để sha nằm trong lịch sử staging
-SOURCE = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+APP_ONLY = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+# 20/11 tách tab: kiểm chuỗi trên app + streamlit_tab_*.py; hàm/biến top-level vẫn so trên riêng streamlit_app.py
+SOURCE = "\n".join([APP_ONLY, *(p.read_text(encoding="utf-8") for p in sorted(ROOT.glob("streamlit_tab_*.py")))])
 CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
 BASE = subprocess.check_output(
     ["git", "show", f"{BACKUP_SHA}:streamlit_app.py"],
     cwd=ROOT, text=True, encoding="utf-8"
 )
-TREE = ast.parse(SOURCE)
+TREE = ast.parse(APP_ONLY)
 BEFORE = ast.parse(BASE)
 
 def assignment(tree: ast.Module, name: str):
@@ -192,6 +194,16 @@ DATA_CHANGES_20261106 = {
     "fill_entity_quote", "quote_autofit_sheet",
     # 18/11 Báo giá cột Image + nút gạt (handoff/HANDOFF_20261118_cot-image-bao-gia.md)
     "quote_kho_image_link", "quote_kho_image_maps", "quote_fill_images", "quote_image_fetch", "quote_line_images", "quote_image_upload", "quote_image_kho_rows", "xl_put_image", "quote_table_geometry",
+    # 18/11 (anh Alex, 480a922 / ef26c49 / 0d68860) Tracking + Thanh toán: tick dòng mở thao tác ngay (action_grid), bảng thanh toán gập/đóng
+    "action_grid", "clear_action_grid", "_close_payment_table", "_payment_table_fold", "_payment_table_selection",
+    # 18/11 (9342152) giữ lịch sử báo giá, đọc đủ mọi dòng đã lưu
+    "_read_table", "_read_quote_history",
+    # 19/11 (7d84293, 1e0d883, a3a3968) tiêu đề PO NCC: TXT có số PO + ngày đặt, Excel giữ nguyên mẫu
+    "supplier_po_text",
+    # 19/11 staging (90676e8, 05a6de2) đợt giao hàng theo số lượng + đối chiếu tồn + hoàn nguyên (test_delivery_batch.py)
+    "render_delivery_batch_preview", "invoice_waiting", "po_follow_groups", "stock_reconcile",
+    # 20/11 tách tab (#341/#342): chuyển vào streamlit_tab_issue.py / streamlit_tab_repair.py, thân hàm giữ nguyên (ghép ngược AST)
+    "issue_changes", "repair_image_bytes", "repair_stage", "repair_warranty", "save_repair_job", "validate_repair",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

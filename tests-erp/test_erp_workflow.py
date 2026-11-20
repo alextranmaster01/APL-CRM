@@ -166,7 +166,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('with st.expander("⋯ Báo cáo, dữ liệu và chức năng khác"', py)
         self.assertIn('workflow_focus_selection("follow",', py)
         self.assertIn('workflow_focus_selection("tracking",', py)
-        self.assertIn('workflow_focus_selection("payment",', py)
+        # 18/11 (ef26c49): Thanh toán chọn bằng bảng tick (action_grid); focus từ Việc hôm nay chọn sẵn đúng 1 dòng công nợ theo PO + khách
+        self.assertIn('if _focus_pay.get("kind") == "payment":', py)
+        self.assertIn('st.session_state["sel_pay_row"] = _matches[0]', py)
+        self.assertIn('_pay_selected = action_grid(', py)
         self.assertNotIn('edit, track, left, right, manage = st.columns(5)', py)
 
     def test_navigation_policy_is_role_limited_in_main_source(self):
