@@ -6008,6 +6008,30 @@ def xl_insert_rows(ws, at, k, style_row=None):
                 if ws.cell(style_row, c).has_style: ws.cell(rr, c)._style = _copy(ws.cell(style_row, c)._style)
             for mr in same: ws.merge_cells(start_row=rr, start_column=mr.min_col, end_row=rr, end_column=mr.max_col)
 
+def quote_item_fields(name, code, specs):
+    """Prepare customer-facing item fields without changing the saved row."""
+    from unicodedata import normalize
+
+    def key(value):
+        return " ".join(normalize("NFC", value).casefold().split())
+
+    name, code, specs = map(safe_str, (name, code, specs))
+    # Older repair quotes can have the entire description in the code field.
+    if not name and re.match(r"^(?:dịch vụ\b|sửa chữa\b|repair\s)", code, re.I):
+        name, code = code, ""
+
+    # Older rows may already contain a description joined to itself.
+    parts = re.split(r"\s+·\s+", name)
+    if len(parts) == 2 and key(parts[0]) == key(parts[1]):
+        name = parts[0]
+
+    if key(code) == key(name):
+        code = ""
+    if key(specs) in (key(name), key(code)):
+        specs = ""
+    return name, code, specs
+
+
 def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     """Điền file mẫu báo giá của pháp nhân. data = bytes .xlsx mẫu. info: quote_no, date (date), valid_days, customer {short, name, name_vn,
     address, address2, contact, phone, is_epe}, leadtime, prepared_by, known_shorts. lines: [{name, code, specs, qty, unit, price, leadtime,
@@ -6125,15 +6149,16 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 cell.value = v
     # 4) Ghi dòng hàng (thiếu cột Mã / Specs -> gộp sang cột có sẵn, không mất thông tin)
     C = {f: L(c) for f, c in cols.items()}
+    description_cols = {cols[f] for f in ("name", "code", "specs") if f in cols}
     cust = info.get("customer") or {}
     for i, ln in enumerate(lines):
         r = start + i
-        name, code, specs = safe_str(ln.get("name")), safe_str(ln.get("code")), safe_str(ln.get("specs"))
+        name, code, specs = quote_item_fields(ln.get("name"), ln.get("code"), ln.get("specs"))
+        for region in list(ws.merged_cells.ranges):
+            if region.min_row == r == region.max_row and sum(region.min_col <= c <= region.max_col for c in description_cols) > 1:
+                ws.unmerge_cells(str(region))
         def join(*xs):
-            out = []
-            for x in xs:
-                if x and not any(norm_key(x) in norm_key(o) for o in out): out.append(x)
-            return " / ".join(out)
+            return " / ".join(x for x in xs if x)
         if "code" not in cols:
             if "specs" in cols: specs = join(code, specs)
             else: name = join(name, code, specs)
@@ -17665,6 +17690,12 @@ if t3:
     _img_on = bool(params.get("image"))
     q_imgs = lambda qdf: quote_line_images(qdf, st.session_state.setdefault("_q_img_cache", {})) if _img_on else {}   # ảnh đã tải giữ lại cho lần xuất sau
 
+    def customer_item_rows(qdf):
+        fields = ["Item name", "Item code", "Specs"]
+        data = qdf.reindex(columns=fields)
+        clean = [quote_item_fields(*values) for values in data.itertuples(index=False, name=None)]
+        return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
+
     def build_quote_workbook(qdf):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
         Đã chọn pháp nhân + có form QUOTE-<PN> -> điền form của pháp nhân (theo nhãn / tên cột).
@@ -17697,6 +17728,7 @@ if t3:
                                                                    add_images=_img_on))), f"form pháp nhân {entity}"
             st.warning(f"⚠️ Chưa có form báo giá của pháp nhân {entity} (Master data › Template, tên QUOTE-{entity}) "
                        + ("hoặc không tải được từ Drive" if ent_id else "") + " – đang xuất form mặc định.")
+        qdf = customer_item_rows(qdf)
         if not df_tmpl.empty and {"template_name", "file_id"}.issubset(df_tmpl.columns):
             m = df_tmpl[df_tmpl['template_name'].astype(str).str.contains("AAA-QUOTATION", case=False, na=False)]
             if not m.empty: tmpl_id = safe_str(m.iloc[-1]['file_id'])
@@ -17826,7 +17858,7 @@ if t3:
             valid_cols = [c for c in CUSTOMER_COLS if c in st.session_state.quote_df.columns]
             if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
                 valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
-            df_review = st.session_state.quote_df[valid_cols].copy()
+            df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
             total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
             total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
             for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
