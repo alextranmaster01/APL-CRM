@@ -62,8 +62,22 @@ po2 = load_po("PO-RPT-2", [[1, "OLD-1", "Xi lanh cũ", "CY-20", 1, 530000]])
 o1 = po2.get("OLD-1", {})
 res["2_old_khop_lich_su"] = o1.get("Báo giá nguồn") == "GIÁ CŨ" and "trùng" not in safe(o1.get("Cảnh báo"))
 res["2_old_gia_mua_tu_kho"] = round(o1.get("Buying price(VND)", 0)) == 180000 and o1.get("Supplier") == "NCC KHO" and "lấy từ Kho" in safe(o1.get("Cảnh báo"))
+# 20/11 (2) Lịch sử PO: item chưa báo giá, không có trong Kho, chỉ có trên PO NCC đã đặt -> lấy giá mua + NCC từ PO NCC.
+# Kho có 2 giá: dòng import cũ (po_date chữ 'PO HY 04-Jan-2025') và giá mới lưu từ báo giá (po_date trống) -> phải lấy giá mới.
+db.setdefault("db_supplier_orders", []).append({"id": 77001, "po_number": "NCCX-PO-OLD-1", "supplier": "NCC PO CU", "order_date": "15/08/2026",
+    "item_code": "PONCC-9", "item_name": "Đầu hút 9", "specs": "N9", "qty": 4, "buying_price_rmb": 0, "exchange_rate": 0, "buying_price_vnd": 345000,
+    "customer_po": "PO-RPT-OLD", "customer": "REPEATCO", "created_at": "2026-08-15T00:00:00"})
+db["crm_purchases"] += [
+    {"id": 99002, "item_code": "", "item_name": "Lọc khí 5", "specs": "F5", "buying_price_rmb": 25, "exchange_rate": 4000, "buying_price_vnd": 100000,
+     "supplier_name": "NCC CU", "po_date": "PO HY 04-Jan-2025", "created_at": "2026-11-18T10:08:02"},
+    {"id": 99003, "item_code": "", "item_name": "Lọc khí 5", "specs": "F5", "buying_price_rmb": 30, "exchange_rate": 4000, "buying_price_vnd": 120000,
+     "supplier_name": "NCC MOI KHO", "po_date": None, "created_at": "2026-11-17T14:16:50"}]
+po3 = load_po("PO-RPT-3", [[1, "PONCC-9", "Đầu hút 9", "N9", 2, 600000], [2, "", "Lọc khí 5", "F5", 1, 250000]])
+p9, l5 = po3.get("PONCC-9", {}), po3.get("", {})
+res["3_lich_su_po_ncc"] = round(p9.get("Buying price(VND)", 0)) == 345000 and p9.get("Supplier") == "NCC PO CU" and "PO NCC" in safe(p9.get("Cảnh báo"))
+res["3_kho_lay_gia_moi_nhat"] = round(l5.get("Buying price(VND)", 0)) == 120000 and l5.get("Supplier") == "NCC MOI KHO"
 res["khong_loi"] = not a.exception
 print(json.dumps(res, ensure_ascii=False, indent=1))
-print("canh_bao:", [safe(r.get("Cảnh báo")) for r in (t2, t7, o1)])
+print("canh_bao:", [safe(r.get("Cảnh báo")) for r in (t2, t7, o1, p9, l5)])
 print("exc:", [str(e.message)[:300] for e in a.exception], [str(e.value)[:200] for e in a.error])
 sys.exit(0 if all(res.values()) else 1)
