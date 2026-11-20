@@ -13282,7 +13282,7 @@ def _queue_kho_quote(payload):
     _launch_kho_quote(payload)
 
 
-def render_unified_po_hub(stock_rows=None, default=None):
+def render_unified_po_hub(stock_rows=None, default=None, expanded=False):
     """One PO dossier across existing tabs. No amount/formula changes."""
     stock_rows = list(stock_rows) if stock_rows is not None else fetch_all_rows("crm_purchases")
     groups = po_group_stock(stock_rows)
@@ -13292,7 +13292,8 @@ def render_unified_po_hub(stock_rows=None, default=None):
     if not pairs:
         st.info("Chưa có PO có đủ khách và số PO trong hệ thống. Bắt đầu bằng: Quản lý PO › ☰ Nhập PO mới.")
         return
-    with st.expander("🔗 HỒ SƠ PO THỐNG NHẤT · Mở khi cần kiểm tra", expanded=bool(st.session_state.get("_pending_unified_po") or st.session_state.get("_pending_hub_search_po"))):
+    # 20/11 UI (duyệt): Kho › luồng Nhập/Xuất chỉ có hồ sơ này -> mở sẵn (expanded=True)
+    with st.expander("🔗 HỒ SƠ PO THỐNG NHẤT · Mở khi cần kiểm tra", expanded=expanded or bool(st.session_state.get("_pending_unified_po") or st.session_state.get("_pending_hub_search_po"))):
         note("Tìm PO khi cần kiểm tra hồ sơ; giữ nguyên dữ liệu và liên kết giữa các tab.")
         pending_po = st.session_state.pop("_pending_hub_search_po", None)
         if pending_po:
