@@ -111,6 +111,27 @@ def _render():
     
     def to_float(val): return local_parse_money(val)
 
+    # Seven editable cost inputs; GAP follows the existing AP/selling-price equation.
+    _line_cost_inputs = {**LINE_PARAM_COLS, "tax": TAX_PCT_COL, "vat": "VAT %"}
+    def _line_cost_value(row, k, cfg):
+        col = _line_cost_inputs[k]
+        return local_parse_money(row.get(col)) if safe_str(row.get(col)) else local_parse_money(cfg.get(k, 0))
+
+    def _merge_line_costs(synced, edited, cfg):
+        # The canonical editor preserves active incoming row order; costs are inputs,
+        # never overrides of calculated VND columns.
+        active = [r for r in edited.to_dict("records") if safe_str(r.get("No")) != "TOTAL" and quote_row_active(r)]
+        if len(active) != len(synced): return synced
+        changed = False
+        for idx, row in zip(synced.index, active):
+            for k, col in _line_cost_inputs.items():
+                if col not in row or not safe_str(row[col]): continue
+                value = local_parse_money(row[col])
+                if value != _line_cost_value(synced.loc[idx], k, cfg):
+                    synced.at[idx, col] = value
+                    changed = True
+        return quote_calculate(synced, cfg) if changed else synced
+
     def clean_number_for_db(val):
         try:
             f = float(val)
@@ -564,6 +585,9 @@ def _render():
                         if _quick_edit:
                             show_cols = [c for c in show_cols if c not in ("Total price(VND)", "Profit(VND)", "Profit(%)")]
                         _pick = df_full[show_cols].copy()
+                        if _quick_edit:
+                            for _k, _col in _line_cost_inputs.items():
+                                _pick[_col] = [_line_cost_value(row, _k, clean_config_for_ui) for row in full_data]
                         _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
                         _nw = _sts.count("won")
                         _pick.insert(0, "Trạng thái", [outcome_label(o, hist_row.get("date"), batch=_nw > 0) for o in _ocs])
@@ -573,7 +597,7 @@ def _render():
                         st.caption(f"Báo giá {hist_row['quote_no']}: {len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
                         # Native numeric money cells keep thousands separators after every edit.
                         _history_money_cols = [c for c in ("Buying price(VND)", "AP price(VND)", LIST_COL,
-                                                            "Unit price(VND)", "Total price(VND)", "Profit(VND)") if c in _pick.columns]
+                                                            "Unit price(VND)", "Total price(VND)", "Profit(VND)", *_line_cost_inputs.values()) if c in _pick.columns]
                         for _c in _pick.columns:
                             if _c in _history_money_cols:
                                 _pick[_c] = _pick[_c].apply(local_parse_money).astype(float)
@@ -583,18 +607,20 @@ def _render():
                         _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
                                                   height=min(680, max(300, 80 + 68 * len(_pick))),
                                                   disabled=[c for c in _pick.columns if c not in
-                                                            (("Chọn", "Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)") if _quick_edit else ("Chọn",))],
+                                                            (("Chọn", "Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)", *_line_cost_inputs.values()) if _quick_edit else ("Chọn",))],
                                                   column_config={**_history_money_cfg, "Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
                                                                  "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                  "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
                         _preview_dirty = False
                         if _quick_edit:
                             _preview_df = df_full.copy(deep=True)
-                            for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)"):
+                            for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)", *_line_cost_inputs.values()):
                                 if _field in _pick_ed:
                                     for _idx in range(len(df_full)):
                                         _new = local_parse_money(_pick_ed.iloc[_idx][_field])
-                                        if _new != local_parse_money(df_full.iloc[_idx].get(_field)):
+                                        _cost_key = next((k for k, c in _line_cost_inputs.items() if c == _field), None)
+                                        _old = (_line_cost_value(df_full.iloc[_idx], _cost_key, clean_config_for_ui) if _cost_key else local_parse_money(df_full.iloc[_idx].get(_field)))
+                                        if _new != _old:
                                             _preview_dirty = True
                                             _preview_df.at[_preview_df.index[_idx], _field] = _new
                                             _formulas = _preview_df.iloc[_idx].get("__formulas")
@@ -604,9 +630,9 @@ def _render():
                                 _preview_df = quote_calculate(_preview_df, dict(clean_config_for_ui, nego=False))
                             _preview_total = _preview_df["Total price(VND)"].apply(local_parse_money).sum()
                             st.metric("Tổng tiền báo giá (VND) · xem trước", local_fmt_vnd(_preview_total))
-                            _preview_cols = [c for c in ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)") if c in _preview_df.columns]
+                            _preview_cols = [c for c in ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)", "GAP", "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)", "Profit(%)") if c in _preview_df.columns]
                             _preview_show = _preview_df[_preview_cols].copy()
-                            for _c in ("Unit price(VND)", "Total price(VND)", "Profit(VND)"):
+                            for _c in ("Unit price(VND)", "Total price(VND)", "GAP", "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)"):
                                 if _c in _preview_show: _preview_show[_c] = _preview_show[_c].apply(lambda v: local_fmt_vnd(local_parse_money(v)))
                             st.dataframe(_preview_show, hide_index=True, width="stretch", height=min(260, 38 + 35 * (len(_preview_show) + 1)))
                             if _preview_dirty:
@@ -1374,12 +1400,14 @@ def _render():
         customs_fill(_qd)   # English name for customs: ô trống lấy từ bảng gốc theo mã hàng
         if "Leadtime" in st.session_state.quote_df.columns:      # ô trống (bản nháp / BG cũ) -> mặc định 2-4WKS
             st.session_state.quote_df["Leadtime"] = st.session_state.quote_df["Leadtime"].apply(lambda v: safe_str(v) if safe_str(v) not in ("", "None", "nan") else LEADTIME_DEFAULT)
-        ordered_cols = [c for c in ordered_cols if c not in LINE_PARAM_COLS.values()]
+        for _k, _col in _line_cost_inputs.items():
+            if _col not in _qd.columns:
+                _qd[_col] = float(params.get(_k, 0))
+        ordered_cols = list(dict.fromkeys([*ordered_cols, *_line_cost_inputs.values()]))
         display_cols = [c for c in ordered_cols if c in st.session_state.quote_df.columns]
         df_display = st.session_state.quote_df[display_cols].copy()
-        if TAX_PCT_COL in df_display.columns: df_display[TAX_PCT_COL] = pd.to_numeric(df_display[TAX_PCT_COL], errors="coerce")   # cột số sửa được
-        for c in LINE_PARAM_COLS.values():      # dạng chữ -> gõ được số hoặc công thức (=BUYER*2) như Excel
-            if c in df_display.columns: df_display[c] = df_display[c].apply(lambda v: "" if safe_str(v) == "" else f"{to_float(v):,.10g}")
+        for _k, _col in _line_cost_inputs.items():
+            df_display[_col] = [_line_cost_value(r, _k, params) for r in df_display.to_dict("records")]
 
         # Giá đã báo gần nhất cho KHÁCH NÀY cùng mã hàng -> giữ giá nhất quán, tránh báo lệch lần trước
         # (gồm cả giá cũ nhập từ Google Sheet / Excel – Master Data > GIÁ CŨ)
@@ -1699,7 +1727,10 @@ def _render():
         compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)",
                    "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Total price(VND)", REMARK_COL,
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
+        _show_line_costs = view.toggle("Sửa chi phí từng dòng", value=True, key="q_line_costs", help="Sửa tỷ lệ/chi phí đầu vào. GAP tự tính theo giá bán và AP.")
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
+        if _show_line_costs:
+            visible += [c for c in _line_cost_inputs.values() if c not in visible]
         quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
         hand = [c for c in (IMAGE_COL, "Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)",
@@ -1714,12 +1745,16 @@ def _render():
                                  "VAT": "VAT", "Transportation": "Vận chuyển", "Management fee(%)": "Quản lý", "Payback(%)": "Payback", "Profit(VND)": "Lãi", "Profit(%)":"Lãi (%)"})
         widths, row_height = quote_table_geometry(df_display[visible], table_labels, compact=not full_cols)
         for col in df_display:
-            if col not in (CAT_COL, UNIT_COL, "Select", IMAGE_COL):
+            if col not in (CAT_COL, UNIT_COL, "Select", IMAGE_COL, *_line_cost_inputs.values()):
                 df_display[col] = df_display[col].map(lambda v: "" if not safe_str(v) else v)
         if IMAGE_COL in df_display: df_display[IMAGE_COL] = df_display[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
         col_cfg = {c: st.column_config.TextColumn(table_labels.get(c, c), width=widths.get(c, 160),
                    disabled=c not in QUOTE_EDIT_FIELDS, help=QUOTE_SHEET_LABELS.get(c, c))
                    for c in df_display.columns}
+        for _k, _col in _line_cost_inputs.items():
+            if _col in df_display:
+                df_display[_col] = pd.to_numeric(df_display[_col], errors="coerce")
+                col_cfg[_col] = st.column_config.NumberColumn(_col, format="localized", disabled=False)
         col_cfg["Select"] = st.column_config.CheckboxColumn("✓", width=48)
         col_cfg[IMAGE_COL] = st.column_config.ImageColumn("Image", width=64, help="Ảnh SP gửi khách – tự lấy từ Kho; tick dòng → 📷 Ảnh để upload / lấy lại / bỏ ảnh")
         # Streamlit moves pinned columns ahead of all others: pin the entire
@@ -1754,6 +1789,8 @@ def _render():
         edited_df, _unk = paste_pick(edited_df, _pick)
         paste_pick_note(_unk, {"Supplier": "NCC", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, strict=(CAT_COL,), opts=_pick)
         synced = quote_sync_editor(edited_df, st.session_state.quote_df, params, customer_code, cat_default)
+        if _show_line_costs:
+            synced = _merge_line_costs(synced, edited_df, params)
         before = st.session_state.quote_df.to_json(orient="records", force_ascii=False)
         after = synced.to_json(orient="records", force_ascii=False)
         if before != after:
