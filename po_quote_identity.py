@@ -97,7 +97,9 @@ def _identity_numbers(code, name, specs, part):
     tokens = _description(name, specs)
     if _part_key(code) and _part_key(code) != _key(code):
         tokens += _description(code, '')
-    return {x for x in tokens if any(z.isdigit() for z in x) and x != part}
+    # "213510 (Vòi phun 3510)": 3510 = tên gọi tắt của chính P/N, không phải kích thước khác (20/11)
+    return {x for x in tokens if any(z.isdigit() for z in x) and x != part
+            and not (part and len(x) >= 3 and x in part)}
 
 
 def _rank(code, name, specs, record, code_f, name_f, specs_f):
