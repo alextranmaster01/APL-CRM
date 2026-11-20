@@ -83,6 +83,8 @@ DATA_CHANGES_20261106 = {
     "render_repair_jobs",
     # 15/11 chưa tick thì không mở: bỏ tự mở khi tìm ra 1 dòng (Trả NCC, Quản lý PO), danh sách cảnh báo thu gọn mặc định
     "render_today", "render_quote_approvals", "render_supplier_payments", "render_po_register", "render_urgent_wait",
+    # 20/11 Inverse Guard Quản lý PO: 1 cờ is_po_workspace_active (tests-audit/e2e_an_ds_po_khi_nhap)
+    "is_po_workspace_active", "po_workspace_reset", "po_resolve_focus_select", "render_po_workspace_detail",
     # 14/11 sửa tab Chi phí: tiền mọi bảng có dấu phân cách + đọc tỉ/triệu/nghìn (tests-audit/e2e_chi_phi, tests/test_expense_entry.py)
     "money_column_format", "money_words", "_money_input", "fmt_short", "render_exec_panel",
     # 13/11 T13: quỹ ngoại tệ, tỷ giá xuất quỹ bình quân (hàm mới); test tests-audit/test_m_fx_fund.py.
