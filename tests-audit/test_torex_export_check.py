@@ -164,22 +164,23 @@ def test_next_run_exports_file_only_after_saved_history(flow):
     assert not ns['st'].session_state.get('_q_export_go')
 
 def test_open_history_preserves_toolbar_container():
-    source = SOURCE
-    tree = TREE   # 20/11: gồm cả streamlit_tab_*.py
+    # 20/11 (0b44267): thanh công cụ soạn BG = popover `_q_more` ("⋯ Thao tác khác"); mở Lịch sử thì return sớm,
+    # nên tên thanh không được bị gán lại (lỗi cũ: _qa = qa_cfg() đè container) và nút phải gắn đúng popover.
+    tree = TREE
     header = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
         and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Attribute)
-        and n.value.func.attr == 'container' and any(isinstance(t, ast.Name) and t.id in ('_qa','_q_actions_bar') for t in n.targets))
-    config = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
-        and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
-        and n.value.func.id == 'qa_cfg' and any(isinstance(t, ast.Name) and t.id == '_qa' for t in n.targets))
+        and n.value.func.attr == 'popover' and any(isinstance(t, ast.Name) and t.id == '_q_more' for t in n.targets))
+    assigns = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_q_more' for t in n.targets)]
+    assert assigns == [header], 'thanh công cụ _q_more bị gán lại'
     button = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
         and isinstance(n.test, ast.Call) and isinstance(n.test.func, ast.Attribute)
         and n.test.func.attr == 'button' and n.test.args and isinstance(n.test.args[0],ast.Constant)
         and n.test.args[0].value == '🔢 Số tự động')
+    assert isinstance(n := button.test.func.value, ast.Name) and n.id == '_q_more'
     toolbar = Mock(); toolbar.button.return_value = False
-    ns = {'st': Mock(), 'qa_cfg': lambda: {'enabled':False}}
-    ns['st'].container.return_value = toolbar
-    run(header,ns); run(config,ns); run(button,ns)
+    ns = {'st': Mock()}
+    ns['st'].popover.return_value = toolbar
+    run(header,ns); run(button,ns)
     toolbar.button.assert_called_once()
 
 @pytest.mark.parametrize('field,value', [('cust_name',''), ('customer_code',''), ('quote_no',''), ('_q_other_cust',['OTHER'])])
