@@ -312,9 +312,11 @@ def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):
         if not reason:   # 17/11 anh Alex: Net Profit = P − (C + Duty + VAT_Cost + chi phí khách K + E); Duty/VAT theo giá khai D = P(1−M)/(1+T)
             hq_r = HQ.rate_for(hq_rates, g['customer'], g['po'])
             tx = [HQ.tax_for(hq_rates, g['customer'], g['po'], i) for i in items]
-            net = [HQ.item_net(i, hq_r, t) for i, t in zip(items, tx)]
-            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] = sum((n[0] for n in net), Decimal(0))
-            sums['Thuế NK'] = sum((n[2] for n in net), Decimal(0)); sums['VAT NK'] = sum((n[3] for n in net), Decimal(0))
+            net = [HQ.item_detail(i, hq_r, t) for i, t in zip(items, tx)]
+            Z = lambda f: sum((n[f] for n in net), Decimal(0))
+            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] = Z('Profit')
+            sums['Thuế NK'], sums['VAT NK'], sums['End user'], sums['Buyer'] = Z('Duty'), Z('VAT'), Z('EU'), Z('BY')
+            sums['Hoàn lại (payback)'] = sums['GAP'] - Z('GAP')   # 18/11: GAP trả đối tác = (P1−P0)×G sửa ở tab Hải quan
             items = [HQ.hq_item(i, hq_r, t) for i, t in zip(items, tx)]
         row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
