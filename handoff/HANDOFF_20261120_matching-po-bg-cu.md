@@ -28,3 +28,12 @@ Không phải lỗi khớp theo số BG/cả bộ: khớp vốn đã theo từng
 ## Lưu ý
 - Staging: phần lớn dòng Kho cũng không có giá mua (Kho import chỉ có giá bán) → với các item đó vẫn báo thiếu giá mua, đúng dữ liệu.
 - `web/api/_po_quote_identity.py` (bản copy cho web cũ) không sửa (quy tắc chỉ làm Streamlit).
+
+## Phần 2 (20/11 chiều) – anh báo: Tải PO vẫn không lấy lại giá từ Lịch sử PO / Kho (PR #350 staging, #351 main)
+- Màn duy nhất upload PO khách: Quản lý PO › ☰ › Upload PO › 🚀 Tải PO & Load lịch sử. Deploy/reload module sau tách tab OK (main có #349).
+- Gốc 1: Tải PO chưa bao giờ đọc `db_supplier_orders` (giá mua thật trên PO NCC đã đặt); xác nhận PO không ghi giá vào Kho → item đặt lại theo PO cũ không có giá. Sửa: `po_ncc_buy_rows()` gộp PO NCC (dạng dòng Kho, `_src="PO NCC <số>"`) vào `master_recs`.
+- Gốc 2: `kho_latest_buy` so chuỗi `po_date` → dòng import ("PO HY 04-Jan-2025") thắng giá mới lưu từ báo giá (po_date trống). Sửa: `buy_date`/`buy_order` theo ngày thật rồi `created_at`.
+- `latest_buy()` = `kho_latest_buy` → `po_stock_match` (chỉ dòng có giá); dùng ở nhánh chưa báo giá và nhánh BG thiếu giá mua. Cảnh báo ghi nguồn.
+- Đọc `db_supplier_orders` bằng `_read_table` (chỉ khi bấm Tải PO).
+- Test e2e thêm 2 ca → 11/11. Chưa có dữ liệu ca thật anh gặp (chờ anh gửi số PO/khách để replay).
+- Lỗi có sẵn trên staging (không phải PR này): test_torex_export_check::test_open_history_preserves_toolbar_container đỏ từ 0b44267 (tab Báo giá) – đã báo coordinator.
