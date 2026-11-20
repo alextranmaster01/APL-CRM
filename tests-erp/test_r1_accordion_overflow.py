@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+APP = "\n".join(_p.read_text(encoding="utf-8") for _p in [ROOT / "streamlit_app.py", *sorted((ROOT).glob("streamlit_tab_*.py"))])
 STYLE = (ROOT / "erp_v4_style.py").read_text(encoding="utf-8")
 TREE = ast.parse(APP)
 
