@@ -571,14 +571,20 @@ def _render():
                         _pick.insert(0, "Chọn", [x == "pending" for x in _sts])
                         _nl = _sts.count("lost") + _sts.count("expired")
                         st.caption(f"Báo giá {hist_row['quote_no']}: {len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
+                        # Native numeric money cells keep thousands separators after every edit.
+                        _history_money_cols = [c for c in ("Buying price(VND)", "AP price(VND)", LIST_COL,
+                                                            "Unit price(VND)", "Total price(VND)", "Profit(VND)") if c in _pick.columns]
                         for _c in _pick.columns:
-                            if _c != "Chọn": _pick[_c] = _pick[_c].apply(lambda v: (f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}")
+                            if _c in _history_money_cols:
+                                _pick[_c] = _pick[_c].apply(local_parse_money).astype(float)
+                            elif _c != "Chọn": _pick[_c] = _pick[_c].apply(lambda v: (f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}")
                                                                            if isinstance(v, (int, float)) and not isinstance(v, bool) else safe_str(v))
+                        _history_money_cfg = {c: st.column_config.NumberColumn(c, format="localized") for c in _history_money_cols}
                         _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
                                                   height=min(680, max(300, 80 + 68 * len(_pick))),
                                                   disabled=[c for c in _pick.columns if c not in
                                                             (("Chọn", "Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)") if _quick_edit else ("Chọn",))],
-                                                  column_config={"Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
+                                                  column_config={**_history_money_cfg, "Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
                                                                  "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                  "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
                         _preview_dirty = False
@@ -601,7 +607,7 @@ def _render():
                             _preview_cols = [c for c in ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)") if c in _preview_df.columns]
                             _preview_show = _preview_df[_preview_cols].copy()
                             for _c in ("Unit price(VND)", "Total price(VND)", "Profit(VND)"):
-                                if _c in _preview_show: _preview_show[_c] = _preview_show[_c].apply(local_fmt_vnd)
+                                if _c in _preview_show: _preview_show[_c] = _preview_show[_c].apply(lambda v: local_fmt_vnd(local_parse_money(v)))
                             st.dataframe(_preview_show, hide_index=True, width="stretch", height=min(260, 38 + 35 * (len(_preview_show) + 1)))
                             if _preview_dirty:
                                 st.info("Giá đã thay đổi. Áp dụng vào bảng tính và lưu bản mới trước khi chuyển PO.")
