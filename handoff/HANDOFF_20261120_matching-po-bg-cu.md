@@ -37,3 +37,8 @@ Không phải lỗi khớp theo số BG/cả bộ: khớp vốn đã theo từng
 - Đọc `db_supplier_orders` bằng `_read_table` (chỉ khi bấm Tải PO).
 - Test e2e thêm 2 ca → 11/11. Chưa có dữ liệu ca thật anh gặp (chờ anh gửi số PO/khách để replay).
 - Lỗi có sẵn trên staging (không phải PR này): test_torex_export_check::test_open_history_preserves_toolbar_container đỏ từ 0b44267 (tab Báo giá) – đã báo coordinator.
+
+## Phần 3 – ca thật Nozzle 2.0/4.5 (PR #354 staging, #355 main)
+- Gốc: P/N `213510`, mô tả "Vòi phun 3510" → `_identity_numbers` coi `3510` là kích thước khác → loại khớp BG/Kho.
+- Sửa `po_quote_identity._identity_numbers`: bỏ số ≥3 ký tự nằm trong chính P/N (tên gọi tắt).
+- Backup main: `backup/main-truoc-ma-ngan-20261120`. Test e2e thêm ca 4 (Nozzle) → 12/12.
