@@ -476,6 +476,16 @@ def _render():
                             buy_rmb = to_float(match_master.get('buying_price_rmb')); ex_rate = to_float(match_master.get('exchange_rate'))
                             buy_vnd = to_float(match_master.get('buying_price_vnd'))
                             if buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
+                        if match_hist and not _fq and buy_rmb <= 0 and buy_vnd <= 0:
+                            # BG cũ (vd import "GIÁ CŨ") không lưu giá mua -> lấy giá mua mới nhất của đúng item trong Kho (20/11)
+                            lb = kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) \
+                                 or po_stock_match(master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
+                            if lb and (to_float(lb.get("buying_price_rmb")) > 0 or to_float(lb.get("buying_price_vnd")) > 0):
+                                buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
+                                buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
+                                supplier = supplier or safe_str(lb.get("supplier_name"))
+                                leadtime = leadtime or safe_str(lb.get("leadtime"))
+                                warning = warning.replace(" | ⚠️ Báo giá chưa có giá mua", "") + " | 💰 Báo giá cũ chưa có giá mua – lấy từ Kho"
                         if _fq:      # từ báo giá: chỉ lấy Kho để điền các ô còn THIẾU, không ghi đè số đã lưu
                             lb = (kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) or match_master) if not _source_quote_no or match_hist else None
                             if lb and match_status != "ambiguous":
