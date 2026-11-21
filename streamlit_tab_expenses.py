@@ -6,6 +6,7 @@ def render(
     can,
     clear_data_cache,
     cost_match_ctx,
+    supplier_settle_ctx,
     db_insert,
     fetch_all_rows,
     pd,
@@ -23,4 +24,5 @@ def render(
         hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit, hq_rates=_hq_rates() if _exp_profit else None,
         customers=[safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers")],
         pos=[(r.get("customer"), r.get("po_number")) for r in fetch_all_rows("db_customer_orders")],
-        match=cost_match_ctx() if _exp_profit else None)
+        match=cost_match_ctx() if _exp_profit else None,
+        settle=supplier_settle_ctx() if _exp_profit and can("pay_supplier") else None)   # 21/11: trả NCC ngay ở Chi phí
