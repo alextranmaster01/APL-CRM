@@ -34,7 +34,16 @@ if not getattr(c, "_seeded_sn", False):
     db.setdefault("crm_tracking", []).extend({"id": 9700 + i, "po_no": p, "order_type": "NCC", "status": "Ordered", "ordered_at": "2026-11-01"} for i, p in enumerate(["N-SMC-1", "N-MIS-1", "N-AUT-1"]))
     db["crm_company_expenses"], db["crm_cost_recognition"], db["crm_cost_adjustments"] = [], [], []
     def rpc(self):
-        if self.name == "crm_company_expense_snapshot": return fake.Res([])
+        a = self.args or {}
+        if self.name == "crm_company_expense_snapshot":
+            rows = db.get("crm_company_expenses", [])
+            for i, r in enumerate(rows, 1): r.setdefault("id", 9800 + i); r["amount"] = str(round(float(r["quantity"]) * float(r["unit_amount"])))
+            return fake.Res([{k: v for k, v in r.items() if k != "bill_image"} for r in rows])
+        if self.name == "crm_reconcile_company_expenses":   # 21/11 Comm thực tế: khoản cũ -> Đã trong giá vốn PO
+            ids = {x["id"] for x in a["p_rows"]}
+            for r in db["crm_company_expenses"]:
+                if r.get("id") in ids: r["scope"] = a["p_scope"]
+            return fake.Res(len(ids))
         if self.name == "crm_recovery_generation": return fake.Res("ram-0")
         if self.name == "crm_recovery_locked_documents": return fake.Res([])
         raise Exception(f"rpc {self.name} không có trong bản giả")
