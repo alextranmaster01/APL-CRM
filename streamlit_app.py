@@ -9963,6 +9963,10 @@ def shipment_party(label,options,key,current=''):
     pick=st.selectbox(label,choices,index=choices.index(current) if current in choices else len(choices)-1,key=key)
     return st.text_input(label+' – tên thực tế',value=current if current not in choices else '',key=key+'_other').strip() if pick=='Other' else pick
 
+from crm_tab_fragment import crm_tab_fragment, is_fragment_rerun, rerun_local
+
+
+@crm_tab_fragment(enabled_by_default=True)
 def render_shipments(customs=False):
     prefix='hq' if customs else 'ship'
     with page_head('HÀNG VỀ · INVOICE(HQ)' if customs else 'TRACKING · KIỆN HÀNG', 'Invoice(HQ)' if customs else 'Kiện hàng & nhận hàng',
@@ -10053,7 +10057,7 @@ def render_shipments(customs=False):
     selected_id = st.session_state.get(prefix+'_selected')
     if selected_id not in by_package:return
     if st.button("✖ Bỏ chọn kiện", key=prefix+"_clear_selected"):
-        clear_action_grid(prefix+'_selected', prefix+'_overview_grid'); st.rerun()
+        clear_action_grid(prefix+'_selected', prefix+'_overview_grid'); rerun_local(st)
     package=by_package[selected_id]
     current=[l for l in lines if l['shipment_id']==selected_id]
     detail=[]
@@ -11206,6 +11210,7 @@ from streamlit_tab_today import render_my_work as _render_my_work_tab
 from streamlit_tab_today import render_quote_approvals as _render_quote_approvals_tab
 
 
+@crm_tab_fragment(enabled_by_default=True)
 def render_my_work():
     return _render_my_work_tab(
         PF=PF,
@@ -12713,6 +12718,7 @@ def save_declaration(h, lines, pos, freight, file=None):
                            h["customs_value_vnd"] or h["invoice_value"])
     return True, ""
 
+@crm_tab_fragment(enabled_by_default=True)
 def render_customs_decl():
     """Invoice(HQ) › Tờ khai ECUS: upload file tờ khai -> tự đọc thuế NK, VAT, trị giá; gắn PO; chia cước theo kg."""
     st.subheader("📑 Tờ khai hải quan (ECUS)")
@@ -14961,7 +14967,7 @@ def _payment_table_fold(label, key, selection_key, grid_key, force_open=False):
             _close_payment_table(key, selection_key, grid_key)
         else:
             st.session_state[state] = True
-        st.rerun()
+        rerun_local(st)
     return opened
 
 def _close_payment_table(key, selection_key, grid_key):
@@ -14974,11 +14980,14 @@ def _payment_table_selection(key, selected, selection_key, grid_key):
         st.session_state["_payment_seen_" + key] = True
     elif st.session_state.get("_payment_seen_" + key):
         _close_payment_table(key, selection_key, grid_key)
-        st.rerun()
+        rerun_local(st)
 
+@crm_tab_fragment(enabled_by_default=True)
 def render_payments(one=False):
     """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking). one=True: chỉ form PO đang xử lý."""
-    if (_n_rel := urgent_release()): st.toast(f"📦 Hàng NK đã về: {_n_rel} PO giao gấp đã mở xuất HĐ", icon="✅")
+    if (_n_rel := urgent_release()):
+        st.toast(f"📦 Hàng NK đã về: {_n_rel} PO giao gấp đã mở xuất HĐ", icon="✅")
+        if is_fragment_rerun(): st.rerun()
     df_pay = pd.DataFrame(fetch_all_rows("crm_payments"))
     for c in ["po_no", "partner", "payment_status", "payment_date", "invoice_no", "eta_payment"]:
         if not df_pay.empty and c not in df_pay.columns: df_pay[c] = ""
