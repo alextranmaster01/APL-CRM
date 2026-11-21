@@ -23,7 +23,28 @@ declare
 begin
  if p_action not in ('delete','restore') or p_id is null then raise exception 'Thao tác không hợp lệ'; end if;
  if not exists(select 1 from public.crm_users where username=p_actor and upper(coalesce(active,'Y')) not in ('N','FALSE','0') and role in ('Giám đốc','Admin')) then
-  raise exception 'Không có quyền xoá / khôi phục';
+  -- 20/11: Sales chỉ được XOÁ 1 báo giá (scope quote) của khách mình phụ trách vào ngày báo giá
+  -- (bảng gán Sales; khách chưa từng gán -> crm_customers.sales_owner) hoặc báo giá do chính mình lưu.
+  -- Không khôi phục, không bảng nào khác, không xoá kết quả TRÚNG. Dòng trong plan còn được đối chiếu đúng DB ở dưới.
+  if p_action<>'delete' or coalesce(p_plan->>'scope','')<>'quote'
+     or not exists(select 1 from public.crm_users where username=p_actor and upper(coalesce(active,'Y')) not in ('N','FALSE','0') and role='Sales')
+     or jsonb_typeof(p_plan->'deletes')<>'object'
+     or jsonb_typeof(coalesce(p_plan->'deletes'->'crm_quotations_log','null'::jsonb))<>'array'
+     or exists(select 1 from jsonb_object_keys(p_plan->'deletes') k where k not in ('crm_quotations_log','crm_quote_outcomes'))
+     or exists(select 1 from jsonb_object_keys(coalesce(p_plan->'updates','{}'::jsonb)) k where k<>'crm_projects')
+     or exists(select 1 from jsonb_array_elements(p_plan->'deletes'->'crm_quotations_log') q
+               where coalesce(q.value->>'created_by','')<>p_actor and not (
+                 case when exists(select 1 from public.crm_sales_assignments a where lower(btrim(a.customer))=lower(btrim(q.value->>'customer')))
+                 then exists(select 1 from public.crm_sales_assignments a where lower(btrim(a.customer))=lower(btrim(q.value->>'customer')) and a.sales_user=p_actor
+                        and left(coalesce(a.from_date,''),10)<=left(coalesce(q.value->>'date',''),10)
+                        and (nullif(btrim(coalesce(a.to_date,'')),'') is null or left(a.to_date,10)>=left(coalesce(q.value->>'date',''),10)))
+                 else exists(select 1 from public.crm_customers c where lower(btrim(c.short_name))=lower(btrim(q.value->>'customer')) and c.sales_owner=p_actor) end))
+     or exists(select 1 from jsonb_array_elements(coalesce(p_plan->'deletes'->'crm_quote_outcomes','[]'::jsonb)) o
+               where o.value->>'status'='won' or lower(btrim(o.value->>'customer')) not in
+                 (select lower(btrim(q.value->>'customer')) from jsonb_array_elements(p_plan->'deletes'->'crm_quotations_log') q))
+  then
+   raise exception 'Không có quyền xoá / khôi phục';
+  end if;
  end if;
  perform pg_advisory_xact_lock(hashtext('crm_rename_customer_po'));
  perform set_config('crm.recovery_operation',p_id::text,true);
