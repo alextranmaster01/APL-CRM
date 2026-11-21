@@ -1888,6 +1888,12 @@ def _render():
     _img_on = bool(params.get("image"))
     q_imgs = lambda qdf: quote_line_images(qdf, st.session_state.setdefault("_q_img_cache", {})) if _img_on else {}   # ảnh đã tải giữ lại cho lần xuất sau
 
+    def customer_item_rows(qdf):
+        fields = ["Item name", "Item code", "Specs"]
+        data = qdf.reindex(columns=fields)
+        clean = [quote_item_fields(*values) for values in data.itertuples(index=False, name=None)]
+        return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
+
     def build_quote_workbook(qdf):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
         Đã chọn pháp nhân + có form QUOTE-<PN> -> điền form của pháp nhân (theo nhãn / tên cột).
@@ -1920,6 +1926,7 @@ def _render():
                                                                    add_images=_img_on))), f"form pháp nhân {entity}"
             st.warning(f"⚠️ Chưa có form báo giá của pháp nhân {entity} (Master data › Template, tên QUOTE-{entity}) "
                        + ("hoặc không tải được từ Drive" if ent_id else "") + " – đang xuất form mặc định.")
+        qdf = customer_item_rows(qdf)
         if not df_tmpl.empty and {"template_name", "file_id"}.issubset(df_tmpl.columns):
             m = df_tmpl[df_tmpl['template_name'].astype(str).str.contains("AAA-QUOTATION", case=False, na=False)]
             if not m.empty: tmpl_id = safe_str(m.iloc[-1]['file_id'])
@@ -2054,7 +2061,7 @@ def _render():
             valid_cols = [c for c in CUSTOMER_COLS if c in st.session_state.quote_df.columns]
             if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
                 valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
-            df_review = st.session_state.quote_df[valid_cols].copy()
+            df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
             total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
             total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
             for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:

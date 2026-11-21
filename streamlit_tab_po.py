@@ -1196,7 +1196,8 @@ def _render():
         if po_state.get("_po_doc_err"):
             st.warning(f"⚠️ {po_state.pop('_po_doc_err')} – thêm tay ở Hóa đơn & Chứng từ.")
 
-        if (not saved_before or supplier_pending) and b_all.button("💾 Lưu PO (đầy đủ)", type="primary", key="btn_confirm_po", width="stretch",
+        # 21/11 anh Alex: chức năng lấy main làm chuẩn -> luôn có Lưu PO (ghi đè được) và Đặt hàng NCC như main
+        if b_all.button("💾 Lưu PO (đầy đủ)", type="primary", key="btn_confirm_po", width="stretch",
                         help="Lưu PO khách + tách PO NCC + chi phí + tracking"):
             if check_ready(need_supplier=True) and not _blocked():
                 try:
@@ -1239,7 +1240,7 @@ def _render():
                     st.session_state["_po_clean_sig"] = po_editor_sig(_df)
                     st.toast(f"Đã cập nhật chi phí PO {_cur}: lãi {_old:,.0f} → {_new:,.0f} VND. Tab Chi phí, Dashboard đã dùng số mới.", icon="✅")
                 except Exception as e: st.error(f"Lỗi lưu chi phí: {e}")
-        if supplier_pending and b_ncc.button("🏭 Đặt hàng NCC (link sang chi phí)", key="btn_po_ncc_only", width="stretch",
+        if b_ncc.button("🏭 Đặt hàng NCC (link sang chi phí)", key="btn_po_ncc_only", width="stretch",
                         help="Chỉ tách & đặt PO cho từng NCC + lưu chi phí (Dashboard). Không lưu PO khách vào doanh số."):
             if check_ready(need_supplier=True):
                 try:

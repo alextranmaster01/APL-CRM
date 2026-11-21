@@ -6019,6 +6019,30 @@ def xl_insert_rows(ws, at, k, style_row=None):
                 if ws.cell(style_row, c).has_style: ws.cell(rr, c)._style = _copy(ws.cell(style_row, c)._style)
             for mr in same: ws.merge_cells(start_row=rr, start_column=mr.min_col, end_row=rr, end_column=mr.max_col)
 
+def quote_item_fields(name, code, specs):
+    """Prepare customer-facing item fields without changing the saved row."""
+    from unicodedata import normalize
+
+    def key(value):
+        return " ".join(normalize("NFC", value).casefold().split())
+
+    name, code, specs = map(safe_str, (name, code, specs))
+    # Older repair quotes can have the entire description in the code field.
+    if not name and re.match(r"^(?:dịch vụ\b|sửa chữa\b|repair\s)", code, re.I):
+        name, code = code, ""
+
+    # Older rows may already contain a description joined to itself.
+    parts = re.split(r"\s+·\s+", name)
+    if len(parts) == 2 and key(parts[0]) == key(parts[1]):
+        name = parts[0]
+
+    if key(code) == key(name):
+        code = ""
+    if key(specs) in (key(name), key(code)):
+        specs = ""
+    return name, code, specs
+
+
 def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     """Điền file mẫu báo giá của pháp nhân. data = bytes .xlsx mẫu. info: quote_no, date (date), valid_days, customer {short, name, name_vn,
     address, address2, contact, phone, is_epe}, leadtime, prepared_by, known_shorts. lines: [{name, code, specs, qty, unit, price, leadtime,
@@ -6136,15 +6160,16 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 cell.value = v
     # 4) Ghi dòng hàng (thiếu cột Mã / Specs -> gộp sang cột có sẵn, không mất thông tin)
     C = {f: L(c) for f, c in cols.items()}
+    description_cols = {cols[f] for f in ("name", "code", "specs") if f in cols}
     cust = info.get("customer") or {}
     for i, ln in enumerate(lines):
         r = start + i
-        name, code, specs = safe_str(ln.get("name")), safe_str(ln.get("code")), safe_str(ln.get("specs"))
+        name, code, specs = quote_item_fields(ln.get("name"), ln.get("code"), ln.get("specs"))
+        for region in list(ws.merged_cells.ranges):
+            if region.min_row == r == region.max_row and sum(region.min_col <= c <= region.max_col for c in description_cols) > 1:
+                ws.unmerge_cells(str(region))
         def join(*xs):
-            out = []
-            for x in xs:
-                if x and not any(norm_key(x) in norm_key(o) for o in out): out.append(x)
-            return " / ".join(out)
+            return " / ".join(x for x in xs if x)
         if "code" not in cols:
             if "specs" in cols: specs = join(code, specs)
             else: name = join(name, code, specs)
