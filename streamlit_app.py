@@ -11094,7 +11094,8 @@ def my_work_items(qk):
         n_dot = collections.Counter(po_key(r.get("supplier_po")) for r in late + near)   # nhiều đợt trả của 1 PO NCC -> 1 dòng (đợt gấp nhất)
         from erp_supplier_settle import paid_pct as _sp_pct   # 21/11: % đã trả đọc từ sổ Trả NCC (ghi ở Chi phí hay Trả NCC đều như nhau)
         _sp_by = {}
-        for r in _sp_all: _sp_by.setdefault(po_key(r.get("supplier_po")), []).append(r)
+        for r in _sp_all:
+            if isinstance(r, dict): _sp_by.setdefault(po_key(r.get("supplier_po")), []).append(r)
         for r, lv in [(r, "bad") for r in late] + [(r, "warn") for r in near]:
             n = n_dot[po_key(r.get("supplier_po"))]
             _p = _sp_pct(_sp_by.get(po_key(r.get("supplier_po")), []))
