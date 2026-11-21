@@ -1,6 +1,7 @@
 import os, sys, json
 from urllib.parse import urlencode
 os.environ["CRM_DEMO"]="1"
+os.environ["CRM_TAB_FRAGMENT"]="1"   # 21/11: fragment tắt mặc định (crm_tab_fragment.py) – test này kiểm đường bật thử nghiệm
 sys.path.insert(0,"tests-audit")
 import _ramdb as fake, supabase
 supabase.create_client=fake.create_client
@@ -56,3 +57,4 @@ with patch.object(LocalScriptRunner,"run",run):
     row=at.session_state["quote_df"].iloc[0]
     assert row["Total price(VND)"]==400000 and row["Buyer(%)"]==40000, row
     print("PASS: quote price + cost updated in fragment, amount and buyer cost recomputed")
+os.environ.pop("CRM_TAB_FRAGMENT", None)   # không để lọt sang test khác
