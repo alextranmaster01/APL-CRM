@@ -22,7 +22,8 @@ class SearchWiringTests(unittest.TestCase):
                  'NAV_PAGES':{p for _,_,p in SOURCES},'can':lambda p:True,
                  'safe_str':lambda v: '' if v is None else str(v),
                  'norm_key':key,'po_key':key,'_gs_groups':lambda:[],
-                 'fetch_all_rows':lambda t:self.db.get(t,[]),'global_search':lambda q:[],
+                 'fetch_all_rows':lambda t:self.db.get(t,[]),
+                 'fetch_rows':lambda t,cols=None,filters=None:[r for r in self.db.get(t,[]) if all(r.get(k)==v for k,v in (filters or {}).items())],'global_search':lambda q:[],
                  'customer_match':lambda a,b:key(a)==key(b)}
         exec(compile(ast.Module(self.nodes,[]),'streamlit_app.py','exec'),self.ns)
     def test_header_finds_unopened_sources_from_every_active_page(self):

@@ -69,7 +69,7 @@ if not getattr(c, "_seeded", False):
                          "qty": q, "unit_price": up, "total_price_vnd": q * up, "profit_vnd": int(q * up * 0.2), "config_data": "{}"})
         trk += [{"id": 900 + 2 * k, "po_no": po, "partner": cu, "status": "Ordered", "order_type": "KH", "last_update": "10/11/2026", "eta": "10/12/2026"},
                 {"id": 901 + 2 * k, "po_no": spo, "partner": sup, "status": ["Ordered", "Shipping", "Arrived"][k], "order_type": "NCC", "last_update": "10/11/2026", "eta": "10/12/2026"}]
-        pay.append({"id": 950 + k, "po_no": po, "partner": cu, "payment_status": "Đợi xuất hóa đơn", "eta_payment": "", "delivered_date": "12/11/2026", "amount": tot, "source": "giao hàng"})
+        pay.append({"id": 950 + k, "po_no": po, "invoice_no": "", "partner": cu, "payment_status": "Đợi xuất hóa đơn", "eta_payment": "", "delivered_date": "12/11/2026", "amount": tot, "source": "giao hàng"})
         spay.append({"id": 980 + k, "supplier_po": spo, "supplier": sup, "customer": cu, "customer_po": po, "stage": "Trả 100%", "percent": 100, "currency": "RMB",
                      "amount_fc": 600 * 3, "amount_vnd_est": 600 * 3 * 3600, "due_date": "15/11/2026", "status": "Chờ trả", "created_by": "audit_gd"})
     db["db_customer_orders"], db["db_supplier_orders"], db["crm_tracking"], db["crm_po_follow"] = co, so, trk, fol

@@ -11,7 +11,7 @@ def render(app_globals):
 
 
 def _render():
-    from crm_tab_fragment import rerun_local
+    from crm_tab_fragment import crm_tab_fragment, rerun_local
     global CUSTOMER_COLS, FORMULA_HELP, PN_MATCH_TAG, QUOTE_MODES, ROUND_OPTS, _, _B, _F
     global _V, _age, _all, _all_drafts, _apm, _auto, _buy, _bv
     global _c, _cfg_bar, _cfg_left, _cfg_rows, _cheapest, _cidx, _custs_h, _cut
@@ -415,7 +415,8 @@ def _render():
             if not st.session_state.get("qh_sel"):
                 h_view, h_search = _history_view.tabs(["📂 Danh sách báo giá", "🔎 Tra cứu & trạng thái"])
     if _q_panel and not st.session_state.get("qh_sel"):
-        with h_search:
+        @crm_tab_fragment(enabled_by_default=True)
+        def _render_history_search():
             c_src1, c_src2 = st.columns(2)
             search_kw = c_src1.text_input("Nhập từ khóa", help="Tìm kiếm trong lịch sử")
             with c_src2.popover("Thao tác khác"):
@@ -478,6 +479,9 @@ def _render():
                     except Exception as e: st.error(f"Lỗi file: {e}")
                 if results: st.dataframe(pd.DataFrame(results), width="stretch")
                 else: st.caption("Không tìm thấy kết quả.")
+
+        with h_search:
+            _render_history_search()
 
     if _q_panel:
         with (h_view if not st.session_state.get("qh_sel") else _history_view):
