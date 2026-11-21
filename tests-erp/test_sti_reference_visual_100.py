@@ -208,6 +208,8 @@ DATA_CHANGES_20261106 = {
     "render_delivery_batch_preview", "invoice_waiting", "po_follow_groups", "stock_reconcile",
     # 20/11 tách tab (#341/#342): chuyển vào streamlit_tab_issue.py / streamlit_tab_repair.py, thân hàm giữ nguyên (ghép ngược AST)
     "issue_changes", "repair_image_bytes", "repair_stage", "repair_warranty", "save_repair_job", "validate_repair",
+    # 21/11 trả NCC ngay ở tab Chi phí = ghi sổ Trả NCC gốc, % đã trả (erp_supplier_settle, tests/test_supplier_settle.py)
+    "supplier_settle_ctx", "supplier_pay_status",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
