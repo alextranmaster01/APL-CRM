@@ -227,6 +227,42 @@ def allocate_shipping(items, actual):
         item['_expense_ship'] = True
     return items
 
+# 21/11 anh Alex: Comm (hoa hồng End user + Buyer) mặc định LẤY SỐ BÁO GIÁ (bảng chi phí PO), không trừ lần 2.
+# Cần đối soát -> ghi khoản "Comm" gắn PO ở sổ chi phí: số đó THAY End user + Buyer của báo giá (lãi, Net Profit, thực chi dùng số mới).
+COMM = 'Comm'
+COMM_COLS = ('End user(%)', 'Buyer(%)')
+
+def comm_rows(rows):
+    """{(khách, PO): [dòng Comm thực tế]}: Comm gắn PO khách, hạch toán Chi bổ sung."""
+    key = lambda v: str(v or '').strip().casefold()
+    out = {}
+    for r in rows:
+        if r.get('category') == COMM and r.get('scope') == ADDITIONAL and str(r.get('customer_po') or '').strip() \
+                and str(r.get('customer') or '').strip() not in ('', COMPANY):
+            out.setdefault((key(r['customer']), key(r['customer_po'])), []).append(r)
+    return out
+
+def comm_estimate(items):
+    """Comm theo báo giá của 1 PO = Σ End user + Buyer (VND) các item; thiếu số -> None."""
+    tot = Decimal(0)
+    for it in items or []:
+        for c in COMM_COLS:
+            n = _money(it.get(c))
+            if n is None: return None
+            tot += n
+    return tot if items else None
+
+def comm_adjustment(rows, hist, year=None):
+    """Phần Comm báo giá được thay bằng Comm thực tế -> (cộng lại vào lãi, {(khách, PO): Comm báo giá}). Tính 1 lần, năm của khoản Comm đầu tiên."""
+    key = lambda v: str(v or '').strip().casefold()
+    back, per = Decimal(0), {}
+    for (c, p), rs in comm_rows(rows).items():
+        est = comm_estimate(_items([h for h in hist if key(h.get('customer')) == c and key(h.get('quote_no')) == p]))
+        if est is None: continue   # PO chưa có bảng chi phí: Comm ghi sổ là chi bổ sung bình thường
+        per[(c, p)] = est
+        if not year or min(str(r['expense_date']) for r in rs)[:4] == str(year): back += est
+    return back, per
+
 def profit_adjustment(rows, hist, year=None):
     """Reverse an estimate once, in the first finalized actual-cost period."""
     totals, _ = summarize(rows, year)
@@ -245,7 +281,7 @@ def profit_adjustment(rows, hist, year=None):
         first = min(str(r['expense_date']) for r in costs)
         if not year or first[:4] == str(year): delta += estimate
         delta -= sum((number(r['amount']) for r in costs if not year or str(r['expense_date'])[:4] == str(year)),Decimal(0))
-    return delta
+    return delta + comm_adjustment(rows, hist, year)[0]   # 21/11: Comm thực tế thay số báo giá (Chi phí, Dashboard cùng 1 hàm)
 
 # Chi phí chuẩn bắt buộc lấy từ bảng chi phí từng PO (full_data). Các khoản này ĐÃ nằm trong profit_vnd,
 # nên Net Profit = Doanh thu − Tổng chi phí phải trả = Σ lãi PO − chi bổ sung ± (vận chuyển thực tế − tạm tính).
@@ -333,10 +369,11 @@ def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):
     except (ValueError, KeyError, TypeError, InvalidOperation) as exc:
         ship, ship_error = Decimal(0), str(exc)
     po_cost = sum(total[l] for l, _ in PO_PARTS) - total['Hoàn lại (payback)']
-    cost = po_cost + scopes[ADDITIONAL] - ship
+    comm_back, comm_po = comm_adjustment(exp, [h for g in groups.values() for h in g['rows']], year) if not ship_error else (Decimal(0), {})
+    cost = po_cost + scopes[ADDITIONAL] - ship   # ship đã gồm phần Comm thực tế (profit_adjustment)
     net = total['Doanh thu'] - cost
     complete = not missing and not ship_error
-    return dict(net_theory=net - total['Lãi PO'] + total['Lãi lý thuyết'], total=total, po_rows=po_rows, missing=missing, scopes=scopes, groups=by_group, ship_delta=ship, extra=split_additional(exp, year),
+    return dict(comm_back=comm_back, comm_po=comm_po, net_theory=net - total['Lãi PO'] + total['Lãi lý thuyết'], total=total, po_rows=po_rows, missing=missing, scopes=scopes, groups=by_group, ship_delta=ship, extra=split_additional(exp, year),
                 ship_error=ship_error, po_cost=po_cost, cost=cost, net=net, complete=complete,
                 final=complete and not scopes[PENDING], n_po=len(po_rows))
 
@@ -426,7 +463,8 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
             st.info(f"Còn {_vnd(rep['scopes'][PENDING])} VND chờ đối soát: Net Profit chưa chốt.")
         lines = [(l + (' (theo giá khai HQ)' if l in ('Thuế NK', 'VAT NK') else ''), t[l], 'Duty = D×T, VAT = (D+Duty)×V×(1−R), D = P(1−M)/(1+T)' if l in ('Thuế NK', 'VAT NK')
                   else 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
-        lines += [('Điều chỉnh vận chuyển thực tế', -rep['ship_delta'], 'Bill thực thay số tạm tính'),
+        lines += [('Điều chỉnh vận chuyển thực tế', -(rep['ship_delta'] - rep['comm_back']), 'Bill thực thay số tạm tính'),
+                  ('Comm thực tế thay số báo giá', -rep['comm_back'], 'Comm ghi ở sổ gắn PO thay End user + Buyer của báo giá'),
                   ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
                   ('Chi phí phát sinh · đơn hàng', rep['extra'][FOR_PO], 'Chia xuống item theo trị giá, trừ lãi PO'),
                   ('Chi phí phát sinh · riêng khách', rep['extra'][FOR_CUS], 'Không gắn PO, trừ lãi khách'),
@@ -455,7 +493,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
             ctx = {'args': (client, insert, refresh, user, today, io, base64), 'customers': all_names, 'pos': po_map, 'settle': settle}
             if st.session_state.get('_exp_sup_msg'): st.success(st.session_state.pop('_exp_sup_msg'))
             _cost_drill(st, pd, rep['po_rows'], [r for r in saved if not customers_pick or key(r['customer']) in {key(c) for c in customers_pick}],
-                        year, ctx, rep['ship_delta'], show_company=not customers_pick)
+                        year, ctx, rep['ship_delta'], show_company=not customers_pick, comm=rep['comm_po'])
     else:
         st.caption('Vai trò này xem và nhập sổ chi phí; tổng chi phí PO và Net Profit chỉ hiện cho người có quyền xem giá vốn + giá bán.')
         tab_exp, tab_new = st.tabs(['Sổ chi phí phát sinh', 'Nhập chi phí'])
@@ -530,7 +568,7 @@ def allocate_extra(items, extra):
         share = min(share, extra - done); done += share; out.append(share)
     return out
 
-def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0), show_company=True):
+def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0), show_company=True, comm=None):
     """Chi phí theo khách: bảng khách (có cột Chi phí riêng khách) → tick khách: 2 mục xổ xuống "Chi phí PO" (tìm/nhập PO, tick PO ra item)
     và "Chi phí khách hàng"; cuối tab: "Chi phí chung công ty" + Net Profit từng tháng. Tick mới mở, bỏ tick ẩn hết bảng con."""
     key = lambda v: str(v or '').strip().casefold()
@@ -540,7 +578,7 @@ def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0)
     by_po, by_cus, co_rows = _extra_by(expenses, year)
     def po_line(r):
         ok = r['Tình trạng'] == 'Đủ'
-        add = by_po.get((key(r['Khách hàng']), key(r['PO khách'])), Decimal(0))
+        add = by_po.get((key(r['Khách hàng']), key(r['PO khách'])), Decimal(0)) - (comm or {}).get((key(r['Khách hàng']), key(r['PO khách'])), Decimal(0))   # 21/11: Comm thực tế thay số báo giá
         line = {'PO khách': r['PO khách'], 'Ngày': r['Ngày'], 'Tình trạng': r['Tình trạng'],
                 'Trị giá PO': float(r['Doanh thu']) if ok else None}
         for c in DRILL_COST: line[c] = float(r[c]) if ok else None
@@ -610,6 +648,7 @@ def _customer_panel(st, pd, cus, row, lines, raw_rows, expenses, year, ctx):
                             cfg={'Đã trả NCC': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)} if _st else None)
                 if j is not None:
                     _po_items(st, pd, shown[j], raw_rows)
+                    if ctx: _comm_edit(st, cus, shown[j], expenses, ctx)
                     if ctx and ctx.get('settle'): _supplier_settle(st, pd, cus, shown[j]['PO khách'], ctx['settle'], ctx['args'][4])
             if ctx:
                 st.markdown('**➕ Thêm chi phí cho PO** (chọn PO có sẵn hoặc gõ số PO mới)')
@@ -656,7 +695,7 @@ def _company_panel(st, pd, po_rows, expenses, co_rows, year, ctx, ship_delta):
                 m = get(str(r['expense_date'])[:7])
                 m['Chi phí chung' if cost_level(r) == FOR_CO else 'Lãi khách'] += (number(r['amount']) if cost_level(r) == FOR_CO else -number(r['amount']))
         rows = [{**m, 'Net Profit tháng': m['Lãi khách'] - m['Chi phí chung']} for _, m in sorted(months.items(), reverse=True)]
-        if ship_delta: rows.append({'Tháng': 'Điều chỉnh vận chuyển thực tế', 'Lãi khách': ship_delta, 'Chi phí chung': Decimal(0), 'Net Profit tháng': ship_delta})
+        if ship_delta: rows.append({'Tháng': 'Điều chỉnh vận chuyển / Comm thực tế', 'Lãi khách': ship_delta, 'Chi phí chung': Decimal(0), 'Net Profit tháng': ship_delta})
         if rows:
             rows.append({'Tháng': 'TỔNG', **{c: sum(r[c] for r in rows) for c in ('Lãi khách', 'Chi phí chung', 'Net Profit tháng')}})
             st.dataframe(pd.DataFrame([{c: (float(v) if isinstance(v, Decimal) else v) for c, v in r.items()} for r in rows]), hide_index=True, width='stretch',
@@ -742,6 +781,8 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     scope = c8.selectbox('Hạch toán', SCOPES, index=SCOPES.index(scope0), key=k(f'scope_{cat}_{bool(po)}'),
                          help='Chi bổ sung: trừ vào Net Profit. Chờ đối soát: chưa chốt. Vận chuyển thực tế: thay cước tạm tính của PO.')
     total = Decimal(str(qty)) * Decimal(str(price))
+    if cat == COMM and str(po).strip() and scope == ADDITIONAL:
+        st.caption('Bước tiếp: Comm gắn PO = số THỰC TẾ, thay End user + Buyer của báo giá (không trừ lãi 2 lần). Chưa ghi thì lãi dùng số báo giá.')
     c8.caption(f'Thành tiền: **{money(total)} VND** ({money_short(total)})')
     ref = c9.text_input('Số bill / tham chiếu', key=k('ref'), placeholder='không bắt buộc')
     bill = c10.file_uploader('Ảnh bill (không bắt buộc)', type=['png', 'jpg', 'jpeg'], key=k(f'bill_{nonce}'))
@@ -953,3 +994,36 @@ def _supplier_settle(st, pd, cus, cpo, settle, today):
         ok, msg = settle['pay'](g, pick if labels else None, actual, day, ref, bills, cus, cpo)
         (st.success if ok else st.error)(msg)
         if ok: st.session_state['_exp_sup_msg'] = msg; st.rerun()
+
+def _comm_edit(st, cus, line, expenses, ctx):
+    """21/11 anh Alex: Comm mặc định = số báo giá (End user + Buyer). Cần đối soát: tìm PO ở đây, sửa số Comm thực tế, Lưu.
+    Lưu = ghi 1 khoản Comm gắn PO (Chi bổ sung, thay số báo giá); khoản Comm cũ của PO chuyển 'Đã trong giá vốn PO' (giữ nhật ký, không trừ 2 lần)."""
+    if line.get('Tình trạng') != 'Đủ': return
+    key = lambda v: str(v or '').strip().casefold()
+    client, insert, refresh, user, today = ctx['args'][:5]
+    po = line['PO khách']
+    est = Decimal(str(round((line.get('End user') or 0) + (line.get('Buyer') or 0))))
+    old = comm_rows(expenses).get((key(cus), key(po)), [])
+    cur = sum((number(r['amount']) for r in old), Decimal(0)) if old else None
+    kk = f"exp_comm_{key(cus)}_{key(po)}"
+    with st.container(horizontal=True, vertical_alignment='bottom', gap='small'):
+        val = st.number_input(f"💼 Comm PO {po} (VND)", min_value=0.0, step=100000.0, format='%.0f', key=kk,
+                              value=float(cur if cur is not None else est), width=260,
+                              help='Mặc định = End user + Buyer của báo giá. Sửa khi Comm thực tế khác; lãi, Net Profit, Dashboard dùng số mới.')
+        go = st.button('💾 Lưu Comm', key=kk + '_save', width='content')
+    st.caption(f"Báo giá: {money(est)} VND · đang dùng: **{money(cur if cur is not None else est)} VND** ({'thực tế đã sửa' if cur is not None else 'số báo giá'})")
+    if not go: return
+    new = Decimal(str(round(val)))
+    if new == (cur if cur is not None else est): st.info('Không có thay đổi.'); return
+    try:
+        if old:   # khoản cũ không còn tính (giữ nhật ký): chuyển Đã trong giá vốn PO
+            client.rpc('crm_reconcile_company_expenses', {'p_rows': [{'id': r['id'], 'scope': r['scope']} for r in old],
+                                                          'p_scope': INCLUDED, 'p_actor': user}).execute()
+        rows = normalize([{'Chi phí cho': FOR_PO, 'Ngày chi': today.isoformat(), 'Tên khách hàng': cus, 'Nhóm khoản chi': COMM, 'Phân loại': COMM,
+                           'Chi tiết': f"Comm thực tế PO {po} (sửa {datetime.now():%d/%m %H:%M:%S})", 'Số lượng': 1, 'Số tiền': str(new),
+                           'Hạch toán': ADDITIONAL, 'Tham chiếu PO/bill': f'Comm PO {po}', 'PO khách': po}])
+    except Exception as exc:
+        st.error(f'Chưa lưu Comm: {str(exc)[:200]}. Khoản Comm cũ thiếu tham chiếu thì đổi hạch toán ở thẻ Sổ chi phí phát sinh.'); return
+    if _save_batch(st, client, insert, refresh, user, rows):
+        st.session_state['_exp_sup_msg'] = f"Đã lưu Comm PO {po}: {money(new)} VND (báo giá {money(est)}). Lãi, Net Profit, Dashboard dùng số mới."
+        refresh(); st.rerun()
