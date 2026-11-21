@@ -70,6 +70,25 @@ if hdr:
     lines = [r for r in ws.iter_rows(values_only=True) if any("Nozzle" in str(c) for c in r)]
     res["3_file_du_code_specs"] = [(r[ci], r[si]) for r in lines] == [("Nozzle 2.0/4.5", "Nozzle 2.0/4.5"), ("Nozzle 2.4/5.0", "Nozzle 2.4/5.0")]
 else: res["3_file_du_code_specs"] = False
+# 4) Ca thật 21/11: LƯU BG hôm nay tự thêm dòng Kho "Nozzle 2.0/4.5" (khớp tuyệt đối) -> khung ⚖️ vẫn phải hiện giá cũ + lịch sử PO/BG
+for n, i in (("Nozzle 2.0/4.5", 21999), ("Nozzle 2.4/5.0", 22000)):
+    db["crm_purchases"].append({"id": i, "item_code": n, "item_name": n, "specs": n, "buying_price_rmb": 330.0, "exchange_rate": 4000.0, "buying_price_vnd": 1320000.0,
+                                "supplier_name": "01 AP TC SOURCE", "customer": "AJAX", "po_no": "", "created_at": "2026-11-21T08:30:20",
+                                "note": "Giá NCC mới 21/11/2026 – BG NEXGA-ERSA NOZZLE-20261121 (alex)"})
+a.session_state["quote_df"] = pd.DataFrame([{"Select": False, "No": i + 1, "Item code": n, "Item name": n, "Specs": n, "Q'ty": q}
+                                            for i, (n, q) in enumerate([("Nozzle 2.0/4.5", 3), ("Nozzle 2.4/5.0", 1)])])
+for j, r in enumerate(db.get("crm_quotations_log", [])): r.setdefault("winrate_row_id", 10000 + j)   # RAM DB: dòng XUẤT vừa lưu chưa có cột này
+a.session_state["_q_buyopt"] = {}; a.session_state["_buyopt_decided"] = set()
+a.run(); btn("btn_q_man_add").click(); a.run()
+opt = next((d.value for d in a.get("arrow_data_frame") if "Nguồn" in getattr(d.value, "columns", [])), None)
+if opt is None:
+    eds = [e for e in a.get("data_editor")] if hasattr(a, "get") else []
+opt_txt = opt.to_string() if opt is not None else " ".join(str(getattr(e, "value", "")) for e in a.get("data_editor"))
+print(opt_txt[:2000])
+res["4_co_khung_chon_gia"] = any(b.key == "btn_buyopt_yes" for b in a.button)
+res["4_hien_gia_cu_po_ncc_bg_kho"] = all(t in opt_txt for t in ("PO NCC 01APTC-KCHE4-1-1", "Kho 23/09/2026", "21/11/2026"))
+res["4_lich_su_po_bg"] = "PO VTN00001451" in opt_txt and "BG NEXGA-BG261101-01-20261101-R1" in opt_txt
+res["4_don_gia_da_bao"] = all(round(float(r["Unit price(VND)"])) == 3500000 for r in a.session_state["quote_df"].to_dict("records"))
 res["khong_loi"] = not a.exception
 print(json.dumps(res, ensure_ascii=False, indent=1)); print("errors:", [str(e.value)[:200] for e in a.error], [str(e.message)[:300] for e in a.exception])
 sys.exit(0 if all(res.values()) else 1)
