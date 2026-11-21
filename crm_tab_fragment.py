@@ -1,13 +1,20 @@
 """Bound Streamlit widget reruns to one active CRM page.
 
 Explicit navigation, permissions and app refresh still use a full rerun.
+
+21/11/2026 (anh Alex: "ấn không nhận số"): TẮT mặc định. Chạy trong st.fragment làm mất lựa chọn của ô
+(vd chọn VAT % lần đầu sau khi dán hàng vào bảng -> ô tự về 0, phải chọn lại). Main chạy lại cả trang
+và không lỗi -> staging theo main. Chỉ bật lại để thử nghiệm: biến môi trường CRM_TAB_FRAGMENT=1.
 """
+import os
 from functools import wraps
 from inspect import signature
 from time import monotonic
 
 
 def crm_tab_fragment(render):
+    if os.environ.get("CRM_TAB_FRAGMENT") != "1":
+        return render
     sig = signature(render)
 
     @wraps(render)
@@ -65,7 +72,7 @@ def crm_tab_fragment(render):
 def rerun_local(st):
     """Refresh the page fragment, falling back for initial/full runs."""
     from streamlit.errors import StreamlitAPIException
-    if st.session_state.get("_pending_nav"):
+    if st.session_state.get("_pending_nav") or os.environ.get("CRM_TAB_FRAGMENT") != "1":
         st.rerun()
     try:
         st.rerun(scope="fragment")
