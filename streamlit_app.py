@@ -17040,29 +17040,9 @@ if t3:
 
     # Manual and imported lines use the same canonical working table below.
     def quote_price_sources(cur_quote=""):
-        """Dòng giá chuẩn hoá cho PH.price_history: Kho (crm_purchases) + PO NCC (db_supplier_orders) + Lịch sử BG (crm_quotations_log, trừ chính BG đang soạn)."""
-        rows, base = [], quote_base(cur_quote).upper()
-        for i, k in enumerate(fetch_all_rows("crm_purchases")):
-            _kn = safe_str(k.get("note"))
-            if _kn.startswith("Giá NCC mới") and (kho_buy_vnd(k) <= 0 or (base and f"BG {base}" in _kn.upper())): continue   # bỏ dòng Kho do chính BG đang soạn tự lưu
-            rows.append({"src": "Kho", "id": k.get("id"), "ref": safe_str(k.get("po_no")), "date": kho_row_date(k), "order": i,
-                         "texts": [k.get(c) for c in ("item_code", "item_name", "specs", "hev_code", "imv_code")],
-                         "buy_rmb": to_float(k.get("buying_price_rmb")), "rate": to_float(k.get("exchange_rate")), "buy_vnd": kho_buy_vnd(k),
-                         "supplier": safe_str(k.get("supplier_name")), "sell": 0.0, "customer": safe_str(k.get("customer"))})
-        for i, o in enumerate(fetch_all_rows("db_supplier_orders")):
-            rmb, rate = to_float(o.get("buying_price_rmb")), to_float(o.get("exchange_rate"))
-            rows.append({"src": "PO NCC", "ref": safe_str(o.get("po_number")), "cust_po": safe_str(o.get("customer_po")), "date": parse_date(o.get("order_date")) or parse_date(o.get("created_at")), "order": i,
-                         "texts": [o.get(c) for c in ("item_code", "item_name", "specs")], "buy_rmb": rmb, "rate": rate,
-                         "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else to_float(o.get("buying_price_vnd")),
-                         "supplier": safe_str(o.get("supplier")), "sell": 0.0, "customer": safe_str(o.get("customer"))})
-        for i, h in enumerate(fetch_all_rows("crm_quotations_log")):
-            if base and quote_base(h.get("quote_no")).upper() == base: continue
-            rmb, rate = to_float(h.get("buying_price_rmb")), to_float(h.get("exchange_rate"))
-            rows.append({"src": "BG", "ref": safe_str(h.get("quote_no")), "date": parse_date(h.get("date")) or parse_date(h.get("created_at")), "order": i,
-                         "texts": [h.get(c) for c in ("item_code", "item_name", "specs", "cust_item_code")], "buy_rmb": rmb, "rate": rate,
-                         "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else to_float(h.get("buying_price_vnd")),
-                         "supplier": safe_str(h.get("supplier_name")), "sell": to_float(h.get("unit_price")), "customer": safe_str(h.get("customer"))})
-        return rows
+        """Dòng giá chuẩn hoá cho PH.price_history: Kho + PO NCC + Lịch sử BG (trừ chính BG đang soạn)."""
+        return PH.build_rows(fetch_all_rows("crm_purchases"), fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_quotations_log"),
+                             kho_date=kho_row_date, kho_vnd=kho_buy_vnd, parse_date=parse_date, num=to_float, exclude_quote=cur_quote)
 
     def quote_ph_options(hits, skip_ids=()):
         """Dòng lịch sử (Kho cũ / PO NCC / BG) -> phương án giá mua cho khung ⚖️ (cùng dạng dòng kho, có cột Nguồn)."""
@@ -18703,6 +18683,8 @@ if t4:
                     ordered_recs = fetch_all_rows("db_customer_orders")
                     alias_idx = build_alias_index()
                     has_price = lambda h: any(to_float(h.get(k)) > 0 for k in ("unit_price", "ap_price_vnd", "buying_price_vnd", "buying_price_rmb"))
+                    _po_ph_rows = PH.build_rows(master_recs, fetch_all_rows("db_supplier_orders"), po_quote_rows,
+                                                kho_date=kho_row_date, kho_vnd=kho_buy_vnd, parse_date=parse_date, num=to_float)
 
                     res_po, buy_choices = [], []
                     for i, r in enumerate(df_po.to_dict('records')):
@@ -18762,6 +18744,19 @@ if t4:
                             p_tax_ = to_float(hidden_cfg.get('tax', g_tax)) / 100.0; p_end_ = to_float(hidden_cfg.get('end', g_end)) / 100.0
                             p_buy_ = to_float(hidden_cfg.get('buy', g_buy)) / 100.0; p_vat_ = to_float(hidden_cfg.get('vat', g_vat)) / 100.0
                             p_mgmt_ = to_float(hidden_cfg.get('mgmt', g_mgmt)) / 100.0; p_pay_ = to_float(hidden_cfg.get('pay', g_pay)) / 100.0
+                        elif not match_master and match_status != "ambiguous" and not _source_quote_no and (_ph := PH.price_history(
+                                p_code, p_name, p_specs, _po_ph_rows, eff_cust)) and (_ph["buy"] or _ph["sell"]):
+                            # 21/11 anh Alex: PO NEXGA mã khách 000200118 "Nozzle 2.0/4.5 Vòi phun 3510" – tên khác Kho/BG -> tra theo quy cách/mã (Kho + PO NCC + Lịch sử BG)
+                            b, s_ = _ph["buy"], _ph["sell"]
+                            notes = []
+                            if b:
+                                ok = b["buy_rmb"] > 0 and b["rate"] > 0
+                                buy_rmb, ex_rate, buy_vnd = (b["buy_rmb"] if ok else 0.0), (b["rate"] if ok else 0.0), float(b["buy_vnd"])
+                                supplier = b["supplier"]
+                                notes.append(f"💡 Giá mua {(str(round(b['buy_rmb'], 2)) + ' RMB') if b['buy_rmb'] > 0 else fmt_num(b['buy_vnd'])} – {PH.source_label(b)}")
+                            if s_:
+                                unit_price = s_["sell"]; notes.append(f"💬 Đã báo {fmt_num(s_['sell'])} – {PH.source_label(s_)}")
+                            warning = " | ".join(notes)
                         elif match_master:
                             warning = "ℹ️ Chưa báo giá – giá mua lấy từ Kho"
                             supplier = safe_str(match_master.get('supplier_name')); leadtime = leadtime or safe_str(match_master.get('leadtime'))
