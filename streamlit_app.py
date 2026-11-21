@@ -6165,8 +6165,8 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         for region in list(ws.merged_cells.ranges):
             if region.min_row == r == region.max_row and sum(region.min_col <= c <= region.max_col for c in description_cols) > 1:
                 ws.unmerge_cells(str(region))
-        def join(*xs):
-            return " / ".join(x for x in xs if x)
+        def join(*xs):   # 21/11: mã/specs trùng tên thì ghi 1 lần (form thiếu cột Code/Specs)
+            return " / ".join(dict.fromkeys(x for x in xs if x))
         if "code" not in cols:
             if "specs" in cols: specs = join(code, specs)
             else: name = join(name, code, specs)

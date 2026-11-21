@@ -26,6 +26,13 @@ db.setdefault("crm_quotations_log", []).extend([
     {"id": 9002, "winrate_row_id": 9002, "history_id": "NEXGA-AJAX_1793552168_0a44aa", "date": "2026-11-01", "quote_no": "NEXGA-BG261101-01-20261101-R1", "customer": "NEXGA-AJAX",
      "item_code": "296767\n (Vòi phun 6767)", "item_name": "296767\n (Vòi phun 6767)", "specs": "Nozzle 2.4/5.0", "unit_price": 3500000, "qty": 1,
      "buying_price_rmb": 330, "buying_price_vnd": 1320000, "exchange_rate": 4000, "supplier_name": "01 AP TC SOURCE"}])
+import io, openpyxl
+SAVED = []                                   # bắt file Excel báo giá khi XUẤT (không cần Drive)
+_save = openpyxl.Workbook.save
+def _cap(self, f):
+    _save(self, f)
+    if isinstance(f, io.BytesIO): SAVED.append(f.getvalue())
+openpyxl.Workbook.save = _cap
 from streamlit.testing.v1 import AppTest
 res = {}
 a = AppTest.from_file("streamlit_app.py", default_timeout=300)
@@ -50,6 +57,19 @@ rv = next(d.value for d in a.dataframe if "Total price(VND)" in d.value.columns 
 print(rv.to_string())
 res["1_item_code_specs"] = list(rv["Item code"][:2]) == ["Nozzle 2.0/4.5", "Nozzle 2.4/5.0"] and list(rv["Specs"][:2]) == ["Nozzle 2.0/4.5", "Nozzle 2.4/5.0"]
 res["1_total_khong_none"] = "None" not in rv.iloc[-1].astype(str).tolist() and not rv.iloc[-1].isna().any()
+# 3) XUẤT BÁO GIÁ: file Excel hiện đủ như bảng review (Item code + Specs)
+btn("📤 XUẤT BÁO GIÁ").click(); a.run()
+if not SAVED: a.run()
+ws = openpyxl.load_workbook(io.BytesIO(SAVED[-1])).active if SAVED else None
+rows = [[c for c in r if c is not None] for r in ws.iter_rows(values_only=True)] if ws else []
+print([r for r in rows if any("Nozzle" in str(c) for c in r)])
+hdr = next((r for r in ws.iter_rows(values_only=True) if "Specs" in [str(c) for c in r]), None) if ws else None
+res["3_xuat_file"] = bool(SAVED)
+if hdr:
+    ci, si = [str(c) for c in hdr].index("Item code"), [str(c) for c in hdr].index("Specs")
+    lines = [r for r in ws.iter_rows(values_only=True) if any("Nozzle" in str(c) for c in r)]
+    res["3_file_du_code_specs"] = [(r[ci], r[si]) for r in lines] == [("Nozzle 2.0/4.5", "Nozzle 2.0/4.5"), ("Nozzle 2.4/5.0", "Nozzle 2.4/5.0")]
+else: res["3_file_du_code_specs"] = False
 res["khong_loi"] = not a.exception
 print(json.dumps(res, ensure_ascii=False, indent=1)); print("errors:", [str(e.value)[:200] for e in a.error], [str(e.message)[:300] for e in a.exception])
 sys.exit(0 if all(res.values()) else 1)
