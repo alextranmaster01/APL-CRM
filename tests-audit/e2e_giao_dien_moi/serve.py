@@ -10,11 +10,29 @@ supabase.create_client = fake.create_client
 c = fake.create_client(); db = c.db
 if not getattr(c, "_seeded", False):
     c._seeded = True
-    def rpc(self):
-        if self.name == "crm_recovery_generation": return fake.Res("ram-0")
+    import copy as _cp, hashlib as _hl
+    def rpc(self):   # xoá/khôi phục giống RPC thật crm_recover_data (bản chụp trước khi xoá -> khôi phục trả lại)
+        bk = db.setdefault("crm_data_backups", [])
+        if self.name == "crm_recovery_generation": return fake.Res("g-" + ",".join(f"{b['id']}{b.get('restored_at') or ''}" for b in bk))
         if self.name in ("crm_recovery_locked_documents", "crm_company_expense_snapshot"): return fake.Res([])
+        if self.name == "crm_recover_data":
+            a = self.args
+            if a["p_action"] == "delete":
+                plan = a["p_plan"]; before = {t: _cp.deepcopy(v) for t, v in db.items() if t not in ("crm_data_backups", "__cols__")}
+                for t, rows in plan.get("deletes", {}).items(): db[t] = [r for r in db.get(t, []) if r not in rows]
+                for t, rows in plan.get("updates", {}).items():
+                    for u in rows:
+                        if u["before"] in db.get(t, []): db[t][db[t].index(u["before"])] = _cp.deepcopy(u["after"])
+                bk.append(dict(id=a["p_id"], created_at="2026-11-21T10:00:00", actor=a.get("p_actor"), scope=plan.get("scope"), restored_at=None, plan=plan, _before=before))
+                return fake.Res(dict(id=a["p_id"]))
+            b = next(x for x in bk if x["id"] == a["p_id"])
+            for t, v in b["_before"].items(): db[t] = _cp.deepcopy(v)
+            b["restored_at"] = "2026-11-21T10:05:00"; return fake.Res(dict(id=a["p_id"], restored=True))
         fake.WRITES.append(("rpc", self.name, 0))
         raise Exception(f"rpc {self.name} không có trong bản giả")
+    _salt = "ab" * 8   # mật khẩu audit_gd = test123 (để thử xoá / khôi phục)
+    for u in db["crm_users"]:
+        if u["username"] == "audit_gd": u["pw_hash"] = f"pbkdf2$200000${_salt}${_hl.pbkdf2_hmac('sha256', b'test123', _salt.encode(), 200000).hex()}"
     fake.RPC.execute = rpc
     _ex = fake.Q.execute
     def _ex2(self):   # DB thật: winrate_row_id NOT NULL (identity) -> bản giả tự cấp khi ghi
