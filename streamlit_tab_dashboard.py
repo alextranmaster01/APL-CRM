@@ -501,7 +501,7 @@ def render(
                     if chosen_expense in costs:
                         show_detail("expense", chosen_expense)
 
-            if SEE_PRICE:
+            if SEE_PRICE and not rev.empty:
                 customers, categories, sales = st.columns(3, gap="small")
 
                 def top_groups(rows, group_of, value_of):
