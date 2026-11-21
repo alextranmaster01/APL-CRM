@@ -29,3 +29,8 @@ Robot gõ quá nhanh vào ô số của bảng (NumberColumn) có lúc mất s�
 - Chưa test trên Streamlit Cloud staging với Supabase thật (máy anh offline, không lấy được secrets_staging.toml) → anh mở staging thử lại đúng thao tác hay lỗi.
 - PR #358 (Inverse Guard PO staging) vẫn mở, chưa gộp.
 - Khi đưa giao diện mới lên main: mang theo cả 4 sửa trên.
+
+## Cập nhật 21/11 chiều: xoá / khôi phục
+- Xoá PO → 🗑 Đã xoá → tick → mật khẩu → ↩ Khôi phục PO: OK trên main + staging (robot del.py).
+- Xoá báo giá (Lịch sử báo giá) → ↩ Khôi phục báo giá đã xoá: OK trên staging. Main mất chức năng này do roll back 20/11 (commit 0424203) → PR #362 đưa lại riêng, robot qdel.py OK. SQL đã có sẵn ở cả 2 Supabase.
+- serve.py giả lập RPC crm_recover_data (delete/restore + bản chụp); mật khẩu audit_gd = test123.
