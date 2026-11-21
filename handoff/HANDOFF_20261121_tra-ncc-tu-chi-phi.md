@@ -38,3 +38,9 @@ Dashboard và Việc của tôi (theo % đã trả), không phải nhập lại.
 ## Lưu ý
 - Backup: backup/main-truoc-tra-ncc-chi-phi-20261121 (2d69a01), backup/staging-truoc-tra-ncc-chi-phi-20261121 (ec1cdfd).
 - Thêm hàm top-level → đã khai trong tests-erp/test_sti_reference_visual_100.py (supplier_settle_ctx, supplier_pay_status).
+
+## Phần 2 (21/11 chiều) – Comm: mặc định số báo giá, sửa ở Chi phí (PR #379 main · #378 staging)
+- Anh Alex: Comm thường cố định, lấy số báo giá; cần đối soát thì vào Chi phí tìm PO sửa, lãi/Dashboard dùng số mới.
+- erp_expenses: comm_rows/comm_estimate/comm_adjustment; profit_adjustment cộng lại Comm báo giá (End user + Buyer) khi PO có khoản Comm gắn PO (Chi bổ sung) → Chi phí + Dashboard cùng 1 hàm. Ô "💼 Comm PO" (_comm_edit) dưới bảng item khi tick PO; sửa lần sau chuyển khoản cũ "Đã trong giá vốn PO" (rpc crm_reconcile_company_expenses) nên không cộng dồn. Thực chi (_cost_match_compute) trừ Comm báo giá khỏi chi bổ sung PO.
+- Không SQL. Test: tests/test_comm_thuc_te.py 6 PASS; e2e_comm.py 6/6 PASS main + staging.
+- Staging có 13 test đỏ sẵn sau #376/#377 (fetch_rows) – đã báo coordinator, thread khác sửa.
