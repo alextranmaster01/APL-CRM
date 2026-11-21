@@ -10021,9 +10021,9 @@ def render_shipments(customs=False):
             candidates=[o for o in orders if safe_str(o.get('po_number')) in selected and available.get(o['id'],0)>0]
             if candidates:
                 create_df=pd.DataFrame([{'Chọn':True,'id':o['id'],'PO NCC':o['po_number'],'PO khách':o.get('customer_po'),'Item code':o.get('item_code'),'Item name':o.get('item_name'),'Specs':o.get('specs'),CUSTOMS_EN_COL:customs_name_of(o.get('item_code'),o.get('item_name')),VAT_NAME_COL:vat_name_of(o.get('item_code'),o.get('item_name')),'Logo':o.get('has_logo'),'Khai báo (PO)':o.get('customs_method'),'Còn chưa chia kiện':available[o['id']],'SL trong kiện':available[o['id']]} for o in candidates])
-                edited=st.data_editor(create_df,hide_index=True,width='stretch',disabled=[c for c in create_df if c not in ('Chọn','SL trong kiện')],column_config={'id':None},key='ship_create_items')
                 carrier=shipment_party('Kênh vận chuyển',['DHL','TT/AA','OZ','SH','Barom','Other'],'ship_new_carrier','DHL')
                 with st.form('ship_create_form'):
+                    edited=st.data_editor(create_df,hide_index=True,width='stretch',disabled=[c for c in create_df if c not in ('Chọn','SL trong kiện')],column_config={'id':None},key='ship_create_items')
                     bill=st.text_input('Mã kiện / Bill',key='ship_new_bill').strip()
                     day=st.date_input('Ngày gửi thực tế',max_value=vn_now().date(),key='ship_new_date')
                     eta=st.date_input('Dự kiến nhận',value=None,key='ship_new_eta')
@@ -10068,20 +10068,20 @@ def render_shipments(customs=False):
     df=pd.DataFrame(detail)
     if all_received:
         df['Chọn nhận']=True;df['Tổng nhận sau cập nhật']=df["Q'ty"]
-    updated=st.data_editor(
-        df,hide_index=True,width='stretch',
-        height=min(520, max(190, 44 + len(detail) * 36)),
-        column_order=('Chọn nhận','Item code','Item name','Specs',CUSTOMS_EN_COL,VAT_NAME_COL,"Q'ty",'Đã nhận',
-                      'Tổng nhận sau cập nhật','PO khách','PO NCC','Logo',
-                      'Khai báo (PO)','Ngày nhận gần nhất'),
-        disabled=[c for c in df if c not in ('Chọn nhận','Tổng nhận sau cập nhật')],
-        column_config={'id':None},
-        key=f'{prefix}_receive_{selected_id}_{package["version"]}_{all_received}')
-    st.caption('Tick item để nhận đủ item đó; nếu nhận một phần, nhập tổng SL đã nhận sau cập nhật. Không tick thì giữ pending. Không giảm lịch sử đã nhận.')
     _decl=[safe_str(by_order.get(l['supplier_order_id'],{}).get('customs_method')) for l in current]   # chưa chọn -> lấy theo PO khách
     _decl=safe_str(package.get('customs_provider')) or max(set(d for d in _decl if d) or {''},key=_decl.count)
     provider=shipment_party('Đơn vị khai báo',['']+CUSTOMS_PROVIDERS,f'{prefix}_customs_{selected_id}',_decl)
     with st.form(f'{prefix}_update_{selected_id}_{package["version"]}'):
+        updated=st.data_editor(
+            df,hide_index=True,width='stretch',
+            height=min(520, max(190, 44 + len(detail) * 36)),
+            column_order=('Chọn nhận','Item code','Item name','Specs',CUSTOMS_EN_COL,VAT_NAME_COL,"Q'ty",'Đã nhận',
+                          'Tổng nhận sau cập nhật','PO khách','PO NCC','Logo',
+                          'Khai báo (PO)','Ngày nhận gần nhất'),
+            disabled=[c for c in df if c not in ('Chọn nhận','Tổng nhận sau cập nhật')],
+            column_config={'id':None},
+            key=f'{prefix}_receive_{selected_id}_{package["version"]}_{all_received}')
+        st.caption('Tick item để nhận đủ item đó; nếu nhận một phần, nhập tổng SL đã nhận sau cập nhật. Không tick thì giữ pending. Không giảm lịch sử đã nhận.')
         phase=st.selectbox('Tiến độ phần chưa nhận',list(SHIPMENT_PHASES),index=list(SHIPMENT_PHASES).index(package.get('phase')) if package.get('phase') in SHIPMENT_PHASES else 0,format_func=SHIPMENT_PHASES.get)
         received_on=st.date_input('Ngày nhận thực tế',max_value=vn_now().date())
         invoice=st.text_input('Số hóa đơn HQ',value=safe_str(package.get('invoice_no')))
@@ -13884,33 +13884,36 @@ def render_po_register(bar=None):
         _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
         if st.session_state.get("po_f_cust", "Tất cả") not in ["Tất cả"] + _cl:   # khách từ nút khác không khớp danh sách → tìm theo chữ
             st.session_state["po_search_kw"] = keyword = safe_str(st.session_state.pop("po_f_cust")); st.session_state["po_f_cust"] = "Tất cả"
-        _c1, _c2, _c3 = st.columns([2, 1, 1])
-        customer = _c1.selectbox("Khách hàng", ["Tất cả"] + _cl, key="po_f_cust")
         _yl = ["Tất cả"] + sorted({str(g["date"].year) for g in groups if g.get("date")}, reverse=True)   # 15/11: chỉ năm có PO thật (như Dashboard / Báo giá)
         if st.session_state.get("po_f_year", "Tất cả") not in _yl: st.session_state["po_f_year"] = "Tất cả"
-        year = _c2.selectbox("Năm", _yl, key="po_f_year")
-        month = _c3.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
+        with st.form("po_register_filters", border=False):
+            _c1, _c2, _c3 = st.columns([2, 1, 1])
+            customer = _c1.selectbox("Khách hàng", ["Tất cả"] + _cl, key="po_f_cust")
+            year = _c2.selectbox("Năm", _yl, key="po_f_year")
+            month = _c3.selectbox("Tháng", ["Tất cả"] + [f"{m:02d}" for m in range(1, 13)], key="po_f_mon")
+            if mode != PO_DELETED:
+                st.session_state.setdefault("po_reg_sources", ["PO đã lưu"])     # không truyền default: tránh cảnh báo "created with a default value…"
+                sources, stages, ncc_states = st.session_state["po_reg_sources"], [], []
+                if mode == "PO khách":
+                    sources = st.multiselect("Nguồn PO", ["PO đã lưu", "Kho cũ", "Chỉ PO NCC"], key="po_reg_sources")
+                sales = st.multiselect("Sale hiện phụ trách", sorted({g["sales"] or "Chưa gán sale" for g in groups}), key="po_reg_sales", placeholder="Tất cả")
+                if done_mode: stages = []   # Closed + PO đóng tay (chưa đủ bước) – lọc ngay dưới
+                elif mode == "PO khách":
+                    stages = st.multiselect("Tình trạng xử lý", ["Open", "Ongoing", "Closed", "Chỉ doanh số / chưa theo dõi"], key="po_reg_stages", placeholder="Tất cả",
+                                            help="Open = chưa đặt/nhận/giao gì · Ongoing = đang đặt NCC / nhận / giao / thu tiền · Closed = giao đủ + thu đủ")
+                else:   # PO NCC: lọc theo trạng thái thật của PO NCC (Tracking), không dùng Open/Ongoing của PO khách
+                    ncc_states = st.multiselect("Trạng thái PO NCC", NCC_STATE_OPTS, key="po_reg_ncc_states", placeholder="Tất cả")
+                alerts = st.multiselect("Việc cần xử lý", sorted({a for g in groups for a in g["alerts"]}), key="po_reg_alerts", placeholder="Tất cả")
+                note("Bỏ chọn nguồn để xem tất cả nguồn. Các phiếu đã thu chưa đủ căn cứ tự đóng toàn bộ PO.")
+            st.form_submit_button("Áp dụng", type="primary")
+        if mode != PO_DELETED:
+            def clear_filters():
+                for key in ("po_reg_sales", "po_reg_stages", "po_reg_alerts", "po_reg_ncc_states"): st.session_state[key] = []
+                st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
+            st.button("Xóa bộ lọc PO", key="po_register_clear", on_click=clear_filters)
     if mode == PO_DELETED:
         note("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
         render_po_manager(keyword, customer, year, month); return
-    with filt:
-        st.session_state.setdefault("po_reg_sources", ["PO đã lưu"])     # không truyền default: tránh cảnh báo "created with a default value…"
-        sources, stages, ncc_states = st.session_state["po_reg_sources"], [], []
-        if mode == "PO khách":
-            sources = st.multiselect("Nguồn PO", ["PO đã lưu", "Kho cũ", "Chỉ PO NCC"], key="po_reg_sources")
-        sales = st.multiselect("Sale hiện phụ trách", sorted({g["sales"] or "Chưa gán sale" for g in groups}), key="po_reg_sales", placeholder="Tất cả")
-        if done_mode: stages = []   # Closed + PO đóng tay (chưa đủ bước) – lọc ngay dưới
-        elif mode == "PO khách":
-            stages = st.multiselect("Tình trạng xử lý", ["Open", "Ongoing", "Closed", "Chỉ doanh số / chưa theo dõi"], key="po_reg_stages", placeholder="Tất cả",
-                                    help="Open = chưa đặt/nhận/giao gì · Ongoing = đang đặt NCC / nhận / giao / thu tiền · Closed = giao đủ + thu đủ")
-        else:   # PO NCC: lọc theo trạng thái thật của PO NCC (Tracking), không dùng Open/Ongoing của PO khách
-            ncc_states = st.multiselect("Trạng thái PO NCC", NCC_STATE_OPTS, key="po_reg_ncc_states", placeholder="Tất cả")
-        alerts = st.multiselect("Việc cần xử lý", sorted({a for g in groups for a in g["alerts"]}), key="po_reg_alerts", placeholder="Tất cả")
-        note("Bỏ chọn nguồn để xem tất cả nguồn. Các phiếu đã thu chưa đủ căn cứ tự đóng toàn bộ PO.")
-        def clear_filters():
-            for key in ("po_reg_sales", "po_reg_stages", "po_reg_alerts", "po_reg_ncc_states"): st.session_state[key] = []
-            st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
-        st.button("Xóa bộ lọc PO", key="po_register_clear", on_click=clear_filters)
     visible = po_register_filter(groups, keyword, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
     if done_mode: visible = [g for g in visible if _is_done(g)]
     if mode == "PO khách" and not done_mode and not stages and not keyword.strip():   # PO đã xong rời danh sách đang làm → ✅ Hoàn tất (gõ số PO vẫn tìm ra)
@@ -15094,20 +15097,22 @@ def render_payments(one=False):
                     _pay_widget_id = row_p.get("id")
                     _due_preview, term_txt = payment_due_date(row_p.get("partner", ""), datetime.now().date())
                     st.caption(f"Payment term của {row_p.get('partner', '')}: **{term_txt}** (Master Data → Khách hàng)")
-                    inv = st.text_input("Số Hóa Đơn", value=safe_str(row_p.get('invoice_no')), key=f"inp_inv_pay_{_pay_widget_id}")
-                    inv_date = st.date_input("Ngày xuất hóa đơn", value=parse_date(row_p.get("invoice_date")) or datetime.now().date(), format="DD/MM/YYYY", key=f"inv_date_pay_{_pay_widget_id}")
-                    ops_p = ["Đợi xuất hóa đơn", "Đợi thanh toán", PAID_STATUS]
-                    st_p = safe_str(row_p.get('payment_status'))
-                    new_st_p = st.selectbox("Trạng thái", ops_p, index=ops_p.index(st_p) if st_p in ops_p else 0, key=f"sel_st_pay_{_pay_widget_id}")
-                    paid_day=st.date_input("Ngày nhận thanh toán thực tế",value=parse_date(row_p.get("payment_date")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"paid_act_{_pay_widget_id}")
-                    st.caption(f"Hạn TT hiện tại: {safe_str(row_p.get('eta_payment')) or '—'}")
-                    _pdocs = _docs_po.get(po_key(sel_p), [])
-                    st.caption(f"📎 Chứng từ PO: {doc_po_summary(_pdocs)}")
-                    _has_inv = lambda no: any(d.get("doc_type") == "Hóa đơn GTGT" and safe_str(d.get("doc_no")).strip() == no for d in _pdocs)
-                    inv_f = st.file_uploader("📎 File hoá đơn (PDF / XML) – bắt buộc khi ghi số HĐ mới; tự lưu vào Hóa đơn & Chứng từ",
-                                             accept_multiple_files=True, key=f"inv_file_pay_{_pay_widget_id}")
+                    with st.form(f"payment_update_{_pay_widget_id}", border=False, enter_to_submit=False):
+                        inv = st.text_input("Số Hóa Đơn", value=safe_str(row_p.get('invoice_no')), key=f"inp_inv_pay_{_pay_widget_id}")
+                        inv_date = st.date_input("Ngày xuất hóa đơn", value=parse_date(row_p.get("invoice_date")) or datetime.now().date(), format="DD/MM/YYYY", key=f"inv_date_pay_{_pay_widget_id}")
+                        ops_p = ["Đợi xuất hóa đơn", "Đợi thanh toán", PAID_STATUS]
+                        st_p = safe_str(row_p.get('payment_status'))
+                        new_st_p = st.selectbox("Trạng thái", ops_p, index=ops_p.index(st_p) if st_p in ops_p else 0, key=f"sel_st_pay_{_pay_widget_id}")
+                        paid_day=st.date_input("Ngày nhận thanh toán thực tế",value=parse_date(row_p.get("payment_date")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"paid_act_{_pay_widget_id}")
+                        st.caption(f"Hạn TT hiện tại: {safe_str(row_p.get('eta_payment')) or '—'}")
+                        _pdocs = _docs_po.get(po_key(sel_p), [])
+                        st.caption(f"📎 Chứng từ PO: {doc_po_summary(_pdocs)}")
+                        _has_inv = lambda no: any(d.get("doc_type") == "Hóa đơn GTGT" and safe_str(d.get("doc_no")).strip() == no for d in _pdocs)
+                        inv_f = st.file_uploader("📎 File hoá đơn (PDF / XML) – bắt buộc khi ghi số HĐ mới; tự lưu vào Hóa đơn & Chứng từ",
+                                                 accept_multiple_files=True, key=f"inv_file_pay_{_pay_widget_id}")
     
-                    if st.button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay", disabled=_payment_conflict or _pay_widget_id is None):
+                        save_payment = st.form_submit_button("💾 LƯU & CẬP NHẬT", key="btn_sv_pay", disabled=_payment_conflict or _pay_widget_id is None)
+                    if save_payment:
                         _need_f = new_st_p != "Đợi xuất hóa đơn" and inv.strip() and not _has_inv(inv.strip())
                         if new_st_p != "Đợi xuất hóa đơn" and urgent_waiting(row_p.to_dict()):
                             st.error("⚡ PO giao gấp – hàng NK chưa về, chưa xuất HĐ được. Hàng về rồi thì mở ở mục ⚡ Giao gấp phía trên.")
