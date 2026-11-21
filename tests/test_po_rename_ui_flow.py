@@ -90,6 +90,7 @@ class PORenameUiFlowTests(unittest.TestCase):
         env = {
             "st": self.st,
             "fetch_all_rows": lambda table: [{"customer": "4P HP", "po_number": "OLD"}],
+            "fetch_rows": lambda table, cols=None, filters=None: [{"customer": "4P HP", "po_number": "OLD"}],
             "safe_str": str,
             "po_pick_one": lambda *args, **kwargs: ("4P HP", "OLD"),
             "po_related_index": lambda pairs, fetch: {},
