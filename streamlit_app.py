@@ -5028,6 +5028,13 @@ def prefetch_tables(key):
         for t, rows in ex.map(one, todo):
             if rows is not None and t not in _RUN_CACHE: _RUN_CACHE[t] = rows
 
+def _report_table_read_error(table, e):
+    # Không im lặng trả bảng rỗng: người dùng sẽ tưởng mất dữ liệu rồi import lại -> trùng dữ liệu
+    if f"_err_{table}" not in _RUN_CACHE:
+        _RUN_CACHE[f"_err_{table}"] = True
+        st.error(f"🔌 Không đọc được bảng `{table}` từ Supabase (mất mạng / hết hạn key?). Dữ liệu KHÔNG mất – bấm ↻ Làm mới dữ liệu (Dashboard) để thử lại. Chi tiết: {str(e)[:200]}")
+
+
 def fetch_all_rows(table, page_size=1000):
     """Supabase chỉ trả tối đa 1000 dòng/lần -> đọc theo trang để không bị mất dữ liệu.
     Cache 2 tầng: trong lần chạy (_RUN_CACHE) + dùng chung giữa người dùng (theo phiên bản bảng, TTL CACHE_TTL giây)."""
@@ -5038,10 +5045,7 @@ def fetch_all_rows(table, page_size=1000):
             rows = _read_table_shared(table, _shared()["ver"][table])
         else: rows = _read_table(table, page_size)
     except Exception as e:
-        # Không im lặng trả bảng rỗng: người dùng sẽ tưởng mất dữ liệu rồi import lại -> trùng dữ liệu
-        if f"_err_{table}" not in _RUN_CACHE:
-            _RUN_CACHE[f"_err_{table}"] = True
-            st.error(f"🔌 Không đọc được bảng `{table}` từ Supabase (mất mạng / hết hạn key?). Dữ liệu KHÔNG mất – bấm ↻ Làm mới dữ liệu (Dashboard) để thử lại. Chi tiết: {str(e)[:200]}")
+        _report_table_read_error(table, e)
         return []
     _RUN_CACHE[table] = rows
     return [dict(r) for r in rows]
@@ -5092,6 +5096,56 @@ def cached_query(key, tables, fn):
     res = fn()
     _QUERY_STORE[key] = (vers, time.time(), pickle.dumps(res), ep)
     return res
+
+def fetch_rows(table, cols=None, filters=None):
+    """Read selected columns with exact filters. Lists and tuples express IN filters."""
+    columns = tuple(cols) if cols else ()
+    predicates = tuple(
+        (column, tuple(value) if isinstance(value, (list, tuple)) else value)
+        for column, value in sorted((filters or {}).items())
+    )
+    if not columns and not predicates:
+        return fetch_all_rows(table)
+
+    for _, value in predicates:
+        if isinstance(value, tuple) and not value:
+            return []
+
+    # Reuse an already loaded table in this run so projections do not add requests.
+    if table in _RUN_CACHE:
+        rows = _RUN_CACHE[table]
+        for column, value in predicates:
+            if isinstance(value, tuple):
+                rows = [row for row in rows if row.get(column) in value]
+            else:
+                rows = [row for row in rows if row.get(column) == value]
+        return [{column: row.get(column) for column in columns} if columns else dict(row) for row in rows]
+
+    key = ("fetch_rows", table, columns, predicates)
+
+    def read():
+        rows, start, page_size = [], 0, 1000
+        while True:
+            query = supabase.table(table).select(",".join(columns) or "*")
+            for column, value in predicates:
+                if isinstance(value, tuple):
+                    query = query.in_(column, list(value))
+                else:
+                    query = query.eq(column, value)
+            batch = query.range(start, start + page_size - 1).execute().data or []
+            rows.extend(batch)
+            if len(batch) < page_size:
+                return rows
+            start += page_size
+
+    if key not in _RUN_CACHE:
+        try:
+            _RUN_CACHE[key] = cached_query(repr(key), (table,), read)
+        except Exception as e:
+            _report_table_read_error(table, e)
+            return []
+    return [dict(row) for row in _RUN_CACHE[key]]
+
 
 _TABLE_OK = _app_memo("table_ok")   # 16/11: bảng đã thấy có -> không hỏi lại (trước: hỏi lại mỗi 10 phút + mỗi phiên mới 4 bảng)
 def _table_probe(table):
@@ -10562,8 +10616,8 @@ def global_search(q):
     gs = _gs_groups()
     exact = [g for g in gs if safe_str(g["number"]).upper() == Q]
     if exact: return exact
-    pos = {safe_str(p.get("po_no")).upper() for p in fetch_all_rows("crm_payments") if safe_str(p.get("invoice_no")).upper() == Q}
-    pos |= {safe_str(r.get("customer_po")).upper() for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")).upper() == Q}
+    pos = {safe_str(p.get("po_no")).upper() for p in fetch_rows("crm_payments", ("po_no", "invoice_no")) if safe_str(p.get("invoice_no")).upper() == Q}
+    pos |= {safe_str(r.get("customer_po")).upper() for r in fetch_rows("db_supplier_orders", ("po_number", "supplier", "customer_po")) if safe_str(r.get("po_number")).upper() == Q}
     hit = [g for g in gs if safe_str(g["number"]).upper() in pos]
     if hit: return hit
     def m(g):
@@ -10646,9 +10700,9 @@ def gsearch_hits(q, per=6):
     po = [g for g in gs if Q in norm_key(g["number"])][:per] or global_search(q)[:per]
     out["📄 PO khách"] = [(f"{g['number']} · {g['customer']}", "po", g["number"]) for g in po]
     out["🏭 PO NCC"] = list({po_key(r.get("po_number")): (f"{safe_str(r.get('po_number'))} · {safe_str(r.get('supplier'))} (PO khách {safe_str(r.get('customer_po'))})", "po", safe_str(r.get("po_number")))
-                             for r in fetch_all_rows("db_supplier_orders") if Q in norm_key(r.get("po_number")) and po_key(r.get("customer_po")) in allowed}.values())[:per]
+                             for r in fetch_rows("db_supplier_orders", ("po_number", "supplier", "customer_po")) if Q in norm_key(r.get("po_number")) and po_key(r.get("customer_po")) in allowed}.values())[:per]
     out["🧾 Hóa đơn"] = [(f"HĐ {safe_str(p.get('invoice_no'))} · PO {safe_str(p.get('po_no'))}", "po", safe_str(p.get("invoice_no")))
-                        for p in fetch_all_rows("crm_payments") if Q in norm_key(p.get("invoice_no")) and po_key(p.get("po_no")) in allowed][:per]
+                        for p in fetch_rows("crm_payments", ("po_no", "invoice_no")) if Q in norm_key(p.get("invoice_no")) and po_key(p.get("po_no")) in allowed][:per]
     if "Quản lý PO" in NAV_PAGES:
         cs = sorted({safe_str(g["customer"]) for g in gs if Q in norm_key(g["customer"])})
         out["👤 Khách"] = [(f"{c} · xem PO", "cust", c) for c in cs[:per]]
@@ -11644,7 +11698,8 @@ def supplier_order_action(po_no, key):
             try: confirm_supplier_order(po_no); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
             except Exception as e: st.error(f"Chưa xác nhận được: {e}")
         return
-    src = next((r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == safe_str(po_no)), {})
+    src = next((r for r in fetch_rows("db_supplier_orders", ("po_number", "customer_po", "customer"))
+                if safe_str(r.get("po_number")) == safe_str(po_no)), {})
     cpo, cus = safe_str(src.get("customer_po")), safe_str(src.get("customer"))
     st.warning(f"Chưa có file PO NCC **{po_no}** → chưa đặt hàng thật. Tạo PO NCC từ PO khách {cpo or '?'} rồi gửi NCC.")
     if "Quản lý PO" in NAV_PAGES and cpo and cus and st.button(f"🛒 Mở Đặt hàng NCC cho PO khách {cpo}", key=key + "_open", type="primary"):
@@ -12949,7 +13004,7 @@ def _cost_match_compute():
     lines = [{"ref": _ref_norm(*ref.split("|", 1)), "spo": ref.split("|", 1)[0].strip().upper(), "customer": safe_str(o.get("customer")),
               "customer_po": safe_str(o.get("customer_po")), "supplier": safe_str(o.get("supplier")), "value": to_float(o.get("total_vnd"))}
              for ref, o in refs.items()]
-    known = {(M.C(o.get("customer")), M.K(o.get("po_number"))) for o in fetch_all_rows("db_customer_orders")}
+    known = {(M.C(o.get("customer")), M.K(o.get("po_number"))) for o in fetch_rows("db_customer_orders", ("customer", "po_number"))}
     known |= {(M.C(h.get("customer")), M.K(h.get("quote_no"))) for h in hist}
     ledger = M.cash_ledger(lines, sp, dc, dl, exps, known, refkey=_ref_norm)
     colls = M.collections(pays, recs_in)
@@ -13029,8 +13084,8 @@ def cost_match_ctx():
     if (msg := st.session_state.pop("_cm_toast", None)): st.toast("✅ " + msg)
     return {"data": cost_match_data, "focus": focus, "can_lock": can("see_cost"), "can_unlock": can("danger"), "insert": insert, "update": db_update,
             "reconcile": reconcile, "unlock": unlock, "open_po": open_po, "done": done,
-            "po_options": lambda: sorted({(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders") if safe_str(r.get("po_number"))}),
-            "spo_options": lambda: sorted({safe_str(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number"))})}
+            "po_options": lambda: sorted({(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in fetch_rows("db_customer_orders", ("customer", "po_number")) if safe_str(r.get("po_number"))}),
+            "spo_options": lambda: sorted({safe_str(r.get("po_number")) for r in fetch_rows("db_supplier_orders", ("po_number",)) if safe_str(r.get("po_number"))})}
 
 def cost_match_issues(today=None):
     """Việc đối soát chi phí còn treo (dùng chung Việc của tôi + tab Chi phí). Lỗi đọc -> [] (không chặn trang khác)."""
@@ -13451,7 +13506,8 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         po = mine[0] if len(mine) == 1 else st.radio("PO NCC", mine, horizontal=True, key="po_supplier_pick",
             format_func=lambda p: f"{p} · {safe_str(unique[p].get('supplier'))}")
         if po is None: return
-        tr = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po and r.get("order_type")=="NCC"),{})
+        tr = next(iter(fetch_rows("crm_tracking", ("ordered_at", "ordered_by"),
+                                  {"po_no": po, "order_type": "NCC"})), {})
         _lines = [r for r in orders if safe_str(r.get("po_number"))==po]
         st.markdown(f"**① Nội dung đặt hàng** · NCC **{_esc(safe_str(unique[po].get('supplier')))}** · PO khách {_esc(safe_str(unique[po].get('customer_po')))}")
         st.dataframe(pd.DataFrame([{"Mã": safe_str(r.get("item_code")), "Tên hàng": safe_str(r.get("item_name")), "SL": r.get("qty"),
@@ -13472,7 +13528,7 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                     confirm_supplier_order(po); st.toast("Đã xác nhận đặt hàng với NCC."); st.rerun()
                 except Exception as e: st.error(f"Chưa xác nhận được: {e}")
     elif mode == "rename":
-        pairs = sorted({(safe_str(r.get("customer")),safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders") if r.get("po_number")})
+        pairs = sorted({(safe_str(r.get("customer")),safe_str(r.get("po_number"))) for r in fetch_rows("db_customer_orders", ("customer", "po_number")) if r.get("po_number")})
         if not pairs: st.info("Chưa có PO khách đã lưu. Bắt đầu bằng: Quản lý PO › ☰ Nhập PO mới."); return
         ren_idx = [None]
         def _rename_search(pair):
@@ -15038,7 +15094,7 @@ def render_bbgh():
     _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
     _pays = fetch_all_rows("crm_payments")
     _inv_by_po = {po_key(p.get("po_no")): p for p in _pays if safe_str(p.get("po_no"))}
-    _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_all_rows("db_customer_orders")} - {""})
+    _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_rows("db_customer_orders", ("po_number",))} - {""})
     note("Tạo biên bản để IN cho khách ký (lưu kho loại 'Biên bản giao hàng (bản in)'). Giao xong: chụp / scan bản đã ký, nộp ngay ở "
          "danh sách PO cần giao phía trên (🚚 Giao hàng) hoặc Hóa đơn & Chứng từ › 📁 Chứng từ › 📤 Thêm (chưa có PO) với loại 'Biên bản giao hàng'.")
     _follow, _orders = fetch_all_rows("crm_po_follow"), fetch_all_rows("db_customer_orders")
