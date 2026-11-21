@@ -6036,10 +6036,7 @@ def quote_item_fields(name, code, specs):
     if len(parts) == 2 and key(parts[0]) == key(parts[1]):
         name = parts[0]
 
-    if key(code) == key(name):
-        code = ""
-    if key(specs) in (key(name), key(code)):
-        specs = ""
+    # 21/11 anh Alex: bảng review/file khách phải hiện ĐỦ Item code + Specs như bảng tính (kể cả trùng tên) – không tự xoá
     return name, code, specs
 
 
@@ -10350,6 +10347,7 @@ def flags_html(fl):
 # Màu: xanh lá xong · xanh dương đang làm · xám chưa tới · đỏ ⚠ trễ/thiếu · tím đã bỏ qua. Bấm bước = mở đúng màn của bước đó.
 # Quyết định (bỏ qua / đóng PO chưa đủ / loại hàng theo NCC) lưu 1 dòng crm_settings key=po_flow (đọc qua cache bảng, không gọi DB mỗi lần bấm).
 import erp_po_flow as PF
+import erp_price_history as PH   # 21/11 Matching BG: giá đã mua / đã báo mới nhất ở Kho + PO NCC + Lịch sử BG
 _FLOW_GO = {"Báo giá": ("Báo giá", ""), "PO khách": ("Quản lý PO", ""), "Đặt NCC": ("Quản lý PO", "po_ncc"), "Hàng về / HQ": ("Tracking", "tracking"),
             "Giao khách": ("Tracking", "follow"), "Biên bản": ("Tracking", "bbgh"), "Hóa đơn": ("Hóa đơn & Chứng từ", "payment"), "Thu tiền / Trả NCC": ("Hóa đơn & Chứng từ", "payment")}
 
