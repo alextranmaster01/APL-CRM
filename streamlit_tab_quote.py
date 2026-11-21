@@ -501,12 +501,14 @@ def _render():
                     _filter_summary = " · ".join(f"{label} {st.session_state.get(key, _all)}"
                                                  for label, key in (("Khách", "qh_cust"), ("Năm", "qh_year"), ("Tháng", "qh_month")))
                     with st.expander(f"Bộ lọc nâng cao · {_filter_summary}", expanded=False):
-                        _hc1, _hc2, _hc3 = st.columns([2, 1, 1])
-                        _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
-                        _years = sorted({d[:4] for d in df_hist_idx["date"].astype(str) if d[:4].isdigit()}, reverse=True)
-                        _fcust = _hc1.selectbox("Khách hàng", [_all] + _custs_h, key="qh_cust")
-                        _fyear = _hc2.selectbox("Năm", [_all] + _years, key="qh_year")
-                        _fmonth = _hc3.selectbox("Tháng", [_all] + [f"{m:02d}" for m in range(1, 13)], key="qh_month")
+                        with st.form("quote_history_filters", border=False):
+                            _hc1, _hc2, _hc3 = st.columns([2, 1, 1])
+                            _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
+                            _years = sorted({d[:4] for d in df_hist_idx["date"].astype(str) if d[:4].isdigit()}, reverse=True)
+                            _fcust = _hc1.selectbox("Khách hàng", [_all] + _custs_h, key="qh_cust")
+                            _fyear = _hc2.selectbox("Năm", [_all] + _years, key="qh_year")
+                            _fmonth = _hc3.selectbox("Tháng", [_all] + [f"{m:02d}" for m in range(1, 13)], key="qh_month")
+                            st.form_submit_button("Áp dụng", type="primary")
                     with _hc4:
                         _fq_no = search_box("qh_qno", "Số báo giá, item, specs…")
                     _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
@@ -865,10 +867,12 @@ def _render():
     if _q_more.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
         st.session_state["_pending_q_no"] = suggest_quote_no(); st.rerun()
     with _q_more.expander("＋ KH mới", expanded=False):
-        nk_short = st.text_input("Tên viết tắt *", key="nk_short")
-        nk_name = st.text_input("Tên công ty", key="nk_name")
-        nk_term = st.text_input("Payment term (ngày)", value="30", key="nk_term")
-        if st.button("💾 Lưu khách hàng", key="btn_nk_save"):
+        with st.form("quote_new_customer", border=False, enter_to_submit=False):
+            nk_short = st.text_input("Tên viết tắt *", key="nk_short")
+            nk_name = st.text_input("Tên công ty", key="nk_name")
+            nk_term = st.text_input("Payment term (ngày)", value="30", key="nk_term")
+            save_customer = st.form_submit_button("💾 Lưu khách hàng", key="btn_nk_save")
+        if save_customer:
             short = nk_short.strip()
             if not short: st.error("Nhập tên viết tắt!")
             elif short.upper() in [c.strip().upper() for c in cust_opts if c]: st.error(f"Khách '{short}' đã có!")

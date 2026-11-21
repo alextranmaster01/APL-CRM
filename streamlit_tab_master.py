@@ -839,9 +839,11 @@ def render(
             "(vd thêm cột Remark) là tự nhận, không cần sửa phần mềm. Con dấu + chữ ký có sẵn trong form được giữ và tự dời xuống dưới bảng hàng.")
         note("Pháp nhân: " + " · ".join(f"QUOTE-{e}" for e in ENTITIES) + "  ·  Chưa chọn pháp nhân: dùng template tên chứa AAA-QUOTATION hoặc form mặc định.")
         if st.session_state.get("_msg_tmpl"): st.success(st.session_state.pop("_msg_tmpl"))
-        up_t = st.file_uploader("File Template (.xlsx)", type=["xlsx"], key="up_tmpl")
-        t_name = st.text_input("Tên Template (Báo giá dùng tên chứa: AAA-QUOTATION)", value="AAA-QUOTATION", key="tmpl_name")
-        if st.button("Lưu Template", key="btn_save_tmpl"):
+        with st.form("master_template_upload", border=False, enter_to_submit=False):
+            up_t = st.file_uploader("File Template (.xlsx)", type=["xlsx"], key="up_tmpl")
+            t_name = st.text_input("Tên Template (Báo giá dùng tên chứa: AAA-QUOTATION)", value="AAA-QUOTATION", key="tmpl_name")
+            save_template = st.form_submit_button("Lưu Template", key="btn_save_tmpl")
+        if save_template:
             if not up_t: st.error("Chưa chọn file template!")
             elif not t_name.strip(): st.error("Chưa nhập tên template!")
             elif t_name.strip().upper().startswith("QUOTE-") and t_name.strip().upper()[6:] not in ENTITIES:
