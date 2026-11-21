@@ -55,6 +55,26 @@ def price_history(code, name, specs, rows, customer=""):
             "sell": max(mine or sells, key=_key_date) if sells else None, "n": len(hits)}
 
 
+def history(code, name, specs, rows):
+    """Mọi dòng nguồn cùng hàng, mới nhất trước (để hiện đủ lịch sử cũ trong khung chọn giá)."""
+    q = item_identity(code, name, specs)
+    return sorted((r for r in rows if same_item(q, r.get("texts", ()))), key=_key_date, reverse=True)
+
+
+def history_text(hits, limit=4):
+    """Lịch sử khách / PO / BG từ các dòng khớp: 'KHÁCH · PO … · dd/mm/yyyy' (PO NCC), 'KHÁCH · BG … · dd/mm/yyyy · giá'."""
+    out = []
+    for r in hits:
+        d = f" · {r['date']:%d/%m/%Y}" if r.get("date") else ""
+        if r.get("src") == "PO NCC" and (r.get("cust_po") or r.get("customer")):
+            t = f"{r.get('customer') or '?'} · PO {r.get('cust_po') or r.get('ref')}{d}"
+        elif r.get("src") == "BG":
+            t = f"{r.get('customer') or '?'} · BG {r.get('ref')}{d}" + (f" · {r['sell']:,.0f}" if r.get("sell") else "")
+        else: continue
+        if t not in out: out.append(t)
+    return "\n".join(out[:limit])
+
+
 def source_label(r):
     d = r.get("date")
     return f"{r.get('src')} {r.get('ref') or ''}".strip() + (f" {d:%d/%m/%Y}" if d else "")
