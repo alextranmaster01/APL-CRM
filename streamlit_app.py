@@ -12338,7 +12338,9 @@ def supplier_settle_ctx():
                                   note="PO NCC: " + spo)
             if not ok: msg += " ⚠️ Bill chưa vào Drive: " + err
         return True, msg
-    return {"list": lst, "pct": pct, "pay": pay}
+    def pos():
+        return SS.customer_pos(fetch_all_rows("db_supplier_orders"), supplier_pay_rows() or [])
+    return {"list": lst, "pct": pct, "pay": pay, "pos": pos}
 
 def supplier_pay_status(sup_pos, pays):
     """Chữ trạng thái trả NCC cho các PO NCC của 1 PO khách -> (chữ, mức)."""
