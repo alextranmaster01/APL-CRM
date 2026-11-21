@@ -11,7 +11,7 @@ def render(app_globals):
 
 
 def _render():
-    from crm_tab_fragment import rerun_local
+    from crm_tab_fragment import crm_tab_fragment, rerun_local
     global HS, IMPC, PO_PCT, _, _ap, _apply_ch, _bc, _blocked
     global _bo, _c, _create_supplier_pos, _cur, _df, _df_bc, _ec, _ed_bc
     global _fb, _fm, _fn, _fq, _hist_hs, _hmemo, _ich_err, _k
@@ -336,11 +336,11 @@ def _render():
 
     # 20/11 UI (Gate 1 duyệt): tiêu đề theo chế độ – LIST "Quản lý PO" · CREATE "Tạo PO mới" · DETAIL "<Số PO> · Chi tiết PO"
     _po_head_no = safe_str((po_state.get("_po_edit_identity") or ("", ""))[1])
-    if po_state.get("_po_editor_open"):
-        sec("PO", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới")
-    else:
+    @crm_tab_fragment(enabled_by_default=True)
+    def _render_po_list():
+        if po_state.get("_po_editor_open"):
+            st.rerun()
         sec("PO", "Chi tiết PO" if po_state.get("_po_reg_selected") else "Quản lý PO")
-    if not po_state.get("_po_editor_open"):
         keep_widget_values(
             key for key in list(po_state)
             if key in ("po_no_input_val", "po_cust_sel", "po_date_val", "po_overwrite", "po_all_logo", "po_all_decl", "po_paste_c", "po_paste_t")
@@ -357,7 +357,12 @@ def _render():
             _po_br.button("Tiếp tục PO đang sửa" if has_draft else "＋ Nhập PO mới", key="po_open_editor",
                           type="primary", on_click=panel_cb("_po_editor_open", True))
         render_po_register(bar=_po_bl)
+
+    if not po_state.get("_po_editor_open"):
+        _render_po_list()
         return
+
+    sec("PO", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới")
 
     keep_widget_values(register_keys)
 
