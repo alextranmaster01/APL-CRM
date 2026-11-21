@@ -95,10 +95,11 @@ def render_restore(st,client,actor,verify,invalidate,key,scopes,list_backups=Non
             invalidate();st.session_state['_quick_delete_msg']='Đã khôi phục toàn bộ bản chụp.';st.rerun()
         except Exception as error:st.error('Chưa khôi phục; không ghi đè dữ liệu mới: '+str(error))
 
-def quick_delete(st,client,actor,verify,invalidate,key,scope,label,identity,button='🗑 Xoá PO'):
-    """Tick/chọn đơn -> nút nhỏ -> mật khẩu -> xoá liên đới + tự lưu bản chụp (cùng planner/RPC với Reset)."""
-    with st.popover(button,help='Xoá '+label+' và toàn bộ dữ liệu liên quan'):
-        st.markdown('**Xoá '+label+'?** Xoá cả dữ liệu liên quan (PO NCC, tracking, thanh toán, chứng từ…). Tự lưu bản chụp, khôi phục ở Quản lý PO › 🗑 Đã xoá.')
+def quick_delete(st,client,actor,verify,invalidate,key,scope,label,identity,button='🗑 Xoá PO',note=None,box=None):
+    """Tick/chọn đơn -> nút nhỏ -> mật khẩu -> xoá liên đới + tự lưu bản chụp (cùng planner/RPC với Reset).
+    note: nội dung xác nhận riêng (mặc định = câu của PO). box: vẽ trong khung có sẵn (vd popover ⋯) thay vì tạo popover mới."""
+    with (box if box is not None else st.popover(button,help='Xoá '+label+' và toàn bộ dữ liệu liên quan')):
+        st.markdown('**Xoá '+label+'?** '+(note or 'Xoá cả dữ liệu liên quan (PO NCC, tracking, thanh toán, chứng từ…). Tự lưu bản chụp, khôi phục ở Quản lý PO › 🗑 Đã xoá.'))
         password=st.text_input('Mật khẩu của bạn',type='password',key=key+'_qpw')
         if st.button('🗑 Xoá',key=key+'_qdel',type='primary'):
             if not verify(password):st.error('Sai mật khẩu – chưa xoá.');return

@@ -16670,6 +16670,41 @@ if t3:
                           if fh:
                               if fname.lower().endswith('.csv'): st.dataframe(pd.read_csv(fh), width="stretch")
                               else: st.dataframe(pd.read_excel(fh), width="stretch")
+                  # 20/11 (Gate 1 duyệt): 🗑 Xoá báo giá đang chọn – trong ⋯ Thao tác khác, cuối hàng nút; mật khẩu + bản chụp khôi phục được.
+                  # Giám đốc: mọi báo giá. Sales: khách mình phụ trách vào ngày báo giá (bảng gán Sales; khách chưa gán -> sales_owner) hoặc BG do mình lưu.
+                  # Báo giá đã có item TRÚNG / gắn PO: khoá (xoá / sửa PO trước). DB kiểm tra lại cùng quy tắc (crm_recover_data).
+                  _qd_c, _qd_q, _qd_d = safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), safe_str(hist_row.get("date"))
+                  _qd_role, _qd_me = safe_str(CURRENT_USER.get("role")), safe_str(CURRENT_USER.get("username"))
+                  def _quote_owned():
+                      if _qd_me in {safe_str(v) for v in hist_rows.get("created_by", pd.Series(dtype=str))}: return True
+                      _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
+                      if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
+                      return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
+                  if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
+                      _q_more_h = _history_actions.popover("⋯ Thao tác khác", help="Việc ít dùng: xoá báo giá đang chọn")
+                      _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
+                                 and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
+                      if _qd_won:
+                          _q_more_h.caption("🔒 Không xoá được: báo giá đã có item TRÚNG (PO " + ", ".join(sorted({safe_str(o.get("po_no")) or "?" for o in _qd_won}))
+                                            + "). Xoá / sửa PO ở Quản lý PO trước để không lệch doanh số, giá vốn.")
+                      else:
+                          from crm_recovery_ui import quick_delete
+                          quick_delete(st, _raw_supabase, _qd_me, verify_password,
+                                       lambda c=_qd_c, q=_qd_q: (recovery_invalidate(), clear_deleted_quote_cache(c, q)),
+                                       f"qh_delete_{sel_quote_hist}", "quote", f"báo giá {_qd_q} · {_qd_c}",
+                                       {"quotes": [{"customer": _qd_c, "quote_no": _qd_q, "date": _qd_d}]},
+                                       note="Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào. "
+                                            "Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá.",
+                                       box=_q_more_h)
+                  elif _qd_role == "Sales":
+                      st.caption(f"ℹ️ Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
+              try: _qd_snaps = _list_backups(("quote",)) if CURRENT_USER.get("role") == "Giám đốc" else []
+              except Exception: _qd_snaps = []
+              if _qd_snaps:   # chỉ hiện khi thật sự có bản chụp chưa khôi phục (không chiếm chỗ)
+                  with st.expander(f"↩ Khôi phục báo giá đã xoá ({len(_qd_snaps)} bản chụp)", expanded=False):
+                      from crm_recovery_ui import render_restore
+                      render_restore(st, _raw_supabase, safe_str(CURRENT_USER.get("username")), verify_password, recovery_invalidate,
+                                     "qh_restore", ("quote",), _list_backups)
           else: st.caption("Chưa có lịch sử.")
 
 
