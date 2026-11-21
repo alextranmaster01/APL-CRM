@@ -68,6 +68,7 @@ def flow():
         db.extend(copy.deepcopy(rows)); events.append('db_saved')
     def upload(*args):
         events.append('drive_history'); return ('test-folder', None)
+    ns['rerun_local'] = lambda st: st.rerun()   # 20/11: app import rerun_local trong _render(); test chạy node rời nên phải nạp
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
         quote_no='APL-APL20261116-1-20261116', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
