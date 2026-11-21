@@ -234,6 +234,12 @@ def plan_delete(read, scope, identity=None, actor=''):
         leaves=sorted(t for t in pending if not any(p==t and c in pending for p,c,_,_ in EDGES))
         if not leaves:raise ValueError('Liên kết vòng; chưa xoá dữ liệu.')
         order+=leaves;pending.difference_update(leaves)
+    # 21/11: chỉ gửi đối chiếu (baseline) các bảng bị xoá/sửa + bảng liên kết trực tiếp. Gửi cả 47 bảng (~10MB)
+    # làm RPC crm_recover_data quá 8s (statement timeout) -> xoá báo giá/PO trên dữ liệu thật báo lỗi.
+    touched=set(deletes)|set(updates)
+    keep=touched|{a for a,b,_,_ in EDGES if b in touched}|{b for a,b,_,_ in EDGES if a in touched}
+    if scope=='quote':keep|={'crm_quote_outcomes','crm_po_quote_links','crm_projects'}
+    baseline={t:baseline[t] for t in sorted(keep)}
     return {'version':1,'scope':scope,'identity':identity,'baseline':baseline,'deletes':deletes,'updates':updates,'order':order,
             'counts':{t:len(rows) for t,rows in deletes.items()},'updated_counts':{t:len(rows) for t,rows in updates.items()}}
 
