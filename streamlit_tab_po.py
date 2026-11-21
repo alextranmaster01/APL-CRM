@@ -444,15 +444,13 @@ def _render():
     )
     with po_import.expander(f"Cấu hình chi phí · {cost_summary}", expanded=False):
         st.caption(f"Tự nạp theo khách: {cust_name or 'mặc định'}. Dòng đã báo giá dùng đúng cấu hình của báo giá đó.")
-        with st.form("po_cost_config", border=False):
-            cg1, cg2, cg3, cg4, cg5, cg6 = st.columns(6)
-            g_tax = cg1.number_input("Thuế NK (%)", value=d_tax, step=1.0, key=f"gtax{k_suffix}")
-            g_end = cg2.number_input("End User (%)", value=d_end, step=1.0, key=f"gend{k_suffix}")
-            g_buy = cg3.number_input("Buyer (%)", value=d_buy, step=1.0, key=f"gbuy{k_suffix}")
-            g_vat = cg4.number_input("VAT chi phí (%)", value=d_vat, step=1.0, key=f"gvat{k_suffix}", help="0 / 8 / 10%: VAT không lấy lại được, tính trên GIÁ MUA (khách chế xuất). Khách thường để 0.")
-            g_mgmt = cg5.number_input("Mgmt Fee (%)", value=d_mgmt, step=1.0, key=f"gmgmt{k_suffix}")
-            g_pay = cg6.number_input("Payback (%)", value=d_pay, step=1.0, key=f"gpay{k_suffix}")
-            st.form_submit_button("Áp dụng", type="primary")
+        cg1, cg2, cg3, cg4, cg5, cg6 = st.columns(6)
+        g_tax = cg1.number_input("Thuế NK (%)", value=d_tax, step=1.0, key=f"gtax{k_suffix}")
+        g_end = cg2.number_input("End User (%)", value=d_end, step=1.0, key=f"gend{k_suffix}")
+        g_buy = cg3.number_input("Buyer (%)", value=d_buy, step=1.0, key=f"gbuy{k_suffix}")
+        g_vat = cg4.number_input("VAT chi phí (%)", value=d_vat, step=1.0, key=f"gvat{k_suffix}", help="0 / 8 / 10%: VAT không lấy lại được, tính trên GIÁ MUA (khách chế xuất). Khách thường để 0.")
+        g_mgmt = cg5.number_input("Mgmt Fee (%)", value=d_mgmt, step=1.0, key=f"gmgmt{k_suffix}")
+        g_pay = cg6.number_input("Payback (%)", value=d_pay, step=1.0, key=f"gpay{k_suffix}")
     # --- ACTION: TẢI PO (từ file PO, hoặc từ item đã chọn trong 1 báo giá cũ – menu Báo giá › Lịch sử) ---
     _fq = st.session_state.pop("_po_from_quote", None)
     if po_import.button("🚀 Tải PO & Load Lịch Sử", key="btn_load_po_action", type="primary", width="stretch") or _fq:
