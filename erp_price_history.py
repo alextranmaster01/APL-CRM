@@ -20,6 +20,9 @@ def _tokens(*texts):
 def item_identity(code, name, specs):
     toks = _tokens(code, name, specs)
     nums = {t for t in toks if any(c.isdigit() for c in t) and len(t) >= 3}
+    # Mã của khách (PO NEXGA '000200118') không có ở Kho/NCC: số trong mô tả (2.0/4.5, 3510) đủ thì không bắt khớp mã.
+    desc = {t for t in _tokens(name, specs) - _tokens(code) if any(c.isdigit() for c in t) and len(t) >= 3}
+    if desc: nums = desc
     words = {t for t in toks if t.isalpha() and len(t) >= 3} - _COND
     return nums, words, toks & _COND
 
@@ -73,6 +76,36 @@ def history_text(hits, limit=4):
         else: continue
         if t not in out: out.append(t)
     return "\n".join(out[:limit])
+
+
+def build_rows(purchases, supplier_orders, quote_logs, *, kho_date, kho_vnd, parse_date, num, exclude_quote=""):
+    """Dòng giá chuẩn hoá (1 nguồn dùng chung Báo giá + Tải PO): Kho + PO NCC + Lịch sử BG.
+    exclude_quote: số BG đang soạn (gốc, không -Rn) -> bỏ dòng BG đó và dòng Kho do chính BG đó tự lưu."""
+    s = lambda v: "" if v is None else str(v).strip()
+    base = re.sub(r"-R\d+$", "", s(exclude_quote), flags=re.I).upper()
+    rows = []
+    for i, k in enumerate(purchases):
+        kn = s(k.get("note"))
+        if kn.startswith("Giá NCC mới") and (kho_vnd(k) <= 0 or (base and f"BG {base}" in kn.upper())): continue
+        rows.append({"src": "Kho", "id": k.get("id"), "ref": s(k.get("po_no")), "date": kho_date(k), "order": i,
+                     "texts": [k.get(c) for c in ("item_code", "item_name", "specs", "hev_code", "imv_code")],
+                     "buy_rmb": num(k.get("buying_price_rmb")), "rate": num(k.get("exchange_rate")), "buy_vnd": kho_vnd(k),
+                     "supplier": s(k.get("supplier_name")), "sell": 0.0, "customer": s(k.get("customer"))})
+    for i, o in enumerate(supplier_orders):
+        rmb, rate = num(o.get("buying_price_rmb")), num(o.get("exchange_rate"))
+        rows.append({"src": "PO NCC", "ref": s(o.get("po_number")), "cust_po": s(o.get("customer_po")),
+                     "date": parse_date(o.get("order_date")) or parse_date(o.get("created_at")), "order": i,
+                     "texts": [o.get(c) for c in ("item_code", "item_name", "specs")], "buy_rmb": rmb, "rate": rate,
+                     "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else num(o.get("buying_price_vnd")),
+                     "supplier": s(o.get("supplier")), "sell": 0.0, "customer": s(o.get("customer"))})
+    for i, h in enumerate(quote_logs):
+        if base and re.sub(r"-R\d+$", "", s(h.get("quote_no")), flags=re.I).upper() == base: continue
+        rmb, rate = num(h.get("buying_price_rmb")), num(h.get("exchange_rate"))
+        rows.append({"src": "BG", "ref": s(h.get("quote_no")), "date": parse_date(h.get("date")) or parse_date(h.get("created_at")), "order": i,
+                     "texts": [h.get(c) for c in ("item_code", "item_name", "specs", "cust_item_code")], "buy_rmb": rmb, "rate": rate,
+                     "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else num(h.get("buying_price_vnd")),
+                     "supplier": s(h.get("supplier_name")), "sell": num(h.get("unit_price")), "customer": s(h.get("customer"))})
+    return rows
 
 
 def source_label(r):
