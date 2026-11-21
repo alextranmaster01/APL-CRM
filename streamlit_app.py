@@ -6025,10 +6025,7 @@ def quote_item_fields(name, code, specs):
     if len(parts) == 2 and key(parts[0]) == key(parts[1]):
         name = parts[0]
 
-    if key(code) == key(name):
-        code = ""
-    if key(specs) in (key(name), key(code)):
-        specs = ""
+    # 21/11 anh Alex: bảng review/file khách phải hiện ĐỦ Item code + Specs như bảng tính (kể cả trùng tên) – không tự xoá
     return name, code, specs
 
 
@@ -6157,8 +6154,8 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         for region in list(ws.merged_cells.ranges):
             if region.min_row == r == region.max_row and sum(region.min_col <= c <= region.max_col for c in description_cols) > 1:
                 ws.unmerge_cells(str(region))
-        def join(*xs):
-            return " / ".join(x for x in xs if x)
+        def join(*xs):   # 21/11: mã/specs trùng tên thì ghi 1 lần (form thiếu cột Code/Specs)
+            return " / ".join(dict.fromkeys(x for x in xs if x))
         if "code" not in cols:
             if "specs" in cols: specs = join(code, specs)
             else: name = join(name, code, specs)
@@ -10339,6 +10336,7 @@ def flags_html(fl):
 # Màu: xanh lá xong · xanh dương đang làm · xám chưa tới · đỏ ⚠ trễ/thiếu · tím đã bỏ qua. Bấm bước = mở đúng màn của bước đó.
 # Quyết định (bỏ qua / đóng PO chưa đủ / loại hàng theo NCC) lưu 1 dòng crm_settings key=po_flow (đọc qua cache bảng, không gọi DB mỗi lần bấm).
 import erp_po_flow as PF
+import erp_price_history as PH   # 21/11 Matching BG: giá đã mua / đã báo mới nhất ở Kho + PO NCC + Lịch sử BG
 _FLOW_GO = {"Báo giá": ("Báo giá", ""), "PO khách": ("Quản lý PO", ""), "Đặt NCC": ("Quản lý PO", "po_ncc"), "Hàng về / HQ": ("Tracking", "tracking"),
             "Giao khách": ("Tracking", "follow"), "Biên bản": ("Tracking", "bbgh"), "Hóa đơn": ("Hóa đơn & Chứng từ", "payment"), "Thu tiền / Trả NCC": ("Hóa đơn & Chứng từ", "payment")}
 
@@ -17041,17 +17039,69 @@ if t3:
                 st.rerun()
 
     # Manual and imported lines use the same canonical working table below.
+    def quote_price_sources(cur_quote=""):
+        """Dòng giá chuẩn hoá cho PH.price_history: Kho (crm_purchases) + PO NCC (db_supplier_orders) + Lịch sử BG (crm_quotations_log, trừ chính BG đang soạn)."""
+        rows, base = [], quote_base(cur_quote).upper()
+        for i, k in enumerate(fetch_all_rows("crm_purchases")):
+            if safe_str(k.get("note")).startswith("Giá NCC mới") and kho_buy_vnd(k) <= 0: continue
+            rows.append({"src": "Kho", "ref": safe_str(k.get("po_no")), "date": kho_row_date(k), "order": i,
+                         "texts": [k.get(c) for c in ("item_code", "item_name", "specs", "hev_code", "imv_code")],
+                         "buy_rmb": to_float(k.get("buying_price_rmb")), "rate": to_float(k.get("exchange_rate")), "buy_vnd": kho_buy_vnd(k),
+                         "supplier": safe_str(k.get("supplier_name")), "sell": 0.0, "customer": safe_str(k.get("customer"))})
+        for i, o in enumerate(fetch_all_rows("db_supplier_orders")):
+            rmb, rate = to_float(o.get("buying_price_rmb")), to_float(o.get("exchange_rate"))
+            rows.append({"src": "PO NCC", "ref": safe_str(o.get("po_number")), "date": parse_date(o.get("order_date")) or parse_date(o.get("created_at")), "order": i,
+                         "texts": [o.get(c) for c in ("item_code", "item_name", "specs")], "buy_rmb": rmb, "rate": rate,
+                         "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else to_float(o.get("buying_price_vnd")),
+                         "supplier": safe_str(o.get("supplier")), "sell": 0.0, "customer": safe_str(o.get("customer"))})
+        for i, h in enumerate(fetch_all_rows("crm_quotations_log")):
+            if base and quote_base(h.get("quote_no")).upper() == base: continue
+            rmb, rate = to_float(h.get("buying_price_rmb")), to_float(h.get("exchange_rate"))
+            rows.append({"src": "BG", "ref": safe_str(h.get("quote_no")), "date": parse_date(h.get("date")) or parse_date(h.get("created_at")), "order": i,
+                         "texts": [h.get(c) for c in ("item_code", "item_name", "specs", "cust_item_code")], "buy_rmb": rmb, "rate": rate,
+                         "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else to_float(h.get("buying_price_vnd")),
+                         "supplier": safe_str(h.get("supplier_name")), "sell": to_float(h.get("unit_price")), "customer": safe_str(h.get("customer"))})
+        return rows
+
+    def quote_sell_note(s):
+        return f"💬 Đã báo {s['sell']:,.0f} – {PH.source_label(s)}" + (f" ({s['customer']})" if safe_str(s.get("customer")) and not customer_match(cust_name, s.get("customer")) else "")
+
+    def quote_apply_price_history(r, ph):
+        """Điền giá mua mới nhất (dòng chưa có giá mua) + NCC; cùng khách đã báo -> giữ đơn giá đã báo. Trả ghi chú nguồn giá."""
+        notes, b, s = [], ph["buy"], ph["sell"]
+        if b:
+            if to_float(r.get("Buying price(VND)")) <= 0 and to_float(r.get("Buying price(RMB)")) <= 0:
+                ok_rmb = b["buy_rmb"] > 0 and b["rate"] > 0
+                r.update({"Buying price(RMB)": b["buy_rmb"] if ok_rmb else 0.0, "Exchange rate": b["rate"] if ok_rmb else 0.0, "Buying price(VND)": float(b["buy_vnd"])})
+                if not safe_str(r.get("Supplier")) and b["supplier"]: r["Supplier"] = b["supplier"]
+            _amt = f"{b['buy_rmb']:,.2f} RMB" if b["buy_rmb"] > 0 else f"{b['buy_vnd']:,.0f}"
+            notes.append(f"💡 Giá mua {_amt} – {PH.source_label(b)}")
+        if s:
+            f0 = r.get("__formulas")
+            try: forms = dict(f0) if isinstance(f0, dict) else (json.loads(safe_str(f0) or "{}") or {})
+            except Exception: forms = {}
+            if customer_match(cust_name, s.get("customer")) and "Unit price(VND)" not in forms:   # đơn lặp lại: giữ giá đã báo (chưa sửa tay)
+                forms["Unit price(VND)"] = f"={round(s['sell'])}"
+                r["__formulas"] = forms
+            notes.append(quote_sell_note(s))
+        return " | ".join(notes)
+
     def match_working_quote():
         current = st.session_state.quote_df
         if current.empty:
             st.warning("Nhập ít nhất một hạng mục trong bảng.")
             return
         index = build_master_index(load_data("crm_purchases").to_dict("records"))
+        _ph_rows = quote_price_sources(quote_no)
         matched_rows, hits = [], 0
         for r in current.to_dict("records"):
             code, name, specs = (safe_str(r.get(c)) for c in ["Item code", "Item name", "Specs"])
             match, warning, sku = find_in_master(index, code, name, specs, None, cust_name)
-            if match:
+            _ph = PH.price_history(code, name, specs, _ph_rows, cust_name)
+            if not match and (_ph["buy"] or _ph["sell"]):     # 21/11: Kho không khớp tuyệt đối -> giá đã mua/đã báo mới nhất ở Kho/PO NCC/Lịch sử BG
+                hits += 1
+                warning = quote_apply_price_history(r, _ph)
+            elif match:
                 hits += 1
                 r["SKU"] = sku or r.get("SKU", "")
                 for src, dst in [("item_name", "Item name"), ("specs", "Specs"), ("supplier_name", "Supplier")]:
@@ -17062,6 +17112,7 @@ if t3:
             elif parse_number(r.get("Buying price(VND)"), 0) > 0 or parse_number(r.get("Buying price(RMB)"), 0) > 0:
                 warning = "✍️ Giá mua nhập tay"
             else: warning = note_similar(index, code, name, specs, warning)
+            if match and _ph["sell"]: warning = (warning + " | " if warning else "") + quote_sell_note(_ph["sell"])
             r["Cảnh báo"] = warning
             r["Mã khách hàng"] = customer_code
             matched_rows.append(r)
@@ -17888,8 +17939,8 @@ if t3:
         if c_rev.button("🔍 REVIEW BÁO GIÁ"): st.session_state.show_review = True
 
         if st.session_state.get('show_review', False):
-            st.write("### 📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)")
-            st.caption(f"🛡 Bảo hành: **{warranty}**" + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
+            st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
+                        + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
             valid_cols = [c for c in CUSTOMER_COLS if c in st.session_state.quote_df.columns]
             if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
                 valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
@@ -17900,9 +17951,11 @@ if t3:
                 if c in df_review.columns: df_review[c] = df_review[c].apply(local_fmt_vnd)
             if "Q'ty" in df_review.columns: df_review["Q'ty"] = df_review["Q'ty"].apply(fmt_num)
             df_review = pd.concat([df_review, pd.DataFrame([{"No": "TOTAL", "Q'ty": fmt_num(total_qty), "Total price(VND)": local_fmt_vnd(total_price)}])], ignore_index=True)
+            df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
             df_review["No"] = df_review["No"].astype(str)
             if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
-            st.dataframe(df_review, width="stretch", hide_index=True, column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small")})
+            st.dataframe(df_review, width="stretch", hide_index=True, column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
+                                                                                    "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
             if vat_out:
                 _vat_amt = round(total_price * vat_out / 100)
                 st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
