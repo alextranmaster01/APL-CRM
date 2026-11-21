@@ -493,6 +493,8 @@ def _render():
                     ordered_recs = fetch_all_rows("db_customer_orders")
                     alias_idx = build_alias_index()
                     has_price = lambda h: any(to_float(h.get(k)) > 0 for k in ("unit_price", "ap_price_vnd", "buying_price_vnd", "buying_price_rmb"))
+                    _po_ph_rows = PH.build_rows(po_stock_rows, fetch_all_rows("db_supplier_orders"), po_quote_rows,
+                                                kho_date=kho_row_date, kho_vnd=kho_buy_vnd, parse_date=parse_date, num=to_float)
 
                     res_po, buy_choices = [], []
                     for i, r in enumerate(df_po.to_dict('records')):
@@ -552,6 +554,19 @@ def _render():
                             p_tax_ = to_float(hidden_cfg.get('tax', g_tax)) / 100.0; p_end_ = to_float(hidden_cfg.get('end', g_end)) / 100.0
                             p_buy_ = to_float(hidden_cfg.get('buy', g_buy)) / 100.0; p_vat_ = to_float(hidden_cfg.get('vat', g_vat)) / 100.0
                             p_mgmt_ = to_float(hidden_cfg.get('mgmt', g_mgmt)) / 100.0; p_pay_ = to_float(hidden_cfg.get('pay', g_pay)) / 100.0
+                        elif not match_master and match_status != "ambiguous" and not _source_quote_no and (_ph := PH.price_history(
+                                p_code, p_name, p_specs, _po_ph_rows, eff_cust)) and (_ph["buy"] or _ph["sell"]):
+                            # 21/11 anh Alex: PO NEXGA mã khách 000200118 "Nozzle 2.0/4.5 Vòi phun 3510" – tên khác Kho/BG -> tra theo quy cách/mã (Kho + PO NCC + Lịch sử BG)
+                            b, s_ = _ph["buy"], _ph["sell"]
+                            notes = []
+                            if b:
+                                ok = b["buy_rmb"] > 0 and b["rate"] > 0
+                                buy_rmb, ex_rate, buy_vnd = (b["buy_rmb"] if ok else 0.0), (b["rate"] if ok else 0.0), float(b["buy_vnd"])
+                                supplier = b["supplier"]
+                                notes.append(f"💡 Giá mua {(str(round(b['buy_rmb'], 2)) + ' RMB') if b['buy_rmb'] > 0 else fmt_num(b['buy_vnd'])} – {PH.source_label(b)}")
+                            if s_:
+                                unit_price = s_["sell"]; notes.append(f"💬 Đã báo {fmt_num(s_['sell'])} – {PH.source_label(s_)}")
+                            warning = " | ".join(notes)
                         elif match_master:
                             warning = "ℹ️ Chưa báo giá – giá mua lấy từ " + (safe_str(match_master.get("_src")) or "Kho")
                             supplier = safe_str(match_master.get('supplier_name')); leadtime = leadtime or safe_str(match_master.get('leadtime'))
