@@ -478,9 +478,13 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         names_ = ['Chi phí theo khách hàng', '💸 Thực chi & ghi nhận tháng', 'Sổ chi phí phát sinh', 'Nhập chi phí'] if match else \
                  ['Chi phí theo khách hàng', 'Sổ chi phí phát sinh', 'Nhập chi phí']
         if match and match.get('focus'): names_ = [names_[1], names_[0]] + names_[2:]
+        if settle and settle.get('pos'): names_.insert(1, SUP_TAB)   # 21/11 anh Alex: trả NCC thực tế từng nhà, 1 chỗ dễ tìm
         _stay = st.session_state.pop('_cm_stay', False) and match   # vừa xử lý 1 việc đối soát -> ở lại đúng thẻ (thông báo phía trên đổi làm Streamlit về thẻ đầu)
-        tabs_ = dict(zip(names_, st.tabs(names_, default='💸 Thực chi & ghi nhận tháng' if _stay else None)))
+        _sup_stay = st.session_state.pop('_exp_sup_stay', False) and SUP_TAB in names_
+        tabs_ = dict(zip(names_, st.tabs(names_, default=SUP_TAB if _sup_stay else '💸 Thực chi & ghi nhận tháng' if _stay else None)))
         tab_po, tab_exp, tab_new = tabs_['Chi phí theo khách hàng'], tabs_['Sổ chi phí phát sinh'], tabs_['Nhập chi phí']
+        if SUP_TAB in tabs_:
+            with tabs_[SUP_TAB]: _settle_tab(st, pd, settle, today, customers_pick)
         if match:
             with tabs_['💸 Thực chi & ghi nhận tháng']:
                 try: data = match['data']()
@@ -506,6 +510,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
             _saved_panel(st, pd, client, refresh, user, filtered, base64)
         else: st.caption('Chưa có khoản chi trong bộ lọc này. Bấm thẻ "Nhập chi phí" để thêm.')
     with tab_new:
+        if can_profit and settle and settle.get('pos'): st.caption(f'Trả tiền thực tế cho NCC (từng nhà, kèm bill): thẻ **{SUP_TAB}** – ghi thẳng sổ Trả NCC, không nhập ở đây.')
         _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, all_names, po_map)
 
 DRILL_COST = ['Tiền mua NCC', 'End user', 'Buyer', 'Quản lý', 'GAP', 'Thuế NK', 'VAT NK', 'Vận chuyển tạm tính']
@@ -947,7 +952,28 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
                 except ValueError as exc: st.error(str(exc))
                 except Exception: st.error('Đối soát không thành công; dữ liệu có thể đã được người khác sửa. Làm mới và thử lại.')
 
-def _supplier_settle(st, pd, cus, cpo, settle, today):
+SUP_TAB = '🏦 Trả NCC thực tế'
+
+def _settle_tab(st, pd, settle, today, customers_pick=None):
+    """21/11 anh Alex: báo giá = chi phí dự kiến, đây = tiền thực trả NCC. Chọn PO khách -> tick 1 NCC -> nhập số thực trả + bill -> Ghi.
+    PO 3 NCC: trả nhà 1 hôm nay, 2 nhà kia hôm sau quay lại đúng PO này."""
+    if st.session_state.get('_exp_sup_msg_tab'): st.success(st.session_state.pop('_exp_sup_msg_tab'))
+    pk = {str(c).casefold() for c in (customers_pick or [])}
+    rows = [r for r in settle['pos']() if not pk or r['customer'].casefold() in pk]
+    if not rows: st.caption('Bắt đầu bằng: đặt PO NCC cho PO khách ở Quản lý PO – PO có PO NCC sẽ hiện ở đây để trả.'); return
+    opts = {f"{r['customer']}|{r['customer_po']}": r for r in rows}
+    lab = lambda k: (f"{opts[k]['customer_po']} · {opts[k]['customer']} · {opts[k]['done']}/{opts[k]['n']} NCC trả xong · {opts[k]['pct']:g}%"
+                     + (' ✅' if opts[k]['done'] >= opts[k]['n'] else ''))
+    keep = st.session_state.get('_exp_sup_po_last')   # sau 💾 Ghi vẫn đứng ở PO vừa trả (trả tiếp nhà khác)
+    k = st.selectbox('PO khách cần trả NCC', list(opts), index=list(opts).index(keep) if keep in opts else None, format_func=lab,
+                     placeholder='🔍 Gõ số PO hoặc tên khách…')
+    st.session_state['_exp_sup_po_last'] = k
+    if k is None:
+        st.caption(f"Bước tiếp: chọn PO ▸ tick NCC ▸ nhập VND thực trả + bill ▸ 💾 Ghi. Còn nợ NCC: {sum(r['done'] < r['n'] for r in rows)} PO.")
+        return
+    _supplier_settle(st, pd, opts[k]['customer'], opts[k]['customer_po'], settle, today, in_tab=True)
+
+def _supplier_settle(st, pd, cus, cpo, settle, today, in_tab=False):
     """21/11 anh Alex: trả NCC ngay ở Chi phí = ghi vào sổ trả NCC gốc (1 dữ liệu, không nhập lần 2).
     Nhiều NCC: tick từng NCC, upload bill riêng; 1 NCC: mở form luôn, upload 1 lần. % đã trả tự lên Dashboard / Việc của tôi / Trả NCC."""
     import erp_supplier_settle as SS
@@ -993,7 +1019,10 @@ def _supplier_settle(st, pd, cus, cpo, settle, today):
         if labels and not pick: st.error('Chọn ít nhất 1 đợt trả.'); return
         ok, msg = settle['pay'](g, pick if labels else None, actual, day, ref, bills, cus, cpo)
         (st.success if ok else st.error)(msg)
-        if ok: st.session_state['_exp_sup_msg'] = msg; st.rerun()
+        if ok:
+            st.session_state['_exp_sup_msg_tab' if in_tab else '_exp_sup_msg'] = msg
+            if in_tab: st.session_state['_exp_sup_stay'] = True   # ghi ở thẻ Trả NCC -> ở lại thẻ đó
+            st.rerun()
 
 def _comm_edit(st, cus, line, expenses, ctx):
     """21/11 anh Alex: Comm mặc định = số báo giá (End user + Buyer). Cần đối soát: tìm PO ở đây, sửa số Comm thực tế, Lưu.

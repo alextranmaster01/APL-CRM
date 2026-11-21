@@ -23,7 +23,8 @@ if not getattr(c, "_seeded_sn", False):
             "item_code": f"{no}-{i+1}", "item_name": f"Xi lanh {i+1}", "specs": "", "qty": 1, "total_vnd": 60e6, "order_date": "01/11/2026"} for i in range(n))
     po("KH HAI", "P-2NCC", 3, 9000, lambda i: ("N-SMC-1", "SMC") if i < 2 else ("N-MIS-1", "Misumi"))
     po("KH MOT", "P-1NCC", 2, 9500, lambda i: ("N-AUT-1", "Autonics"))
-    db.setdefault("crm_suppliers", []).extend([{"id": 9901, "short_name": "Autonics", "payment_term": "100% in advance"}])
+    po("KH BA", "P-3NCC", 3, 9600, lambda i: [("N-OMR-1", "Omron"), ("N-FES-1", "Festo"), ("N-KEY-1", "Keyence")][i])   # 21/11: PO 3 NCC, trả từng nhà
+    db.setdefault("crm_suppliers", []).extend([{"id": 9901 + i, "short_name": n, "payment_term": "100% in advance"} for i, n in enumerate(["Autonics", "Omron", "Festo", "Keyence"])])
     db["crm_supplier_payments"] = [
         {"id": 9301, "supplier_po": "N-SMC-1", "supplier": "SMC", "customer": "KH HAI", "customer_po": "P-2NCC", "stage": "Cọc 30%", "percent": 30, "status": "Chờ trả",
          "amount_vnd_est": 36e6, "currency": "VND", "due_date": "01/11/2026"},

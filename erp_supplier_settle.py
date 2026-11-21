@@ -74,3 +74,16 @@ def pay_payloads(stages, actual_vnd, paid_date, ref, user):
         out.append((rid, {"status": DONE, "paid_date": paid_date, "amount_vnd_paid": float(vnd),
                           "rate_paid": round(vnd / fc, 2) if fc else 0.0, "ref_no": _s(ref), "paid_by": _s(user)}))
     return out
+
+
+def customer_pos(sup_orders, pays):
+    """21/11 anh Alex: thẻ 🏦 Trả NCC trong Chi phí – mọi PO khách có PO NCC: [{customer, customer_po, n, done, pct}], PO còn nợ NCC lên đầu."""
+    seen = {}
+    for o in sup_orders:
+        cpo = _s(o.get("customer_po"))
+        if cpo and _s(o.get("po_number")): seen.setdefault((_s(o.get("customer")).casefold(), _k(cpo)), (_s(o.get("customer")), cpo))
+    out = []
+    for cus, cpo in seen.values():
+        sm = po_paid_summary(po_suppliers(cus, cpo, sup_orders, pays))
+        out.append({"customer": cus, "customer_po": cpo, "n": sm["n"], "done": sm["done"], "pct": sm["pct"] or 0.0})
+    return sorted(out, key=lambda r: (r["done"] >= r["n"], r["customer"].casefold(), r["customer_po"]))
