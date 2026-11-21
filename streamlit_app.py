@@ -11078,12 +11078,17 @@ def my_work_items(qk):
                             "Việc": "Báo giá chờ khách phản hồi", "Làm": "Gọi hỏi lại", "_t": None})
         except Exception: pass
     if on("sup_pay") and can("pay_supplier"):
-        late, near = supplier_pay_due(supplier_pay_rows() or [])
+        _sp_all = supplier_pay_rows() or []
+        late, near = supplier_pay_due(_sp_all)
         n_dot = collections.Counter(po_key(r.get("supplier_po")) for r in late + near)   # nhiều đợt trả của 1 PO NCC -> 1 dòng (đợt gấp nhất)
+        from erp_supplier_settle import paid_pct as _sp_pct   # 21/11: % đã trả đọc từ sổ Trả NCC (ghi ở Chi phí hay Trả NCC đều như nhau)
+        _sp_by = {}
+        for r in _sp_all: _sp_by.setdefault(po_key(r.get("supplier_po")), []).append(r)
         for r, lv in [(r, "bad") for r in late] + [(r, "warn") for r in near]:
             n = n_dot[po_key(r.get("supplier_po"))]
+            _p = _sp_pct(_sp_by.get(po_key(r.get("supplier_po")), []))
             out.append({"lv": lv, "PO": safe_str(r.get("supplier_po")), "Đối tác": safe_str(r.get("supplier")),
-                        "Việc": f"Trả NCC{f' ({n} đợt)' if n > 1 else ''} · {deadline_badge(r.get('due_date'))}", "Làm": "Trả NCC", "_t": None})
+                        "Việc": f"Trả NCC{f' ({n} đợt)' if n > 1 else ''}{f' · đã trả {_p:g}%' if _p else ''} · {deadline_badge(r.get('due_date'))}", "Làm": "Trả NCC", "_t": None})
     if on("cost_match") and can("see_cost") and can("see_price") and "Chi phí" in NAV_PAGES:
         for i in cost_match_issues():
             out.append({"lv": "bad" if i["Quá hạn"] else "warn", "PO": i["PO khách"] or i["NCC"], "Đối tác": i["Khách"] or i["NCC"],
@@ -12304,6 +12309,36 @@ def receipt_rows():
         except Exception: return None
     return fetch_all_rows(RECEIPT_TABLE)
 
+def supplier_settle_ctx():
+    """21/11 anh Alex: Chi phí ↔ Trả NCC là 1 dữ liệu. Tab Chi phí đọc/ghi thẳng sổ crm_supplier_payments (cùng payload form Trả NCC),
+    nên Dashboard (Phải trả NCC), Việc của tôi, thanh 8 bước tự cập nhật – không nhập lại lần 2."""
+    import erp_supplier_settle as SS
+    if supplier_pay_rows() is None: return None
+    def lst(cus, cpo):
+        return SS.po_suppliers(cus, cpo, fetch_all_rows("db_supplier_orders"), supplier_pay_rows() or [])
+    def pct(cus, cpo):
+        return SS.po_paid_summary(lst(cus, cpo))["pct"]
+    def pay(g, ids, actual, day, ref, files, cus, cpo):
+        spo = g["supplier_po"]
+        if ids is None:   # PO NCC chưa có lịch -> tạo theo điều khoản NCC rồi trả hết các đợt
+            supplier_pay_create([spo])
+            g = next((x for x in lst(cus, cpo) if po_key(x["supplier_po"]) == po_key(spo)), g)
+            if not g["pending"]: return False, f"Chưa tạo được lịch trả {spo} – kiểm tra điều khoản NCC ở Master data."
+            ids = [str(r.get("id")) for r in g["pending"]]
+        stages = [r for r in g["pending"] if str(r.get("id")) in set(ids)]
+        if not stages: return False, "Đợt đã chọn không còn chờ trả – làm mới trang."
+        rows = SS.pay_payloads(stages, actual, day.strftime("%d/%m/%Y"), ref, CURRENT_USER.get("username", ""))
+        with cost_recalc_watch(f"trả NCC PO {spo} (từ tab Chi phí)", sup_pos=[spo]):
+            for rid, pl in rows: db_update(SUP_PAY_TABLE, pl, "id", rid)
+        audit("ghi trả NCC (tab Chi phí)", SUP_PAY_TABLE, f"{spo} · {g['supplier']} · {len(rows)} đợt · {actual:,.0f} VND · PO khách {cpo}")
+        msg = f"Đã ghi trả {g['supplier']} · {spo}: {actual:,.0f} VND ({len(rows)} đợt). Đã cập nhật Trả NCC, Dashboard, Việc của tôi."
+        if files:
+            ok, err = doc_link_po([cpo], files, "Ủy nhiệm chi (trả NCC)", cus, doc_no=safe_str(ref).strip(), amount=float(actual),
+                                  note="PO NCC: " + spo)
+            if not ok: msg += " ⚠️ Bill chưa vào Drive: " + err
+        return True, msg
+    return {"list": lst, "pct": pct, "pay": pay}
+
 def supplier_pay_status(sup_pos, pays):
     """Chữ trạng thái trả NCC cho các PO NCC của 1 PO khách -> (chữ, mức)."""
     keys = {safe_str(p).upper() for p in sup_pos}
@@ -12312,7 +12347,8 @@ def supplier_pay_status(sup_pos, pays):
     if not rs: return "Chưa có lịch trả", "todo"
     paid = sum(safe_str(r.get("status")) == SUP_PAY_DONE for r in rs)
     late, _ = supplier_pay_due(rs)
-    txt = f"Đã trả {paid}/{len(rs)} đợt" + (f" · 🔴 {len(late)} quá hạn" if late else "")
+    from erp_supplier_settle import paid_pct
+    txt = f"Đã trả {paid}/{len(rs)} đợt · {paid_pct(rs):g}%" + (f" · 🔴 {len(late)} quá hạn" if late else "")   # 21/11: thêm % đã trả
     return txt, "done" if paid == len(rs) else "doing" if paid else "todo"
 
 def render_supplier_payments(one=False):
@@ -14577,7 +14613,8 @@ if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
         hist=fetch_all_rows("crm_shared_history") if _exp_profit else None, can_profit=_exp_profit, hq_rates=_hq_rates() if _exp_profit else None,
         customers=[safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers")],
         pos=[(r.get("customer"), r.get("po_number")) for r in fetch_all_rows("db_customer_orders")],
-        match=cost_match_ctx() if _exp_profit else None)
+        match=cost_match_ctx() if _exp_profit else None,
+        settle=supplier_settle_ctx() if _exp_profit and can("pay_supplier") else None)   # 21/11: trả NCC ngay ở Chi phí
 
 t1, t2, t3, t4, t5, t7, t6 = [_nav == p for p in ["Dashboard", "Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Dự án", "Master data"]]
 t_issue = _nav == "Issue"

@@ -377,7 +377,7 @@ def _cus_pos(customers, pos, hist, saved):
 def _money_cfg(st, cols):
     return {c: st.column_config.NumberColumn(c, format='accounting', step=1) for c in cols}
 
-def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None, match=None, hq_rates=None):
+def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None, match=None, hq_rates=None, settle=None):
     """Một màn: lọc (năm, khách ẩn/hiện) → tổng chi phí phải trả + Net Profit → 3 thẻ: Theo PO · Theo khách hàng · Nhập chi phí."""
     import io
     import base64
@@ -449,7 +449,8 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
                     _cm.render(st, pd, data, year, customers_pick or None,
                                dict(match, money=money, money_short=money_short, today=today, user=user, picked=_picked, money_cfg=lambda c: _money_cfg(st, c)))
         with tab_po:
-            ctx = {'args': (client, insert, refresh, user, today, io, base64), 'customers': all_names, 'pos': po_map}
+            ctx = {'args': (client, insert, refresh, user, today, io, base64), 'customers': all_names, 'pos': po_map, 'settle': settle}
+            if st.session_state.get('_exp_sup_msg'): st.success(st.session_state.pop('_exp_sup_msg'))
             _cost_drill(st, pd, rep['po_rows'], [r for r in saved if not customers_pick or key(r['customer']) in {key(c) for c in customers_pick}],
                         year, ctx, rep['ship_delta'], show_company=not customers_pick)
     else:
@@ -600,8 +601,13 @@ def _customer_panel(st, pd, cus, row, lines, raw_rows, expenses, year, ctx):
             if not shown: st.caption('Không có PO khớp. PO mới: nhập ở ô "Thêm chi phí cho PO" bên dưới.')
             else:
                 df = pd.DataFrame([{c: l[c] for c in ['PO khách', 'Ngày'] + money_cols + ['Tình trạng']} for l in shown])
-                j = _picked(st, pd, df, f'expense_po_tbl_{k}_{key(q)}', money_cols, 'Tick 1 PO để xem từng item; bỏ tick là ẩn.')
-                if j is not None: _po_items(st, pd, shown[j], raw_rows)
+                _st = (ctx or {}).get('settle')
+                if _st: df.insert(2, 'Đã trả NCC', [_st['pct'](cus, l['PO khách']) for l in shown])   # 21/11: % đọc từ sổ Trả NCC
+                j = _picked(st, pd, df, f'expense_po_tbl_{k}_{key(q)}', money_cols, 'Tick 1 PO để xem từng item và trả NCC; bỏ tick là ẩn.',
+                            cfg={'Đã trả NCC': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)} if _st else None)
+                if j is not None:
+                    _po_items(st, pd, shown[j], raw_rows)
+                    if ctx and ctx.get('settle'): _supplier_settle(st, pd, cus, shown[j]['PO khách'], ctx['settle'], ctx['args'][4])
             if ctx:
                 st.markdown('**➕ Thêm chi phí cho PO** (chọn PO có sẵn hoặc gõ số PO mới)')
                 _manual_entry(st, *ctx['args'], ctx['customers'], ctx['pos'], key, level=FOR_PO, fixed_cus=cus, prefix=f'exp_po_{k}')
@@ -896,3 +902,51 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
                     refresh(); st.rerun()
                 except ValueError as exc: st.error(str(exc))
                 except Exception: st.error('Đối soát không thành công; dữ liệu có thể đã được người khác sửa. Làm mới và thử lại.')
+
+def _supplier_settle(st, pd, cus, cpo, settle, today):
+    """21/11 anh Alex: trả NCC ngay ở Chi phí = ghi vào sổ trả NCC gốc (1 dữ liệu, không nhập lần 2).
+    Nhiều NCC: tick từng NCC, upload bill riêng; 1 NCC: mở form luôn, upload 1 lần. % đã trả tự lên Dashboard / Việc của tôi / Trả NCC."""
+    import erp_supplier_settle as SS
+    sups = settle['list'](cus, cpo)
+    sm = SS.po_paid_summary(sups)
+    if not sups:
+        st.caption('🏦 PO này chưa có PO NCC – đặt hàng NCC ở Quản lý PO trước khi trả NCC.')
+        return
+    st.markdown(f"**🏦 Trả NCC** · {sm['done']}/{sm['n']} NCC đã trả xong · **{sm['pct']:g}%** "
+                '<span class="crm-help" title="Ghi ở đây = ghi vào sổ Trả NCC (Hóa đơn & Chứng từ › 🏦 Trả NCC). Dashboard công nợ NCC và Việc của tôi tự cập nhật, không nhập lại.">ⓘ</span>',
+                unsafe_allow_html=True)
+    k = f"{str(cus).casefold()}_{str(cpo).casefold()}"
+    df = pd.DataFrame([{'PO NCC': g['supplier_po'], 'NCC': g['supplier'], 'Trị giá mua': g['total_vnd'] or None,
+                        'Đã trả': g['paid_vnd'] or None, '% đã trả': g['pct'],
+                        'Trạng thái': 'Chưa có lịch trả' if not g['stages'] else ('✅ Đã trả xong' if not g['pending'] else f"Còn {len(g['pending'])} đợt")}
+                       for g in sups])
+    if len(sups) == 1: i = 0
+    else:
+        i = _picked(st, pd, df, f'exp_sup_tbl_{k}', ['Trị giá mua', 'Đã trả'], 'Tick 1 NCC để trả và upload bill riêng nhà đó.',
+                    cfg={'% đã trả': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)})
+    if len(sups) == 1:
+        st.dataframe(df, hide_index=True, width='stretch', column_config={**_money_cfg(st, ['Trị giá mua', 'Đã trả']),
+                     '% đã trả': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)})
+    if i is None: return
+    g = sups[i]
+    if g['shared']: st.caption(f"⚠️ PO NCC {g['supplier_po']} dùng chung cho nhiều PO khách – số trả tính cho cả PO NCC.")
+    if g['stages'] and not g['pending']:
+        st.success(f"{g['supplier']} · {g['supplier_po']}: đã trả xong {SS._f(g['paid_vnd']):,.0f} VND."); return
+    labels = {str(r.get('id')): f"{r.get('stage') or 'Đợt'} · hạn {r.get('due_date') or '—'} · dự kiến {SS._f(r.get('amount_vnd_est')):,.0f}" for r in g['pending']}
+    with st.form(f'exp_sup_pay_{k}_{g["supplier_po"]}'):
+        pick = st.multiselect('Đợt trả', list(labels), default=list(labels), format_func=labels.get,
+                              placeholder='Chưa có lịch – sẽ tạo theo điều khoản NCC khi ghi') if labels else []
+        f1, f2, f3 = grid_row(n=3)
+        est = sum(SS._f(r.get('amount_vnd_est')) for r in g['pending'] if str(r.get('id')) in pick) if labels else g['total_vnd']
+        actual = f1.number_input('VND thực trả *', min_value=0.0, value=float(round(est)), step=1000.0, format='%.0f')
+        day = f2.date_input('Ngày trả *', value=today, max_value=today, format='DD/MM/YYYY')
+        ref = f3.text_input('Số UNC')
+        bills = st.file_uploader(f"Bill / UNC trả {g['supplier']}", type=['png', 'jpg', 'jpeg', 'pdf'], accept_multiple_files=True,
+                                 key=f'exp_sup_bill_{k}_{g["supplier_po"]}')
+        go = st.form_submit_button(f"💾 Ghi đã trả {g['supplier']}", type='primary')
+    if go:
+        if actual <= 0 or not day: st.error('Cần VND thực trả > 0 và ngày trả.'); return
+        if labels and not pick: st.error('Chọn ít nhất 1 đợt trả.'); return
+        ok, msg = settle['pay'](g, pick if labels else None, actual, day, ref, bills, cus, cpo)
+        (st.success if ok else st.error)(msg)
+        if ok: st.session_state['_exp_sup_msg'] = msg; st.rerun()
