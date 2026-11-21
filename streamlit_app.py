@@ -13323,6 +13323,8 @@ def _cost_match_compute():
             k = (M.C(r["Khách"]), M.K(r["PO khách"])); names.setdefault(k, (r["Khách"], r["PO khách"]))
             if r["Ngày"] and (k not in last or r["Ngày"] > last[k]): last[k] = r["Ngày"]
     extra = {}
+    from erp_expenses import comm_rows, comm_estimate
+    _comm = comm_rows(exps)
     for e in exps:
         if e.get("scope") == ADDITIONAL and cost_level(e) == EXP_PO:
             k = (M.C(e.get("customer")), M.K(e.get("customer_po"))); extra[k] = extra.get(k, 0) + M.vnd(e.get("amount"))
@@ -13347,7 +13349,10 @@ def _cost_match_compute():
         dno = {safe_str(d.get("decl_no")) for d in ds}
         pr = po_profit_actual(po, cus, hrows, so, pp, ds, is_epe_customer(cus), [l for l in dl if safe_str(l.get("decl_no")) in dno], expenses=exps)
         rev = sum(M.vnd(r.get("Total price(VND)")) for r in full)
-        items[(cus, po)] = M.po_items(full, follow_by.get(k, []), actual_cost=rev - pr["real"], extra=extra.get(k, 0))
+        _ex = extra.get(k, 0)
+        if (safe_str(cus).strip().casefold(), safe_str(po).strip().casefold()) in _comm and (_ce := comm_estimate(full)) is not None:
+            _ex -= int(_ce)   # 21/11 anh Alex: Comm thực tế ghi sổ thay End user + Buyer của báo giá, không trừ 2 lần
+        items[(cus, po)] = M.po_items(full, follow_by.get(k, []), actual_cost=rev - pr["real"], extra=_ex)
         from erp_expenses import actual_shipping
         compares[(cus, po)] = (M.compare_po(full, pr["items"], actual_shipping(exps, cus, po)), when)
     pending = [r for r in exps if r.get("scope") == PENDING]
