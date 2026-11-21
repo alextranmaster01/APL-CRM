@@ -46,3 +46,15 @@ def test_po_1_ncc_chua_co_lich():
 def test_paid_pct_nhieu_po_theo_tien():
     pays = [dict(PAY[0], status="Đã trả"), PAY[1], dict(PAY[2], status="Đã trả")]
     assert SS.paid_pct(pays) == 65.0
+
+
+def test_customer_pos_lists_unpaid_first():
+    so = [{"po_number": "N1", "customer_po": "P-3", "customer": "KH", "supplier": "A", "total_vnd": 100},
+          {"po_number": "N2", "customer_po": "P-3", "customer": "KH", "supplier": "B", "total_vnd": 100},
+          {"po_number": "N3", "customer_po": "P-3", "customer": "KH", "supplier": "C", "total_vnd": 200},
+          {"po_number": "N4", "customer_po": "P-1", "customer": "KH", "supplier": "A", "total_vnd": 50}]
+    pays = [{"id": 1, "supplier_po": "N1", "status": SS.DONE, "amount_vnd_est": 100},
+            {"id": 2, "supplier_po": "N4", "status": SS.DONE, "amount_vnd_est": 50}]
+    r = SS.customer_pos(so, pays)
+    assert [x["customer_po"] for x in r] == ["P-3", "P-1"]
+    assert (r[0]["n"], r[0]["done"], r[0]["pct"]) == (3, 1, 25.0)
