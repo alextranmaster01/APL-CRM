@@ -4953,7 +4953,10 @@ def _read_table_parallel(table, page_size=1000):
 
 _TABLE_STORE = _app_memo("table_store")   # bảng -> (phiên bản, lúc đọc, dữ liệu pickle) – dùng chung mọi người dùng
 _TABLE_BUSY = _app_memo("table_busy")     # bảng đang được làm mới nền
-STALE_MAX = int(st.secrets.get("stale_max", 3600))   # 22/11 PA1/P5b: quá 1 giờ không ai dùng -> đọc lại ngay; dưới 1 giờ trả bản cũ ngay + đọc lại ở nền
+def _stale_max():
+    try: return int(st.secrets.get("stale_max", 3600))
+    except Exception: return 3600   # chưa có secrets (test / máy mới): mặc định 1 giờ
+STALE_MAX = _stale_max()   # 22/11 PA1/P5b: quá 1 giờ không ai dùng -> đọc lại ngay; dưới 1 giờ trả bản cũ ngay + đọc lại ở nền
 
 @st.cache_data(show_spinner=False)
 def _data_epoch():

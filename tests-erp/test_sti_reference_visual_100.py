@@ -62,7 +62,7 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
     # PA1/P5: paginate large read-only tables.
-    "paged_df",
+    "paged_df", "_stale_max",
     # PA1/P3: keep payment table controls inside the active fragment.
     "_payment_table_fold", "_payment_table_selection",
     # PA1/P1: reuse versioned reads and project the supplier order action lookup.
