@@ -538,8 +538,13 @@ def _wrap_rows(fn):
 def _st_base(f):
     while hasattr(f, "_crm_orig"): f = f._crm_orig
     return f
-st.dataframe = _wrap_rows(_st_base(st.dataframe))
-st.data_editor = _typed_editor(_wrap_rows(_st_base(st.data_editor)))   # bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)
+def _crm_install_grids():
+    """Bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)."""
+    st.dataframe = _wrap_rows(_st_base(st.dataframe))
+    st.data_editor = _typed_editor(_wrap_rows(_st_base(st.data_editor)))
+# 22/11 fix race nhiều người dùng: wrapper đọc globals của lượt chạy đã gắn nó. Gắn ở đây thì phiên khác gọi bảng khi lượt này
+# chưa chạy tới `def can` -> NameError 'can'. Nên ở đây chỉ gắn lần đầu; gắn lại mỗi lượt ngay sau `def can` (đủ hàm phụ thuộc).
+if not hasattr(st.dataframe, "_crm_orig"): _crm_install_grids()
 def money_words(v):
     """Đọc gọn 2 cấp: 1 tỉ 250 triệu · 88 triệu 731 nghìn (dùng chung erp_expenses.money_short)."""
     from erp_expenses import money_short
@@ -11305,6 +11310,8 @@ def norm_role(r):
 def can(perm, role=None):
     role = role or (st.session_state.get("auth_user") or {}).get("role", "")
     return role in PERMS.get(perm, set())
+
+_crm_install_grids()   # 22/11: mọi hàm wrapper cần (can, PERMS, cost_overview_data…) đã có trong globals lượt này
 
 # T05 duyệt báo giá lãi thấp: logic ở quote_approval.py. Chưa chạy sql/20261113_duyet_bao_gia.sql -> TẮT, app như cũ.
 import quote_approval as QA
