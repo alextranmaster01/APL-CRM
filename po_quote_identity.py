@@ -97,7 +97,9 @@ def _identity_numbers(code, name, specs, part):
     tokens = _description(name, specs)
     if _part_key(code) and _part_key(code) != _key(code):
         tokens += _description(code, '')
-    return {x for x in tokens if any(z.isdigit() for z in x) and x != part}
+    # "213510 (Vòi phun 3510)": 3510 = tên gọi tắt của chính P/N, không phải kích thước khác (20/11)
+    return {x for x in tokens if any(z.isdigit() for z in x) and x != part
+            and not (part and len(x) >= 3 and x in part)}
 
 
 def _rank(code, name, specs, record, code_f, name_f, specs_f):
@@ -149,19 +151,27 @@ def match_quote_line(records, code, name, specs, *, code_field="item_code", name
         rank = _rank(code, name, specs, r, code_field, name_field, specs_field)
         if rank: candidates.append((rank, r))
     if not candidates: return None, "missing"
-    highest = max(x[0] for x in candidates)
-    options = [r for score, r in candidates if score == highest]
+    # Same identity tier (same P/N | same description | model token) = same item:
+    # the NEWEST quote of the customer wins (repeat order months later), not the
+    # wording of an old imported line.
+    tier = lambda score: 2 if score >= 90 else 1 if score >= 80 else 0
+    highest = max(tier(x[0]) for x in candidates)
+    options = [(score, r) for score, r in candidates if tier(score) == highest]
     if price is not None and price > 0 and unit_price is not None:
-        same = [r for r in options if abs(unit_price(r) - price) <= 0.5]
+        same = [x for x in options if abs(unit_price(x[1]) - price) <= 0.5]
         if same: options = same
-    chosen = options[0]
-    # Multiple conflicting lines in the SAME saved quote cannot be distinguished
-    # by a newer date, or by a shared blank item code: do not restore guesses.
-    same_snapshot = [r for r in options if r.get("history_id") == chosen.get("history_id")
-                     and r.get("quote_no") == chosen.get("quote_no")]
-    if len(same_snapshot) > 1:
+    chosen = options[0][1]
+    # Multiple conflicting lines in the SAME saved quote (same date) cannot be
+    # distinguished: do not restore guesses. Imports keep one batch id for years
+    # of lines ("GIÁ CŨ"), so a different date is a different, older quote.
+    snap = [x for x in options if x[1].get("history_id") == chosen.get("history_id")
+            and x[1].get("quote_no") == chosen.get("quote_no")
+            and str(x[1].get("date") or "")[:10] == str(chosen.get("date") or "")[:10]]
+    best = max(score for score, _ in snap)   # inside one quote the stronger identity still wins
+    snap = [r for score, r in snap if score == best]
+    if len(snap) > 1:
         return None, "ambiguous"
-    return chosen, "matched"
+    return snap[0], "matched"
 
 
 def match_stock_line(records, code, name, specs):
