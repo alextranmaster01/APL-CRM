@@ -67,7 +67,7 @@ def render(
         try: _rcp = cached_query("notify_rcp", ("crm_notify_recipients",), lambda: supabase.table("crm_notify_recipients").select("*").execute().data or []); _rcp_ok = True
         except Exception: _rcp, _rcp_ok = [], False
         if not _ecfg:
-            st.info("Chưa bật email. Tạo **App Password** cho Gmail gửi (myaccount.google.com › Bảo mật › Xác minh 2 bước › Mật khẩu ứng dụng), "
+            with st.expander("⚪ Chưa bật email · cách bật", expanded=False): st.info("Tạo **App Password** cho Gmail gửi (myaccount.google.com › Bảo mật › Xác minh 2 bước › Mật khẩu ứng dụng), "
                     "rồi trên Streamlit Cloud › Settings › Secrets thêm:\n\n```toml\n[email]\nsmtp_user = \"tencongty@gmail.com\"\n"
                     "smtp_password = \"<16 ký tự App Password>\"\n```\nMật khẩu để trong Secrets – KHÔNG ghi vào code.")
         else:
@@ -105,7 +105,7 @@ def render(
         st.markdown('<span class="crm-eyebrow">TELEGRAM</span>', unsafe_allow_html=True)
         _cfg = tg_cfg(); _sh = _shared()
         if not _cfg:
-            st.info("Chưa bật Telegram. Trên Streamlit Cloud › Settings › Secrets thêm:\n\n"
+            with st.expander("⚪ Chưa bật Telegram · cách bật", expanded=False): st.info("Trên Streamlit Cloud › Settings › Secrets thêm:\n\n"
                     "```toml\n[telegram]\nbot_token = \"<token bot từ @BotFather>\"\nchat_id = \"<ID nhóm, dạng -100…>\"\n"
                     "digest_hour = 8        # giờ gửi bản tổng hợp mỗi sáng\nquiet = \"21-7\"         # không gửi từ 21h đến 7h\n```\n"
                     "Thêm bot vào nhóm Telegram của team trước. Token để trong Secrets – KHÔNG ghi vào code.")
@@ -181,9 +181,10 @@ def render(
                         except Exception: pass
                 st.session_state["_msg_users"] = f"Đã lưu {len(changes)} tài khoản" + (f", xoá {len(dels)}: {', '.join(dels)}." if dels else ".")
                 st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; rerun_local(st)
-        c_new, c_rs = st.columns(2, gap="large")
+        # 22/11 Progressive Disclosure: 2 form phụ thu vào nút popover (form/key giữ nguyên)
+        _ubar = st.container(horizontal=True, gap="small")
+        c_new, c_rs = _ubar.popover("➕ Thêm tài khoản"), _ubar.popover("🔑 Đặt lại mật khẩu")
         with c_new:
-            st.markdown('<span class="crm-eyebrow">THÊM TÀI KHOẢN</span>', unsafe_allow_html=True)
             with st.form("f_new_user", clear_on_submit=True):
                 _f1, _f2 = st.columns(2); _f3, _f4 = st.columns(2)   # 17/11: 2 cột để tab vừa 1 màn
                 un = _f1.text_input("Tên đăng nhập", help="Chữ thường không dấu, số, . _ - (3–30 ký tự)").strip().lower()
@@ -198,7 +199,6 @@ def render(
                         st.session_state["_msg_users"] = f"Đã tạo {un} ({rl}). Gửi tên đăng nhập + mật khẩu ban đầu cho người dùng, nhắc đổi mật khẩu."
                         st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; rerun_local(st)
         with c_rs:
-            st.markdown('<span class="crm-eyebrow">ĐẶT LẠI MẬT KHẨU</span>', unsafe_allow_html=True)
             with st.form("f_reset_pw", clear_on_submit=True):
                 _r1, _r2 = st.columns(2)
                 who = _r1.selectbox("Tài khoản", [u["username"] for u in users if is_gd or u.get("role") != "Giám đốc"])

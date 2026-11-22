@@ -291,14 +291,15 @@ def render(
                 if "status" in show.columns:
                     _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
                     show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
-                with _fr1: show, _, _trk_one = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking")
+                with _fr1: show, _, _trk_one = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking", back=True)
+                # 22/11 Master-Detail: đang mở PO -> ẩn bảng (_grid=None)
                 _tracking_table_height = min(640, max(110, 35 * (len(show) + 1) + 3))   # 16/11: full khung như các bảng khác
                 _trk_key = "tracking_active_select_grid" + ("_one" if _trk_one else "")
                 def _tracking_grid_changed():
                     if _trk_one: _trk_unpick(); return   # bấm lại dòng đang chọn = bỏ tick -> hiện lại cả bảng
                     if sel_row(st.session_state.get(_trk_key, {})) is None:
                         st.session_state["_tracking_pending_grid_po"] = ""
-                _grid = st.dataframe(po_stage_style(show, ("po_no",)), column_config={"proof_image": st.column_config.ImageColumn("Proof"),
+                _grid = None if _trk_one else st.dataframe(po_stage_style(show, ("po_no",)), column_config={"proof_image": st.column_config.ImageColumn("Proof"),
                                                   "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
                              width="stretch", hide_index=True, height=_tracking_table_height,
                              on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key=_trk_key)
@@ -346,6 +347,15 @@ def render(
                 st_now = safe_str(curr.get("status")) or "Ordered"
                 if otype != "NCC": st_now = "Delivered" if st_now == "Delivered" else "Waiting"
                 if otype == "NCC" and st_now == "Waiting": st_now = ORDER_WAIT
+                # 22/11 khung tiến độ dọc (anh Alex chọn): chỉ hiển thị trạng thái + ngày đang lưu, không đổi trạng thái
+                import erp_ui_kit as UIK
+                _ti = ops.index(st_now) if st_now in ops else 0
+                _tdate = {"Shipping": f"ETA {safe_str(curr.get('eta'))}" if safe_str(curr.get("eta")) else "",
+                          "Arrived": safe_str(curr.get("received_on")), "Delivered": safe_str(curr.get("delivered_on"))}
+                UIK.timeline(st, f"Tiến độ {'PO NCC' if otype == 'NCC' else 'PO khách'}",
+                             [(track_status_vi(o, otype) if otype == "NCC" else ("Đã giao" if o == "Delivered" else "Chờ hàng về / giao"),
+                               _tdate.get(o, "") if i <= _ti else "",
+                               "done" if i < _ti or (i == _ti and o == "Delivered") else "doing" if i == _ti else "todo") for i, o in enumerate(ops)], horizontal=True)
                 if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
                     _h = next((h for r_, h in order_pending([curr]) ), 0.0)
                     (st.error if _h >= ORDER_CONFIRM_HOURS else st.warning)(

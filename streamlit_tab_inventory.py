@@ -138,7 +138,7 @@ def render(
         if workflow == "Kiểm kê":
             actions.button("Mở Master data", key="inv_open_stock_count",
                            on_click=panel_cb("_pending_nav", "Master data"))
-            st.caption("Mở mục IMPORT MISA để lập phiếu, xem tồn âm hoặc duyệt kiểm kê.")
+            st.caption("Mở Master data › 📥 IMPORT › Tồn kho MISA để lập phiếu, xem tồn âm hoặc duyệt kiểm kê.")
             return
         with actions:
             with st.popover("Thao tác khác", help="Excel, hồ sơ PO và công cụ quản trị kho"):

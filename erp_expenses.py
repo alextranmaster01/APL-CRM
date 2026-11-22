@@ -519,14 +519,19 @@ ITEM_COLS = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", '
              ('GAP', 'GAP'), ('Import tax(%)', 'Thuế NK'), ('VAT', 'VAT NK'), ('Transportation', 'Vận chuyển tạm tính'),
              ('Payback(%)', 'Hoàn lại (payback)')]
 
-def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None):
+def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False):
     """Tick 1 dòng -> bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bỏ tick (hoặc ✖ Đóng) -> hiện lại cả bảng để chọn dòng khác (anh Alex 15/11).
     Nhớ dòng theo giá trị cột đầu (tên khách/số PO), nên lưu xong dữ liệu đổi vẫn giữ đúng dòng. Trả chỉ số dòng trong df hoặc None."""
-    st.caption(hint)
     df = df.reset_index(drop=True)
     pk, ver = key + '__pick', st.session_state.get(key + '__v', 0)
     ids = [str(v) for v in df.iloc[:, 0]] if len(df.columns) else []
     cur = ids.index(st.session_state[pk]) if st.session_state.get(pk) in ids else None
+    if back and cur is not None:   # 22/11 Master-Detail: đang mở chi tiết -> ẩn hẳn bảng danh sách, chỉ còn nút quay lại (cùng key)
+        if st.button(f"← {back if isinstance(back, str) else 'Quay lại danh sách'} (Esc)", key=f'{key}__esc', help='Hiện lại cả bảng để chọn dòng khác'):
+            st.session_state[pk] = None; st.session_state[key + '__v'] = ver + 1; rerun_local(st)
+        _esc_hook(st)
+        return cur
+    st.caption(hint)
     view = (df.iloc[[cur]] if cur is not None else df).copy()
     view.insert(0, 'Chọn', cur is not None)
     ed = st.data_editor(style(view) if style else view, hide_index=True, width='stretch', key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
@@ -547,7 +552,7 @@ def _esc_hook(st):
     # Script chạy trong trang chính (không phải iframe) để vẫn sống khi iframe bị bỏ ở lần vẽ sau.
     components.html("""<script>const w = window.parent; if (!w.__crmEsc) { w.__crmEsc = 1; const s = w.document.createElement('script');
       s.textContent = "document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; " +
-        "const b = [...document.querySelectorAll('button')].filter(x => x.innerText.includes('Bỏ chọn (Esc)') && x.offsetParent); " +
+        "const b = [...document.querySelectorAll('button')].filter(x => x.innerText.includes('(Esc)') && x.offsetParent); " +
         "if (b.length) b[b.length - 1].click(); }, true);";
       w.document.head.appendChild(s); }</script>""", height=0)
 
@@ -624,7 +629,7 @@ def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0)
         keys, summary = [k for k, _ in summary], [r for _, r in summary]
         money_cols = ['Trị giá PO', 'Tổng chi phí', 'Lãi', 'Chi phí riêng khách', 'Chi phát sinh PO'] + DRILL_COST
         i = _picked(st, pd, pd.DataFrame(summary), 'expense_cus_tbl', money_cols,
-                    'Tick 1 khách: bảng chỉ còn khách đó + Chi phí PO, Chi phí khách hàng; bỏ tick hoặc Esc để chọn khách khác. Lãi = trị giá − chi phí PO − chi phí riêng khách.')
+                    'Tick 1 khách: bảng chỉ còn khách đó + Chi phí PO, Chi phí khách hàng; bỏ tick hoặc Esc để chọn khách khác. Lãi = trị giá − chi phí PO − chi phí riêng khách.', back='Quay lại danh sách khách')   # 22/11 Master-Detail
         k = keys[i] if i is not None else None
         if st.session_state.get('_exp_cus_open') != k:   # bỏ tick / đổi khách -> bảng PO, item cũ ẩn hết, mở lại bắt đầu từ đầu
             for s in [s for s in st.session_state if str(s).startswith(('expense_po_tbl_', 'expense_po_q_'))]: del st.session_state[s]
@@ -644,20 +649,21 @@ def _customer_panel(st, pd, cus, row, lines, raw_rows, expenses, year, ctx):
             st.caption(f"Chi phí phát sinh theo đơn hàng: {money(row['Chi phát sinh PO'])} VND · chia xuống item theo tỉ lệ trị giá, trừ vào lãi PO.")
             q = st.text_input('Tìm số PO', key=f'expense_po_q_{k}', placeholder='Gõ 1 phần số PO…').strip()
             shown = [l for l in lines if key(q) in key(l['PO khách'])]
+            j = None
             if not shown: st.caption('Không có PO khớp. PO mới: nhập ở ô "Thêm chi phí cho PO" bên dưới.')
             else:
                 df = pd.DataFrame([{c: l[c] for c in ['PO khách', 'Ngày'] + money_cols + ['Tình trạng']} for l in shown])
                 _st = (ctx or {}).get('settle')
                 if _st: df.insert(2, 'Đã trả NCC', [_st['pct'](cus, l['PO khách']) for l in shown])   # 21/11: % đọc từ sổ Trả NCC
                 j = _picked(st, pd, df, f'expense_po_tbl_{k}_{key(q)}', money_cols, 'Tick 1 PO để xem từng item và trả NCC; bỏ tick là ẩn.',
-                            cfg={'Đã trả NCC': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)} if _st else None)
+                            cfg={'Đã trả NCC': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)} if _st else None, back='Quay lại danh sách PO')
                 if j is not None:
                     _po_items(st, pd, shown[j], raw_rows)
                     if ctx: _comm_edit(st, cus, shown[j], expenses, ctx)
                     if ctx and ctx.get('settle'): _supplier_settle(st, pd, cus, shown[j]['PO khách'], ctx['settle'], ctx['args'][4])
-            if ctx:
-                st.markdown('**➕ Thêm chi phí cho PO** (chọn PO có sẵn hoặc gõ số PO mới)')
-                _manual_entry(st, *ctx['args'], ctx['customers'], ctx['pos'], key, level=FOR_PO, fixed_cus=cus, prefix=f'exp_po_{k}')
+            if ctx and j is None:   # 22/11 Single-Task: đang mở 1 PO thì ẩn ô thêm mới
+                with st.popover('➕ Thêm chi phí cho PO', help='Chọn PO có sẵn hoặc gõ số PO mới'):   # 22/11 Progressive Disclosure
+                    _manual_entry(st, *ctx['args'], ctx['customers'], ctx['pos'], key, level=FOR_PO, fixed_cus=cus, prefix=f'exp_po_{k}')
         with st.expander('👤 Chi phí khách hàng', expanded=False):
             st.caption(f"Chi phí riêng khách (không gắn PO): {money(row['Chi phí riêng khách'])} VND · trừ vào lãi khách.")
             own = [r for r in expenses if key(r['customer']) == k and cost_level(r) == FOR_CUS and (not year or str(r['expense_date'])[:4] == str(year))]
@@ -667,8 +673,8 @@ def _customer_panel(st, pd, cus, row, lines, raw_rows, expenses, year, ctx):
                              hide_index=True, width='stretch', column_config=_money_cfg(st, ['Tổng chi phí']))
             else: st.caption('Chưa có chi phí riêng cho khách này.')
             if ctx:
-                st.markdown('**➕ Thêm chi phí riêng khách**')
-                _manual_entry(st, *ctx['args'], ctx['customers'], ctx['pos'], key, level=FOR_CUS, fixed_cus=cus, prefix=f'exp_cus_{k}')
+                with st.popover('➕ Thêm chi phí riêng khách'):   # 22/11 Progressive Disclosure
+                  _manual_entry(st, *ctx['args'], ctx['customers'], ctx['pos'], key, level=FOR_CUS, fixed_cus=cus, prefix=f'exp_cus_{k}')
 
 def _po_items(st, pd, line, raw_rows):
     key = lambda v: str(v or '').strip().casefold()
@@ -726,7 +732,7 @@ def _ledger_by_customer(st, pd, filtered):
         t = {s: sum((number(r['amount']) for r in rs if r['scope'] == s), Decimal(0)) for s in SCOPES}
         summary.append({'Khách hàng': cus, 'Số khoản': len(rs), **{s: float(v) for s, v in t.items()}, 'Tổng': float(sum(t.values()))})
     summary.sort(key=lambda r: -r['Tổng'])
-    i = _picked(st, pd, pd.DataFrame(summary), 'expense_ledger_tbl', SCOPES + ['Tổng'], 'Bấm 1 khách để xem từng khoản chi.')
+    i = _picked(st, pd, pd.DataFrame(summary), 'expense_ledger_tbl', SCOPES + ['Tổng'], 'Bấm 1 khách để xem từng khoản chi.', back='Quay lại danh sách khách')
     if i is None: return
     cus = summary[i]['Khách hàng']
     cols = ['Ngày chi', 'PO khách', 'Phân loại', 'Chi tiết', 'Số lượng', 'Số tiền', 'Tổng chi phí', 'Hạch toán', 'Tham chiếu PO/bill']
@@ -996,7 +1002,7 @@ def _supplier_settle(st, pd, cus, cpo, settle, today, in_tab=False):
     if len(sups) == 1: i = 0
     else:
         i = _picked(st, pd, df, f'exp_sup_tbl_{k}', ['Trị giá mua', 'Đã trả'], 'Tick 1 NCC để trả và upload bill riêng nhà đó.',
-                    cfg={'% đã trả': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)})
+                    cfg={'% đã trả': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)}, back='Quay lại danh sách NCC')
     if len(sups) == 1:
         st.dataframe(df, hide_index=True, width='stretch', column_config={**_money_cfg(st, ['Trị giá mua', 'Đã trả']),
                      '% đã trả': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)})

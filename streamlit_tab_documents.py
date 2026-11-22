@@ -61,7 +61,7 @@ def render(
                    f"Chi tiết: {str(e)[:150]}")
     if _drive_err:
         st.error("Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn.")
-        with st.expander("Cách khắc phục Google Drive TEST", expanded=True):
+        with st.expander("Cách khắc phục Google Drive TEST", expanded=False):
             st.write("Streamlit Cloud → apl-crm-test → Settings → Secrets → mục [google_oauth].")
             st.write("Đối chiếu `client_id` + `client_secret` cùng OAuth Web Client đã dùng cấp `refresh_token` từ OAuth Playground. Tài khoản Gmail phải là tài khoản TEST được cấp quyền.")
             st.caption(f"Thông tin chẩn đoán: {_drive_err}")
@@ -161,7 +161,7 @@ def render(
                 _po_display = [{"PO": r["PO"], "Còn thiếu": r["Còn thiếu"], **{k: v for k, v in r.items() if k not in ("PO", "Còn thiếu")}} for r in _po_display]
                 from erp_expenses import _picked
                 _pi = _picked(st, pd, pd.DataFrame(_po_display), "doc_po_tbl", [], "Tick 1 PO để bổ sung chứng từ còn thiếu ngay tại đây.",
-                              style=lambda v: po_stage_style(v, ("PO",)))   # 16/11: màu dòng theo công đoạn như Quản lý PO
+                              style=lambda v: po_stage_style(v, ("PO",)), back=True)   # 22/11 Master-Detail · 16/11: màu dòng theo công đoạn như Quản lý PO
                 if _pi is not None and not _focus_po:
                     _fr = _po_display[_pi]
                     with st.expander(f"📎 Chứng từ còn thiếu · PO {_fr['PO']}", expanded=True):

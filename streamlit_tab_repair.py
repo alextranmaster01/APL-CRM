@@ -107,7 +107,7 @@ def render(
             if q and q not in norm_key(text): continue
             due=[parse_date(r.get("return_due_on")) for r in items if not r.get("delivered_on") and parse_date(r.get("return_due_on"))]
             matches.append({"ID":p["project_key"],"Tên dự án":p["project_name"],"Khách hàng":p["customer"],"Số item":len(items),"Đã trả":sum(bool(r.get("delivered_on")) for r in items),"Hạn gần nhất":min(due).isoformat() if due else ""})
-        i=_picked(st,pd,pd.DataFrame(matches),"repair_project_tbl",[],"Chọn 1 dự án để mở hồ sơ.",cfg={"ID":None}) if matches else None
+        i=_picked(st,pd,pd.DataFrame(matches),"repair_project_tbl",[],"Chọn 1 dự án để mở hồ sơ.",cfg={"ID":None},back="Quay lại danh sách dự án") if matches else None
         if i is None:
             if editable and st.toggle("＋ Tạo dự án mới",key="repair_create_project"):
                 with st.form("repair_project_create_form"):
@@ -180,7 +180,7 @@ def render(
                         if not result.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
                         st.toast("Đã lưu chứng từ."); rerun_local(st)
                     except Exception as e: st.error(str(e))
-        st.markdown("**Danh sách item**")
+        if not st.session_state.get("repair_tbl__pick"): st.markdown("**Danh sách item**")   # 22/11: đang mở phiếu -> danh sách ẩn, bỏ luôn tiêu đề
         labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
                   "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","return_due_on":"Hạn trả khách","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
         display=[]
@@ -197,7 +197,7 @@ def render(
         lookup={r["job_key"]:r for r in show}
         # 15/11 (anh Alex): 1 ô gõ – có thì tick phiếu để mở, chưa có thì tạo phiếu mới ngay (điền sẵn serial vừa gõ); chưa tick thì không mở form.
         from erp_expenses import _picked
-        _i = _picked(st, pd, pd.DataFrame(display), "repair_tbl", ["Giá sửa"], "Tick 1 phiếu để mở / cập nhật (bỏ tick ẩn form).") if display else None
+        _i = _picked(st, pd, pd.DataFrame(display), "repair_tbl", ["Giá sửa"], "Tick 1 phiếu để mở / cập nhật (bỏ tick ẩn form).", back="Quay lại danh sách phiếu") if display else None
         selected = display[_i]["Phiếu"] if _i is not None else ""
         _q = ""
         _exact = False
@@ -215,6 +215,13 @@ def render(
         if selected and st.button("↻ Tải lại phiếu",key="repair_reload"):
             st.session_state.pop(edit_slot,None); rerun_local(st)
         warranty=repair_warranty(original)
+        if selected:   # 22/11 khung tiến độ (anh Alex chọn): đọc đúng các ngày đã lưu trên phiếu, cùng mốc với repair_stage
+            import erp_ui_kit as UIK
+            _rs=[("Nhận hàng từ khách","received_on"),("Gửi NCC sửa","sent_on"),("Nhận hàng sửa về","returned_on"),("Trả khách","delivered_on")]
+            _rd=[parse_date(original.get(k)) for _,k in _rs]
+            _rn=next((i for i,d in enumerate(_rd) if not d),len(_rs))
+            UIK.timeline(st,f"Tiến độ phiếu {selected}",[(n,(f"{d:%d/%m/%Y}" if d else (f"Dự kiến {safe_str(original.get('expected_return_on'))}" if k=="returned_on" and original.get("expected_return_on") else "")),
+                                                          "done" if d else "doing" if i==_rn else "todo") for i,((n,k),d) in enumerate(zip(_rs,_rd))],horizontal=True)
         if warranty["end"]:
             (st.success if warranty["days"]>=0 else st.warning)(f"Bảo hành từ {warranty['start']:%d/%m/%Y} đến {warranty['end']:%d/%m/%Y} · " + (f"còn {warranty['days']} ngày" if warranty["days"]>=0 else f"đã hết {-warranty['days']} ngày"))
         elif original.get("warranty_required"): note("Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
