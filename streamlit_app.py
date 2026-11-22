@@ -5052,6 +5052,50 @@ def prefetch_tables(key):
         for t, rows in ex.map(one, todo):
             if rows is not None and t not in _RUN_CACHE: _RUN_CACHE[t] = rows
 
+WARM_EVERY = 900   # PA1/P8: luồng làm ấm đọc lại bảng chung mỗi 15 phút -> cache không bao giờ quá STALE_MAX khi server còn chạy
+
+def _warm_tables():
+    """Mọi bảng các trang hay cần (PREFETCH_SEED) – đọc sẵn khi server vừa bật, trước khi ai đăng nhập."""
+    return sorted({t for v in PREFETCH_SEED.values() for t in v})
+
+def _warm_loop(sh, tables, every=None):
+    """Luồng nền 1 / tiến trình: đọc sẵn `tables` vào cache chung (song song), rồi cứ `every` giây làm mới bảng đã cũ hơn CACHE_TTL.
+    Chỉ thay bản lưu khi phiên bản bảng không đổi lúc đọc (như _refresh_bg) -> không bao giờ đè dữ liệu mới vừa ghi qua app."""
+    from concurrent.futures import ThreadPoolExecutor
+    every = WARM_EVERY if every is None else every
+    def one(t):
+        ver, ep = sh["ver"][t], sh.get("warm_ep")
+        e = _TABLE_STORE.get(t)
+        if e and e[0] == ver and e[3] == ep and time.time() - e[1] < CACHE_TTL: return
+        if t in _TABLE_BUSY: return
+        _TABLE_BUSY[t] = time.time()
+        try:
+            rows = _read_table_parallel(t)
+            if sh["ver"][t] == ver and sh.get("warm_ep") == ep: _store_put(t, ver, rows, ep)
+        except Exception: pass          # lỗi mạng: lần đọc thật sẽ đọc lại / báo lỗi như cũ
+        finally: _TABLE_BUSY.pop(t, None)
+    while True:
+        with ThreadPoolExecutor(max_workers=6) as ex: list(ex.map(one, tables))
+        sh["warm_done"] = time.time()
+        if every <= 0: return
+        time.sleep(every)
+
+def ensure_cache_warmer():
+    """Bật luồng làm ấm cache 1 lần / tiến trình server, ngay ở lần chạy ĐẦU TIÊN (cả trang đăng nhập) -> người đầu tiên vào sau khi
+    server khởi động không phải chờ đọc 20-40 bảng. Tắt: secrets cache_warm = false (test / demo luôn tắt)."""
+    import threading, os
+    if CACHE_TTL <= 0: return
+    try: on = bool(st.secrets.get("cache_warm", True)) and not os.environ.get("CRM_DEMO")
+    except Exception: on = False
+    if not on: return
+    sh = _shared()
+    sh["warm_ep"] = _data_epoch()   # ↻ Làm mới đổi epoch -> luồng nền theo epoch mới, không ghi bản cũ
+    with sh["lock"]:
+        t = sh.get("warm_thread")
+        if t is None or not t.is_alive():
+            sh["warm_thread"] = threading.Thread(target=_warm_loop, args=(sh, _warm_tables()), daemon=True, name="crm-cache-warm")
+            sh["warm_thread"].start()
+
 def _report_table_read_error(table, e):
     # Không im lặng trả bảng rỗng: người dùng sẽ tưởng mất dữ liệu rồi import lại -> trùng dữ liệu
     if f"_err_{table}" not in _RUN_CACHE:
@@ -14216,6 +14260,7 @@ def render_po_manager(keyword="", customer="Tất cả", year="Tất cả", mont
     except Exception as e: st.error(f"Chưa khôi phục: {e}")
 
 # MENU CHÍNH: chỉ chạy trang đang mở (st.tabs chạy & render cả 7 tab mỗi lần bấm -> chậm, đọc DB thừa)
+ensure_cache_warmer()             # PA1/P8: đọc sẵn bảng chung ngay khi server bật (cả lúc đang ở trang đăng nhập)
 CURRENT_USER = require_login()  # luôn xác minh lại tài khoản/role sau TTL, không bypass bằng session_state
 ensure_auto_image_worker()        # tự tìm ảnh đúng mã cho dòng kho chưa có ảnh (chạy nền, 1 luồng / server)
 ensure_telegram_worker()          # Telegram: gộp tin, chống trùng, tổng hợp mỗi sáng (chạy nền, 1 luồng / server)

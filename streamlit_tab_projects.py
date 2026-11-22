@@ -62,18 +62,13 @@ def render(
     _cust_opts = [""] + (sorted(_cdb["short_name"].dropna().astype(str).unique().tolist()) if not _cdb.empty and "short_name" in _cdb.columns else [])
     _is_gd = CURRENT_USER["role"] == "Giám đốc"
     _now_s = lambda: vn_now().strftime("%Y-%m-%d %H:%M")
-    _prj_bar, _ = page_head("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án", both=True, sub=
+    _prj_bar, _prj_actions = page_head("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án", both=True, sub=
         "Giai đoạn · bước tiếp theo (Telegram nhắc khi đến hạn) · nhật ký · hạng mục nháp → báo giá",
         help="Dự án sửa chữa / cải tiến / phần mềm thường chưa đủ data để báo giá: ghi nhật ký + đặt bước tiếp theo có hạn; "
              "khi đủ data thì Hạng mục nháp › Tạo báo giá. Báo giá / PO tự gắn ngược về dự án.")
     if st.session_state.get("_prj_msg"): st.success(st.session_state.pop("_prj_msg"))
 
-    # --- Thanh công cụ (cùng hàng tiêu đề): tìm · hiện dự án đã đóng · tạo dự án mới ---
-    with _prj_bar:
-        if st.session_state.pop("_prj_q_clear", False): st.session_state["prj_q"] = ""
-        _q = open_or_new("prj_q", "Gõ mã / tên dự án: có thì mở, chưa có thì tạo mới")   # thanh hành động: TRÁI = ô có thì mở + lọc
-        _show_closed = st.toggle("Hiện dự án đã đóng", key="prj_closed")
-    def _new_prj_form(name0=""):   # 15/11: gõ tên chưa có ở ô tìm -> tạo dự án ngay tại chỗ (thay popover ➕ Dự án mới)
+    def _new_prj_form(name0=""):
         with st.form("f_new_prj", clear_on_submit=True, border=True):
             n_name = st.text_input("Tên dự án *", value=name0)
             a1, a2 = grid_row(1, 2, n=3)
@@ -107,51 +102,106 @@ def render(
                     prj_log(code, f"Tạo dự án · {n_type} · {n_stage}" + (f" · bước tiếp theo: {n_next.strip()}" if n_next.strip() else ""), "system", folder)
                     tg_event(f"prj:new:{code}", f"🆕 Dự án mới <b>{tg_esc(n_name.strip())}</b> ({tg_esc(code)}) · {tg_esc(n_type)} · "
                              f"KH {tg_esc(n_cust) or '-'} · PIC {tg_esc(n_owner) or '-'}" + (" · 📌" if n_watch else ""), "project")
-                    st.session_state["_prj_msg"] = f"Đã tạo dự án {code}."; st.session_state["prj_pick__pick"] = code; st.session_state["_prj_q_clear"] = True; st.rerun()
+                    st.session_state["_prj_msg"] = f"Đã tạo dự án {code}."; st.session_state["prj_pick__pick"] = code; st.session_state["_prj_q_clear"] = True
+                    st.session_state.pop("_prj_create_name", None)
+                    st.session_state.pop("_prj_detail_tab", None)
+                    st.rerun()
 
-    # --- Tổng quan: số dự án theo giai đoạn + bước tiếp theo quá hạn ---
-    _open = [p for p in _prj_all if prj_is_open(p)]
-    _late = [p for p in _open if parse_date(p.get("next_due")) and parse_date(p.get("next_due")) < _today]
-    _chips = "".join(f'<span class="crm-chip info">{s.split(". ", 1)[-1]}: {n}</span>'
-                     for s in PRJ_STAGES[:7] for n in [sum(1 for p in _open if prj_stage(p) == s)] if n)
-    st.markdown(f'<div class="crm-chips"><span class="crm-chip warn">Đang mở: {len(_open)}</span>{_chips}'
-                f'<span class="crm-chip {"bad" if _late else "ok"}">Bước tiếp theo QUÁ HẠN: {len(_late)}</span></div>', unsafe_allow_html=True)
+    def _back_to_list():
+        st.session_state.pop("prj_pick__pick", None)
+        st.session_state.pop("_prj_create_name", None)
+        st.session_state.pop("_prj_detail_tab", None)
+        st.session_state["prj_pick__v"] = st.session_state.get("prj_pick__v", 0) + 1
+        query, closed = st.session_state.get("_prj_list_filters", ("", False))
+        st.session_state["prj_q"] = query
+        st.session_state["prj_closed"] = closed
 
-    _view = [p for p in _prj_all if (_show_closed or prj_is_open(p))
-             and (not _q or norm_key(_q) in norm_key(" ".join(safe_str(p.get(c)) for c in
-                  ("project_code", "project_name", "customer_name", "next_action", "owner", "ptype", "quote_refs", "po_refs"))))]
-    _view.sort(key=lambda p: (parse_date(p.get("next_due")) or datetime(2100, 1, 1).date(), safe_str(p.get("project_code"))))
-    _i = None
-    if not _view:
-        st.caption("Chưa có dự án nào – gõ tên dự án ở ô tìm để tạo mới." if not _prj_all else "Không có dự án khớp bộ lọc.")
-    else:
+    def _open_project(code):
+        st.session_state["prj_pick__pick"] = code
+        st.session_state.pop("_prj_detail_tab", None)
+
+    selected_code = st.session_state.get("prj_pick__pick")
+    P = next((p for p in _prj_all if safe_str(p.get("project_code")) == selected_code), None)
+    create_name = st.session_state.get("_prj_create_name")
+    if create_name is not None:
+        _prj_actions.button("← Về danh sách", key="prj_create_back", on_click=_back_to_list)
+        _new_prj_form(create_name)
+        return
+
+    if P is None:
+        st.session_state.pop("prj_pick__pick", None)
+        with _prj_bar:
+            if st.session_state.pop("_prj_q_clear", False):
+                st.session_state["prj_q"] = ""
+            _q = open_or_new("prj_q", "Tìm mã, tên dự án hoặc khách hàng")
+            _show_closed = st.toggle("Hiện dự án đã đóng", key="prj_closed")
+        st.session_state["_prj_list_filters"] = (_q, _show_closed)
+        q = norm_key(_q)
+        name = "" if any(q in (norm_key(p.get("project_code")), norm_key(p.get("project_name")))
+                         for p in _prj_all) else _q.strip()
+        _view = [p for p in _prj_all if (_show_closed or prj_is_open(p))
+                 and (not q or q in norm_key(" ".join(safe_str(p.get(c)) for c in
+                      ("project_code", "project_name", "customer_name", "next_action", "owner", "ptype", "quote_refs", "po_refs"))))]
+        _view.sort(key=lambda p: (parse_date(p.get("next_due")) or datetime(2100, 1, 1).date(), safe_str(p.get("project_code"))))
+        more = _prj_actions.popover("Thao tác khác") if _view else None
+        _prj_actions.button("＋ Tạo dự án", key="prj_create_open", type="primary",
+                            on_click=st.session_state.update, kwargs={"_prj_create_name": name})
+        opened = [p for p in _view if prj_is_open(p)]
+        late = sum(bool(day and day < _today) for day in (parse_date(p.get("next_due")) for p in opened))
+        stages = [f"{stage.split('. ', 1)[-1]}: {count}" for stage in PRJ_STAGES[:7]
+                  if (count := sum(prj_stage(p) == stage for p in opened))]
+        st.caption(" · ".join([f"Đang mở: {len(opened)}", *stages] + ([f"Quá hạn: {late}"] if late else [])))
+        if not _view:
+            st.caption("Chưa có dự án nào." if not _prj_all else "Không có dự án khớp bộ lọc.")
+            return
+
         def _due_lbl(p):
-            d = parse_date(p.get("next_due"))
-            if not d: return ""
-            n = (d - _today).days
-            return f"⛔ Quá {-n} ngày" if n < 0 else ("🔴 Hôm nay" if n == 0 else f"{'🟠' if n <= 3 else '🟢'} {d:%d/%m}")
-        df_p = pd.DataFrame([{"Ảnh": drive_img_url(p.get("project_image"), 200) or None, "Mã": safe_str(p.get("project_code")),
-                              "Dự án": safe_str(p.get("project_name")), "Khách": safe_str(p.get("customer_name")), "Loại": safe_str(p.get("ptype")),
-                              "Giai đoạn": prj_stage(p), "Bước tiếp theo": safe_str(p.get("next_action")), "Hạn": _due_lbl(p),
-                              "PIC": safe_str(p.get("owner")), "📌": "📌" if p.get("watch") in (True, "true", 1) else ""} for p in _view])
-        df_p = df_p[["Mã"] + [c for c in df_p.columns if c != "Mã" and (c != "Ảnh" or not IS_MOBILE)]]
-        from erp_expenses import _picked
-        _i = _picked(st, pd, df_p, "prj_pick", [], "Tick 1 dự án để mở chi tiết (bỏ tick ẩn hết).",
-                     cfg={"Ảnh": st.column_config.ImageColumn("Ảnh", width="small"), "Dự án": st.column_config.TextColumn("Dự án", width="medium"),
-                          "Bước tiếp theo": st.column_config.TextColumn("Bước tiếp theo", width="medium")})
-    _qn = norm_key(_q) if _q else ""
-    if _qn and not any(_qn in (norm_key(p.get("project_code")), norm_key(p.get("project_name"))) for p in _prj_all):
-        if _view: st.caption(f"Chưa có dự án tên đúng «{_q.strip()}». Tạo mới:")
-        _new_prj_form(_q.strip())
-    if _view and _i is not None:
-        P = _view[_i]; sel = safe_str(P.get("project_code"))
+            day = parse_date(p.get("next_due"))
+            if not day:
+                return ""
+            remaining = (day - _today).days
+            if remaining < 0 and prj_is_open(p):
+                return f"⛔ Quá {-remaining} ngày"
+            return "🔴 Hôm nay" if remaining == 0 else f"{day:%d/%m}"
+
+        with more:
+            df_p = pd.DataFrame([{"Ảnh": drive_img_url(p.get("project_image"), 200) or None, "Mã": safe_str(p.get("project_code")),
+                                  "Dự án": safe_str(p.get("project_name")), "Khách": safe_str(p.get("customer_name")), "Loại": safe_str(p.get("ptype")),
+                                  "Giai đoạn": prj_stage(p), "Bước tiếp theo": safe_str(p.get("next_action")), "Hạn": _due_lbl(p),
+                                  "PIC": safe_str(p.get("owner")), "📌": "📌" if p.get("watch") in (True, "true", 1) else ""} for p in _view])
+            df_p = df_p[["Mã"] + [c for c in df_p.columns if c != "Mã" and (c != "Ảnh" or not IS_MOBILE)]]
+            from erp_expenses import _picked
+            _picked(st, pd, df_p, "prj_pick", [], "Tick 1 dự án để mở chi tiết (bỏ tick ẩn hết).",
+                         cfg={"Ảnh": st.column_config.ImageColumn("Ảnh", width="small"), "Dự án": st.column_config.TextColumn("Dự án", width="medium"),
+                              "Bước tiếp theo": st.column_config.TextColumn("Bước tiếp theo", width="medium")})
+        for first in range(0, len(_view), 3):
+            for column, project in zip(st.columns(3), _view[first:first + 3]):
+                code = safe_str(project.get("project_code"))
+                with column.container(border=True):
+                    st.button(safe_str(project.get("project_name")) or code, key=f"prj_open_{code}",
+                              width="stretch", on_click=_open_project, args=(code,))
+                    st.caption(" · ".join(part for part in (code, safe_str(project.get("customer_name")), prj_stage(project)) if part))
+                    next_action = safe_str(project.get("next_action"))
+                    due = _due_lbl(project)
+                    if next_action or due:
+                        st.caption(" · ".join(part for part in (next_action, due) if part))
+        return
+
+    if P is not None:
+        from erp_expenses import _esc_hook
+
+        _prj_actions.button("← Về danh sách · Bỏ chọn (Esc)", key="prj_pick__esc", on_click=_back_to_list)
+        _esc_hook(st)
+        sel = safe_str(P.get("project_code"))
         _folder = safe_str(P.get("project_docs"))
         st.markdown(f"#### {_esc(safe_str(P.get('project_name')))} <span style='font-size:.8em;opacity:.7'>({_esc(sel)} · {_esc(prj_stage(P))})</span>", unsafe_allow_html=True)
-        _tabs = ["📋 Tổng quan", "📝 Nhật ký", "🧩 Hạng mục nháp", "⏳ Thực hiện"] + (["💸 Chi phí"] if _is_gd else [])
-        T_ = [st.expander(t, expanded=not k) for k, t in enumerate(_tabs)]   # 15/11: mục xổ xuống thay tab con, chỉ Tổng quan mở sẵn
+        labels = ["📋 Tổng quan", "📝 Nhật ký", "🧩 Hạng mục nháp", "⏳ Thực hiện"] + (["💸 Chi phí"] if _is_gd else [])
+        active = st.radio("Nội dung dự án", labels, horizontal=True, key="_prj_detail_tab", label_visibility="collapsed")
 
         # ---------- TỔNG QUAN ----------
-        with T_[0]:
+        if active == labels[0]:
+            if _is_gd and P.get("budget_vnd") not in (None, ""):
+                st.caption(f"Ngân sách: {fmt_num(to_float(P['budget_vnd']))} VND")
             l, r = st.columns([1, 3])
             with l:
                 if safe_str(P.get("project_image")).startswith("http"): st.image(drive_img_url(P.get("project_image"), 600), width="stretch")
@@ -217,7 +267,7 @@ def render(
                             st.session_state["_prj_msg"] = f"Đã xoá dự án {sel}."; st.session_state.pop("prj_pick__pick", None); st.rerun()
 
         # ---------- NHẬT KÝ ----------
-        with T_[1]:
+        if active == labels[1]:
             with st.form(f"f_prj_log_{sel}", clear_on_submit=True):
                 lg_note = st.text_area("Hôm nay làm gì / khách phản hồi gì?", height=80)
                 lg_files = st.file_uploader("Ảnh / file đính kèm (lưu vào thư mục Drive của dự án)", accept_multiple_files=True)
@@ -249,7 +299,7 @@ def render(
                             f'<span><b>{when} · {_esc(safe_str(x.get("username")))}</b> — {body}{att}</span></div>', unsafe_allow_html=True)
 
         # ---------- HẠNG MỤC NHÁP -> BÁO GIÁ ----------
-        with T_[2]:
+        if active == labels[2]:
             st.caption("Hạng mục chưa đủ data để báo giá: ghi dần mô tả, SL ước tính, NCC đã hỏi, giá ước tính. Đủ data → **📤 Tạo báo giá từ dự án**.")
             _items = [x for x in fetch_all_rows("crm_project_items") if safe_str(x.get("project_code")) == sel]
             _cols = ["id"] + PRJ_ITEM_COLS + ["status", "quote_no", "image_link"]
@@ -295,7 +345,7 @@ def render(
                         else: st.error("☁️ Chưa lưu được lên Google Drive.")
 
         # ---------- THỰC HIỆN: task + Gantt (lưu từng dòng) ----------
-        with T_[3]:
+        if active == labels[3]:
             _tasks = [x for x in fetch_all_rows("crm_project_tasks") if safe_str(x.get("project_code")) == sel]
             _tc = ["id", "task_name", "assignee", "start_date", "end_date", "progress_pct", "status"]
             df_t = pd.DataFrame([{c: x.get(c) for c in _tc} for x in _tasks], columns=_tc)
@@ -333,7 +383,7 @@ def render(
 
         # ---------- CHI PHÍ (chỉ Giám đốc) ----------
         if _is_gd:
-            with T_[4]:
+            if active == labels[4]:
                 _costs = [x for x in fetch_all_rows("crm_project_costs") if safe_str(x.get("project_code")) == sel]
                 _cc = ["id", "cost_type", "amount_vnd", "ref_po", "description"]
                 df_c = pd.DataFrame([{c: x.get(c) for c in _cc} for x in _costs], columns=_cc)

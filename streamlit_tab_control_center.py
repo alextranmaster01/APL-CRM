@@ -1,5 +1,10 @@
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
+
+def cache_errors(cache):
+    # Khoá cache có thể là tuple (đọc theo cột/lọc) → chỉ xét khoá chữ "_err_<bảng>".
+    return tuple(k.removeprefix("_err_") for k in cache if isinstance(k, str) and k.startswith("_err_"))
+
 @crm_tab_fragment
 def render(
     CURRENT_USER,
@@ -114,7 +119,7 @@ def render(
             return None
         return _v4_rows(table)
 
-    _v4_errors = tuple(k.removeprefix("_err_") for k in _RUN_CACHE if isinstance(k, str) and k.startswith("_err_"))   # 22/11 fix: fetch_rows dùng khoá tuple -> AttributeError
+    _v4_errors = cache_errors(_RUN_CACHE)
     # Alert bell must still open the exact old control-center group and selected PO.
     if st.session_state.get("_erp_alert_open_group"):
         st.session_state["_v4_full_alerts"] = True
