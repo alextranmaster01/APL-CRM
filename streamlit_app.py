@@ -16008,32 +16008,33 @@ if t7:
 from streamlit_tab_issue import render_issue
 
 if t_issue:
-    render_issue(
-        DEL_COL=DEL_COL,
-        _iss_tab=_iss_tab,
-        audit=audit,
-        cleared=cleared,
-        datetime=datetime,
-        db_insert=db_insert,
-        db_update=db_update,
-        del_ok=del_ok,
-        del_pass=del_pass,
-        fetch_all_rows=fetch_all_rows,
-        is_true=is_true,
-        load_data=load_data,
-        load_users_cached=load_users_cached,
-        page_head=page_head,
-        parse_date=parse_date,
-        pd=pd,
-        safe_str=safe_str,
-        st=st,
-        supabase=supabase,
-        tg_esc=tg_esc,
-        tg_event=tg_event,
-        timedelta=timedelta,
-        to_float=to_float,
-        vn_now=vn_now,
-    )
+    with _iss_tab:   # issue content belongs inside the Issue tab, not under Việc của tôi
+        render_issue(
+            DEL_COL=DEL_COL,
+            _iss_tab=_iss_tab,
+            audit=audit,
+            cleared=cleared,
+            datetime=datetime,
+            db_insert=db_insert,
+            db_update=db_update,
+            del_ok=del_ok,
+            del_pass=del_pass,
+            fetch_all_rows=fetch_all_rows,
+            is_true=is_true,
+            load_data=load_data,
+            load_users_cached=load_users_cached,
+            page_head=page_head,
+            parse_date=parse_date,
+            pd=pd,
+            safe_str=safe_str,
+            st=st,
+            supabase=supabase,
+            tg_esc=tg_esc,
+            tg_event=tg_event,
+            timedelta=timedelta,
+            to_float=to_float,
+            vn_now=vn_now,
+        )
 
     # =============================================================================
     # TRANG HOÁ ĐƠN & CHỨNG TỪ: thêm (gắn PN / khách / PO) · tra cứu, sửa, tải về · 🗑 thùng rác · 📦 sao lưu ZIP
