@@ -208,6 +208,8 @@ DATA_CHANGES_20261106 = {
     "quote_item_fields",
     # 21/11 trả NCC ngay ở tab Chi phí = ghi sổ Trả NCC gốc, % đã trả (erp_supplier_settle, tests/test_supplier_settle.py)
     "supplier_settle_ctx", "supplier_pay_status",
+    # 22/11 fix race nhiều người dùng (NameError 'can'): gắn wrapper bảng sau khi lượt chạy định nghĩa đủ hàm – không đổi logic bảng
+    "_crm_install_grids",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
