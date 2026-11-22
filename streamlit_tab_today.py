@@ -37,6 +37,16 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
     last_queue = st.session_state.get("_today_queue_selection")
     if last_queue not in WORK_QUEUES:
         last_queue = default_queue()
+    labels = {"all": "Tất cả", "bad": "Gấp / quá hạn", "warn": "Hôm nay", "info": "Sắp tới"}
+    # Master-detail: an opened task replaces the whole list screen.
+    selected = st.session_state.get("_today_peek")
+    if selected:
+        work = next((row for row in my_work_items(WORK_QUEUES[last_queue]) if _task_identity(row) == selected), None)
+        review = next((q for q in approvals[:30] if ("approval", q["customer"], q["quote_no"]) == selected), None)
+        if work or review:
+            _render_task_detail(st, open_work_item, labels, work, review)
+            return
+        st.session_state.pop("_today_peek", None)
     filters, actions = st.columns([3, 2], gap="small", vertical_alignment="center")
     with actions.container(horizontal=True, horizontal_alignment="right", gap="small"):
         department = st.popover("Bộ phận · " + last_queue)
@@ -47,7 +57,6 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
     items = my_work_items(WORK_QUEUES[qn])
     grouped = {lv: [row for row in items if row["lv"] == lv] for lv in ("bad", "warn", "info")}
     counts = {"all": len(items) + len(approvals), **{lv: len(rows) for lv, rows in grouped.items()}}
-    labels = {"all": "Tất cả", "bad": "Gấp / quá hạn", "warn": "Hôm nay", "info": "Sắp tới"}
     current_filter = st.session_state.get("_today_filter", "all")
     filters.radio("Lọc công việc", tuple(labels), index=tuple(labels).index(current_filter),
              format_func=lambda key: f"{labels[key]} · {counts[key]}", horizontal=True,
@@ -79,17 +88,11 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
     entries = [(lv, i, row) for lv, rows in grouped.items() if current_filter in ("all", lv)
                for i, row in enumerate(rows)]
     quote_rows = approvals[:30] if current_filter == "all" else []
-    selected = st.session_state.get("_today_peek")
-    work = next((row for _, _, row in entries if _task_identity(row) == selected), None)
-    review = next((q for q in quote_rows if ("approval", q["customer"], q["quote_no"]) == selected), None)
-    if not work and not review:
-        st.session_state.pop("_today_peek", None)
     if not entries and not quote_rows:
         st.caption("Không có việc khớp bộ lọc.")
         return
 
-    listing, peek = st.columns([2.5, 1], gap="small") if work or review else (st.container(), None)
-    with listing:
+    with st.container():
         cols = st.columns([2.1, 1.3, 1])
         for col, label in zip(cols, ("Việc cần làm", "Hồ sơ / Đối tác", "Mức ưu tiên")):
             col.caption(label)
@@ -108,24 +111,26 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
         if len(approvals) > len(quote_rows) and current_filter == "all":
             st.caption(f"… còn {len(approvals) - len(quote_rows)} báo giá cũ hơn.")
 
-    if peek is not None:
-        with peek.container(border=True):
-            st.button("Đóng", key="today_close_peek", on_click=st.session_state.pop, args=("_today_peek", None))
-            if work:
-                st.subheader(work["Việc"])
-                st.text(f"{work['PO']} · {work['Đối tác']}")
-                st.caption(labels[work["lv"]])
-                action = "Xem báo giá" if work["Làm"] == "Gọi hỏi lại" else work["Làm"]
-                if st.button(f"{action} →", key="today_open_work", type="primary"):
-                    st.session_state.pop("_today_peek", None)
-                    open_work_item(work)
-                    st.rerun()
-            else:
-                st.subheader("Báo giá chờ duyệt")
-                st.markdown(_quote_summary(review))
-                st.button("Mở duyệt báo giá →", key="today_open_review", type="primary",
-                          on_click=st.session_state.update,
-                          kwargs={"_today_quote_review": (review["customer"], review["quote_no"])})
+
+
+def _render_task_detail(st, open_work_item, labels, work, review):
+    st.button("← Quay lại danh sách", key="today_close_peek", on_click=st.session_state.pop, args=("_today_peek", None))
+    with st.container(border=True):
+        if work:
+            st.subheader(work["Việc"])
+            st.text(f"{work['PO']} · {work['Đối tác']}")
+            st.caption(labels[work["lv"]])
+            action = "Xem báo giá" if work["Làm"] == "Gọi hỏi lại" else work["Làm"]
+            if st.button(f"{action} →", key="today_open_work", type="primary"):
+                st.session_state.pop("_today_peek", None)
+                open_work_item(work)
+                st.rerun()
+        else:
+            st.subheader("Báo giá chờ duyệt")
+            st.markdown(_quote_summary(review))
+            st.button("Mở duyệt báo giá →", key="today_open_review", type="primary",
+                      on_click=st.session_state.update,
+                      kwargs={"_today_quote_review": (review["customer"], review["quote_no"])})
 
 
 def render_quote_approvals(
