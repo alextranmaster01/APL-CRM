@@ -422,7 +422,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     import io
     import base64
     # Quy tắc bố cục (docs/QUY_TAC_BO_CUC.md): tiêu đề 1 hàng (chữ giải thích vào ⓘ) → 1 thanh hành động: TRÁI = Năm · Lọc khách
-    st.markdown('<div class="crm-sec"><span class="crm-eyebrow">TÀI CHÍNH · CHI PHÍ</span><h2>Chi phí <span class="crm-help" title="'
+    st.markdown('<div class="crm-sec crm-page"><span class="crm-eyebrow">TÀI CHÍNH · CHI PHÍ</span><h2>Chi phí <span class="crm-help" title="'
                 'Tổng chi phí phải trả = chi phí chuẩn từng PO (mua NCC, GAP, End user, Buyer, quản lý…) + chi phí phát sinh trong sổ. '
                 'Net Profit = Doanh thu − Tổng chi phí. Thẻ: Chi phí theo khách hàng · Thực chi & ghi nhận tháng · Sổ chi phí phát sinh · Nhập chi phí.">ⓘ</span></h2></div>',
                 unsafe_allow_html=True)

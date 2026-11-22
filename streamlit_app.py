@@ -1284,13 +1284,13 @@ def _esc(s):
     import html
     return html.escape(str(s), quote=True)
 
-def sec(eyebrow, title, sub="", help=""):
+def sec(eyebrow, title, sub="", help="", page=False):
     """Tiêu đề mục kiểu mẫu thiết kế: nhãn nhỏ IBM Plex Mono màu nhấn ('01 · TERRITORY MAP') + tiêu đề 18px (+ dòng phụ).
     help = hướng dẫn hiện khi rê chuột vào ⓘ (thay cho các banner hướng dẫn to chiếm chỗ).
     15/11 anh Alex: dòng phụ dài là chữ giải thích cố định → gom vào ⓘ; chỉ giữ dòng phụ ngắn (ngày, số lượng)."""
     if len(re.sub(r"<[^>]+>", "", safe_str(sub))) > 40: help, sub = f"{sub} · {help}" if help else sub, ""
     tip = f' <span class="crm-help" title="{_esc(help)}">ⓘ</span>' if help else ""
-    st.markdown(f'<div class="crm-sec"><span class="crm-eyebrow">{eyebrow}</span><h2>{title}{tip}</h2>'
+    st.markdown(f'<div class="crm-sec{" crm-page" if page else ""}"><span class="crm-eyebrow">{eyebrow}</span><h2>{title}{tip}</h2>'
                 + (f'<span class="crm-sub">{sub}</span>' if sub else "") + "</div>", unsafe_allow_html=True)
 
 # ---------------- THÀNH PHẦN GIAO DIỆN DÙNG CHUNG (gọn, chuyên nghiệp) ----------------
@@ -1360,9 +1360,9 @@ def more_menu(box=None, help="Việc ít dùng"):
     """⋯ trong nhóm PHẢI của thanh hành động: việc ít dùng / xoá / sao lưu / import (quy tắc 4, 5)."""
     return (box or st).popover("⋯", help=help)
 
-def page_head(eyebrow, title, sub="", help="", key=None, both=False):
+def page_head(eyebrow, title, sub="", help="", key=None, both=False, page=False):
     """Tiêu đề tab (1 hàng riêng) + thanh hành động; trả nhóm PHẢI (both=True: trả (trái, phải)). Dùng: with page_head(...): nút…"""
-    sec(eyebrow, title, sub, help)
+    sec(eyebrow, title, sub, help, page=page)
     import unicodedata
     ascii_t = unicodedata.normalize("NFKD", safe_str(title).lower().replace("đ", "d")).encode("ascii", "ignore").decode()
     lr = action_bar(key or re.sub(r"[^a-z0-9]+", "_", ascii_t).strip("_") or "x")   # key ASCII: "Dự án" → crm_bar_du_an

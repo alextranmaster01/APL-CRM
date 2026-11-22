@@ -118,7 +118,7 @@ def render(
             st.rerun()
         return
 
-    sec("KHO HÀNG", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng",   # 20/11 (duyệt): giữ số mặt hàng trên tiêu đề
+    sec("KHO HÀNG", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng", page=True,   # 20/11 (duyệt): giữ số mặt hàng trên tiêu đề
         help="Sửa trực tiếp trên bảng rồi bấm Lưu. Chọn dòng để xem chi tiết hoặc mở các thao tác theo dòng.")
 
     if st.session_state.get("_inv_msg"): st.success(st.session_state.pop("_inv_msg"))

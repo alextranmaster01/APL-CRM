@@ -2159,3 +2159,44 @@ html body .stApp .st-key-q_cfg_box [data-testid=stWidgetLabel] p{white-space:nor
 }
 </style>
 """
+
+# 22/11 anh Alex: bố cục kiểu Notion cho mọi tab (spec chung với PR 395). CHỈ bố cục/viền/cỡ chữ – màu Ambient, key, công thức giữ nguyên.
+# Tiêu đề trang 30px đậm + chữ xám; tab chữ gạch chân; 1 cột tối đa 1100px; expander = toggle phẳng, đường kẻ mảnh; thẻ số phẳng.
+V4_STYLE += r"""
+<style id="apl-notion-20261122">
+html body .stApp [data-testid=stMain] .block-container{max-width:1100px !important;margin-left:auto !important;margin-right:auto !important}
+/* tiêu đề trang */
+html body .stApp.stApp [data-testid=stMain] .crm-sec.crm-page{flex-direction:row !important;align-items:baseline !important;gap:12px !important;margin:8px 0 10px !important;min-height:0 !important}
+html body .stApp.stApp [data-testid=stMain] .crm-sec.crm-page h2{font-size:30px !important;font-weight:700 !important;line-height:1.2 !important;color:rgb(246,250,255) !important;order:1 !important;letter-spacing:-.2px}
+html body .stApp.stApp [data-testid=stMain] .st-key-erp_center [data-testid=stHeading] h1{font-size:30px !important;font-weight:700 !important;line-height:1.2 !important;color:rgb(246,250,255) !important;padding:8px 0 2px !important}
+html body .stApp.stApp [data-testid=stMain] .crm-sec.crm-page :is(.crm-eyebrow,.crm-sub){order:2 !important;font:400 13px/1.2 Inter,system-ui,sans-serif !important;letter-spacing:.2px !important;color:rgb(142,163,184) !important;opacity:1 !important}
+/* nhãn nhỏ trên tiêu đề mục: chữ xám, bỏ viên thuốc + vạch màu */
+html body .stApp.stApp [data-testid=stMain] :is(.crm-eyebrow,.crm-sub){background:none !important;background-color:transparent !important;text-shadow:none !important;padding:0 !important;border:0 !important;box-shadow:none !important}
+html body .stApp.stApp [data-testid=stMain] .crm-eyebrow{color:rgb(142,163,184) !important}
+html body .stApp.stApp [data-testid=stMain] .crm-eyebrow::before{display:none !important}
+/* tab: chữ + gạch chân trắng 2px, đường nền mảnh */
+html body .stApp.stApp [data-testid=stMain] [data-baseweb=tab-list],
+html body .stApp.stApp [data-testid=stMain] :is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]{background:transparent !important;background-color:transparent !important;border:0 !important;border-bottom:1px solid rgba(187,231,255,.14) !important;border-radius:0 !important;box-shadow:none !important;backdrop-filter:none !important;padding:0 !important;gap:20px !important}
+html body .stApp.stApp [data-testid=stMain] button[data-baseweb=tab],
+html body .stApp.stApp [data-testid=stMain] :is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label{background:transparent !important;border:0 !important;border-bottom:2px solid transparent !important;border-radius:0 !important;box-shadow:none !important;transform:none !important;padding:6px 1px !important;margin:0 0 -1px 0 !important;height:auto !important;min-height:0 !important}
+html body .stApp.stApp [data-testid=stMain] :is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label>div:first-child{display:none !important}
+html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label) p{color:rgb(142,163,184) !important;font-weight:500 !important;font-size:14px !important;text-shadow:none !important}
+html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label):hover p{color:rgb(220,232,242) !important}
+html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab][aria-selected=true],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label:has(input:checked)){border-bottom-color:rgb(255,255,255) !important;background:transparent !important}
+html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab][aria-selected=true],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label:has(input:checked)) p{color:rgb(246,250,255) !important;font-weight:700 !important}
+html body .stApp.stApp [data-testid=stMain] :is([data-baseweb=tab-highlight],[data-baseweb=tab-border]){display:none !important}
+/* expander = toggle Notion: không khung, kẻ mảnh dưới, nội dung thụt lề */
+html body .stApp.stApp [data-testid=stMain] [data-testid=stExpander] details{border:0 !important;border-bottom:1px solid rgba(187,231,255,.08) !important;border-radius:0 !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important;backdrop-filter:none !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stExpander] summary{background:transparent !important;border-radius:6px !important;padding-left:4px !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stExpander] summary:hover{background:rgba(187,231,255,.05) !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stExpander] summary p{font-weight:500 !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stExpanderDetails]{padding-left:24px !important;border:0 !important;background:transparent !important}
+/* trang đã có tiêu đề lớn: bỏ nhãn nhỏ lặp lại ở tiêu đề mục; nhãn rỗng thì ẩn */
+html body .stApp.stApp [data-testid=stMain]:has(.crm-page) .crm-sec:not(.crm-page) .crm-eyebrow,
+html body .stApp.stApp [data-testid=stMain] .crm-eyebrow:empty{display:none !important}
+/* thẻ số: phẳng, kẻ trái mảnh */
+html body .stApp.stApp [data-testid=stMain] [data-testid=stMetric]{background:transparent !important;background-color:transparent !important;border:0 !important;border-left:1px solid rgba(187,231,255,.12) !important;border-radius:0 !important;box-shadow:none !important;backdrop-filter:none !important;padding:4px 14px !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stMetric]::before,html body .stApp.stApp [data-testid=stMain] [data-testid=stMetric]::after{display:none !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stMetricLabel] p{color:rgb(142,163,184) !important;font-size:13px !important}
+</style>
+"""

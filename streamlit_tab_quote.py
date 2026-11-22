@@ -185,7 +185,7 @@ def _render():
             _q_more = st.popover("⋯ Thao tác khác")
     is_service = quote_mode == QUOTE_MODES[1]
     with _q_title:
-        sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Lịch sử báo giá" if _q_panel else "Soạn thảo báo giá",
+        sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Lịch sử báo giá" if _q_panel else "Soạn thảo báo giá", page=True,
             help=("Sửa chữa & Dịch vụ: thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn (VND)." if is_service else
                   "Chọn khách → import RFQ hoặc thêm hạng mục → đặt giá bằng công thức / % lãi mục tiêu → Lưu lịch sử / Xuất báo giá. "
                   "Bảng tự lưu nháp; bấm 🗂 Lịch sử báo giá để tìm báo giá đã lưu."))

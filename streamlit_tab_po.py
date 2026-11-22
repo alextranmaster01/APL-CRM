@@ -340,7 +340,7 @@ def _render():
     def _render_po_list():
         if po_state.get("_po_editor_open"):
             st.rerun()
-        sec("PO", "Chi tiết PO" if po_state.get("_po_reg_selected") else "Quản lý PO")
+        sec("", "Chi tiết PO" if po_state.get("_po_reg_selected") else "Quản lý PO", page=True)
         keep_widget_values(
             key for key in list(po_state)
             if key in ("po_no_input_val", "po_cust_sel", "po_date_val", "po_overwrite", "po_all_logo", "po_all_decl", "po_paste_c", "po_paste_t")
@@ -364,7 +364,7 @@ def _render():
         _render_po_list()
         return
 
-    sec("PO", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới")
+    sec("", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới", page=True)
 
     keep_widget_values(register_keys)
 

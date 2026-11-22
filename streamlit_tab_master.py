@@ -96,6 +96,7 @@ def render(
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
     # 17/11: Reset toàn bộ Master data nằm trong nút 🗑 Reset data dùng chung (cuối menu trái), chọn tab 'Master data'.
     # 22/11 anh Alex: gộp IMPORT MISA / TEMPLATE / IMPORT DATA vào 1 tab "IMPORT" (tab con) – nội dung + key bên trong giữ nguyên.
+    sec("", "Master data", page=True)
     tc, ts, tsku, tgia, timp = st.tabs(["KHÁCH HÀNG", "NHÀ CUNG CẤP", "MÃ HÀNG (SKU)", "📜 GIÁ CŨ", "📥 IMPORT"])
     with timp: tmisa, tt, ti = st.tabs(["Tồn kho MISA", "Template báo giá", "Import data (forwarder/HS)"])
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
