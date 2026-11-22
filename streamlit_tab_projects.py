@@ -175,28 +175,36 @@ def render(
             _picked(st, pd, df_p, "prj_pick", [], "Tick 1 dự án để mở chi tiết (bỏ tick ẩn hết).",
                          cfg={"Ảnh": st.column_config.ImageColumn("Ảnh", width="small"), "Dự án": st.column_config.TextColumn("Dự án", width="medium"),
                               "Bước tiếp theo": st.column_config.TextColumn("Bước tiếp theo", width="medium")})
-        for first in range(0, len(_view), 3):
-            for column, project in zip(st.columns(3), _view[first:first + 3]):
+        # Notion-style table view: one row per project, name opens the detail, color only on overdue dates.
+        st.html(PRJ_CSS)
+        cols = [2.2, 1, 1.3, 1.5, 2.2, 1]
+        with st.container(key="prj_rows"):
+            head = st.columns(cols, vertical_alignment="center", gap="small")
+            for cell, label in zip(head, ("Dự án", "Mã", "Khách hàng", "Giai đoạn", "Bước tiếp theo", "Hạn")):
+                cell.markdown(f'<div class="prj-th">{label}</div>', unsafe_allow_html=True)
+            for project in _view:
                 code = safe_str(project.get("project_code"))
-                with column.container(border=True):
-                    st.button(safe_str(project.get("project_name")) or code, key=f"prj_open_{code}",
-                              width="stretch", on_click=_open_project, args=(code,))
-                    st.caption(" · ".join(part for part in (code, safe_str(project.get("customer_name")), prj_stage(project)) if part))
-                    next_action = safe_str(project.get("next_action"))
-                    due = _due_lbl(project)
-                    if next_action or due:
-                        st.caption(" · ".join(part for part in (next_action, due) if part))
+                due = _due_lbl(project)
+                tone = "bad" if due.startswith("⛔") else ("warn" if due.startswith("🔴") else "")
+                name, *cells = st.columns(cols, vertical_alignment="center", gap="small")
+                name.button(safe_str(project.get("project_name")) or code, key=f"prj_open_{code}", type="tertiary",
+                            on_click=_open_project, args=(code,))
+                for cell, text, cls in zip(cells, (code, safe_str(project.get("customer_name")),
+                                                   prj_stage(project).split(". ", 1)[-1], safe_str(project.get("next_action")),
+                                                   due.lstrip("⛔🔴 ")), ("", "", "", "", tone)):
+                    cell.markdown(f'<div class="prj-td {cls}">{_esc(text)}</div>', unsafe_allow_html=True)
         return
 
     if P is not None:
         from erp_expenses import _esc_hook
 
-        _prj_actions.button("← Về danh sách · Bỏ chọn (Esc)", key="prj_pick__esc", on_click=_back_to_list)
+        _prj_actions.button("← Quay lại danh sách", key="prj_pick__esc", on_click=_back_to_list, help="Esc")
+        st.html(PRJ_CSS)
         _esc_hook(st)
         sel = safe_str(P.get("project_code"))
         _folder = safe_str(P.get("project_docs"))
-        _prj_bar.markdown(f"<div style='font-size:18px;font-weight:600;line-height:1.3'>{_esc(safe_str(P.get('project_name')))} "
-                          f"<span style='font-size:.75em;opacity:.7;font-weight:400'>{_esc(sel)} · {_esc(prj_stage(P))}</span></div>", unsafe_allow_html=True)
+        _prj_bar.markdown(f"<div class='prj-title'>{_esc(safe_str(P.get('project_name')))}"
+                          f"<span>{_esc(sel)} · {_esc(prj_stage(P))}</span></div>", unsafe_allow_html=True)
         labels = ["📋 Tổng quan", "📝 Nhật ký", "🧩 Hạng mục nháp", "⏳ Thực hiện"] + (["💸 Chi phí"] if _is_gd else [])
         with st.container(key="subtab_prj_detail", width="content"):   # same tab look as other sub-tabs
             active = st.radio("Nội dung dự án", labels, horizontal=True, key="_prj_detail_tab", label_visibility="collapsed")
@@ -431,3 +439,24 @@ def render(
                     with st.popover(f"Nguồn thực tế ({len(_bva['sources'])} dòng)"):
                         st.dataframe(pd.DataFrame([{"Nguồn": a, "Chứng từ": b, "Số tiền (VND)": float(c)} for a, b, c in _bva["sources"]]),
                                      hide_index=True, width="stretch")
+
+
+PRJ_CSS = """
+<style id="apl-projects-notion">
+.st-key-prj_rows{max-width:1300px;}
+.st-key-prj_rows [data-testid=stVerticalBlock]{gap:0 !important;}
+.st-key-prj_rows [data-testid=stElementContainer], .st-key-prj_rows .stMarkdown p, .st-key-prj_rows [data-testid=stMarkdownContainer]{margin:0 !important;}
+.st-key-prj_rows [data-testid=stHorizontalBlock]{align-items:center !important;padding:2px 6px;min-height:36px;border-bottom:1px solid rgba(187,231,255,.08);border-radius:4px;}
+.st-key-prj_rows [data-testid=stHorizontalBlock]:first-child{border-bottom-color:rgba(187,231,255,.16);min-height:30px;}
+.st-key-prj_rows [data-testid=stHorizontalBlock]:not(:first-child):hover{background:rgba(187,231,255,.06);}
+.st-key-prj_rows button[kind=tertiary]{min-height:26px !important;padding:0 !important;justify-content:flex-start !important;}
+.st-key-prj_rows button[kind=tertiary] p{font-size:14px !important;font-weight:600 !important;color:#F6FAFF !important;text-align:left;}
+.st-key-prj_rows button[kind=tertiary]:hover p{text-decoration:underline;}
+.prj-title{font-size:26px;font-weight:700;color:#F6FAFF;line-height:1.25;}
+.prj-title span{font-size:13px;font-weight:400;color:#8EA3B8;margin-left:10px;}
+html body .stApp:has(.prj-title) .block-container [data-testid=stForm]{border:0 !important;background:transparent !important;box-shadow:none !important;padding:8px 0 0 !important;}
+.prj-th{font-size:12.5px;color:#8EA3B8;}
+.prj-td{font-size:13.5px;color:#B5C4D4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.prj-td.bad{color:#F7838B}.prj-td.warn{color:#F4C46A}
+</style>
+"""

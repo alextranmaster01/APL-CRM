@@ -178,7 +178,7 @@ def _esc(value):
 MW_CSS = """
 <style id="apl-my-work-v3">
 /* Notion-style: one column, text tabs, hairlines instead of boxes, actions on hover. */
-[class*="st-key-mw_group_"] [data-testid=stElementContainer], [class*="st-key-mw_group_"] .stMarkdown p{margin:0 !important;}
+[class*="st-key-mw_group_"] [data-testid=stElementContainer], [class*="st-key-mw_group_"] .stMarkdown p, [class*="st-key-mw_group_"] [data-testid=stMarkdownContainer]{margin:0 !important;}
 [class*="st-key-mw_group_"] [data-testid=stColumn] [data-testid=stVerticalBlock]{min-height:0 !important;}
 .mw-title{font-size:30px;font-weight:700;color:#F6FAFF;line-height:1.2;}
 .mw-title span{font-size:15px;font-weight:400;color:#8EA3B8;margin-left:8px;}

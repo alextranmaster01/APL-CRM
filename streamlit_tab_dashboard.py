@@ -214,6 +214,18 @@ DASH_CSS = """
 .dash-pill.p-Sẵn-sàng-giao{color:#26D991;border-color:rgba(38,217,145,.6);background:rgba(38,217,145,.12);}
 .dash-pill.p-Chờ-NCC{color:#8FD0FF;border-color:rgba(47,155,255,.6);background:rgba(47,155,255,.14);}
 .dash-empty{color:#C3D2E2;font-size:13px;padding:6px 0;}
+/* Notion-style (Alex 22/11): borderless sections, hairline dividers, color only on numbers. */
+html body .stApp .st-key-dash_overview :is([class*="st-key-card_dash_"],[class*="st-key-dashbox_"]){border:0 !important;border-top:1px solid rgba(187,231,255,.12) !important;border-radius:0 !important;background:transparent !important;box-shadow:none !important;backdrop-filter:none !important;padding:12px 4px 4px !important;}
+html body .stApp .st-key-dash_overview .block-container div.crm-kpi.crm-kpi, html body .stApp .st-key-dash_overview div.crm-kpi.crm-kpi{background:transparent !important;border:0 !important;border-left:1px solid rgba(187,231,255,.12) !important;border-radius:0 !important;box-shadow:none !important;padding:4px 14px 6px !important;min-height:0 !important;}
+html body .stApp .st-key-dash_overview [data-testid=stColumn]:first-child div.crm-kpi.crm-kpi{border-left:0 !important;padding-left:4px !important;}
+html body .stApp .st-key-dash_overview div.crm-kpi .ico, html body .stApp .st-key-dash_overview div.crm-kpi.crm-kpi::before, html body .stApp .st-key-dash_overview div.crm-kpi.crm-kpi::after{display:none !important;}
+html body .stApp .st-key-dash_overview div.crm-kpi .lbl{color:#8EA3B8 !important;font-size:13px !important;font-weight:400 !important;min-height:0 !important;}
+html body .stApp .st-key-dash_overview div.crm-kpi .val{font-size:26px !important;font-weight:600 !important;text-shadow:none !important;}
+html body .stApp .st-key-dash_overview div.crm-kpi.k-profit .val, html body .stApp .st-key-dash_overview div.crm-kpi:not([class*=" k-"]) .val{color:#F6FAFF !important;}
+.st-key-dash_overview .dash-card-h{font-size:15px;font-weight:600;color:#EAF2FB;}
+.st-key-dash_overview .dash-chip{background:none;padding:0;}
+.st-key-dash_overview .dash-compare{border:0;background:none;padding:0;color:#8EA3B8;}
+.st-key-dash_overview .dash-pill{border:0 !important;background:none !important;padding:0;}
 </style>
 """
 
