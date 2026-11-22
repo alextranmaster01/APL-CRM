@@ -291,6 +291,8 @@ def render(
                 if "status" in show.columns:
                     _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
                     show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
+                if st.session_state.get("sel_po_act"):   # 22/11 anh Alex: đang cập nhật 1 PO -> ẩn nút ẩn/hiện bảng + Bill (vẫn vẽ -> giữ key/state)
+                    st.markdown("<style>.st-key-erp_section_btn_tracking_table,.st-key-erp_section_btn_tracking_bill{display:none!important}</style>", unsafe_allow_html=True)
                 with _fr1: show, _, _trk_one = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking", back=True)
                 # 22/11 Master-Detail: đang mở PO -> ẩn bảng (_grid=None)
                 _tracking_table_height = min(640, max(110, 35 * (len(show) + 1) + 3))   # 16/11: full khung như các bảng khác
