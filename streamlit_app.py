@@ -598,7 +598,7 @@ def clear_action_grid(state_key, grid_key):
     st.session_state.pop(state_key, None)
     st.session_state[grid_key + "_rev"] = st.session_state.get(grid_key + "_rev", 0) + 1
 
-def pick_view(df, ids, cur, clear_fn, key):
+def pick_view(df, ids, cur, clear_fn, key, back=False):
     """Anh Alex 15/11 (mọi tab): đã chọn 1 dòng thì bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bấm ✖ Bỏ chọn hoặc Esc thì
     hiện lại cả bảng để chọn dòng khác. df: DataFrame hoặc list dòng; ids: mã từng dòng; cur: mã đang chọn; clear_fn: hàm bỏ chọn.
     Trả (bảng hiển thị, ids hiển thị, one). one=True: bảng 1 dòng -> người gọi đổi key bảng (+"_one") và coi bấm vào dòng đó là BỎ TICK.
@@ -606,7 +606,7 @@ def pick_view(df, ids, cur, clear_fn, key):
     ids = list(ids)
     if cur is None or cur == "" or cur not in ids: return df, ids, False
     i = ids.index(cur)
-    if st.button("✖ Bỏ chọn (Esc)", key=f"pickv_{key}", help="Hiện lại cả bảng để chọn dòng khác"):
+    if st.button("← Quay lại danh sách (Esc)" if back else "✖ Bỏ chọn (Esc)", key=f"pickv_{key}", help="Hiện lại cả bảng để chọn dòng khác"):   # 22/11 back=True: màn chi tiết ẩn hẳn danh sách (Master-Detail)
         clear_fn(); st.rerun()
     from erp_expenses import _esc_hook
     _esc_hook(st)
@@ -12239,8 +12239,8 @@ def render_supplier_payments(one=False):
         "VND dự kiến": to_float(r.get("amount_vnd_est")) or None
     } for r in todo])
     _ids = [r.get("id") for r in todo]
-    table, _ids_v, _one = pick_view(table, _ids, st.session_state.get("_suppay_pick"), lambda: st.session_state.pop("_suppay_pick", None), "suppay")
-    event = st.dataframe(po_stage_style(table if isinstance(table, pd.DataFrame) else pd.DataFrame(table), ("PO khách", "PO NCC")), hide_index=True, width="stretch",
+    table, _ids_v, _one = pick_view(table, _ids, st.session_state.get("_suppay_pick"), lambda: st.session_state.pop("_suppay_pick", None), "suppay", back=True)
+    event = None if _one else st.dataframe(po_stage_style(table if isinstance(table, pd.DataFrame) else pd.DataFrame(table), ("PO khách", "PO NCC")), hide_index=True, width="stretch",
         height=min(300, 38 + 35 * (len(table) + 1)), key="suppay_choose_row" + ("_one" if _one else ""),
         on_select="rerun", selection_mode=ROW_PICK,
         column_config={"ID": None, "VND dự kiến": st.column_config.NumberColumn(format="localized")})
@@ -14059,7 +14059,7 @@ def render_po_register(bar=None):
     def _po_unpick():
         for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
         st.session_state["_po_action_panel"] = ""; st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
-    table, identities, _one = pick_view(table, identities, st.session_state.get("_po_reg_selected"), _po_unpick, "po_reg")
+    table, identities, _one = pick_view(table, identities, st.session_state.get("_po_reg_selected"), _po_unpick, "po_reg", back=True)
     if not _one: _flush_reg_notes()
     widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}" + ("_one" if _one else "")
     def choose_po():
@@ -14074,8 +14074,9 @@ def render_po_register(bar=None):
         _bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, *_ in PO_STAGE_SCALE}
         _st = list(_df.pop("_stage"))
         _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}d9;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
-    st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
-                 width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
+    if not _one:   # 22/11 Master-Detail: đang mở hồ sơ PO -> ẩn hẳn bảng danh sách, quay lại bằng ← Quay lại danh sách / Esc
+        st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
+                     width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
     selected = st.session_state.get("_po_reg_selected")
     chosen = next((g for g in visible if selected and g["key"] == selected[0]), None)
     if chosen:
@@ -14085,22 +14086,27 @@ def render_po_register(bar=None):
                 _sr = next((r for r in chosen["suppliers"] if safe_str(r.get("po_number")) == selected[1]), {})
                 po_delete_btn(chosen["customer"], selected[1], safe_str(_sr.get("supplier")), chosen["number"], key="reg")
             elif chosen["source"] == "PO đã lưu": po_delete_btn(chosen["customer"], chosen["number"], key="reg")
-        po_flow_bar(chosen, "reg")
+        _fs = po_flow_bar(chosen, "reg")
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
-        if chosen["rows"]:
-            st.dataframe(po_tint(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), chosen["number"]), hide_index=True, width="stretch")
+        _tl, _pm = st.columns([1, 2.6], gap="medium")   # 22/11: khung tiến độ dọc (anh Alex chọn) bên trái, item bên phải
+        with _tl:
+            import erp_ui_kit as UIK
+            UIK.timeline(st, "Tiến độ 8 bước", UIK.flow_steps(_fs or []))
+        with _pm:
+            if chosen["rows"]:
+                st.dataframe(po_tint(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), chosen["number"]), hide_index=True, width="stretch")
         linked = chosen["suppliers"]
         if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
         if linked:
             # Matching PO khách ↔ PO NCC (user 26/10): đặt / đã nhận / còn thiếu từng PO NCC + dòng Σ đủ x/n
-            st.markdown("**PO NCC liên kết · matching đặt / nhận / thiếu**")
-            st.dataframe(po_tint(po_ncc_matching({chosen["number"]}, linked, tracking), chosen["number"]), hide_index=True, width="stretch")
+            with st.expander(f"PO NCC liên kết · matching đặt / nhận / thiếu · {len({safe_str(r.get('po_number')) for r in linked})} PO NCC", expanded=False):   # 22/11 Single-Task: bảng lớn thứ 2 thu gọn
+                st.dataframe(po_tint(po_ncc_matching({chosen["number"]}, linked, tracking), chosen["number"]), hide_index=True, width="stretch")
             with st.expander("Chi tiết từng dòng PO NCC", expanded=False):
                 st.dataframe(po_tint(pd.DataFrame(linked).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in linked], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in linked]}).reindex(columns=["po_number", "supplier", "item_code", "item_name", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "qty_received", "eta"]), chosen["number"]), hide_index=True, width="stretch")
         _pays = [p for p in fetch_all_rows("crm_payments") if po_key(p.get("po_no")) == po_key(chosen["number"])]
         if _pays:   # hóa đơn + thu tiền của PO (đọc từ bảng đã cache, không thêm gọi DB)
-            st.markdown("**Hóa đơn · thu tiền**")
-            st.dataframe(po_tint(pd.DataFrame(_pays).reindex(columns=["invoice_no", "invoice_date", "amount", "payment_status", "eta_payment", "payment_date", "delivered_date"]), chosen["number"]),
+            with st.expander(f"Hóa đơn · thu tiền · {len(_pays)} dòng", expanded=False):   # 22/11 Single-Task
+              st.dataframe(po_tint(pd.DataFrame(_pays).reindex(columns=["invoice_no", "invoice_date", "amount", "payment_status", "eta_payment", "payment_date", "delivered_date"]), chosen["number"]),
                          hide_index=True, width="stretch")
         with st.expander("📎 File PO và chứng từ", expanded=done_mode):
             found = False
@@ -14162,14 +14168,15 @@ def render_po_manager(keyword="", customer="Tất cả", year="Tất cả", mont
     def _unpick():
         st.session_state.pop("_po_del_pick", None); st.session_state["_po_del_ver"] = st.session_state.get("_po_del_ver", 0) + 1
     _hide = {"_id"} | ({"NCC / PO khách"} if not any(r["NCC / PO khách"] for r in rows) else set())
-    table, ids, one = pick_view([{k: v for k, v in r.items() if k not in _hide} for r in rows], ids, st.session_state.get("_po_del_pick"), _unpick, "po_del")
+    table, ids, one = pick_view([{k: v for k, v in r.items() if k not in _hide} for r in rows], ids, st.session_state.get("_po_del_pick"), _unpick, "po_del", back=True)
     wkey = f"po_del_table_{st.session_state.get('_po_del_ver', 0)}" + ("_one" if one else "")
     def _choose():
         i = sel_row(st.session_state.get(wkey, {}))
         if one or i is None or not 0 <= i < len(ids): _unpick(); return
         st.session_state["_po_del_pick"] = ids[i]
-    st.dataframe(pd.DataFrame(table), key=wkey, on_select=_choose, selection_mode=ROW_PICK, hide_index=True, width="stretch",
-                 height=min(430, max(110, 35 * (len(table) + 1) + 3)))
+    if not one:   # 22/11 Master-Detail
+        st.dataframe(pd.DataFrame(table), key=wkey, on_select=_choose, selection_mode=ROW_PICK, hide_index=True, width="stretch",
+                     height=min(430, max(110, 35 * (len(table) + 1) + 3)))
     pick = st.session_state.get("_po_del_pick")
     if not one or not pick: return
     if not can("danger"):   # khôi phục ghi lại PO + thanh toán vào sổ: cùng quyền với Xoá PO (Giám đốc / Admin)

@@ -519,14 +519,19 @@ ITEM_COLS = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", '
              ('GAP', 'GAP'), ('Import tax(%)', 'Thuế NK'), ('VAT', 'VAT NK'), ('Transportation', 'Vận chuyển tạm tính'),
              ('Payback(%)', 'Hoàn lại (payback)')]
 
-def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None):
+def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False):
     """Tick 1 dòng -> bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bỏ tick (hoặc ✖ Đóng) -> hiện lại cả bảng để chọn dòng khác (anh Alex 15/11).
     Nhớ dòng theo giá trị cột đầu (tên khách/số PO), nên lưu xong dữ liệu đổi vẫn giữ đúng dòng. Trả chỉ số dòng trong df hoặc None."""
-    st.caption(hint)
     df = df.reset_index(drop=True)
     pk, ver = key + '__pick', st.session_state.get(key + '__v', 0)
     ids = [str(v) for v in df.iloc[:, 0]] if len(df.columns) else []
     cur = ids.index(st.session_state[pk]) if st.session_state.get(pk) in ids else None
+    if back and cur is not None:   # 22/11 Master-Detail: đang mở chi tiết -> ẩn hẳn bảng danh sách, chỉ còn nút quay lại (cùng key)
+        if st.button(f"← {back if isinstance(back, str) else 'Quay lại danh sách'} (Esc)", key=f'{key}__esc', help='Hiện lại cả bảng để chọn dòng khác'):
+            st.session_state[pk] = None; st.session_state[key + '__v'] = ver + 1; rerun_local(st)
+        _esc_hook(st)
+        return cur
+    st.caption(hint)
     view = (df.iloc[[cur]] if cur is not None else df).copy()
     view.insert(0, 'Chọn', cur is not None)
     ed = st.data_editor(style(view) if style else view, hide_index=True, width='stretch', key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
@@ -547,7 +552,7 @@ def _esc_hook(st):
     # Script chạy trong trang chính (không phải iframe) để vẫn sống khi iframe bị bỏ ở lần vẽ sau.
     components.html("""<script>const w = window.parent; if (!w.__crmEsc) { w.__crmEsc = 1; const s = w.document.createElement('script');
       s.textContent = "document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; " +
-        "const b = [...document.querySelectorAll('button')].filter(x => x.innerText.includes('Bỏ chọn (Esc)') && x.offsetParent); " +
+        "const b = [...document.querySelectorAll('button')].filter(x => x.innerText.includes('(Esc)') && x.offsetParent); " +
         "if (b.length) b[b.length - 1].click(); }, true);";
       w.document.head.appendChild(s); }</script>""", height=0)
 

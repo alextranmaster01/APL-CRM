@@ -633,6 +633,7 @@ def _render():
                         _pick.insert(0, "Chọn", [x == "pending" for x in _sts])
                         _nl = _sts.count("lost") + _sts.count("expired")
                         st.caption(f"Báo giá {hist_row['quote_no']}: {len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
+                        _q_tl_box = st.container()   # 22/11: khung tiến độ đặt trên bảng item (điền sau khi biết trạng thái duyệt)
                         # Native numeric money cells keep thousands separators after every edit.
                         _history_money_cols = [c for c in ("Buying price(VND)", "AP price(VND)", LIST_COL,
                                                             "Unit price(VND)", "Total price(VND)", "Profit(VND)") if c in _pick.columns]
@@ -702,6 +703,16 @@ def _render():
                             st.error(f"❌ Giám đốc TỪ CHỐI báo giá này ({safe_str(_qa_d.get('decided_by'))}): {safe_str(_qa_d.get('reason'))} – sửa giá rồi lưu lại để gửi duyệt.")
                         elif _qa_st == QA.PENDING: st.warning(qa_block_msg(full_data, _qa))
                         elif _qa_st == QA.APPROVED: st.caption("✅ Báo giá lãi thấp đã được Giám đốc duyệt.")
+                        # 22/11 khung tiến độ dọc (anh Alex chọn): chỉ đọc trạng thái đã có (_qa_st, _sts, _ocs), không tính lại
+                        import erp_ui_kit as UIK
+                        _q_pos = sorted({safe_str((o or {}).get("po_no")) for o, x in zip(_ocs, _sts) if x == "won" and safe_str((o or {}).get("po_no"))})
+                        _q_wait = len(_sts) - _nw - _nl
+                        with _q_tl_box: UIK.timeline(st, "Tiến độ báo giá", [
+                            ("Đã lưu báo giá", safe_str(hist_row.get("date")), "done"),
+                            ("Giám đốc duyệt (lãi thấp)", {QA.PENDING: "Chờ duyệt", QA.APPROVED: "Đã duyệt", QA.REJECTED: "Bị từ chối"}.get(_qa_st, "Không cần duyệt"),
+                             {QA.PENDING: "doing", QA.APPROVED: "done", QA.REJECTED: "bad"}.get(_qa_st, "na")),
+                            ("Trúng / Trượt", f"Trúng {_nw} · trượt {_nl} · chờ {_q_wait}", "done" if not _q_wait else "doing" if _nw or _nl else "todo"),
+                            ("Thành PO", ", ".join(_q_pos), "done" if _q_pos else "todo")], horizontal=True)
                         _pb = st.container(horizontal=True, vertical_alignment="center", gap="small")
                         _can_decide = bool(_sel_lines) and all(_sts[i] in ("pending", "expired") for i in _sel_lines)
                         _can_order = bool(_sel_lines) and all(_sts[i] != "lost" for i in _sel_lines)
