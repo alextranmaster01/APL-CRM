@@ -42,6 +42,7 @@ def render(
     next_sku,
     norm_key,
     note,
+    paged_df,
     panel_cb,
     paste_pick,
     paste_pick_note,
@@ -94,7 +95,9 @@ def render(
     # Reset TOÀN BỘ Master data (khách, NCC, mã hàng + bí danh, giá cũ import, tồn kho MISA, template, import data) – không đụng
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
     # 17/11: Reset toàn bộ Master data nằm trong nút 🗑 Reset data dùng chung (cuối menu trái), chọn tab 'Master data'.
-    tc, ts, tsku, tgia, tmisa, tt, ti = st.tabs(["KHÁCH HÀNG", "NHÀ CUNG CẤP", "MÃ HÀNG (SKU)", "📜 GIÁ CŨ", "IMPORT MISA", "TEMPLATE", "IMPORT DATA"])
+    # 22/11 anh Alex: gộp IMPORT MISA / TEMPLATE / IMPORT DATA vào 1 tab "IMPORT" (tab con) – nội dung + key bên trong giữ nguyên.
+    tc, ts, tsku, tgia, timp = st.tabs(["KHÁCH HÀNG", "NHÀ CUNG CẤP", "MÃ HÀNG (SKU)", "📜 GIÁ CŨ", "📥 IMPORT"])
+    with timp: tmisa, tt, ti = st.tabs(["Tồn kho MISA", "Template báo giá", "Import data (forwarder/HS)"])
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
                     "phone", "fax", "tax_code", "destination", "payment_term"]
 
@@ -827,7 +830,7 @@ def render(
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_misa", "số tồn kho MISA đã import", [("crm_misa_stock", None)])
         render_misa_import()
-        st.divider(); render_misa_reconcile()   # PR #162 (chỉ có trên main) – đưa vào staging 08/11 trước khi lên main
+        with st.expander("🔁 Đối chiếu CRM ↔ MISA · 3 sổ: bán hàng · công nợ phải thu · mua hàng", expanded=False): render_misa_reconcile()   # 22/11 thu gọn (Progressive Disclosure); PR #162 (chỉ có trên main) – đưa vào staging 08/11 trước khi lên main
         st.divider(); render_stock_count()      # T10 tồn âm + kiểm kê
 
     # --- TEMPLATE ---
