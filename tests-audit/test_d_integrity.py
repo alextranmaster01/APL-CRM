@@ -193,7 +193,7 @@ def test_DI011_replace_rows_resave_twice_no_duplicates(A, fakedb):
 def test_DI012_no_delete_before_insert_pattern_left():
     """Quét mã nguồn: không còn chỗ xóa bộ dòng PO/tờ khai TRƯỚC khi ghi bản mới."""
     import re, pathlib
-    src = (pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+    src = "\n".join(_p.read_text(encoding="utf-8") for _p in [pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((pathlib.Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
     assert 'table("db_customer_orders").delete().in_("id", old_ids)' not in src
     assert 'table(DECL_TABLE).delete().eq("decl_no", no)' not in src
     assert 'if old_ids: supabase.table("crm_shared_history").delete()' not in src
@@ -300,7 +300,7 @@ def test_KO004_identical_row_not_rewritten(A, fakedb):
 
 def test_KO005_unmatched_customer_message_restored():
     import pathlib
-    src = (pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+    src = "\n".join(_p.read_text(encoding="utf-8") for _p in [pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((pathlib.Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
     assert "dòng chưa ghép được khách (bỏ qua – thêm khách ở Master data rồi import lại)" in src
     assert "hrecs, n_dup, n_noc = price_history_records" in src
 

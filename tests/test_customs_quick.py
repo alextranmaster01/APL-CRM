@@ -82,9 +82,9 @@ class EditTax(unittest.TestCase):
     def test_tax_override_line_and_saved(self):
         r = V.quick_rows(SRC, "ncc-01", 95, hist(), {"a1": 0.03})
         self.assertEqual(r[0]["declaration_unit"], 507282)          # 550.000 × 95% / 1,03
-        self.assertEqual(r[0]["formula"], "=SALE*(1-5%)/(1+3%)")
+        self.assertEqual(r[0]["formula"], "=SALE*(1-5%)/(1+3%);V=0%;G=100%;U=0%;B=0%")
         rates = H.saved_rates(r)
-        self.assertEqual(float(rates[("acme", "kh-9", "a1")]), 0.03)
+        self.assertEqual(float(rates[("acme", "kh-9", "a1")]["t"]), 0.03)
         net = cost_report(hist(), [], hq_rates=rates)['net']
         dash = sum(h['profit_vnd'] for h in H.with_hq(hist(), rates=rates))
         self.assertAlmostEqual(float(net), dash, delta=1)
@@ -102,6 +102,6 @@ class EditTax(unittest.TestCase):
         self.assertEqual(list(at.dataframe[1].value["Thuế NK %"]), [10.0, 0.0])
         self.assertFalse(at.exception)
         at.button(key="cv_quick_save").click().run()
-        self.assertEqual(db.t[V.LINES][0]["formula"], "=SALE*(1-5%)/(1+10%)")
+        self.assertEqual(db.t[V.LINES][0]["formula"], "=SALE*(1-5%)/(1+10%);V=0%;G=100%;U=0%;B=0%")
         at.run()                                                         # mở lại: thuế đã lưu làm mặc định
         self.assertEqual(list(at.dataframe[1].value["Thuế NK %"]), [10.0, 0.0])

@@ -4,7 +4,7 @@ RS01-03 gõ đúng số PO: PO đó lên đầu kết quả (trước: TEST-S-N0
 TB01 Tracking: PO NCC quá 24h chưa đặt hiện 🔴 thay vì 🟢 'Còn 14 ngày'."""
 import ast, re, pathlib, sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SRC = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+SRC = "\n".join(_p.read_text(encoding="utf-8") for _p in [ROOT / "streamlit_app.py", *sorted((ROOT).glob("streamlit_tab_*.py"))])
 sys.path.insert(0, str(ROOT))
 import po_search_ui as ui
 

@@ -8,9 +8,9 @@ import math
 import unittest
 from pathlib import Path
 
-SRC = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+SRC = "\n".join(_p.read_text(encoding="utf-8") for _p in [Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
 TREE = ast.parse(SRC)
-DASH = SRC.split("if t1:", 1)[1].split("# --- TAB 2: KHO HÀNG", 1)[0]
+DASH = (Path(__file__).resolve().parents[1] / "streamlit_tab_dashboard.py").read_text(encoding="utf-8")   # 20/11: khối if t1 tách ra module
 
 def assign(name):
     matches = [

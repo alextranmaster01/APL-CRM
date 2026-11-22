@@ -6,6 +6,7 @@ import hashlib
 import json
 import erp_customs_profit as HQ
 from erp_grid import grid_row
+from crm_tab_fragment import rerun_local
 
 CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Khác']
 ADDITIONAL = 'Chi bổ sung'
@@ -348,9 +349,11 @@ def cost_report(hist, expenses, customers=None, year=None, hq_rates=None):
         if not reason:   # 17/11 anh Alex: Net Profit = P − (C + Duty + VAT_Cost + chi phí khách K + E); Duty/VAT theo giá khai D = P(1−M)/(1+T)
             hq_r = HQ.rate_for(hq_rates, g['customer'], g['po'])
             tx = [HQ.tax_for(hq_rates, g['customer'], g['po'], i) for i in items]
-            net = [HQ.item_net(i, hq_r, t) for i, t in zip(items, tx)]
-            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] = sum((n[0] for n in net), Decimal(0))
-            sums['Thuế NK'] = sum((n[2] for n in net), Decimal(0)); sums['VAT NK'] = sum((n[3] for n in net), Decimal(0))
+            net = [HQ.item_detail(i, hq_r, t) for i, t in zip(items, tx)]
+            Z = lambda f: sum((n[f] for n in net), Decimal(0))
+            sums['Lãi lý thuyết'] = sums['Lãi PO']; sums['Lãi PO'] = Z('Profit')
+            sums['Thuế NK'], sums['VAT NK'], sums['End user'], sums['Buyer'] = Z('Duty'), Z('VAT'), Z('EU'), Z('BY')
+            sums['Hoàn lại (payback)'] = sums['GAP'] - Z('GAP')   # 18/11: GAP trả đối tác = (P1−P0)×G sửa ở tab Hải quan
             items = [HQ.hq_item(i, hq_r, t) for i, t in zip(items, tx)]
         row = {'Khách hàng': g['customer'], 'PO khách': g['po'], 'Ngày': day, 'Tình trạng': reason or 'Đủ', '_items': items or []}
         if reason: missing.append(row)
@@ -535,7 +538,7 @@ def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None):
     if new != cur:
         st.session_state[pk] = ids[new] if new is not None else None
         st.session_state[key + '__v'] = ver + 1
-        st.rerun()
+        rerun_local(st)
     return cur
 
 def _esc_hook(st):
@@ -774,11 +777,10 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
         po = c3.selectbox('PO khách', pos.get(key(cus), []), key=k(f'po_{key(cus)}'), index=None, accept_new_options=True,
                           placeholder='Chọn hoặc gõ số PO mới…') or ''
     cat = c4.selectbox('Khoản chi', CATEGORIES, key=k('cat'))
-    c5, c6, c7 = grid_row(2, 1, 1, st=st)
-    detail = c5.text_input('Nội dung', key=k('detail'), placeholder='vd: Taxi giao hàng, ăn trưa với khách…')
+    c6, c7 = grid_row(1, 1, n=2, st=st)
     qty = c6.number_input('Số lượng', min_value=1.0, value=1.0, step=1.0, key=k('qty'))
     price = c7.number_input('Đơn giá (VND)', min_value=0.0, step=10000.0, format='%.0f', key=k('price'))
-    c8, c9, c10 = grid_row(1, 1, 2, st=st)
+    c8 = st.container()
     scope0 = default_scope(cat, po)
     scope = c8.selectbox('Hạch toán', SCOPES, index=SCOPES.index(scope0), key=k(f'scope_{cat}_{bool(po)}'),
                          help='Chi bổ sung: trừ vào Net Profit. Chờ đối soát: chưa chốt. Vận chuyển thực tế: thay cước tạm tính của PO.')
@@ -786,9 +788,13 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     if cat == COMM and str(po).strip() and scope == ADDITIONAL:
         st.caption('Bước tiếp: Comm gắn PO = số THỰC TẾ, thay End user + Buyer của báo giá (không trừ lãi 2 lần). Chưa ghi thì lãi dùng số báo giá.')
     c8.caption(f'Thành tiền: **{money(total)} VND** ({money_short(total)})')
-    ref = c9.text_input('Số bill / tham chiếu', key=k('ref'), placeholder='không bắt buộc')
-    bill = c10.file_uploader('Ảnh bill (không bắt buộc)', type=['png', 'jpg', 'jpeg'], key=k(f'bill_{nonce}'))
-    if st.button('💾 Lưu khoản chi', type='primary', key=k('save')):
+    with st.form(k('form'), border=False, enter_to_submit=False):
+        c5, c9, c10 = grid_row(2, 1, 2, n=5, st=st)
+        detail = c5.text_input('Nội dung', key=k('detail'), placeholder='vd: Taxi giao hàng, ăn trưa với khách…')
+        ref = c9.text_input('Số bill / tham chiếu', key=k('ref'), placeholder='không bắt buộc')
+        bill = c10.file_uploader('Ảnh bill (không bắt buộc)', type=['png', 'jpg', 'jpeg'], key=k(f'bill_{nonce}'))
+        save_expense = st.form_submit_button('💾 Lưu khoản chi', type='primary', key=k('save'))
+    if save_expense:
         try:
             if level != FOR_CO and not cus: raise ValueError('Chọn khách hàng')
             if level == FOR_PO and not str(po).strip(): raise ValueError('Chọn hoặc gõ số PO khách')
@@ -808,7 +814,7 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
         if _save_batch(st, client, insert, refresh, user, rows, nonce):
             txt = f"Đã lưu: {cus}{' · PO ' + str(po).strip() if po else ''} · {cat} · {detail.strip()} · {money(total)} VND"
             st.session_state.update({k('reset'): True, **({'_exp_saved_msg': True, '_exp_saved_txt': txt} if prefix == 'exp' else {k('msg'): txt})})
-            refresh(); st.rerun()
+            refresh(); rerun_local(st)
 
 def _template(pd, io, customers, pos):
     buf = io.BytesIO()
@@ -902,7 +908,7 @@ def _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, custo
         if _save_batch(st, client, insert, refresh, user, rows):
             st.session_state.update(_exp_saved_msg=True, _exp_saved_txt=f'Đã lưu {len(rows)} khoản chi từ Excel · {money(total)} VND')
             st.session_state['_exp_up'] = st.session_state.get('_exp_up', 0) + 1
-            refresh(); st.rerun()
+            refresh(); rerun_local(st)
 
 def _saved_panel(st, pd, client, refresh, user, filtered, base64):
     with st.expander('Xem bill · lịch sử · đổi phân loại · đối soát'):
@@ -932,7 +938,7 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
                 try:
                     check_saved(targets, category=saved_category)
                     client.rpc('crm_classify_company_expenses', {'p_rows': [{'id': r['id'], 'category': r['category']} for r in targets], 'p_category': saved_category, 'p_actor': user}).execute()
-                    refresh(); st.rerun()
+                    refresh(); rerun_local(st)
                 except ValueError as exc: st.error(str(exc))
                 except Exception: st.error('Không cập nhật được phân loại; làm mới để kiểm tra dữ liệu mới nhất.')
         new_scope = st.selectbox('Hạch toán sau đối soát', SCOPES)
@@ -945,7 +951,7 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
                     check_saved(targets, scope=new_scope)
                     validate_actual_shipping(client, [{**r,'scope':new_scope} for r in targets])
                     client.rpc('crm_reconcile_company_expenses', {'p_rows': [{'id': r['id'], 'scope': r['scope']} for r in targets], 'p_scope': new_scope, 'p_actor': user}).execute()
-                    refresh(); st.rerun()
+                    refresh(); rerun_local(st)
                 except ValueError as exc: st.error(str(exc))
                 except Exception: st.error('Đối soát không thành công; dữ liệu có thể đã được người khác sửa. Làm mới và thử lại.')
 
