@@ -215,7 +215,11 @@ MW_CSS = """
 
 def _render_task_detail(st, open_work_item, labels, work, review):
     st.button("← Quay lại danh sách", key="today_close_peek", on_click=st.session_state.pop, args=("_today_peek", None))
-    with st.container(border=True):
+    # Single-task: while one task is open, hide the Việc của tôi / Issue tab strip too (CSS only, state kept).
+    st.html("<style>html body .stApp:has(.st-key-mw_detail) [data-testid=stTabs] [role=tablist]{display:none !important;}"
+            ".st-key-today_close_peek{margin-top:10px;}.st-key-mw_detail{padding-top:10px;gap:6px !important;}"
+            ".st-key-mw_detail h3{font-size:24px !important;margin:0 !important;padding:0 !important;line-height:1.3 !important;}</style>")
+    with st.container(key="mw_detail"):
         if work:
             st.subheader(work["Việc"])
             st.text(f"{work['PO']} · {work['Đối tác']}")

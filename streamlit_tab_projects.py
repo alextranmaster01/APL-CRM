@@ -125,7 +125,9 @@ def render(
     P = next((p for p in _prj_all if safe_str(p.get("project_code")) == selected_code), None)
     create_name = st.session_state.get("_prj_create_name")
     if create_name is not None:
-        _prj_actions.button("← Về danh sách", key="prj_create_back", on_click=_back_to_list)
+        _prj_actions.button("← Quay lại danh sách", key="prj_create_back", on_click=_back_to_list)
+        st.html(PRJ_CSS)
+        _prj_bar.markdown("<div class='prj-title'>Dự án mới</div>", unsafe_allow_html=True)
         _new_prj_form(create_name)
         return
 

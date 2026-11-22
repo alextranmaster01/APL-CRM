@@ -546,6 +546,9 @@ def render(
                 if kind in detail_sources or alert or (kind == "expense" and can_show_expense_detail and selection in costs):
                     st.button("← Về tổng quan", key="dash_overview_back", on_click=st.session_state.pop,
                               args=("_dash_overview_detail", None))
+                    # Single-task: hide sub-tabs, filter and menu while a detail is open (CSS only, widget state kept).
+                    st.html("<style>html body .stApp:has(.st-key-dash_overview_back) [data-testid=stHorizontalBlock]:has(.st-key-subtab_dash_tab){display:none !important;}"
+                            "html body .stApp:has(.st-key-dash_overview_back) .block-container h3{margin:10px 0 6px !important;padding:0 !important;line-height:1.3 !important;}</style>")
                     if kind == "expense":
                         rows = costs[selection]
                         amount = float(sum(r["Số tiền (VND)"] for r in rows))
