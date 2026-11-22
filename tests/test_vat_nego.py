@@ -2,7 +2,7 @@
 lưu Unit price = giá thực (PO dùng như cũ), mở lại trả về; bật VAT: file xuất có dòng VAT x% + TOTAL (INCL. VAT)."""
 import ast, io, re, unittest, pandas as pd, numpy as np
 from openpyxl import Workbook, load_workbook
-SRC = "\n".join(_p.read_text(encoding="utf-8") for _p in [__import__("pathlib").Path(".") / "streamlit_app.py", *sorted((__import__("pathlib").Path(".")).glob("streamlit_tab_*.py"))])
+SRC = open("streamlit_app.py", encoding="utf-8").read()
 g = {"pd": pd, "np": np, "re": re, "io": io, "load_workbook": load_workbook}
 exec("import json, math, datetime\nfrom datetime import datetime, timedelta", g)
 for n in ast.parse(SRC).body:     # nạp mọi hàm/hằng cấp cao chạy được độc lập (bỏ qua phần cần Streamlit/DB)

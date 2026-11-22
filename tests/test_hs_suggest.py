@@ -66,60 +66,50 @@ HSV = lambda at: next(t.value for t in at.text_input if t.label == "Mã HS ✎")
 def _app():
     import streamlit as st, erp_hs_suggest as HS
     db = st.session_state["_db"]
-    import erp_hs_matching as M
-    rows = {"crm_customs_lines": st.session_state["_decl"],
-            "crm_tariff_reference_v2": [{"source_sha": M.SOURCE, "hs_code": "85011090", "search_text": "dong co dien motor dc", "payload": {"rows": [], "fta": {}}}]}
-    HS.render(st, st.session_state["_src"], lambda t: rows.get(t, []),
+    HS.render(st, st.session_state["_src"], lambda t: {"crm_customs_lines": st.session_state["_decl"], "crm_import_data": []}[t],
               lambda: db, lambda c, n: "c:" + (c or n).lower().replace("-", ""), lambda r: db.setdefault(r["item_key"], {}).update(r), "alex")
 
 
 class UI(unittest.TestCase):
-    """19/11 (d512f94, 3e627fe): tra HS 1 chạm bằng lịch sử tờ khai + biểu thuế nội bộ (erp_hs_matching), không gọi Gemini."""
-    def run_app(self, catalogue=None):
+    def run_app(self, post):
         from streamlit.testing.v1 import AppTest
         at = AppTest.from_function(_app, default_timeout=30)
         at.session_state["_src"] = SRC; at.session_state["_decl"] = DECL; at.session_state["_db"] = {}
-        self.ai = mock.patch("erp_help_ai._post", side_effect=AssertionError("không được gọi AI"))
-        self.web = mock.patch("erp_hs_tariff.search_products", catalogue or (lambda q: []))
-        self.cc = mock.patch("erp_hs_matching.CODE_COUNT", 1)                         # biểu thuế giả 1 mã
-        for x in (self.ai, self.web, self.cc): x.start()
-        self.addCleanup(lambda: [x.stop() for x in (self.ai, self.web, self.cc)])
+        self.p = [mock.patch("erp_help_ai._secret", side_effect=lambda n: "k" if n == "GEMINI_API_KEY" else ""), mock.patch("erp_help_ai._post", post)]
+        for p in self.p: p.start()
+        self.addCleanup(lambda: [p.stop() for p in self.p]); HS._ask_cached.clear()
         return at.run()
 
-    def test_history_then_match_then_save(self):
-        at = self.run_app()
+    def test_history_then_ask_back_then_save(self):
+        post, sent = gem({"hs_code": "", "confidence": "thấp", "reason": "Chưa rõ", "questions": ["Có hộp số không?"]},
+                         {"hs_code": "85014019", "tax_pct": 3, "tax_form_e_pct": 0, "confidence": "cao", "reason": "Động cơ có hộp số", "questions": []})
+        at = self.run_app(post)
+        self.assertEqual(len(sent), 0)                                               # chưa bấm → không gọi API
         at.selectbox(key="hs_item").set_value("m-24").run()
-        self.assertFalse(at.exception)
-        self.assertIn("HS 85011090", " ".join(c.value for c in at.caption))           # mã đã khai hiện ngay, chưa bấm gì
-        self.assertEqual(at.dataframe[0].value["Mã HS"].tolist()[0], "85011090")
-        self.assertFalse([t for t in at.text_input if t.label == "Mã HS ✎"])           # chưa bấm → chưa mở ô xác nhận
-        at.button(key="hs_match_run").click().run(); at.run()                          # nút có st.rerun: chạy lại 1 lượt cho cây phần tử sạch như trình duyệt
-        self.assertFalse(at.exception)
-        pick = next(s for s in at.selectbox if s.key.startswith("hs_match_hs_"))
-        self.assertEqual(pick.value, "85011090")
-        at.button(key="hs_match_apply").click().run(); at.run()
-        self.assertFalse(at.exception); self.assertEqual(HSV(at), "85011090")
+        self.assertEqual(at.dataframe[0].value["Mã HS"].tolist()[0], "85011090")      # lịch sử tờ khai hiện ngay, không gọi API
+        self.assertEqual(HSV(at), "85011090")
+        self.assertEqual(len(sent), 0)
+        at.button(key="hs_ask_c:m24").click().run()
+        self.assertEqual(len(sent), 1); self.assertFalse(at.exception)
+        at.text_input(key="hs_ans_c:m24_0_0").input("Có, hộp số giảm tốc").run()
+        at.button(key="hs_ask_c:m24").click().run()
+        self.assertEqual(len(sent), 2); self.assertIn("hộp số giảm tốc", json.dumps(sent[1], ensure_ascii=False))
+        self.assertIn("85014019", " ".join(i.value for i in at.info))
+        self.assertEqual(HSV(at), "85014019")
         self.assertEqual(at.session_state["_db"], {})                                 # chưa bấm Lưu → chưa ghi
-        save = at.button(key="hs_save_c:m24"); self.assertTrue(save.disabled)         # thuế chưa xác minh → chưa cho lưu
-        next(n for n in at.number_input if n.label == "Thuế NK % ✎").set_value(5.0).run()
         at.button(key="hs_save_c:m24").click().run()
         self.assertFalse(at.exception)
         saved = at.session_state["_db"]["c:m24"]
-        self.assertEqual((saved["hs_code"], saved["import_tax_pct"], saved["item_code"]), ("85011090", 5.0, "M-24"))
+        self.assertEqual((saved["hs_code"], saved["import_tax_pct"], saved["item_code"]), ("85014019", 3.0, "M-24"))
+        self.assertIn("hộp số", saved["hs_note"])                                     # ghi chú = lý do AI (ô điền lại theo gợi ý mới)
 
-    def test_no_match_catalogue_error_falls_back_to_manual(self):
-        def boom(q): raise RuntimeError("catalogue down")
-        at = self.run_app(boom)
-        at.selectbox(key="hs_item").set_value("Rubber belt").run()                    # hàng chưa có lịch sử
-        at.button(key="hs_match_run").click().run(); at.run()                          # nút có st.rerun: chạy lại 1 lượt cho cây phần tử sạch như trình duyệt
-        self.assertFalse(at.exception)
-        at.button(key="hs_manual_c:rubber belt").click().run(); at.run()
-        next(t for t in at.text_input if t.label == "Mã HS ✎").input("4010.39.00").run()
-        self.assertTrue([n for n in at.number_input if n.label == "Thuế NK % ✎"])      # gõ mã HS không làm mất ô nhập tay
-        next(n for n in at.number_input if n.label == "Thuế NK % ✎").set_value(3.0).run()
-        at.button(key="hs_save_c:rubber belt").click().run()
-        self.assertFalse(at.exception)
-        self.assertEqual(at.session_state["_db"]["c:rubber belt"]["hs_code"], "40103900")
+    def test_ai_error_falls_back(self):
+        def post(*a): raise RuntimeError("429 quota")
+        at = self.run_app(post)
+        at.selectbox(key="hs_item").set_value("m-24").run()
+        at.button(key="hs_ask_c:m24").click().run()
+        self.assertFalse(at.exception); self.assertIn("hết hạn mức", " ".join(w.value for w in at.warning))
+        self.assertEqual(HSV(at), "85011090")   # vẫn dùng mã đã khai
 
 
 if __name__ == "__main__": unittest.main()

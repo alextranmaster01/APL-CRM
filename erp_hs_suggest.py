@@ -137,9 +137,9 @@ def _items(sources):
 
 
 def render(st, sources, fetch_rows, names, key_of, upsert, actor="unknown"):
-    """Compact item lookup; reveal confirmation only on explicit action."""
+    """Chọn/gõ mặt hàng → lịch sử HS (không gọi API) → ✨ Hỏi AI (hỏi lại nếu chưa rõ) → xác nhận → 💾 Lưu theo mã hàng."""
     items = _items(sources)
-    lab = {k: " · ".join(dict.fromkeys(x for x in (v["code"], v["name"][:60]) if x)) for k, v in items.items()}
+    lab = {k: " · ".join(x for x in (v["code"], v["name"][:60]) if x) for k, v in items.items()}
     pick = st.selectbox("Mặt hàng", sorted(items, key=lab.get), index=None, format_func=lambda k: lab.get(k, k), key="hs_item",
                         accept_new_options=True, placeholder="Gõ mã hàng / tên hàng (chọn từ PO NCC hoặc gõ hàng mới)…",
                         label_visibility="collapsed")
@@ -147,64 +147,45 @@ def render(st, sources, fetch_rows, names, key_of, upsert, actor="unknown"):
         st.caption("Bước tiếp: chọn mặt hàng ▸ xem mã HS đã khai trước đây ▸ ✨ Hỏi AI nếu chưa có ▸ trả lời câu hỏi (nếu có) ▸ 💾 Lưu cho mã hàng.");return
     it = items.get(pick) or {"code": "", "name": pick, "specs": "", "brand": ""}
     ikey = key_of(it["code"], it["name"]); saved = names().get(ikey) or {}
-    details_key=f"hs_details_{ikey}"
-    data_key=f"hs_details_data_{ikey}"
-    en,origin,specs=st.session_state.get(data_key,(saved.get("customs_name", ""),"China",it["specs"]))
-    if st.button("Ẩn thông số" if st.session_state.get(details_key) else "Thông số kỹ thuật & xuất xứ",key=f"hs_details_toggle_{ikey}"):
-        st.session_state[details_key]=not st.session_state.get(details_key,False)
-    if st.session_state.get(details_key):
-        c1, c2 = st.columns(2)
-        en = c1.text_input("Tên khai hải quan (tiếng Anh)", en, key=f"hs_en_{ikey}")
-        origin = c2.text_input("Xuất xứ", origin, key=f"hs_origin_{ikey}")
-        specs = st.text_area("Thông số / mô tả (chất liệu, công dụng, điện áp…)", specs, key=f"hs_specs_{ikey}", height=80)
-        st.session_state[data_key]=(en,origin,specs)
-    text = " ".join((it["code"], it["name"], en, specs))
+    c1, c2 = st.columns(2)
+    en = c1.text_input("English name for customs", saved.get("customs_name", ""), key=f"hs_en_{ikey}")
+    origin = c2.text_input("Xuất xứ", "China", key=f"hs_origin_{ikey}")
+    specs = st.text_area("Thông số / mô tả (chất liệu, công dụng, điện áp…)", it["specs"], key=f"hs_specs_{ikey}", height=80)
+    text = " ".join((it["name"], en, specs))
     try: cands = candidates(text, saved, fetch_rows("crm_customs_lines"), fetch_rows("crm_import_data"))
     except Exception: cands = candidates(text, saved)
-    from erp_hs_matching import conflicting_use
-    cands=[c for c in cands if not conflicting_use(text,c['desc'])]
-    if cands and not st.session_state.get('hs_match_result'):
-        c = cands[0]
-        rate = "Chưa rõ" if c["tax_pct"] is None else f"{c['tax_pct']:g}%"
-        st.caption(f"HS {c['hs_code']} · Thuế {rate} · {c['src']} (tham khảo)")
-        with st.expander("Lịch sử & nguồn đối chiếu", expanded=False):
-            st.dataframe([{"Mã HS": c["hs_code"], "Thuế NK %": c["tax_pct"], "Nguồn": c["src"], "Mô tả đã khai": c["desc"]} for c in cands], hide_index=True, width="stretch")
-    elif not st.session_state.get('hs_match_result'): st.caption("Chưa có mã HS lịch sử phù hợp.")
-    from erp_hs_matching import render as render_matching
-    edit_key = f"hs_edit_{ikey}"
-    if st.session_state.get("hs_match_result"):
-        st.session_state.pop(edit_key, None)
-    old_result=st.session_state.get('hs_match_result')
-    selection = render_matching(st, fetch_rows, it, saved, en, specs, origin)
-    if st.session_state.get('hs_match_result') is not old_result and st.session_state.get('hs_match_result'):
-        st.session_state[details_key]=False
-        st.rerun()
-    if selection:
-        st.session_state[edit_key] = True
-    if not st.session_state.get(edit_key):
-        if st.button("Nhập / sửa thủ công", key=f"hs_manual_{ikey}"):
-            st.session_state[edit_key] = True
-            # 20/11: còn kết quả tra cứu thì lượt sau bỏ chế độ sửa -> gõ 1 ký tự là mất ô nhập; nhập tay = ẩn kết quả
-            for k in ("hs_match_result", "hs_match_web_results"): st.session_state.pop(k, None)
-            st.rerun()
-        else:
-            return
-    if st.button("Đóng xác nhận", key=f"hs_close_{ikey}"):
-        st.session_state.pop(edit_key, None)
-        st.session_state.pop("hs_match_selection", None)
-        st.rerun()
-    top = selection or default(saved, None, [])
-    st.caption("Chọn mã HS và mức thuế đã kiểm tra, hoặc nhập tay. Chỉ ghi khi bấm Lưu.")
+    if cands:
+        st.markdown("**Mã HS đã khai trước đây (ưu tiên):**")
+        st.dataframe([{"Mã HS": c["hs_code"], "Thuế NK %": c["tax_pct"], "Nguồn": c["src"], "Mô tả đã khai": c["desc"]} for c in cands],
+                     hide_index=True, width="stretch")
+    else: st.caption("Chưa có mã HS nào đã khai cho hàng giống thế này → bấm ✨ Hỏi AI.")
+    sk = f"hs_ai_{ikey}"; S = st.session_state.setdefault(sk, {"qa": [], "res": None})
+    item = {"name": it["name"], "en": en, "specs": specs, "brand": it["brand"], "origin": origin}
+    res = S["res"]
+    if res and res.get("questions"):
+        st.markdown("**AI cần thêm thông tin – trả lời để ra mã chuẩn hơn:**")
+        ans = [(q, st.text_input(q, key=f"hs_ans_{ikey}_{len(S['qa'])}_{i}")) for i, q in enumerate(res["questions"])]
+    else: ans = []
+    if st.button("✨ Trả lời & hỏi lại AI" if ans else "✨ Hỏi AI mã HS & thuế", key=f"hs_ask_{ikey}"):
+        qa = S["qa"] + [(q, a) for q, a in ans if a.strip()]
+        with st.spinner("Đang hỏi AI…"):
+            r, err = ask(item, qa, cands)
+        if r: S.update(qa=qa, res=r); st.rerun()
+        st.warning("AI chưa trả lời được: " + err + ". Dùng mã đã khai ở trên hoặc nhập tay.")
+    if res:
+        ftxt = f" · Form E {res['tax_form_e_pct']:g}%" if res.get("tax_form_e_pct") is not None else ""
+        tx = "?" if res["tax_pct"] is None else f"{res['tax_pct']:g}"
+        st.info(f"AI gợi ý **{res['hs_code'] or '?'}** · thuế NK {tx}%{ftxt} · độ chắc: {res['confidence'] or '?'}\n\n{res['reason']}")
+    top = default(saved, res, cands)
+    st.caption("Kiểm lại rồi bấm Lưu (AI có thể sai; thuế theo Biểu thuế hiện hành):")
     f1, f2, f3 = st.columns([1, 1, 2]); v = abs(hash((top["hs_code"], top["tax_pct"], top["note"])))   # gợi ý mới → ô điền lại theo gợi ý mới
     hs = f1.text_input("Mã HS ✎", top["hs_code"], key=f"hs_code_{ikey}_{v}")
-    tax = f2.number_input("Thuế NK % ✎", 0.0, 100.0, float(top["tax_pct"]) if top["tax_pct"] is not None else None, 0.5, key=f"hs_tax_{ikey}_{v}", format="%g")
+    tax = f2.number_input("Thuế NK % ✎", 0.0, 100.0, float(top["tax_pct"] or 0), 0.5, key=f"hs_tax_{ikey}_{v}", format="%g")
     note = f3.text_input("Ghi chú", top["note"], key=f"hs_note_{ikey}_{v}")
-    if st.button("💾 Lưu cho mã hàng", key=f"hs_save_{ikey}", type="primary", disabled=not hs_clean(hs) or tax is None):
+    if st.button("💾 Lưu cho mã hàng", key=f"hs_save_{ikey}", type="primary", disabled=not hs_clean(hs)):
         try:
             save(upsert, ikey, it["code"], it["name"], hs, tax, note, actor, en)
-            for k in (edit_key, "hs_match_selection", "hs_match_result", "hs_match_web_results"):
-                st.session_state.pop(k, None)
-            st.toast(f"Đã lưu HS {hs_clean(hs)} · thuế {tax:g}% cho {it['code'] or it['name']}"); st.rerun()
+            st.session_state.pop(sk, None); st.toast(f"Đã lưu HS {hs_clean(hs)} · thuế {tax:g}% cho {it['code'] or it['name']}"); st.rerun()
         except Exception as e: st.error("Không lưu được: " + str(e)[:200])
 
 
@@ -215,5 +196,3 @@ def default(saved, res, cands):
     if res and res.get("hs_code"): return {"hs_code": res["hs_code"], "tax_pct": res.get("tax_pct"), "note": res.get("reason", "")[:200]}
     c = (cands or [{}])[0]
     return {"hs_code": c.get("hs_code", ""), "tax_pct": c.get("tax_pct"), "note": ""}
-
-

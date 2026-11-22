@@ -61,12 +61,6 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
-    # PA1/P5: paginate large read-only tables.
-    "paged_df", "_stale_max",
-    # PA1/P3: keep payment table controls inside the active fragment.
-    "_payment_table_fold", "_payment_table_selection",
-    # PA1/P1: reuse versioned reads and project the supplier order action lookup.
-    "_report_table_read_error", "fetch_rows", "supplier_order_action",
     # 16/11 import danh sách NCC/khách + IMPORT DATA: đọc đủ cột khi file khai sai kích thước (load_workbook), ghép theo tên, xem trước,
     # ô trống giữ dữ liệu cũ – tests-audit/test_o_import_ncc.py
     "load_workbook", "_partner_map", "read_partner_file", "read_import_data",
@@ -204,17 +198,14 @@ DATA_CHANGES_20261106 = {
     "action_grid", "clear_action_grid", "_close_payment_table", "_payment_table_fold", "_payment_table_selection",
     # 18/11 (9342152) giữ lịch sử báo giá, đọc đủ mọi dòng đã lưu
     "_read_table", "_read_quote_history",
-    # PA1/P7 (22/11): khởi động nguội nhanh hơn – bỏ lượt đọc trang rỗng, luồng tự tìm ảnh chờ 3 phút mới chạy
-    "_auto_image_loop",
-    "_warm_tables", "_warm_loop", "ensure_cache_warmer",
-    # 20/11 (Codex 575827c main) bỏ lặp mô tả item trên file báo giá gửi khách – 21/11 đồng bộ sang staging
-    "quote_item_fields",
     # 19/11 (7d84293, 1e0d883, a3a3968) tiêu đề PO NCC: TXT có số PO + ngày đặt, Excel giữ nguyên mẫu
     "supplier_po_text",
     # 19/11 staging (90676e8, 05a6de2) đợt giao hàng theo số lượng + đối chiếu tồn + hoàn nguyên (test_delivery_batch.py)
     "render_delivery_batch_preview", "invoice_waiting", "po_follow_groups", "stock_reconcile",
     # 20/11 tách tab (#341/#342): chuyển vào streamlit_tab_issue.py / streamlit_tab_repair.py, thân hàm giữ nguyên (ghép ngược AST)
     "issue_changes", "repair_image_bytes", "repair_stage", "repair_warranty", "save_repair_job", "validate_repair",
+    # 20/11 (575827c Codex) mô tả item báo giá không lặp
+    "quote_item_fields",
     # 21/11 trả NCC ngay ở tab Chi phí = ghi sổ Trả NCC gốc, % đã trả (erp_supplier_settle, tests/test_supplier_settle.py)
     "supplier_settle_ctx", "supplier_pay_status",
 }

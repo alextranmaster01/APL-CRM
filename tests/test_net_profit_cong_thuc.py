@@ -1,7 +1,6 @@
 """17/11 anh Alex – CÔNG THỨC NET PROFIT: D = P(1−M)/(1+T), Duty = D·T, VAT = (D+Duty)·V, VAT_Cost = VAT(1−R),
 Profit = P − (C + Duty + VAT_Cost + P·K + E). Parity: hàm gốc = Báo giá/PO (quote_calculate) = Chi phí/Dashboard (with_hq) đúng ví dụ của anh."""
-import ast, io, json, os, re, sys, unittest, pandas as pd, numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ast, io, json, re, unittest, pandas as pd, numpy as np
 from decimal import Decimal as D
 import erp_customs_profit as H
 from erp_expenses import cost_report
@@ -70,74 +69,3 @@ class NetProfit(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
-
-
-# ---- 18/11 anh Alex: Profit thực tab Hải quan = P1 − C − Duty − VAT − (P1−P0)G − P0·U − P1·B ----
-def item18(vat=8):
-    return {"Item code": "VD-2", "Item name": "VD", "Q'ty": 1, "Total price(VND)": 30_000, "AP total price(VND)": 20_000, "Total buying price(VND)": 10_000,
-            "GAP": 10_000, "Payback(%)": 5_000, "Payback %": 50, "End user(%)": 1_000, "End user %": 5, "Buyer(%)": 1_500, "Buyer %": 5,
-            "Thuế NK %": 10, "VAT %": vat, "Import tax(%)": 0, "VAT": 0, "Management fee(%)": 0, "Transportation": 0, "Profit(VND)": 12_500}   # lãi báo giá (thuế/VAT 0)
-
-
-class NetProfit18(unittest.TestCase):
-    def test_vi_du_18_11(self):
-        for v, vat, profit, mg in ((8, "2280.00", "7629.09", "25.43"), (10, "2850.00", "7059.09", "23.53")):
-            d = H.item_detail(item18(v))
-            q = lambda x: str(D(x).quantize(D("0.01")))
-            self.assertEqual((q(d["Duty"]), q(d["VAT"]), q(d["GAP"]), q(d["EU"]), q(d["BY"])), ("2590.91", vat, "5000.00", "1000.00", "1500.00"))
-            self.assertEqual((q(d["Profit"]), q(d["Profit"] / 30_000 * 100)), (profit, mg))
-
-    def test_cong_thuc_rut_gon_khop(self):
-        P1, P0, C, T, M, V, G, U, B = (D(x) for x in ("30000", "20000", "10000", "0.1", "0.05", "0.08", "0.5", "0.05", "0.05"))
-        rg = P1 - C - P1 * (1 - M) * T / (1 + T) - P1 * (1 - M) * V - (P1 - P0) * G - P0 * U - P1 * B
-        self.assertAlmostEqual(float(H.item_detail(item18())["Profit"]), float(rg), places=6)
-
-    def test_sua_o_hai_quan_cap_nhat_net(self):
-        """Khai HQ đổi tình hình: GAP 40%, End user 3%, Buyer 4%, thuế 5%, VAT 10% -> Net đổi đúng công thức, Chi phí/Dashboard cùng số."""
-        ov = {"t": D("0.05"), "v": D("0.10"), "g": D("0.4"), "u": D("0.03"), "b": D("0.04")}
-        P1, P0 = 30_000, 20_000; Dv = D(P1) * D("0.95") / D("1.05")
-        exp = D(P1) - 10_000 - Dv * D("0.05") - Dv * D("1.05") * D("0.10") - (P1 - P0) * D("0.4") - P0 * D("0.03") - P1 * D("0.04")
-        self.assertAlmostEqual(float(H.item_detail(item18(), t=ov)["Profit"]), float(exp), places=6)
-        line = {"customer": "ACME", "customer_po": "KH-3", "item_code": "VD-2", "formula": "=SALE*(1-5%)/(1+5%);V=10%;G=40%;U=3%;B=4%"}
-        rates = H.saved_rates([line])
-        hist = [{"customer": "ACME", "quote_no": "KH-3", "date": "2026-11-18", "profit_vnd": 12_500, "total_price_vnd": P1, "config_data": json.dumps({"full_data": [item18()]})}]
-        self.assertAlmostEqual(H.with_hq(hist, rates=rates)[0]["profit_vnd"], float(exp), places=4)
-        self.assertAlmostEqual(float(cost_report(hist, [], hq_rates=rates)["net"]), float(exp), places=4)
-
-    def test_khong_sua_giu_dung_tien_bao_gia(self):
-        """Ô không sửa: GAP/End user/Buyer = đúng số tiền báo giá (số chuẩn)."""
-        it = dict(item18(), **{"End user %": None, "Buyer %": None, "Payback %": None})
-        d = H.item_detail(it)
-        self.assertEqual((d["GAP"], d["EU"], d["BY"]), (5_000, 1_000, 1_500))
-        self.assertEqual({k: round(float(v), 4) for k, v in H.item_rates(it).items()}, {"t": 0.1, "v": 0.08, "g": 0.5, "u": 0.05, "b": 0.05})
-
-
-class HaiQuanApp(unittest.TestCase):
-    def test_tab_hai_quan_sua_o_net_doi_ngay_roi_luu(self):
-        """Như người dùng: chọn PO → bảng % lấy từ báo giá (10/8/50/5/5) → Net 7.629 (25,43%) → sửa VAT 10% → 7.059 → 💾 Lưu → formula giữ đủ % → Chi phí = số đã sửa."""
-        from streamlit.testing.v1 import AppTest
-        import erp_customs_valuation as V
-        from test_customs_quick import FakeDB
-        src = [{"id": 9, "po_number": "NCC-VD", "customer_po": "KH-VD", "customer": "ACME", "supplier": "SZ", "item_code": "VD-2", "item_name": "VD",
-                "qty": 1, "buying_price_rmb": 2, "buying_price_vnd": 10_000, "exchange_rate": 5000}]
-        hist = [{"customer": "ACME", "quote_no": "KH-VD", "date": "2026-11-18", "profit_vnd": 12_500, "total_price_vnd": 30_000, "config_data": json.dumps({"full_data": [item18()]})}]
-        def app():
-            import streamlit as st, pandas as pd, erp_customs_valuation as V
-            db = st.session_state["_db"]
-            V.render_quick(st, pd, st.session_state["_src"], db.fetch, db.insert, db.update, "alex", hist=st.session_state["_hist"])
-        db = FakeDB()
-        at = AppTest.from_function(app, default_timeout=30); at.session_state["_src"] = src; at.session_state["_db"] = db; at.session_state["_hist"] = hist; at.run()
-        at.selectbox[0].select("ncc-vd").run()
-        ed = at.dataframe[1].value
-        self.assertEqual([ed.iloc[0][c] for c in ("Thuế NK %", "VAT %", "GAP trả %", "End user %", "Buyer %")], [10, 8, 50, 5, 5])
-        net = lambda: next(m.value for m in at.metric if m.label == "Net Profit")
-        self.assertEqual(net(), "7,629")
-        self.assertIn("(25.43%)", " ".join(c.value for c in at.caption))
-        at.session_state[f"cv_quick_ed_ncc-vd"] = {"edited_rows": {0: {"VAT %": 10.0}}, "added_rows": [], "deleted_rows": []}
-        at.run()
-        self.assertEqual(net(), "7,059"); self.assertFalse(at.exception)
-        at.session_state[f"cv_quick_ed_ncc-vd"] = {"edited_rows": {0: {"VAT %": 10.0}}, "added_rows": [], "deleted_rows": []}   # AppTest: giữ ô đã sửa khi bấm
-        at.button(key="cv_quick_save").click().run()
-        self.assertEqual(db.t[V.LINES][0]["formula"], "=SALE*(1-5%)/(1+10%);V=10%;G=50%;U=5%;B=5%")
-        rates = H.saved_rates(db.t[V.LINES])
-        self.assertAlmostEqual(float(cost_report(hist, [], hq_rates=rates)["net"]), 7059.09, places=2)

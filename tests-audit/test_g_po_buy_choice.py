@@ -68,6 +68,6 @@ def test_PB06_unknown_row_no_change(A):
 
 def test_PB07_ui_wired_to_existing_frame():
     from pathlib import Path
-    src = "\n".join(_p.read_text(encoding="utf-8") for _p in [Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
+    src = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
     assert "**buy_option_cells(o, today)" in src and "**buy_option_cells(o, _today)" in src   # 1 khung chung Báo giá / PO
     assert 'key="btn_po_buyopt_yes"' in src and '"_po_load_buy_choices"' in src

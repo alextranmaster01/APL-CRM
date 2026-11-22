@@ -88,60 +88,23 @@ def vat_rate(item):
     return v / buy if buy else Decimal(0)
 
 
-AP_TOT, OV_KEYS = 'AP total price(VND)', ('t', 'v', 'g', 'u', 'b')
-OV_LABELS = {'t': 'Thuế NK %', 'v': 'VAT %', 'g': 'GAP trả %', 'u': 'End user %', 'b': 'Buyer %'}
-
-
-def _ov(t):
-    """t = thuế NK % (số) hoặc dict tỷ lệ sửa ở tab Hải quan {'t','v','g','u','b'} (thập phân)."""
-    if isinstance(t, dict): return {k: (None if t.get(k) is None else Decimal(str(t[k]))) for k in OV_KEYS}
-    return dict.fromkeys(OV_KEYS) | {'t': None if t is None else Decimal(str(t))}
-
-
-def item_rates(item):
-    """18/11 anh Alex: tỷ lệ mặc định lấy từ báo giá (số chuẩn): T, V, G = GAP trả đối tác (1 − Payback%), U = End user / giá bán gốc P0,
-    B = Buyer / giá bán cuối P1."""
-    p1, gp, pay = _d(item.get(SALE)), _d(item.get('GAP')), _d(item.get('Payback(%)'))
-    p0 = _d(item.get(AP_TOT)) if item.get(AP_TOT) not in (None, '') else p1 - gp
-    g = (1 - _pct(item, 'Payback %')) if _pct(item, 'Payback %') is not None else ((gp - pay) / gp if gp else Decimal(1))
-    u = _pct(item, 'End user %'); b = _pct(item, 'Buyer %')
-    u = u if u is not None else (_d(item.get('End user(%)')) / p0 if p0 else Decimal(0))
-    b = b if b is not None else (_d(item.get('Buyer(%)')) / p1 if p1 else Decimal(0))
-    return {'t': tax_rate(item), 'v': vat_rate(item), 'g': g, 'u': u, 'b': b}
-
-
 def declared(item, rate=None, t=None):
     """17/11 anh Alex: giá khai D = giá bán × (1 − M) / (1 + T), rate = 1 − M (mặc định theo dòng / 95%); t = thuế NK % (sửa được từng dòng).
     Trả (giá nhập khai, thuế NK tính trên giá khai)."""
     m = 1 - _d(rate) if rate is not None else (_pct(item, M_COL) if _pct(item, M_COL) is not None else M_DEFAULT)
-    tt = _ov(t)['t']; tt = tax_rate(item) if tt is None else tt
-    D, duty, _, _ = import_cost(item.get(SALE), tt, m)
+    t = tax_rate(item) if t is None else Decimal(str(t))
+    D, duty, _, _ = import_cost(item.get(SALE), t, m)
     return D, duty
 
 
-def item_detail(item, rate=None, t=None, r=None):
-    """18/11 anh Alex – Profit thực (tab Hải quan): Profit = P1 − C − Duty − VAT − (P1−P0)·G − P0·U − P1·B (− Quản lý − Vận chuyển nếu có);
-    D = P1(1−M)/(1+T), Duty = D·T, VAT = D(1+T)·V·(1−R). P1 = giá bán cuối (sau Nego), P0 = giá bán gốc (AP).
-    Tỷ lệ mặc định = báo giá (item_rates); t (dict) = số sửa ở tab Hải quan. Ô không sửa giữ đúng tiền của báo giá."""
-    m = 1 - _d(rate) if rate is not None else (_pct(item, M_COL) if _pct(item, M_COL) is not None else M_DEFAULT)
-    r = (_pct(item, R_COL) or R_DEFAULT) if r is None else _d(r)
-    ov, base = _ov(t), item_rates(item)
-    x = {k: base[k] if ov[k] is None else ov[k] for k in OV_KEYS}
-    p1, c, gp = _d(item.get(SALE)), _d(item.get(BUY)), _d(item.get('GAP'))
-    p0 = _d(item.get(AP_TOT)) if item.get(AP_TOT) not in (None, '') else p1 - gp
-    D, duty, _, vc = import_cost(p1, x['t'], m, x['v'], r)
-    gap_c = gp - _d(item.get('Payback(%)')) if ov['g'] is None else (p1 - p0) * x['g']
-    eu = _d(item.get('End user(%)')) if ov['u'] is None else p0 * x['u']
-    by = _d(item.get('Buyer(%)')) if ov['b'] is None else p1 * x['b']
-    other = _d(item.get('Management fee(%)')) + _d(item.get('Transportation'))
-    profit = p1 - c - duty - vc - gap_c - eu - by - other
-    return {'Profit': profit, 'D': D, 'Duty': duty, 'VAT': vc, 'GAP': gap_c, 'EU': eu, 'BY': by, 'rates': x}
-
-
 def item_net(item, rate=None, t=None, r=None):
-    """Net Profit 1 dòng full_data (công thức 18/11, item_detail). Trả (profit, D, duty, vat_cost)."""
-    d = item_detail(item, rate, t, r)
-    return d['Profit'], d['D'], d['Duty'], d['VAT']
+    """Net Profit 1 dòng full_data theo công thức 17/11: thay thuế NK + VAT cũ (theo giá mua) bằng Duty + VAT_Cost theo giá khai;
+    giá mua, GAP/End user/Buyer/Quản lý/Payback (= chi phí khách K), vận chuyển (E) giữ số từng dòng. Trả (profit, D, duty, vat_cost)."""
+    m = 1 - _d(rate) if rate is not None else (_pct(item, M_COL) if _pct(item, M_COL) is not None else M_DEFAULT)
+    t = tax_rate(item) if t is None else Decimal(str(t))
+    r = (_pct(item, R_COL) or R_DEFAULT) if r is None else _d(r)
+    D, duty, _, vc = import_cost(item.get(SALE), t, m, vat_rate(item), r)
+    return _d(item.get('Profit(VND)')) + _d(item.get(TAX)) + _d(item.get(VAT)) - duty - vc, D, duty, vc
 
 
 def gap(item, rate=None, t=None):
@@ -151,10 +114,9 @@ def gap(item, rate=None, t=None):
 
 def hq_item(item, rate=None, t=None):
     """Bản sao 1 dòng full_data: thuế NK / VAT NK theo giá khai, lãi = Net Profit; giữ 'Lãi lý thuyết' (lãi đã lưu)."""
-    d = item_detail(item, rate, t)
-    out = dict(item, **{'Lãi lý thuyết': _d(item.get('Profit(VND)')), 'Giá mua khai HQ': d['D'], 'Thuế NK khai HQ': d['Duty'], 'VAT NK khai HQ': d['VAT'],
-                        'GAP khai HQ': d['GAP'], 'End user khai HQ': d['EU'], 'Buyer khai HQ': d['BY']})
-    if item.get('Profit(VND)') not in (None, ''): out['Profit(VND)'] = d['Profit']
+    p, D, duty, vc = item_net(item, rate, t)
+    out = dict(item, **{'Lãi lý thuyết': _d(item.get('Profit(VND)')), 'Giá mua khai HQ': D, 'Thuế NK khai HQ': duty, 'VAT NK khai HQ': vc})
+    if item.get('Profit(VND)') not in (None, ''): out['Profit(VND)'] = p
     return out
 
 
@@ -172,10 +134,7 @@ def saved_rates(lines):
         if not m: continue
         key = (_k(l.get('customer')), _k(l.get('customer_po')))
         out[key] = 1 - Decimal(m.group(1)) / 100
-        ex = {k.lower(): Decimal(v) / 100 for k, v in re.findall(r';([VGUB])=([0-9.]+)%', f)}   # 18/11: ;V=8%;G=50%;U=5%;B=5%
-        t = None if m.group(2) == 'T' else Decimal(m.group(2)[:-1]) / 100
-        if ex: out[key + (_k(l.get('item_code')),)] = dict(ex, t=t)
-        elif t is not None: out[key + (_k(l.get('item_code')),)] = t
+        if m.group(2) != 'T': out[key + (_k(l.get('item_code')),)] = Decimal(m.group(2)[:-1]) / 100
     return out
 
 
@@ -207,8 +166,7 @@ def with_hq(hist, rate=None, rates=None):
 
 
 ITEM_VIEW = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", 'SL'), ('Total price(VND)', 'Trị giá bán'),
-             (BUY, 'Giá mua PO'), (TAX, 'Thuế NK PO'), ('Giá mua khai HQ', 'Giá mua khai HQ'), ('Thuế NK khai HQ', 'Thuế NK khai HQ'), ('VAT NK khai HQ', 'VAT NK chi phí'),
-             ('GAP khai HQ', 'GAP'), ('End user khai HQ', 'End user'), ('Buyer khai HQ', 'Buyer'), ('Lãi lý thuyết', 'Lãi lý thuyết'), ('Profit(VND)', 'Lãi theo HQ')]
+             (BUY, 'Giá mua PO'), (TAX, 'Thuế NK PO'), ('Giá mua khai HQ', 'Giá mua khai HQ'), ('Thuế NK khai HQ', 'Thuế NK khai HQ'), ('VAT NK khai HQ', 'VAT NK chi phí'), ('Lãi lý thuyết', 'Lãi lý thuyết'), ('Profit(VND)', 'Lãi theo HQ')]
 
 
 def po_view(hist, customer, po, rate=None, taxes=None):

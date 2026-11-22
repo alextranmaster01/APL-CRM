@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 SOURCE = Path(os.environ.get('TOREX_SOURCE', str(Path(__file__).resolve().parents[1] / 'streamlit_app.py')))
-TREE = ast.parse('\n'.join(_p.read_text(encoding='utf-8') for _p in [SOURCE, *sorted(SOURCE.parent.glob('streamlit_tab_*.py'))]))
+TREE = ast.parse(SOURCE.read_text(encoding='utf-8'))
 
 def node_with(text, kind=ast.If):
     return next(n for n in ast.walk(TREE) if isinstance(n, kind) and text in ast.unparse(n.test if kind is ast.If else n))
@@ -68,7 +68,6 @@ def flow():
         db.extend(copy.deepcopy(rows)); events.append('db_saved')
     def upload(*args):
         events.append('drive_history'); return ('test-folder', None)
-    ns['rerun_local'] = lambda st: st.rerun()   # 20/11: app import rerun_local trong _render(); test chạy node rời nên phải nạp
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
         quote_no='APL-APL20261116-1-20261116', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
@@ -165,23 +164,22 @@ def test_next_run_exports_file_only_after_saved_history(flow):
     assert not ns['st'].session_state.get('_q_export_go')
 
 def test_open_history_preserves_toolbar_container():
-    # 20/11 (0b44267): thanh công cụ soạn BG = popover `_q_more` ("⋯ Thao tác khác"); mở Lịch sử thì return sớm,
-    # nên tên thanh không được bị gán lại (lỗi cũ: _qa = qa_cfg() đè container) và nút phải gắn đúng popover.
-    tree = TREE
+    source = SOURCE
+    tree = ast.parse(source.read_text(encoding='utf-8'))
     header = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
         and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Attribute)
-        and n.value.func.attr == 'popover' and any(isinstance(t, ast.Name) and t.id == '_q_more' for t in n.targets))
-    assigns = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_q_more' for t in n.targets)]
-    assert assigns == [header], 'thanh công cụ _q_more bị gán lại'
+        and n.value.func.attr == 'container' and any(isinstance(t, ast.Name) and t.id in ('_qa','_q_actions_bar') for t in n.targets))
+    config = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+        and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+        and n.value.func.id == 'qa_cfg' and any(isinstance(t, ast.Name) and t.id == '_qa' for t in n.targets))
     button = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
         and isinstance(n.test, ast.Call) and isinstance(n.test.func, ast.Attribute)
         and n.test.func.attr == 'button' and n.test.args and isinstance(n.test.args[0],ast.Constant)
         and n.test.args[0].value == '🔢 Số tự động')
-    assert isinstance(n := button.test.func.value, ast.Name) and n.id == '_q_more'
     toolbar = Mock(); toolbar.button.return_value = False
-    ns = {'st': Mock()}
-    ns['st'].popover.return_value = toolbar
-    run(header,ns); run(button,ns)
+    ns = {'st': Mock(), 'qa_cfg': lambda: {'enabled':False}}
+    ns['st'].container.return_value = toolbar
+    run(header,ns); run(config,ns); run(button,ns)
     toolbar.button.assert_called_once()
 
 @pytest.mark.parametrize('field,value', [('cust_name',''), ('customer_code',''), ('quote_no',''), ('_q_other_cust',['OTHER'])])
