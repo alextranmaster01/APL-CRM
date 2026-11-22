@@ -191,6 +191,8 @@ DASH_CSS = """
 .dash-chip{display:inline-block;margin-top:4px;padding:1px 7px;border-radius:6px;font-size:11px;white-space:nowrap;background:rgba(255,255,255,.08);}
 .dash-chip.up{color:#26D991;}.dash-chip.down{color:#F45D67;}
 .dash-card-h{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:17px;margin-bottom:2px;}
+[class*="st-key-dashbox_"]{padding:12px 14px !important;box-sizing:border-box;}
+[class*="st-key-dashbox_"] .dash-card-h{margin-bottom:8px;}
 .dash-legend{display:flex;gap:12px;font-size:12px;color:#C3D2E2;}
 .dash-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle;}
 .dash-compare{display:inline-block;padding:4px 10px;border-radius:8px;border:1px solid rgba(187,231,255,.35);background:rgba(8,31,52,.75);font-size:12.5px;color:#EAF2FB;}
@@ -289,22 +291,24 @@ def render(
     win_rate_table,
 ):
     # --- 1. HEADER & ADMIN RESET ---
-    c_h1, c_h2 = st.columns([3, 1.2], vertical_alignment="bottom")
-    c_h1.markdown(f'<div class="crm-hero">'
-                  '<h1>Dashboard</h1>'
-                  '</div>',
-                  unsafe_allow_html=True)
-    c_h2.markdown(f'<div class="sti-date-pill">📅 <b>{vn_now():%d/%m/%Y}</b> · {vn_now():%H:%M}</div>', unsafe_allow_html=True)
-    with c_h2.container(horizontal=True, horizontal_alignment="right", gap="small"):
-        with st.popover("⋯ Quản trị", help="Quản trị và sao lưu an toàn"):
+    st.markdown('<div class="crm-hero"><h1>Dashboard</h1></div>', unsafe_allow_html=True)
+
+    # One row: sub-tabs left; filter + one "more actions" menu right (admin, backup, PO check).
+    _tab_col, _dash_bar = st.columns([3, 2], vertical_alignment="center")
+    with _tab_col:
+        _dt = subtabs("Dashboard", DASH_TABS, "dash_tab")   # 16/11 anh Alex: 3 tab con, mỗi tab vừa 1 màn hình
+    with _dash_bar.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        _filter_slot = st.container(width="content")
+        with st.popover("Thao tác khác"):
+            if "Quản lý PO" in NAV_PAGES:
+                note("Kiểm tra PO và dòng nghi trùng tại Quản lý PO.")
+                if st.button("➡️ Mở Quản lý PO", key="dash_to_po"):
+                    st.session_state["_pending_nav"] = "Quản lý PO"
+                    st.rerun()
             note("Đã vô hiệu hóa chức năng xóa sạch lịch sử giao dịch. Xóa PO phải đi qua lưu trữ/khôi phục riêng ở Quản lý PO.")
             if "Người dùng" in NAV_PAGES and st.button("📦 Đến sao lưu / nhật ký", key="dash_manage_backup"):
                 _go_page("Người dùng")
                 st.rerun()
-
-    _tab_col, _dash_bar = st.columns([3, 2], vertical_alignment="center")
-    with _tab_col:
-        _dt = subtabs("Dashboard", DASH_TABS, "dash_tab")   # 16/11 anh Alex: 3 tab con, mỗi tab vừa 1 màn hình
     if _dt == DASH_TABS[2]:   # Giao dịch theo kỳ: 1 báo cáo riêng, không cần nạp dữ liệu Dashboard bên dưới
         if can("see_price") or can("see_cost") or can("pay_supplier"):
             with st.container(border=True, key="pt_box"): render_period_trade()
@@ -374,7 +378,7 @@ def render(
         year_index = 0
         selected_year = st.session_state.get("dash_year", year_options[year_index])
         year_label = "Mọi năm" if selected_year == "Tất cả" else f"Năm {selected_year}"
-        with _dash_bar.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        with _filter_slot:
             with st.popover(f"Bộ lọc · {year_label} · {'Gồm Kho' if USE_KHO else 'Không gồm Kho'}"):
                 sel_year = st.selectbox("Năm", year_options, key="dash_year", index=year_index,
                                         format_func=lambda y: "Mọi năm" if y == "Tất cả" else f"Năm {y}")
@@ -382,12 +386,6 @@ def render(
                             help="Cộng doanh số Kho chưa lưu trong PO. Dòng đã lưu PO được loại trùng."
                                  + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else "")
                                  + (f" Bỏ {kho_sales_orders.dups} dòng Kho trùng." if USE_KHO and getattr(kho_sales_orders, "dups", 0) else ""))
-            if "Quản lý PO" in NAV_PAGES:
-                with st.popover("Thao tác khác"):
-                    note("Kiểm tra PO và dòng nghi trùng tại Quản lý PO.")
-                    if st.button("➡️ Mở Quản lý PO", key="dash_to_po"):
-                        st.session_state["_pending_nav"] = "Quản lý PO"
-                        st.rerun()
         if sel_year != "Tất cả":
             rev, cost, prof, prof_th, profit_base = (df[df["Year"] == sel_year] for df in (rev, cost, prof, prof_th, profit_base))
 
@@ -691,7 +689,7 @@ def render(
                                 show_detail("expense", picked)
 
                 alerts_box, receivables_box = st.columns(2, gap="small")
-                with alerts_box.container(border=True, key="card_dash_alerts"):
+                with alerts_box.container(border=True, key="dashbox_alerts"):
                     st.markdown('<div class="dash-card-h"><b>Cảnh báo đơn hàng cần xử lý</b></div>', unsafe_allow_html=True)
                     if alert_rows:
                         widths = [1, 1.1, 1.3, .7]
@@ -714,7 +712,7 @@ def render(
                     else:
                         st.markdown('<div class="dash-empty">Vai trò này không được xem Tracking.</div>', unsafe_allow_html=True)
 
-                with receivables_box.container(border=True, key="card_dash_receivables"):
+                with receivables_box.container(border=True, key="dashbox_receivables"):
                     st.markdown('<div class="dash-card-h"><b>Khoản phải thu sắp đến hạn</b></div>', unsafe_allow_html=True)
                     if upcoming:
                         body = "".join(
@@ -730,8 +728,9 @@ def render(
                     else:
                         st.markdown('<div class="dash-empty">Vai trò này không được xem phải thu.</div>', unsafe_allow_html=True)
 
+            more_box = st.expander("Phân tích thêm · danh mục, Sales, biểu đồ cũ", expanded=False)
             if SEE_PRICE and not rev.empty:
-                with st.expander("Danh mục và Sales", expanded=False):
+                with more_box:
                     categories, sales = st.columns(2, gap="small")
                     with categories:
                         st.markdown("#### Top 5 danh mục")
@@ -764,7 +763,7 @@ def render(
                             if unknown:
                                 st.caption(f"Chưa gán Sales · {fmt_short(unknown)} VND")
 
-            with st.expander("Biểu đồ khác", expanded=False):
+            with more_box:
                 with st.container(key="card_dash_sales_trend"):
                     # --- 5. CHARTS ---
                     sec("04 · BIỂU ĐỒ", "Doanh số, chi phí & cơ cấu")
