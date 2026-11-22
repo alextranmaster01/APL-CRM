@@ -2488,6 +2488,7 @@ def auto_link_sku(rows, alias_idx):
 AUTO_IMG_INTERVAL = 600        # giây giữa 2 vòng
 AUTO_IMG_BATCH = 30            # tối đa số dòng / vòng (máy tìm kiếm miễn phí giới hạn tốc độ)
 AUTO_IMG_RETRY_DAYS = 30       # dòng chưa có ảnh khớp đúng mã: thử lại sau 30 ngày
+AUTO_IMG_START_DELAY = 180     # PA1/P7: chờ 3 phút sau khi server khởi động mới chạy vòng đầu (không tranh mạng/CPU với người mở app đầu tiên)
 
 def auto_image_candidates(rows, today=None):
     """Dòng kho CHƯA có ảnh, có mã dạng part number, chưa thử (hoặc thử đã > 30 ngày). Hàng tiêu chuẩn (motor/sensor…) trước."""
@@ -2538,7 +2539,8 @@ def auto_image_cycle(rows, search, fetch, upload, update, today=None, limit=AUTO
         have[kho_item_key(r)] = {"image_path": link, "image_source": hit.get("page", "")}
     return n_ok, n_none
 
-def _auto_image_loop(client):
+def _auto_image_loop(client, start_delay=None):
+    time.sleep(AUTO_IMG_START_DELAY if start_delay is None else start_delay)
     while True:
         try:
             rows, a = [], 0
@@ -4907,6 +4909,8 @@ def _read_quote_history(page_size):
         if not page:
             return rows
         rows.extend(page)
+        if len(page) < page_size:   # PA1/P7: trang cuối chưa đầy -> hết dữ liệu, bỏ 1 lượt gọi trang rỗng
+            return rows
         last_id = page[-1]["winrate_row_id"]
 
 
