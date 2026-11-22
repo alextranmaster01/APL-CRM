@@ -20,56 +20,112 @@ def render_my_work(
     vn_now,
 ):
     st.markdown(f"## Việc của tôi <span style='font-size:14px;opacity:.6'>· {vn_now():%d/%m}</span>", unsafe_allow_html=True)
-    work_list = st.container()
-    if render_quote_approvals():
+    approvals = render_quote_approvals()
+    if approvals is True:
         return
-    with work_list:
-        _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items, open_work_item,
-                      pd, po_flow_data, po_open, po_stage_style, sel_row, st, subtabs)
+    _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items, open_work_item,
+                  pd, po_flow_data, po_open, po_stage_style, sel_row, st, subtabs, approvals or [])
+
+
+def _task_identity(row):
+    return (row["PO"], row["Đối tác"], row["Làm"], row["Việc"], repr(row.get("_t")))
 
 
 def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items, open_work_item,
-                  pd, po_flow_data, po_open, po_stage_style, sel_row, st, subtabs):
+                  pd, po_flow_data, po_open, po_stage_style, sel_row, st, subtabs, approvals):
     queues = list(WORK_QUEUES)
     last_queue = st.session_state.get("_today_queue_selection")
     if last_queue not in WORK_QUEUES:
         last_queue = default_queue()
-    qn = subtabs("Hàng đợi", queues, "today_queue", index=queues.index(last_queue))
+    filters, actions = st.columns([3, 2], gap="small", vertical_alignment="center")
+    with actions.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        department = st.popover("Bộ phận · " + last_queue)
+        tools = st.popover("Thao tác khác")
+    with department:
+        qn = subtabs("Hàng đợi", queues, "today_queue", index=queues.index(last_queue))
     st.session_state["_today_queue_selection"] = qn
-    _fix = PF.fix_list(po_flow_data())
-    if _fix:
-        with st.expander(f"🟡 Bước cần làm bù · {len(_fix)}", expanded=False):
-            for j, (pid, n, why) in enumerate(_fix):
-                _c, _p = pid.split("|", 1)
-                if st.button(f"{_p} · {_c} — {n}" + (f" ({why})" if why else ""), key=f"mw_fix_{j}"): po_open(_p); st.rerun()
     items = my_work_items(WORK_QUEUES[qn])
-    if not items:
-        st.success("✅ Không có việc cần xử lý trong hàng đợi này.")
+    grouped = {lv: [row for row in items if row["lv"] == lv] for lv in ("bad", "warn", "info")}
+    counts = {"all": len(items) + len(approvals), **{lv: len(rows) for lv, rows in grouped.items()}}
+    labels = {"all": "Tất cả", "bad": "Gấp / quá hạn", "warn": "Hôm nay", "info": "Sắp tới"}
+    current_filter = st.session_state.get("_today_filter", "all")
+    filters.radio("Lọc công việc", tuple(labels), index=tuple(labels).index(current_filter),
+             format_func=lambda key: f"{labels[key]} · {counts[key]}", horizontal=True,
+             key="today_filter", label_visibility="collapsed",
+             on_change=lambda: st.session_state.update(_today_filter=st.session_state["today_filter"]))
+    current_filter = st.session_state.get("_today_filter", "all")
+
+    with tools:
+        for j, (pid, n, why) in enumerate(PF.fix_list(po_flow_data())):
+            _c, _p = pid.split("|", 1)
+            if st.button(f"{_p} · {_c} — {n}" + (f" ({why})" if why else ""), key=f"mw_fix_{j}"):
+                po_open(_p)
+                st.rerun()
+        for lv, rows in grouped.items():
+            if not rows:
+                continue
+            st.caption(_URG[lv])
+            ev = st.dataframe(po_stage_style(pd.DataFrame([{k: r[k] for k in ("PO", "Đối tác", "Việc", "Làm")} for r in rows])),
+                              hide_index=True, width="stretch", on_select="rerun", selection_mode=ROW_PICK,
+                              key=f"mw_{lv}", height=min(36 * len(rows) + 40, 420))
+            selected = sel_row(ev)
+            if selected is None:
+                st.session_state.pop(f"_mw_{lv}_last", None)
+            elif 0 <= selected < len(rows) and st.session_state.get(f"_mw_{lv}_last") != selected:
+                st.session_state[f"_mw_{lv}_last"] = selected
+                st.session_state["_today_peek"] = _task_identity(rows[selected])
+                rerun_local(st)
+
+    entries = [(lv, i, row) for lv, rows in grouped.items() if current_filter in ("all", lv)
+               for i, row in enumerate(rows)]
+    quote_rows = approvals[:30] if current_filter == "all" else []
+    selected = st.session_state.get("_today_peek")
+    work = next((row for _, _, row in entries if _task_identity(row) == selected), None)
+    review = next((q for q in quote_rows if ("approval", q["customer"], q["quote_no"]) == selected), None)
+    if not work and not review:
+        st.session_state.pop("_today_peek", None)
+    if not entries and not quote_rows:
+        st.caption("Không có việc khớp bộ lọc.")
         return
-    for lv in ("bad", "warn", "info"):
-        rows = [r for r in items if r["lv"] == lv]
-        if not rows: continue
-        with st.expander(f"{_URG[lv]} · {len(rows)}", expanded=lv != "info"):
-            with st.popover("Thao tác khác"):
-                st.caption("Chọn một dòng trong bảng để mở việc.")
-                ev = st.dataframe(po_stage_style(pd.DataFrame([{k: r[k] for k in ("PO", "Đối tác", "Việc", "Làm")} for r in rows])), hide_index=True, width="stretch",
-                                  on_select="rerun", selection_mode=ROW_PICK, key=f"mw_{lv}", height=min(36 * len(rows) + 40, 420))
-                selected = sel_row(ev)
-                if selected is None:
-                    st.session_state.pop(f"_mw_{lv}_last", None)
-                elif 0 <= selected < len(rows) and st.session_state.get(f"_mw_{lv}_last") != selected:
-                    st.session_state[f"_mw_{lv}_last"] = selected
-                    open_work_item(rows[selected])
+
+    listing, peek = st.columns([2.5, 1], gap="small") if work or review else (st.container(), None)
+    with listing:
+        cols = st.columns([2.1, 1.3, 1])
+        for col, label in zip(cols, ("Việc cần làm", "Hồ sơ / Đối tác", "Mức ưu tiên")):
+            col.caption(label)
+        for lv, i, row in entries:
+            name, record, priority = st.columns([2.1, 1.3, 1], vertical_alignment="center")
+            name.button(row["Việc"], key=f"mw_action_{lv}_{i}", width="stretch",
+                        on_click=st.session_state.update, kwargs={"_today_peek": _task_identity(row)})
+            record.text(f"{row['PO']} · {row['Đối tác']}")
+            priority.caption(labels[lv])
+        for i, q in enumerate(quote_rows):
+            name, record, priority = st.columns([2.1, 1.3, 1], vertical_alignment="center")
+            name.button("Báo giá chờ duyệt", key=f"today_quote_review_{i}", width="stretch",
+                        on_click=st.session_state.update, kwargs={"_today_peek": ("approval", q["customer"], q["quote_no"])})
+            record.text(f"{q['quote_no']} · {q['customer']}")
+            priority.caption("Chờ duyệt")
+        if len(approvals) > len(quote_rows) and current_filter == "all":
+            st.caption(f"… còn {len(approvals) - len(quote_rows)} báo giá cũ hơn.")
+
+    if peek is not None:
+        with peek.container(border=True):
+            st.button("Đóng", key="today_close_peek", on_click=st.session_state.pop, args=("_today_peek", None))
+            if work:
+                st.subheader(work["Việc"])
+                st.text(f"{work['PO']} · {work['Đối tác']}")
+                st.caption(labels[work["lv"]])
+                action = "Xem báo giá" if work["Làm"] == "Gọi hỏi lại" else work["Làm"]
+                if st.button(f"{action} →", key="today_open_work", type="primary"):
+                    st.session_state.pop("_today_peek", None)
+                    open_work_item(work)
                     st.rerun()
-            with st.container(height=420 if len(rows) > 6 else "content", border=False):
-                for index, row in enumerate(rows):
-                    info, action = st.columns([4, 1.5], vertical_alignment="center")
-                    info.write(f"**{row['PO']}** · {row['Đối tác']}")
-                    info.caption(row["Việc"])
-                    label = "Xem báo giá" if row["Làm"] == "Gọi hỏi lại" else row["Làm"]
-                    if action.button(f"{label} →", key=f"mw_action_{lv}_{index}", width="stretch"):
-                        open_work_item(row)
-                        st.rerun()
+            else:
+                st.subheader("Báo giá chờ duyệt")
+                st.markdown(_quote_summary(review))
+                st.button("Mở duyệt báo giá →", key="today_open_review", type="primary",
+                          on_click=st.session_state.update,
+                          kwargs={"_today_quote_review": (review["customer"], review["quote_no"])})
 
 
 def render_quote_approvals(
@@ -98,16 +154,7 @@ def render_quote_approvals(
                 _render_quote_decision(st, qa_decide, i, q, view_key)
                 return True
         st.session_state.pop(view_key, None)
-    if not pend:
-        return
-    with st.expander(f"🟡 Báo giá chờ duyệt (lãi < {cfg['min_pct']:g}%) · {len(pend)}", expanded=False):
-        for i, q in enumerate(pend[:30]):
-            info, action = st.columns([4, 1.5], vertical_alignment="center")
-            info.markdown(_quote_summary(q))
-            action.button("Xem báo giá →", key=f"today_quote_review_{i}", width="stretch",
-                          on_click=st.session_state.update,
-                          kwargs={view_key: (q["customer"], q["quote_no"])})
-        if len(pend) > 30: st.caption(f"… còn {len(pend) - 30} báo giá cũ hơn.")
+    return pend
 
 
 def _quote_summary(q):
