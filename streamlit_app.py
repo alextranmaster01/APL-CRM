@@ -19303,6 +19303,8 @@ if t4:
                     srow = sups.get(supp_name, {})
                     code = safe_str(srow.get("supp_code")).upper() or re.sub(r"[^A-Z0-9]", "", supp_name)[:6] or "NCC"
                     old = keep.get(supp_name, "")
+                    _om = PN_SEQ_RE.fullmatch(old.upper()) if old else None
+                    if _om: code = _om[1]   # PO NCC đã có số: giữ tiền tố cũ (NCC mới được cấp mã kín không làm đổi số PO đã gửi/đã trả)
                     if old and not PN_SEQ_RE.fullmatch(old.upper()): ncc_po = old            # số cũ dạng khác (P26-…, {PO}-{NCC}): giữ nguyên
                     else:
                         ncc_po = pn_seq(code, core, idx, n_sup)
