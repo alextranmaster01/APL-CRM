@@ -206,6 +206,7 @@ DATA_CHANGES_20261106 = {
     "_read_table", "_read_quote_history",
     # PA1/P7 (22/11): khởi động nguội nhanh hơn – bỏ lượt đọc trang rỗng, luồng tự tìm ảnh chờ 3 phút mới chạy
     "_auto_image_loop",
+    "_warm_tables", "_warm_loop", "ensure_cache_warmer",
     # 20/11 (Codex 575827c main) bỏ lặp mô tả item trên file báo giá gửi khách – 21/11 đồng bộ sang staging
     "quote_item_fields",
     # 19/11 (7d84293, 1e0d883, a3a3968) tiêu đề PO NCC: TXT có số PO + ngày đặt, Excel giữ nguyên mẫu
