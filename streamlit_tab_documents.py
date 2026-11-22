@@ -131,6 +131,8 @@ def render(
                             _ok, _err = doc_link_po([_fr["PO"]], _ff, _ft, _fr["Khách"], _inv)
                             if _ok: st.session_state["_doc_msg"] = f"Đã lưu {_ft} cho PO {_fr['PO']}."; rerun_local(st)
                             st.error(_err)
+            if st.session_state.get("doc_po_tbl__pick") is not None:   # 22/11 anh Alex: đang bổ sung chứng từ 1 PO -> ẩn bộ lọc (vẫn vẽ -> giữ key/state)
+                st.markdown("<style>.st-key-doc_po_miss{display:none!important}</style>", unsafe_allow_html=True)
             _only = st.toggle(f"Chỉ PO còn thiếu ({_n_miss})", value=False, key="doc_po_miss", help="16/11: mặc định hiện ĐỦ mọi PO; bật để chỉ xem PO còn thiếu chứng từ")
             # Giữ PO đang xử lý (render_payments đã pop _workflow_focus ở tab Thanh toán) cho tới khi bấm "Xem toàn bộ"
             if _focus_fin.get("po") and (_focus_fin.get("group") == "doc_review" or _focus_fin.get("kind") == "payment"):

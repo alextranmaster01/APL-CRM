@@ -349,7 +349,9 @@ def _render():
         if po_state.get("_po_reg_selected"):
             filters = [safe_str(po_state.get(key)) for key in ("po_search_kw", "po_f_cust", "po_f_year", "po_f_mon")]
             summary = " · ".join(value for value in filters if value and value != "Tất cả")
-            _po_bl = st.expander(f"Danh sách và bộ lọc · {summary or 'Mặc định'}", expanded=False)
+            # 22/11 anh Alex: đang xem 1 PO thì ẩn hết mục khác. Bộ lọc vẫn vẽ (giữ key/state) nhưng ẩn; ← Quay lại danh sách để lọc tiếp.
+            st.markdown("<style>.st-key-po_bl_hidden{display:none!important}</style>", unsafe_allow_html=True)
+            _po_bl = st.container(key="po_bl_hidden")
         else:
             _po_bl, _po_br = action_bar("po")
             draft = po_state.get("po_main_df")

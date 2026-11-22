@@ -12177,102 +12177,105 @@ def render_supplier_payments(one=False):
     vnd = lambda rs: sum(to_float(r.get("amount_vnd_paid")) or to_float(r.get("amount_vnd_est")) for r in rs)
     paid = [r for r in rows if safe_str(r.get("status")) == SUP_PAY_DONE]
     month_paid = [r for r in paid if (d := parse_date(r.get("paid_date"))) and (d.year, d.month) == (today.year, today.month)]
-    if not one:   # chế độ 1 việc: bỏ số liệu tổng
-        st.markdown("""<style>
-        .st-key-suppay_compact_kpis [data-testid="stMetric"] {min-height:70px!important;padding:5px 9px!important;border-radius:10px!important}
-        .st-key-suppay_compact_kpis [data-testid="stMetricLabel"] {font-size:11px!important}
-        .st-key-suppay_compact_kpis [data-testid="stMetricValue"] {font-size:18px!important;line-height:1.2!important}
-        .st-key-suppay_compact_kpis [data-testid="stMetricDelta"] {font-size:10px!important}
-        </style>""", unsafe_allow_html=True)
-        with st.container(key="suppay_compact_kpis"):
-            a, b, c, _space = st.columns([1, 1, 1, 3], gap="small")
-            a.metric("🔴 Quá hạn", f"{len(late)} đợt", border=True)
-            b.metric("🟠 Sắp đến hạn", f"{len(near)} đợt", border=True, help=f"Trong {WARN_DAYS} ngày")
-            c.metric("✅ Đã trả tháng", f"{len(month_paid)} đợt", border=True)
-        st.caption(f"Quá hạn {vnd(late):,.0f} VND · Đến hạn {vnd(near):,.0f} VND · Đã trả tháng {vnd(month_paid):,.0f} VND")
-        render_payable_aging(rows)
-    if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
-    show_cost_recalc_msg()   # T09
-    if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
+    # 22/11 anh Alex: đang làm 1 việc thì ẩn hết mục khác (vẫn vẽ để giữ key/state)
+    if st.session_state.get("_suppay_pick"): st.markdown('<style>.st-key-suppay_top{display:none!important}</style>', unsafe_allow_html=True)
+    with st.container(key="suppay_top"):
+        if not one:   # chế độ 1 việc: bỏ số liệu tổng
+            st.markdown("""<style>
+            .st-key-suppay_compact_kpis [data-testid="stMetric"] {min-height:70px!important;padding:5px 9px!important;border-radius:10px!important}
+            .st-key-suppay_compact_kpis [data-testid="stMetricLabel"] {font-size:11px!important}
+            .st-key-suppay_compact_kpis [data-testid="stMetricValue"] {font-size:18px!important;line-height:1.2!important}
+            .st-key-suppay_compact_kpis [data-testid="stMetricDelta"] {font-size:10px!important}
+            </style>""", unsafe_allow_html=True)
+            with st.container(key="suppay_compact_kpis"):
+                a, b, c, _space = st.columns([1, 1, 1, 3], gap="small")
+                a.metric("🔴 Quá hạn", f"{len(late)} đợt", border=True)
+                b.metric("🟠 Sắp đến hạn", f"{len(near)} đợt", border=True, help=f"Trong {WARN_DAYS} ngày")
+                c.metric("✅ Đã trả tháng", f"{len(month_paid)} đợt", border=True)
+            st.caption(f"Quá hạn {vnd(late):,.0f} VND · Đến hạn {vnd(near):,.0f} VND · Đã trả tháng {vnd(month_paid):,.0f} VND")
+            render_payable_aging(rows)
+        if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
+        show_cost_recalc_msg()   # T09
+        if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
 
-    # Put paid history ABOVE the pending list; never require browser zoom.
-    with (st.expander(f"📜 Đã trả ({len(paid)} đợt) · lịch sử / chỉnh sửa", expanded=False) if not one or one_job().get("group") == "supplier_paid_unverified" else st.container(height=1, border=False)):
-        if not paid:
-            st.caption("Chưa có đợt đã trả.")
-        else:
-            paid_sorted = sorted(paid, key=lambda r: parse_date(r.get("paid_date")) or today, reverse=True)
-            st.dataframe(po_stage_style(pd.DataFrame([{
-                "Ngày trả": safe_str(r.get("paid_date")), "PO NCC": safe_str(r.get("supplier_po")),
-                "NCC": safe_str(r.get("supplier")), "Đợt": safe_str(r.get("stage")),
-                "VND thực trả": to_float(r.get("amount_vnd_paid")), "Tỷ giá": to_float(r.get("rate_paid")),
-                "UNC": safe_str(r.get("ref_no"))
-            } for r in paid_sorted]), ("PO NCC",), legend=False), hide_index=True, width="stretch",
-                height=min(260, 38 + 35 * (len(paid_sorted) + 1)),
-                column_config={"VND thực trả": st.column_config.NumberColumn(format="localized")})
-            with st.expander("✏️ Sửa số tiền đã trả – yêu cầu mật khẩu", expanded=(st.session_state.get("_workflow_focus") or {}).get("group") == "supplier_paid_unverified"):
-                st.caption("Chọn đúng đợt, đối chiếu UNC/sao kê; tất cả điều chỉnh ghi nhật ký.")
-                choices = {str(r["id"]): r for r in paid_sorted if r.get("id") is not None}
-                _fpo = (st.session_state.get("_workflow_focus") or {}).get("po") if (st.session_state.get("_workflow_focus") or {}).get("kind") == "supplier_payment" else ""
-                _fid = next((i for i, r in choices.items() if _fpo and po_key(r.get("supplier_po")) == po_key(_fpo)), None)
-                rid = st.selectbox("Đợt cần sửa", list(choices), index=list(choices).index(_fid) if _fid else 0,
-                    format_func=lambda i: f"{safe_str(choices[i].get('supplier_po'))} · {safe_str(choices[i].get('stage'))} · {safe_str(choices[i].get('supplier'))}")
-                if rid:
-                    original = choices[rid]
-                    with st.form(f"suppay_adjust_{rid}"):
-                        val = st.number_input("VND thực trả đúng *", min_value=0.0,
-                            value=float(to_float(original.get("amount_vnd_paid"))),
-                            step=1000.0, format="%.0f")
-                        day = st.date_input("Ngày trả đúng *", value=parse_date(original.get("paid_date")) or today,
-                            max_value=today, format="DD/MM/YYYY")
-                        ref = st.text_input("Số UNC", value=safe_str(original.get("ref_no")))
-                        pw = st.text_input("Mật khẩu xác nhận *", type="password")
-                        confirm = st.form_submit_button("✅ Lưu điều chỉnh", type="primary")
-                    if confirm:
-                        if val <= 0 or not day:
-                            st.error("Cần VND thực trả > 0 và ngày hợp lệ.")
-                        elif not verify_password(pw):
-                            st.error("Sai mật khẩu; chưa sửa.")
-                        else:
-                            fc = to_float(original.get("amount_fc"))
-                            with cost_recalc_watch(f"sửa VND thực trả PO NCC {safe_str(original.get('supplier_po'))}", sup_pos=[original.get("supplier_po")]):
-                                db_update(SUP_PAY_TABLE, {"amount_vnd_paid": val, "paid_date": day.strftime("%d/%m/%Y"),
-                                    "rate_paid": round(val / fc, 2) if fc else 0.0, "ref_no": ref}, "id", original["id"])
-                            audit("điều chỉnh VND thực trả NCC", SUP_PAY_TABLE,
-                                f"ID {original['id']} · {safe_str(original.get('supplier_po'))} · {to_float(original.get('amount_vnd_paid')):,.0f} → {val:,.0f}")
-                            st.session_state["_msg_suppay"] = "Đã điều chỉnh và lưu nhật ký."
-                            st.rerun()
+        # Put paid history ABOVE the pending list; never require browser zoom.
+        with (st.expander(f"📜 Đã trả ({len(paid)} đợt) · lịch sử / chỉnh sửa", expanded=False) if not one or one_job().get("group") == "supplier_paid_unverified" else st.container(height=1, border=False)):
+            if not paid:
+                st.caption("Chưa có đợt đã trả.")
+            else:
+                paid_sorted = sorted(paid, key=lambda r: parse_date(r.get("paid_date")) or today, reverse=True)
+                st.dataframe(po_stage_style(pd.DataFrame([{
+                    "Ngày trả": safe_str(r.get("paid_date")), "PO NCC": safe_str(r.get("supplier_po")),
+                    "NCC": safe_str(r.get("supplier")), "Đợt": safe_str(r.get("stage")),
+                    "VND thực trả": to_float(r.get("amount_vnd_paid")), "Tỷ giá": to_float(r.get("rate_paid")),
+                    "UNC": safe_str(r.get("ref_no"))
+                } for r in paid_sorted]), ("PO NCC",), legend=False), hide_index=True, width="stretch",
+                    height=min(260, 38 + 35 * (len(paid_sorted) + 1)),
+                    column_config={"VND thực trả": st.column_config.NumberColumn(format="localized")})
+                with st.expander("✏️ Sửa số tiền đã trả – yêu cầu mật khẩu", expanded=(st.session_state.get("_workflow_focus") or {}).get("group") == "supplier_paid_unverified"):
+                    st.caption("Chọn đúng đợt, đối chiếu UNC/sao kê; tất cả điều chỉnh ghi nhật ký.")
+                    choices = {str(r["id"]): r for r in paid_sorted if r.get("id") is not None}
+                    _fpo = (st.session_state.get("_workflow_focus") or {}).get("po") if (st.session_state.get("_workflow_focus") or {}).get("kind") == "supplier_payment" else ""
+                    _fid = next((i for i, r in choices.items() if _fpo and po_key(r.get("supplier_po")) == po_key(_fpo)), None)
+                    rid = st.selectbox("Đợt cần sửa", list(choices), index=list(choices).index(_fid) if _fid else 0,
+                        format_func=lambda i: f"{safe_str(choices[i].get('supplier_po'))} · {safe_str(choices[i].get('stage'))} · {safe_str(choices[i].get('supplier'))}")
+                    if rid:
+                        original = choices[rid]
+                        with st.form(f"suppay_adjust_{rid}"):
+                            val = st.number_input("VND thực trả đúng *", min_value=0.0,
+                                value=float(to_float(original.get("amount_vnd_paid"))),
+                                step=1000.0, format="%.0f")
+                            day = st.date_input("Ngày trả đúng *", value=parse_date(original.get("paid_date")) or today,
+                                max_value=today, format="DD/MM/YYYY")
+                            ref = st.text_input("Số UNC", value=safe_str(original.get("ref_no")))
+                            pw = st.text_input("Mật khẩu xác nhận *", type="password")
+                            confirm = st.form_submit_button("✅ Lưu điều chỉnh", type="primary")
+                        if confirm:
+                            if val <= 0 or not day:
+                                st.error("Cần VND thực trả > 0 và ngày hợp lệ.")
+                            elif not verify_password(pw):
+                                st.error("Sai mật khẩu; chưa sửa.")
+                            else:
+                                fc = to_float(original.get("amount_fc"))
+                                with cost_recalc_watch(f"sửa VND thực trả PO NCC {safe_str(original.get('supplier_po'))}", sup_pos=[original.get("supplier_po")]):
+                                    db_update(SUP_PAY_TABLE, {"amount_vnd_paid": val, "paid_date": day.strftime("%d/%m/%Y"),
+                                        "rate_paid": round(val / fc, 2) if fc else 0.0, "ref_no": ref}, "id", original["id"])
+                                audit("điều chỉnh VND thực trả NCC", SUP_PAY_TABLE,
+                                    f"ID {original['id']} · {safe_str(original.get('supplier_po'))} · {to_float(original.get('amount_vnd_paid')):,.0f} → {val:,.0f}")
+                                st.session_state["_msg_suppay"] = "Đã điều chỉnh và lưu nhật ký."
+                                st.rerun()
 
-    todo = sorted([r for r in rows if safe_str(r.get("status")) != SUP_PAY_DONE],
-                  key=lambda r: parse_date(r.get("due_date")) or today)
-    focus = st.session_state.get("_workflow_focus") or {}
-    focused_id = None
-    if focus.get("kind") == "supplier_payment" and safe_str(focus.get("po")):
-        linked = [r for r in todo if po_key(r.get("supplier_po")) == po_key(focus["po"])]
-        if linked:
-            todo = linked
-            if len(linked) == 1: focused_id = linked[0].get("id")
-            st.info(f"Đang xử lý PO NCC **{focus['po']}**. Chọn dòng đợt tương ứng rồi nhập tiền ở form dưới.")
-        elif not any(po_key(r.get("supplier_po")) == po_key(focus["po"]) for r in rows):
-            # Cảnh báo "PO NCC chưa có lịch thanh toán": tạo lịch đúng PO này ngay tại đây, rồi nhập tiền luôn
-            st.warning(f"PO NCC **{focus['po']}** chưa có lịch trả. Bấm nút dưới để tạo lịch theo điều khoản NCC (Master data).")
-            if st.button(f"🗓 Tạo lịch trả cho {focus['po']}", key="suppay_gen_one", type="primary"):
-                n = supplier_pay_create([focus["po"]])
-                st.session_state["_msg_suppay"] = f"Đã tạo lịch trả cho {focus['po']}." if n else "Chưa tạo được lịch – kiểm tra điều khoản NCC ở Master data."
+        todo = sorted([r for r in rows if safe_str(r.get("status")) != SUP_PAY_DONE],
+                      key=lambda r: parse_date(r.get("due_date")) or today)
+        focus = st.session_state.get("_workflow_focus") or {}
+        focused_id = None
+        if focus.get("kind") == "supplier_payment" and safe_str(focus.get("po")):
+            linked = [r for r in todo if po_key(r.get("supplier_po")) == po_key(focus["po"])]
+            if linked:
+                todo = linked
+                if len(linked) == 1: focused_id = linked[0].get("id")
+                st.info(f"Đang xử lý PO NCC **{focus['po']}**. Chọn dòng đợt tương ứng rồi nhập tiền ở form dưới.")
+            elif not any(po_key(r.get("supplier_po")) == po_key(focus["po"]) for r in rows):
+                # Cảnh báo "PO NCC chưa có lịch thanh toán": tạo lịch đúng PO này ngay tại đây, rồi nhập tiền luôn
+                st.warning(f"PO NCC **{focus['po']}** chưa có lịch trả. Bấm nút dưới để tạo lịch theo điều khoản NCC (Master data).")
+                if st.button(f"🗓 Tạo lịch trả cho {focus['po']}", key="suppay_gen_one", type="primary"):
+                    n = supplier_pay_create([focus["po"]])
+                    st.session_state["_msg_suppay"] = f"Đã tạo lịch trả cho {focus['po']}." if n else "Chưa tạo được lịch – kiểm tra điều khoản NCC ở Master data."
+                    st.rerun()
+                return
+            else:
+                st.warning(f"PO NCC **{focus['po']}** đã ghi trả nhưng thiếu ngày trả / số UNC: bổ sung ở **✏️ Sửa số tiền đã trả** phía trên (đã chọn sẵn).")
+                return
+            if st.button("← Hiện toàn bộ lịch thanh toán NCC", key="suppay_focus_clear"):
+                st.session_state.pop("_workflow_focus", None)
                 st.rerun()
-            return
-        else:
-            st.warning(f"PO NCC **{focus['po']}** đã ghi trả nhưng thiếu ngày trả / số UNC: bổ sung ở **✏️ Sửa số tiền đã trả** phía trên (đã chọn sẵn).")
-            return
-        if st.button("← Hiện toàn bộ lịch thanh toán NCC", key="suppay_focus_clear"):
-            st.session_state.pop("_workflow_focus", None)
+        st.caption("**① Nhấn dòng cần thanh toán** → **② Điền VND thực trả + ngày trả** ngay bên dưới → "
+                   "**③ Bấm Ghi nhận**. Không cần kéo bảng ngang tìm ô. Nếu chưa trả, chỉ đổi hạn.")
+        if not one and st.button("🗓 Tạo lịch trả cho PO NCC chưa có lịch", key="suppay_gen",
+                     help="Chỉ thêm lịch, không tự ghi nhận tiền."):
+            n = supplier_pay_create()
+            st.session_state["_msg_suppay"] = f"Đã tạo lịch cho {n} PO NCC." if n else "Không còn PO NCC thiếu lịch."
             st.rerun()
-    st.caption("**① Nhấn dòng cần thanh toán** → **② Điền VND thực trả + ngày trả** ngay bên dưới → "
-               "**③ Bấm Ghi nhận**. Không cần kéo bảng ngang tìm ô. Nếu chưa trả, chỉ đổi hạn.")
-    if not one and st.button("🗓 Tạo lịch trả cho PO NCC chưa có lịch", key="suppay_gen",
-                 help="Chỉ thêm lịch, không tự ghi nhận tiền."):
-        n = supplier_pay_create()
-        st.session_state["_msg_suppay"] = f"Đã tạo lịch cho {n} PO NCC." if n else "Không còn PO NCC thiếu lịch."
-        st.rerun()
     # 07/11: ô tìm như mọi danh sách khác; 15/11 anh Alex: tìm chỉ lọc, chưa tick dòng thì không mở form
     _sq = search_box("suppay_q", "PO NCC / PO khách / NCC / khách") if todo and focused_id is None else ""   # 15/11: gõ ở 🔍 chung
     if safe_str(_sq).strip():
@@ -13605,8 +13608,13 @@ def render_po_workflow_actions(context=None, supplier_po=""):
     _saved = bool(context and context["source"] == "PO đã lưu")
     with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_act_bar"):
         if context:
-            if st.button("✏️ Sửa PO khách", key="po_register_edit", disabled=not _saved):
+            if st.button("✏️ Sửa PO khách", key="po_register_edit", disabled=not _saved, type="primary"):
                 po_open_saved(context["customer"], context["number"])
+        if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
+            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
+        # 22/11 Low clutter: 1 nút chính + 1 nút hay dùng, còn lại vào ⋯ (key giữ nguyên)
+        with (st.popover("⋯ Thao tác khác") if context else st.container()):
+          if context:
             if st.button("🔗 Hồ sơ PO liên quan", key="po_register_hub"):
                 st.session_state["_pending_unified_po"] = (context["customer"], context["number"])
                 st.session_state["_pending_nav"] = "Kho hàng"
@@ -13616,9 +13624,7 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 st.session_state["_po_tracking_customer"] = context["customer"]
                 st.session_state["_po_tracking_number"] = context["number"]
                 st.rerun()
-        if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
-            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
-        if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not _saved):
+          if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not _saved):
             st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
     mode = st.session_state.get("_po_action_panel")
     if mode == "supplier":
@@ -14142,40 +14148,49 @@ def render_po_register(bar=None):
                 _sr = next((r for r in chosen["suppliers"] if safe_str(r.get("po_number")) == selected[1]), {})
                 po_delete_btn(chosen["customer"], selected[1], safe_str(_sr.get("supplier")), chosen["number"], key="reg")
             elif chosen["source"] == "PO đã lưu": po_delete_btn(chosen["customer"], chosen["number"], key="reg")
-        _fs = po_flow_bar(chosen, "reg")
+        # 22/11 anh Alex: bỏ trùng thanh 8 bước ngang + dọc → chỉ giữ khung dọc; thanh ngang (chuyển bước / bỏ qua / đóng PO, key flow_reg giữ nguyên) thu vào ⋯
+        with st.expander("🧭 Chuyển tới bước · bỏ qua bước · đóng PO", expanded=False):
+            _fs = po_flow_bar(chosen, "reg")
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
-        _tl, _pm = st.columns([1, 2.6], gap="medium")   # 22/11: khung tiến độ dọc (anh Alex chọn) bên trái, item bên phải
+        linked = chosen["suppliers"]
+        if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
+        _pays = [p for p in fetch_all_rows("crm_payments") if po_key(p.get("po_no")) == po_key(chosen["number"])]
+        _tl, _pm = st.columns([1, 2.6], gap="medium")   # 22/11: khung tiến độ dọc (anh Alex chọn) bên trái, nội dung bên phải
         with _tl:
             import erp_ui_kit as UIK
             UIK.timeline(st, "Tiến độ 8 bước", UIK.flow_steps(_fs or []))
-        with _pm:
-            if chosen["rows"]:
-                st.dataframe(po_tint(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), chosen["number"]), hide_index=True, width="stretch")
-        linked = chosen["suppliers"]
-        if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
-        if linked:
-            # Matching PO khách ↔ PO NCC (user 26/10): đặt / đã nhận / còn thiếu từng PO NCC + dòng Σ đủ x/n
-            with st.expander(f"PO NCC liên kết · matching đặt / nhận / thiếu · {len({safe_str(r.get('po_number')) for r in linked})} PO NCC", expanded=False):   # 22/11 Single-Task: bảng lớn thứ 2 thu gọn
-                st.dataframe(po_tint(po_ncc_matching({chosen["number"]}, linked, tracking), chosen["number"]), hide_index=True, width="stretch")
-            with st.expander("Chi tiết từng dòng PO NCC", expanded=False):
-                st.dataframe(po_tint(pd.DataFrame(linked).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in linked], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in linked]}).reindex(columns=["po_number", "supplier", "item_code", "item_name", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "qty_received", "eta"]), chosen["number"]), hide_index=True, width="stretch")
-        _pays = [p for p in fetch_all_rows("crm_payments") if po_key(p.get("po_no")) == po_key(chosen["number"])]
-        if _pays:   # hóa đơn + thu tiền của PO (đọc từ bảng đã cache, không thêm gọi DB)
-            with st.expander(f"Hóa đơn · thu tiền · {len(_pays)} dòng", expanded=False):   # 22/11 Single-Task
-              st.dataframe(po_tint(pd.DataFrame(_pays).reindex(columns=["invoice_no", "invoice_date", "amount", "payment_status", "eta_payment", "payment_date", "delivered_date"]), chosen["number"]),
-                         hide_index=True, width="stretch")
-        with st.expander("📎 File PO và chứng từ", expanded=done_mode):
-            found = False
-            for f in fetch_all_rows("crm_po_files"):
-                if po_register_key(f.get("customer"), f.get("customer_po")) == chosen["key"] and f.get("file_link"):
-                    st.link_button(safe_str(f.get("file_name")) or safe_str(f.get("supplier_po")), f["file_link"]); found = True
-            for d in fetch_all_rows("crm_documents"):
-                if po_register_key(d.get("customer"), "")[0] != chosen["key"][0] or is_true(d.get("deleted")) or is_true(d.get("purged")): continue
-                if any(po_register_key("", n)[1] == chosen["key"][1] for n in re.split(r"[;,]", safe_str(d.get("po_no")))):
-                    st.caption(f"{safe_str(d.get('doc_type'))} · {safe_str(d.get('doc_no'))}")
-                    if d.get("file_id"):
-                        st.link_button(safe_str(d.get("file_name")) or "Mở file", f"https://drive.google.com/file/d/{d['file_id']}/view"); found = True
-            if not found: st.caption("Chưa có liên kết file khả dụng. Xem thêm tại Hóa đơn & Chứng từ.")
+        with _pm:   # 22/11 Single-Task: 1 bảng tại 1 thời điểm (tab), thay cho 4 mục xổ xuống chồng nhau
+            _n_ncc = len({safe_str(r.get('po_number')) for r in linked})
+            _tlab = [f"Item · {len(chosen['rows'])}", f"PO NCC · {_n_ncc}", f"Hóa đơn · thu tiền · {len(_pays)}", "File & chứng từ"]
+            _t_item, _t_ncc, _t_pay, _t_file = st.tabs(_tlab, default=_tlab[3] if done_mode else None)   # PO hoàn tất: mở sẵn file như trước
+            with _t_item:
+                if chosen["rows"]:
+                    st.dataframe(po_tint(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), chosen["number"]), hide_index=True, width="stretch")
+                else: st.caption("PO chưa có item.")
+            with _t_ncc:
+                if linked:
+                    # Matching PO khách ↔ PO NCC (user 26/10): đặt / đã nhận / còn thiếu từng PO NCC + dòng Σ đủ x/n
+                    st.dataframe(po_tint(po_ncc_matching({chosen["number"]}, linked, tracking), chosen["number"]), hide_index=True, width="stretch")
+                    st.caption("Chi tiết từng dòng PO NCC")
+                    st.dataframe(po_tint(pd.DataFrame(linked).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in linked], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in linked]}).reindex(columns=["po_number", "supplier", "item_code", "item_name", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "qty_received", "eta"]), chosen["number"]), hide_index=True, width="stretch")
+                else: st.caption("Chưa có PO NCC liên kết.")
+            with _t_pay:
+                if _pays:   # hóa đơn + thu tiền của PO (đọc từ bảng đã cache, không thêm gọi DB)
+                    st.dataframe(po_tint(pd.DataFrame(_pays).reindex(columns=["invoice_no", "invoice_date", "amount", "payment_status", "eta_payment", "payment_date", "delivered_date"]), chosen["number"]),
+                                 hide_index=True, width="stretch")
+                else: st.caption("Chưa có hóa đơn / thu tiền.")
+            with _t_file:
+                found = False
+                for f in fetch_all_rows("crm_po_files"):
+                    if po_register_key(f.get("customer"), f.get("customer_po")) == chosen["key"] and f.get("file_link"):
+                        st.link_button(safe_str(f.get("file_name")) or safe_str(f.get("supplier_po")), f["file_link"]); found = True
+                for d in fetch_all_rows("crm_documents"):
+                    if po_register_key(d.get("customer"), "")[0] != chosen["key"][0] or is_true(d.get("deleted")) or is_true(d.get("purged")): continue
+                    if any(po_register_key("", n)[1] == chosen["key"][1] for n in re.split(r"[;,]", safe_str(d.get("po_no")))):
+                        st.caption(f"{safe_str(d.get('doc_type'))} · {safe_str(d.get('doc_no'))}")
+                        if d.get("file_id"):
+                            st.link_button(safe_str(d.get("file_name")) or "Mở file", f"https://drive.google.com/file/d/{d['file_id']}/view"); found = True
+                if not found: st.caption("Chưa có liên kết file khả dụng. Xem thêm tại Hóa đơn & Chứng từ.")
     elif selected and mode == "PO NCC":
         _nr = [r for r in suppliers if safe_str(r.get("po_number")) == selected[1] and po_register_key(r.get("customer"), r.get("customer_po")) == selected[0]]
         if _nr: po_delete_btn(safe_str(_nr[0].get("customer")), selected[1], safe_str(_nr[0].get("supplier")), safe_str(_nr[0].get("customer_po")), key="regncc")

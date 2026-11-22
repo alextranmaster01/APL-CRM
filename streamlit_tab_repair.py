@@ -91,7 +91,10 @@ def render(
         _rp_l, _rp_r = page_head("Repair/Warranty/Carryout", "Repair/Warranty/Carryout", both=True)
         if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
-        with _rp_l: search = open_or_new("repair_search", "Tìm dự án / khách hàng / serial / tên hàng")
+        # 22/11 anh Alex: đang mở 1 phiếu thì ẩn hết mục khác (ô tìm, nút dự án, mục dự án). Widget vẫn vẽ để giữ key/state, chỉ ẩn bằng CSS.
+        if st.session_state.get("repair_tbl__pick"):
+            st.markdown("<style>.st-key-repair_srch,.st-key-repair_projpick,.st-key-repair_projtools{display:none!important}</style>", unsafe_allow_html=True)
+        with _rp_l, st.container(key="repair_srch"): search = open_or_new("repair_search", "Tìm dự án / khách hàng / serial / tên hàng")
         rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
         projects=fetch_all_rows("crm_repair_projects")
         if _RUN_CACHE.get("_err_crm_repair_projects"): return
@@ -107,7 +110,8 @@ def render(
             if q and q not in norm_key(text): continue
             due=[parse_date(r.get("return_due_on")) for r in items if not r.get("delivered_on") and parse_date(r.get("return_due_on"))]
             matches.append({"ID":p["project_key"],"Tên dự án":p["project_name"],"Khách hàng":p["customer"],"Số item":len(items),"Đã trả":sum(bool(r.get("delivered_on")) for r in items),"Hạn gần nhất":min(due).isoformat() if due else ""})
-        i=_picked(st,pd,pd.DataFrame(matches),"repair_project_tbl",[],"Chọn 1 dự án để mở hồ sơ.",cfg={"ID":None},back="Quay lại danh sách dự án") if matches else None
+        with st.container(key="repair_projpick"):
+            i=_picked(st,pd,pd.DataFrame(matches),"repair_project_tbl",[],"Chọn 1 dự án để mở hồ sơ.",cfg={"ID":None},back="Quay lại danh sách dự án") if matches else None
         if i is None:
             if editable and st.toggle("＋ Tạo dự án mới",key="repair_create_project"):
                 with st.form("repair_project_create_form"):
@@ -133,53 +137,55 @@ def render(
             st.session_state["repair_tbl__pick"]=None
             st.session_state["repair_new_open"]=False
         show=groups.get(project_key,[])
-        if editable:
-            with st.expander("✏️ Đổi tên dự án",expanded=False):
-                with st.form("repair_project_rename_"+project_key):
-                    title=st.text_input("Tên dự án",value=project["project_name"])
-                    renamed=st.form_submit_button("Lưu tên")
-                if renamed:
-                    if not title.strip(): st.error("Tên dự án không được trống.")
-                    else:
-                        try:
-                            res=supabase.table("crm_repair_projects").update(dict(project_name=title.strip(),updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
-                            if not res.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
-                            st.toast("Đã đổi tên."); rerun_local(st)
-                        except Exception as e: st.error(str(e))
-        with st.expander("📎 Chứng từ dự án · ảnh/PDF",expanded=False):
-            import hashlib
-            docs=project.get("documents") or []
-            if not isinstance(docs,list): docs=[]
-            known={d.get("file_id"):d for d in docs if d.get("file_id")}
-            for item in show:
-                old=item.get("images") or []
-                if isinstance(old,str):
-                    try: old=json.loads(old)
-                    except Exception: old=[]
-                for d in old:
-                    if d.get("file_id"): known.setdefault(d["file_id"],d)
-            for fid,d in known.items():
-                st.link_button("📄 "+safe_str(d.get("file_name") or fid),"https://drive.google.com/file/d/"+fid+"/view")
+        _ptools = st.container(key="repair_projtools")
+        with _ptools:
             if editable:
-                with st.form("repair_project_docs_"+project_key):
-                    uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","pdf"],accept_multiple_files=True)
-                    do_upload=st.form_submit_button("Lưu chứng từ dự án")
-                if do_upload:
-                    try:
-                        if not uploads: raise ValueError("Chọn file.")
-                        if len(uploads)>10 or any(f.size>20*1024*1024 for f in uploads): raise ValueError("Tối đa 10 file, mỗi file 20 MB.")
-                        new=list(docs); hashes={d.get("sha256") for d in known.values()}
-                        for f in uploads:
-                            data=f.getvalue(); digest=hashlib.sha256(data).hexdigest()
-                            if digest in hashes: continue
-                            ext=f.name.rsplit(".",1)[-1].lower()
-                            _,fid=upload_to_drive_structured(io.BytesIO(data),["GIAO_NHAN","PROJECTS",project_key],digest[:20]+"."+ext,public=False)
-                            if not fid: raise ValueError("File chưa lưu được lên Drive.")
-                            new.append(dict(file_id=fid,file_name=f.name,sha256=digest)); hashes.add(digest)
-                        result=supabase.table("crm_repair_projects").update(dict(documents=new,updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
-                        if not result.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
-                        st.toast("Đã lưu chứng từ."); rerun_local(st)
-                    except Exception as e: st.error(str(e))
+                with st.expander("✏️ Đổi tên dự án",expanded=False):
+                    with st.form("repair_project_rename_"+project_key):
+                        title=st.text_input("Tên dự án",value=project["project_name"])
+                        renamed=st.form_submit_button("Lưu tên")
+                    if renamed:
+                        if not title.strip(): st.error("Tên dự án không được trống.")
+                        else:
+                            try:
+                                res=supabase.table("crm_repair_projects").update(dict(project_name=title.strip(),updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
+                                if not res.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
+                                st.toast("Đã đổi tên."); rerun_local(st)
+                            except Exception as e: st.error(str(e))
+            with st.expander("📎 Chứng từ dự án · ảnh/PDF",expanded=False):
+                import hashlib
+                docs=project.get("documents") or []
+                if not isinstance(docs,list): docs=[]
+                known={d.get("file_id"):d for d in docs if d.get("file_id")}
+                for item in show:
+                    old=item.get("images") or []
+                    if isinstance(old,str):
+                        try: old=json.loads(old)
+                        except Exception: old=[]
+                    for d in old:
+                        if d.get("file_id"): known.setdefault(d["file_id"],d)
+                for fid,d in known.items():
+                    st.link_button("📄 "+safe_str(d.get("file_name") or fid),"https://drive.google.com/file/d/"+fid+"/view")
+                if editable:
+                    with st.form("repair_project_docs_"+project_key):
+                        uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","pdf"],accept_multiple_files=True)
+                        do_upload=st.form_submit_button("Lưu chứng từ dự án")
+                    if do_upload:
+                        try:
+                            if not uploads: raise ValueError("Chọn file.")
+                            if len(uploads)>10 or any(f.size>20*1024*1024 for f in uploads): raise ValueError("Tối đa 10 file, mỗi file 20 MB.")
+                            new=list(docs); hashes={d.get("sha256") for d in known.values()}
+                            for f in uploads:
+                                data=f.getvalue(); digest=hashlib.sha256(data).hexdigest()
+                                if digest in hashes: continue
+                                ext=f.name.rsplit(".",1)[-1].lower()
+                                _,fid=upload_to_drive_structured(io.BytesIO(data),["GIAO_NHAN","PROJECTS",project_key],digest[:20]+"."+ext,public=False)
+                                if not fid: raise ValueError("File chưa lưu được lên Drive.")
+                                new.append(dict(file_id=fid,file_name=f.name,sha256=digest)); hashes.add(digest)
+                            result=supabase.table("crm_repair_projects").update(dict(documents=new,updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
+                            if not result.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
+                            st.toast("Đã lưu chứng từ."); rerun_local(st)
+                        except Exception as e: st.error(str(e))
         if not st.session_state.get("repair_tbl__pick"): st.markdown("**Danh sách item**")   # 22/11: đang mở phiếu -> danh sách ẩn, bỏ luôn tiêu đề
         labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
                   "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","return_due_on":"Hạn trả khách","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}

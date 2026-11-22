@@ -552,6 +552,8 @@ def _render():
                     _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
                     hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
                     _history_nav.button("← Quay lại danh sách", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc")
+                    # 22/11 anh Alex: đang mở 1 báo giá thì ẩn mục thừa: nút Đóng lịch sử (đã có ← Quay lại) + bảng 1 dòng lặp lại tiêu đề (vẫn vẽ -> giữ key)
+                    st.markdown("<style>.st-key-toggle_panel_q,.st-key-qh_sum_one{display:none!important}</style>", unsafe_allow_html=True)
                     st.dataframe(hist_rows[["date", "customer", "quote_no"]].head(1).rename(
                         columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}),
                         hide_index=True, width="stretch", height=75, key="qh_sum_one", on_select=_back_to_quote_history,
@@ -583,7 +585,7 @@ def _render():
                         if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
                         return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
                     if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
-                        _q_more_h = st.popover("🗑 Xóa báo giá cũ", help="Xóa đúng phiên bản đang chọn, có mật khẩu và bản khôi phục.")
+                        _q_more_h = _history_nav.popover("🗑 Xóa báo giá cũ", help="Xóa đúng phiên bản đang chọn, có mật khẩu và bản khôi phục.")
                         _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
                                    and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
                         if _qd_won:
