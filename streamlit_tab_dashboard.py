@@ -70,6 +70,81 @@ def _dash_share_chart(st, alt, pd, rows, denominator=None, *, key, selectable=Fa
     st.altair_chart(chart, key=key, width="stretch")
 
 
+def _dash_monthly_chart(st, alt, pd, available, fmt_short):
+    colors = {"Doanh thu": "#2F9BFF", "Chi phí mua": "#58D5FF", "Lợi nhuận theo PO": "#F4C46A"}
+    labels = [label for label, _ in available]
+    with st.popover("Chỉ số biểu đồ"):
+        shown = st.multiselect("Chỉ số", labels, default=labels, key="dash_trend_series")
+    pieces = [frame.groupby("Month", as_index=False)["Amount"].sum().assign(Chi_so=label)
+              for label, frame in available if label in shown and not frame.empty]
+    if not pieces:
+        st.caption("Chưa có dữ liệu cho các chỉ số đang chọn.")
+        return
+    data = pd.concat(pieces, ignore_index=True)
+    months = sorted(data["Month"].unique())
+    prior_window = months[-12:]
+    month = st.selectbox("Tháng so sánh", list(reversed(prior_window)), key="dash_month_compare",
+                         format_func=lambda value: f"Tháng {value[5:]}/{value[:4]}")
+    current = pd.Period(month, freq="M")
+    first = pd.Period(prior_window[0], freq="M")
+    final = pd.Period(prior_window[-1], freq="M")
+    month_axis = [str(value) for value in pd.period_range(max(first, final - 11), final, freq="M")]
+    prev = str(current - 1)
+    summaries = []
+    for label, frame in available:
+        if label not in shown:
+            continue
+        value = frame.loc[frame["Month"].eq(month), "Amount"]
+        previous = frame.loc[frame["Month"].eq(prev), "Amount"]
+        if value.empty:
+            continue
+        total = value.sum()
+        comparison = ""
+        if not previous.empty:
+            previous_total = previous.sum()
+            delta = total - previous_total
+            sign = "+" if delta >= 0 else "−"
+            rate = f", {delta / previous_total:+.1%}" if previous_total > 0 else ""
+            comparison = f" ({sign}{fmt_short(abs(delta))} VND{rate} so tháng trước)"
+        summaries.append(f"{label}: {fmt_short(total)} VND{comparison}")
+    if summaries:
+        st.caption(" · ".join(summaries))
+    chart_data = data[data["Month"].isin(month_axis)].copy()
+    chart_data["Nhãn"] = chart_data["Amount"].map(lambda value: fmt_short(value) + " VND")
+    base = alt.Chart(chart_data).encode(
+        x=alt.X("Month:N", title=None, axis=alt.Axis(labelAngle=-35), scale=alt.Scale(domain=month_axis)),
+        y=alt.Y("Amount:Q", title="VND", axis=alt.Axis(format="~s")),
+        tooltip=["Month", "Chi_so", alt.Tooltip("Amount:Q", format=",.0f")],
+    )
+    bars = base.transform_filter(alt.datum.Chi_so != "Lợi nhuận theo PO").mark_bar().encode(
+        xOffset="Chi_so:N",
+        color=alt.Color("Chi_so:N", title=None, scale=alt.Scale(domain=shown, range=[colors[label] for label in shown])),
+        opacity=alt.condition(alt.datum.Month == month, alt.value(1), alt.value(.72)),
+    )
+    profit = base.transform_filter(alt.datum.Chi_so == "Lợi nhuận theo PO")
+    line = profit.mark_line(color=colors["Lợi nhuận theo PO"], point=True)
+    text = profit.mark_text(dy=-11, color=colors["Lợi nhuận theo PO"], fontWeight="bold").encode(text="Nhãn:N")
+    st.altair_chart((bars + line + text).properties(height=160), key="dash_month_chart", width="stretch")
+    if "Lợi nhuận theo PO" in shown:
+        st.caption("Lợi nhuận theo PO trước điều chỉnh từ sổ chi phí.")
+
+
+def _dash_order_alerts(alerts, visible_customer, clean_key):
+    """Count each visible PO once across the existing status groups."""
+    seen, rows = set(), []
+    for groups, status in ((("overdue", "late_ncc"), "Quá hạn"), (("due_soon",), "Sắp hạn"),
+                           (("ready",), "Sẵn sàng giao"), (("not_ordered", "order_soon"), "Chờ NCC")):
+        for group in groups:
+            for row in alerts.get(group, ()):
+                partner = row.get("Đối tác") or row.get("Khách hàng")
+                po = row.get("PO")
+                key = (clean_key(po), clean_key(partner), row.get("Loại") or "KH")
+                if po and key not in seen and visible_customer(partner):
+                    seen.add(key)
+                    rows.append({"Trạng thái": status, "PO": po, "Đối tác": partner})
+    return rows
+
+
 @crm_tab_fragment
 def render(
     CURRENT_USER,
@@ -210,21 +285,24 @@ def render(
         _expense_years = {str(r["expense_date"])[:4] for r in _company_expense_rows}
         _expense_years.add(str(vn_now().year))
         years = sorted((y for y in _expense_years | set(rev["Year"]) | set(cost["Year"]) | set(prof["Year"]) if y.isdigit() and len(y) == 4), reverse=True)
-        _yc = st.columns([1, 4, 2], vertical_alignment="bottom")   # Năm · Kho · Kiểm tra PO: 1 hàng (gọn 1 màn hình)
-        if "Quản lý PO" in NAV_PAGES:
-            with _yc[2].popover("🔎 Kiểm tra PO / dòng nghi trùng", width="stretch"):
-                note("Xem và xử lý PO tại một nơi duy nhất, không thay đổi dữ liệu từ Dashboard.")
-                if st.button("➡️ Mở Quản lý PO", key="dash_to_po"):
-                    st.session_state["_pending_nav"] = "Quản lý PO"
-                    st.rerun()
         year_options = ["Tất cả"] + years
-        sel_year = _yc[0].selectbox("Năm", year_options, key="dash_year", label_visibility="collapsed",
-                                   index=year_options.index(str(vn_now().year)) if _dt == DASH_TABS[0] else 0,
-                                   format_func=lambda y: "Mọi năm" if y == "Tất cả" else f"Năm {y}")   # 17/11: nhãn vào trong ô, bớt 1 hàng
-        _yc[1].checkbox("Tính cả doanh số từ Kho hàng", value=True, key="dash_kho",
-                        help="Cộng các dòng Kho có Khách + PO date + giá bán PO (PO cũ / PO chưa nhập vào app). PO đã lưu trong app không tính 2 lần."
-                             + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else "")
-                             + (f" Bỏ {kho_sales_orders.dups} dòng Kho trùng." if USE_KHO and getattr(kho_sales_orders, "dups", 0) else ""))
+        year_index = year_options.index(str(vn_now().year)) if _dt == DASH_TABS[0] else 0
+        selected_year = st.session_state.get("dash_year", year_options[year_index])
+        year_label = "Mọi năm" if selected_year == "Tất cả" else f"Năm {selected_year}"
+        with st.container(horizontal=True, horizontal_alignment="right", gap="small"):
+            with st.popover(f"Bộ lọc · {year_label} · {'Gồm Kho' if USE_KHO else 'Không gồm Kho'}"):
+                sel_year = st.selectbox("Năm", year_options, key="dash_year", index=year_index,
+                                        format_func=lambda y: "Mọi năm" if y == "Tất cả" else f"Năm {y}")
+                st.checkbox("Tính cả doanh số từ Kho hàng", value=True, key="dash_kho",
+                            help="Cộng doanh số Kho chưa lưu trong PO. Dòng đã lưu PO được loại trùng."
+                                 + (f" Đang cộng {len(kho_rev)} dòng từ Kho." if kho_rev else "")
+                                 + (f" Bỏ {kho_sales_orders.dups} dòng Kho trùng." if USE_KHO and getattr(kho_sales_orders, "dups", 0) else ""))
+            if "Quản lý PO" in NAV_PAGES:
+                with st.popover("Thao tác khác"):
+                    note("Kiểm tra PO và dòng nghi trùng tại Quản lý PO.")
+                    if st.button("➡️ Mở Quản lý PO", key="dash_to_po"):
+                        st.session_state["_pending_nav"] = "Quản lý PO"
+                        st.rerun()
         if sel_year != "Tất cả":
             rev, cost, prof, prof_th, profit_base = (df[df["Year"] == sel_year] for df in (rev, cost, prof, prof_th, profit_base))
 
@@ -343,6 +421,16 @@ def render(
                     tracked = [r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) != "NCC"]
                 except Exception:
                     pass
+            order_alerts = (cached_alerts() or {}) if "Tracking" in NAV_PAGES else {}
+            alert_rows = _dash_order_alerts(order_alerts, visible_customer, clean_key)
+            upcoming = []
+            if SEE_PRICE and "Hóa đơn & Chứng từ" in NAV_PAGES and unpaid:
+                for row in unpaid:
+                    due = parse_date(row.get("eta_payment"))
+                    if (due and 0 <= (due - today).days <= app_context["WARN_DAYS"]
+                            and not app_context["is_paid_row"](row) and visible_customer(row.get("partner"))):
+                        upcoming.append((due, row))
+                upcoming.sort(key=lambda item: item[0])
             detail_sources = {}
             if SEE_PRICE:
                 detail_sources["Doanh thu (PO khách)"] = pd.DataFrame(
@@ -370,7 +458,8 @@ def render(
 
             if detail:
                 kind, selection = detail
-                if kind in detail_sources or (kind == "expense" and can_show_expense_detail and selection in costs):
+                alert = next((row for row in alert_rows if (row["PO"], row["Đối tác"]) == selection), None) if kind == "order" else None
+                if kind in detail_sources or alert or (kind == "expense" and can_show_expense_detail and selection in costs):
                     st.button("← Về tổng quan", key="dash_overview_back", on_click=st.session_state.pop,
                               args=("_dash_overview_detail", None))
                     if kind == "expense":
@@ -382,6 +471,10 @@ def render(
                                    + (f" · {amount / period_revenue:.1%} doanh số" if full_cost and period_revenue > 0 else ""))
                         frame = pd.DataFrame(rows)
                         frame["Số tiền (VND)"] = frame["Số tiền (VND)"].map(float)
+                    elif alert:
+                        st.subheader(f"Tracking · {alert['PO']}")
+                        frame = pd.DataFrame([alert])
+                        st.button("Mở Tracking →", key="dash_alert_tracking", on_click=_go_page, args=("Tracking",))
                     else:
                         st.subheader(kind)
                         if kind in ("Lợi nhuận sau phí", "Biên lợi nhuận"):
@@ -395,15 +488,13 @@ def render(
                 st.session_state.pop("_dash_overview_detail", None)
 
             if SEE_PRICE:
-                st.caption(scope_label)
-                totals = st.columns(3 if SEE_COST else 1)
-                totals[0].metric("Doanh số đến kỳ", fmt_short(period_revenue) + " VND"
-                                 if period_revenue is not None else "Chưa đủ dữ liệu")
+                coverage = [scope_label]
                 if SEE_COST:
-                    totals[1].metric(title_total, fmt_short(expense_total) + " VND" if expense_total is not None else "Chưa đủ dữ liệu")
-                    totals[2].metric("Chi phí / doanh số", f"{expense_total / period_revenue:.1%}"
-                                     if full_cost and period_revenue > 0 and expense_total is not None else "—",
-                                     help="Chỉ tính khi doanh số và chi phí cùng phạm vi PO, đã đủ dữ liệu và đối soát.")
+                    coverage.append(f"{title_total}: {fmt_short(expense_total)} VND" if expense_total is not None
+                                    else "Chưa đủ dữ liệu chi phí")
+                    if full_cost and period_revenue > 0 and expense_total is not None:
+                        coverage.append(f"Chi phí / doanh số: {expense_total / period_revenue:.1%}")
+                st.caption(" · ".join(coverage))
 
             c1, c2, c3, c4, c5, c6 = st.columns(6)
             kpi(c1, "Doanh thu (PO khách)", fmt_short(revenue_total) if SEE_PRICE else LOCK, f"VND · {len(rev)} dòng hàng" if SEE_PRICE else "Không có quyền xem giá bán")
@@ -447,9 +538,9 @@ def render(
                 if label in detail_sources and col.button("Xem chi tiết", key=f"dash_kpi_detail_{i}", width="stretch"):
                     show_detail(label)
 
-            trend, expense_panel = st.columns([2, 1], gap="small")
-            with trend:
-                st.markdown("#### Xu hướng theo tháng")
+            trend, order_panel, ranking = st.columns([1.55, .85, 1], gap="small")
+            with trend.container(border=True):
+                st.markdown("#### Doanh số, chi phí & lợi nhuận")
                 available = []
                 if SEE_PRICE:
                     available.append(("Doanh thu", rev))
@@ -457,97 +548,132 @@ def render(
                     available.append(("Chi phí mua", cost))
                 if SEE_PRICE and SEE_COST:
                     available.append(("Lợi nhuận theo PO", prof))
-                labels = [label for label, _ in available]
-                shown = st.multiselect("Chỉ số", labels, default=labels, key="dash_trend_series") if labels else []
-                points = [frame.groupby("Month", as_index=False)["Amount"].sum().assign(Chỉ_số=label)
-                          for label, frame in available if label in shown and not frame.empty]
-                if points:
-                    data = pd.concat(points, ignore_index=True)
-                    month_order = ([f"{year}-{m:02}" for m in range(1, 13)] if year else sorted(data["Month"].unique()))
-                    month_pick = alt.selection_point(name="month", fields=["Month"], toggle=False)
-                    chart = alt.Chart(data).mark_bar().encode(
-                        x=alt.X("Month:N", sort=month_order, title=None, axis=alt.Axis(labelAngle=-35),
-                                scale=alt.Scale(domain=month_order)),
-                        xOffset="Chỉ_số:N", y=alt.Y("Amount:Q", title="VND", axis=alt.Axis(format="~s")),
-                        color=alt.Color("Chỉ_số:N", title=None),
-                        tooltip=["Month", "Chỉ_số", alt.Tooltip("Amount:Q", format=",.0f")],
-                    ).add_params(month_pick).properties(height=145)
-                    picked = st.altair_chart(chart, key="dash_month_chart", on_select="rerun", width="stretch")
-                    selected_month = picked.selection.get("month", [])
-                    if selected_month:
-                        month = selected_month[0]["Month"]
-                        values = [(label, frame.loc[frame["Month"].eq(month), "Amount"]) for label, frame in available]
-                        st.caption(month + " · " + " · ".join(
-                            f"{label}: {fmt_short(amount.sum())} VND" if not amount.empty else f"{label}: chưa có dữ liệu"
-                            for label, amount in values))
-                    if "Lợi nhuận theo PO" in shown:
-                        st.caption("Lợi nhuận theo PO trước các điều chỉnh từ sổ chi phí.")
+                _dash_monthly_chart(st, alt, pd, available, fmt_short)
+
+            with order_panel.container(border=True, key="card_dash_order_status"):
+                st.markdown("#### Trạng thái xử lý PO")
+                if alert_rows:
+                    status_counts = collections.Counter(row["Trạng thái"] for row in alert_rows)
+                    status_data = pd.DataFrame(list(status_counts.items()), columns=["Trạng thái", "Số PO"])
+                    ring = alt.Chart(status_data).mark_arc(innerRadius=36, outerRadius=58).encode(
+                        theta=alt.Theta("Số PO:Q"),
+                        color=alt.Color("Trạng thái:N", title=None, legend=alt.Legend(orient="bottom", columns=2),
+                                        scale=alt.Scale(domain=["Chờ NCC", "Sẵn sàng giao", "Sắp hạn", "Quá hạn"],
+                                                        range=["#2F9BFF", "#26D991", "#F4C46A", "#F45D67"])),
+                        tooltip=["Trạng thái", "Số PO"],
+                    )
+                    label = alt.Chart(pd.DataFrame({"Tổng": [len(alert_rows)]})).mark_text(
+                        color="#F6FAFF", fontSize=22, fontWeight="bold").encode(text="Tổng:Q")
+                    st.altair_chart((ring + label).properties(height=126), key="dash_status_ring", width="stretch")
+                    st.caption(f"{len(alert_rows)} PO trong các nhóm theo dõi")
+                elif "Tracking" in NAV_PAGES:
+                    st.caption("Không có PO cần chú ý trong các nhóm.")
                 else:
-                    st.caption("Chưa có dữ liệu cho các chỉ số đang chọn.")
-            if can_show_expense_detail:
-                with expense_panel:
-                    st.markdown("#### Top 5 khoản chi")
-                    if expense_total is not None:
-                        st.caption(f"% trên {title_total.lower()} trong kỳ. Bấm một cột để xem hồ sơ.")
+                    st.caption("Vai trò này không được xem Tracking.")
+
+            def top_groups(rows, group_of, value_of):
+                totals_by_group = collections.defaultdict(float)
+                for row in rows:
+                    totals_by_group[group_of(row)] += value_of(row)
+                ordered = sorted(totals_by_group.items(), key=lambda row: -row[1])
+                return [(group, value) for group, value in ordered if value > 0][:5], sum(totals_by_group.values())
+
+            if SEE_PRICE and not rev.empty:
+                with ranking.container(border=True, key="card_dash_top_customers"):
+                    ranking_options = ["Top khách hàng"] + (["Cơ cấu chi phí"] if can_show_expense_detail else [])
+                    ranking_view = st.radio("Xếp hạng", ranking_options, key="dash_ranking_mode",
+                                            horizontal=True, label_visibility="collapsed")
+                    if ranking_view == "Top khách hàng":
+                        groups, total = top_groups(period_sales, lambda r: safe_str(r.get("customer")) or "Chưa rõ khách",
+                                                   lambda r: to_float(r.get("total_price")))
+                        st.caption("% trên doanh số trong kỳ")
+                        _dash_share_chart(st, alt, pd, groups, total, key="dash_customer_share")
+                    else:
+                        if expense_total is not None:
+                            st.caption(f"% trên {title_total.lower()} trong kỳ. Bấm một cột để xem hồ sơ.")
+                        expense_rows = sorted(
+                            ((name, float(sum(r["Số tiền (VND)"] for r in rows))) for name, rows in costs.items()),
+                            key=lambda row: -row[1],
+                        )
+                        if any(value < 0 for _, value in expense_rows):
+                            st.caption("Tổng chi đã trừ các khoản điều chỉnh giảm.")
+                        chosen_expense = _dash_share_chart(st, alt, pd,
+                            [(name, value) for name, value in expense_rows if value > 0][:5], expense_total,
+                            key="dash_expense_chart", selectable=True)
+                        if chosen_expense in costs:
+                            show_detail("expense", chosen_expense)
+                with st.expander("Danh mục và Sales", expanded=False):
+                    categories, sales = st.columns(2, gap="small")
+                    with categories:
+                        st.markdown("#### Top 5 danh mục")
+                        metric = st.radio("Xếp theo", ["Doanh thu", "Số lượng bán"], horizontal=True, key="dash_category_metric")
+                        category = lambda r: safe_str(r.get("category")) or "Chưa phân loại"
+                        if metric == "Số lượng bán":
+                            units = sorted({safe_str(r.get("unit")).strip().casefold() for r in period_sales} - {""})
+                            if units:
+                                unit = st.selectbox("Đơn vị tính", units, key="dash_category_unit")
+                                scoped = [r for r in period_sales if safe_str(r.get("unit")).strip().casefold() == unit]
+                                groups, total = top_groups(scoped, category, lambda r: to_float(r.get("qty")))
+                                st.caption(f"% trên tổng số lượng có đơn vị {unit}")
+                            else:
+                                groups, total = [], 0
+                        else:
+                            groups, total = top_groups(period_sales, category, lambda r: to_float(r.get("total_price")))
+                            st.caption("% trên doanh số trong kỳ")
+                        _dash_share_chart(st, alt, pd, groups, total, key="dash_category_share")
+                    with sales:
+                        st.markdown("#### Top Sales")
+                        assigns, error = app_context["load_sales_assignments"]()
+                        if error:
+                            st.caption("Chưa đọc được phân công Sales.")
+                        else:
+                            rankings = app_context["sales_report"](
+                                period_sales, app_context["sales_periods"](assigns), year, app_context["sales_user_names"]())
+                            assigned = [(r["Sales"], r["Doanh số"]) for r in rankings if r["user"]][:3]
+                            _dash_share_chart(st, alt, pd, assigned, period_revenue, key="dash_sales_share")
+                            unknown = sum(r["Doanh số"] for r in rankings if not r["user"])
+                            if unknown:
+                                st.caption(f"Chưa gán Sales · {fmt_short(unknown)} VND")
+            elif can_show_expense_detail and costs:
+                with ranking.container(border=True, key="card_dash_top_customers"):
+                    st.markdown("#### Cơ cấu chi phí")
                     expense_rows = sorted(
                         ((name, float(sum(r["Số tiền (VND)"] for r in rows))) for name, rows in costs.items()),
                         key=lambda row: -row[1],
                     )
-                    if any(value < 0 for _, value in expense_rows):
-                        st.caption("Tổng chi đã trừ các khoản điều chỉnh giảm.")
                     chosen_expense = _dash_share_chart(st, alt, pd,
                         [(name, value) for name, value in expense_rows if value > 0][:5], expense_total,
                         key="dash_expense_chart", selectable=True)
                     if chosen_expense in costs:
                         show_detail("expense", chosen_expense)
 
-            if SEE_PRICE and not rev.empty:
-                customers, categories, sales = st.columns(3, gap="small")
+            alerts_box, receivables_box = st.columns(2, gap="small")
+            if alert_rows:
+                with alerts_box.container(border=True):
+                    st.markdown("#### Cảnh báo đơn hàng cần xử lý")
+                    headings = st.columns([1, 1, 1.2, .65])
+                    for cell, label in zip(headings, ("Trạng thái", "Mã PO", "Đối tác")):
+                        cell.caption(label)
+                    for index, row in enumerate(alert_rows[:5]):
+                        status, po, partner, action = st.columns([1, 1, 1.2, .65], vertical_alignment="center")
+                        status.text(row["Trạng thái"])
+                        po.text(row["PO"])
+                        partner.text(row["Đối tác"] or "—")
+                        if action.button("Xem →", key=f"dash_alert_open_{index}"):
+                            show_detail("order", (row["PO"], row["Đối tác"]))
+                    st.button("Xem Tracking →", key="dash_status_tracking", on_click=_go_page, args=("Tracking",))
+            elif "Tracking" in NAV_PAGES:
+                with alerts_box:
+                    st.button("Xem Tracking →", key="dash_status_tracking", on_click=_go_page, args=("Tracking",))
 
-                def top_groups(rows, group_of, value_of):
-                    totals_by_group = collections.defaultdict(float)
-                    for row in rows:
-                        totals_by_group[group_of(row)] += value_of(row)
-                    ordered = sorted(totals_by_group.items(), key=lambda row: -row[1])
-                    return [(group, value) for group, value in ordered if value > 0][:5], sum(totals_by_group.values())
-
-                with customers, st.container(key="card_dash_top_customers"):
-                    st.markdown("#### Top 5 khách hàng")
-                    groups, total = top_groups(period_sales, lambda r: safe_str(r.get("customer")) or "Chưa rõ khách",
-                                               lambda r: to_float(r.get("total_price")))
-                    st.caption("% trên doanh số trong kỳ")
-                    _dash_share_chart(st, alt, pd, groups, total, key="dash_customer_share")
-                with categories:
-                    st.markdown("#### Top 5 danh mục")
-                    metric = st.radio("Xếp theo", ["Doanh thu", "Số lượng bán"], horizontal=True, key="dash_category_metric")
-                    category = lambda r: safe_str(r.get("category")) or "Chưa phân loại"
-                    if metric == "Số lượng bán":
-                        units = sorted({safe_str(r.get("unit")).strip().casefold() for r in period_sales} - {""})
-                        if units:
-                            unit = st.selectbox("Đơn vị tính", units, key="dash_category_unit")
-                            scoped = [r for r in period_sales if safe_str(r.get("unit")).strip().casefold() == unit]
-                            groups, total = top_groups(scoped, category, lambda r: to_float(r.get("qty")))
-                            st.caption(f"% trên tổng số lượng có đơn vị {unit}")
-                        else:
-                            groups, total = [], 0
-                    else:
-                        groups, total = top_groups(period_sales, category, lambda r: to_float(r.get("total_price")))
-                        st.caption("% trên doanh số trong kỳ")
-                    _dash_share_chart(st, alt, pd, groups, total, key="dash_category_share")
-                with sales:
-                    st.markdown("#### Top Sales")
-                    assigns, error = app_context["load_sales_assignments"]()
-                    if error:
-                        st.caption("Chưa đọc được phân công Sales.")
-                    else:
-                        rankings = app_context["sales_report"](
-                            period_sales, app_context["sales_periods"](assigns), year, app_context["sales_user_names"]())
-                        assigned = [(r["Sales"], r["Doanh số"]) for r in rankings if r["user"]][:3]
-                        _dash_share_chart(st, alt, pd, assigned, period_revenue, key="dash_sales_share")
-                        unknown = sum(r["Doanh số"] for r in rankings if not r["user"])
-                        if unknown:
-                            st.caption(f"Chưa gán Sales · {fmt_short(unknown)} VND")
-
+            if upcoming:
+                with receivables_box.container(border=True):
+                    st.markdown("#### Khoản phải thu sắp đến hạn")
+                    st.dataframe(pd.DataFrame([
+                        {"Hóa đơn": row.get("invoice_no") or "—", "Khách hàng": row.get("partner"),
+                         "Số tiền (VND)": fmt_num(to_float(row.get("amount"))), "Hạn thanh toán": f"{due:%d/%m/%Y}"}
+                        for due, row in upcoming[:5]
+                    ]), hide_index=True, width="stretch")
 
             with st.expander("Biểu đồ khác", expanded=False):
                 with st.container(key="card_dash_sales_trend"):
@@ -612,9 +738,6 @@ def render(
                             with p1: pie(rev, "Doanh thu theo Khách hàng")
                             with p2: pie(rev.assign(Who=rev["item_code"].apply(lambda x: type_map.get(clean_key(x), "Other"))), "Doanh thu theo Loại SP")
                             with p3: pie(cost, "Chi phí theo NCC")
-                if "Tracking" in NAV_PAGES:
-                    with st.container(key="card_dash_order_status"):
-                        st.button("Xem Tracking →", key="dash_status_tracking", on_click=_go_page, args=("Tracking",))
 
         if _dt == DASH_TABS[1]:
             # 16/11 gọn 1 màn hình: bỏ hàng nút tắt (trùng thanh trái), bảng PO gần đây (trùng tab Giao dịch theo kỳ), hoạt động (trùng 🔔).
