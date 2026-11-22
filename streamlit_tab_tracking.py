@@ -99,7 +99,7 @@ def render(
         if st.button("Đóng tra cứu PO", key="po_tracking_close"):
             st.session_state.pop("_po_tracking_number", None); st.session_state.pop("_po_tracking_customer", None); st.rerun()
     with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
-        sec("TRACKING · GIAO HÀNG", "Theo dõi đơn hàng",
+        sec("TRACKING · GIAO HÀNG", "Theo dõi đơn hàng", page=True,
             help="Đang theo dõi: cập nhật trạng thái giao, ETA, ảnh bằng chứng (bắt buộc khi Delivered). Thanh toán & xuất HĐ: trang Hóa đơn & Chứng từ "
                  "(hạn TT tự tính theo payment term). Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự rời Tracking; xem lại ở Quản lý PO › ✅ Hoàn tất.")
     _focus = st.session_state.get("_workflow_focus") or {}

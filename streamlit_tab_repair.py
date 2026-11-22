@@ -88,7 +88,7 @@ def render(
 
     def render_repair_jobs():
         import uuid
-        _rp_l, _rp_r = page_head("Repair/Warranty/Carryout", "Repair/Warranty/Carryout", both=True)
+        _rp_l, _rp_r = page_head("", "Repair/Warranty/Carryout", key="repair_warranty_carryout", both=True, page=True)
         if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
         # 22/11 anh Alex: đang mở 1 phiếu thì ẩn hết mục khác (ô tìm, nút dự án, mục dự án). Widget vẫn vẽ để giữ key/state, chỉ ẩn bằng CSS.

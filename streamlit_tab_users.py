@@ -52,7 +52,7 @@ def render(
     timedelta,
     vn_now,
 ):
-    sec("HỆ THỐNG · NGƯỜI DÙNG", "Tài khoản & phân quyền", "Giám đốc và Admin quản lý; chỉ Giám đốc cấp được vai trò Giám đốc")
+    sec("HỆ THỐNG · NGƯỜI DÙNG", "Tài khoản & phân quyền", page=True, sub="Giám đốc và Admin quản lý; chỉ Giám đốc cấp được vai trò Giám đốc")
     users = load_users()
     if users is None:
         st.warning("Chưa có bảng tài khoản – chạy **SUPABASE_MIGRATION.sql** trong Supabase SQL Editor rồi tải lại trang.")
