@@ -409,12 +409,12 @@ def render(st, pd, data, year, customers, ctx):
         line = ' + '.join(f'{k} {money(x)}' for k, x in v['src'].items() if x)
         (st.success if diff == 0 else st.error)(f"{'✓' if diff == 0 else '✗'} Kiểm tổng: {line or '0'} = **{money(src_sum)}** · chia theo đơn: {parts or '0'} · lệch {money(diff)} đ")
     elif parts: st.caption(f'Theo đơn: {parts}')
-    st.markdown('**① Thực chi theo khoản**')
     by = {}
     for r in v['cash']:
         b = by.setdefault((r['Nguồn'], r['Khoản']), {'Nguồn': r['Nguồn'], 'Khoản': r['Khoản'], 'Số khoản': 0, 'Thực chi': 0}); b['Số khoản'] += 1; b['Thực chi'] += r['Số tiền']
-    if by: st.dataframe(pd.DataFrame(sorted(by.values(), key=lambda b: -b['Thực chi'])), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Thực chi']))
-    else: st.caption('Bắt đầu bằng: ghi trả NCC (Hóa đơn › Trả NCC), tờ khai, hoặc thẻ Nhập chi phí.')
+    with st.expander(f'① Thực chi theo khoản · {len(by)} nhóm', expanded=False):   # 22/11 Single-Task: bảng phụ thu gọn, giữ ② là bảng chính
+        if by: st.dataframe(pd.DataFrame(sorted(by.values(), key=lambda b: -b['Thực chi'])), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Thực chi']))
+        else: st.caption('Bắt đầu bằng: ghi trả NCC (Hóa đơn › Trả NCC), tờ khai, hoặc thẻ Nhập chi phí.')
     st.markdown('**② Theo PO khách · dự kiến ↔ thực tế ↔ ghi nhận**')
     rows = []
     cash_po, cum_po = {}, {}
@@ -437,7 +437,7 @@ def render(st, pd, data, year, customers, ctx):
     mcols = ['Chi phí dự kiến', 'Chi phí thực', 'Chênh', 'Thực chi tháng', 'Thực chi luỹ kế', 'Ghi nhận tháng', 'Chờ ghi nhận']
     if rows:
         df = pd.DataFrame(sorted(rows, key=lambda r: -r['Thực chi tháng']))
-        cur = ctx['picked'](st, pd, df, 'cm_po', mcols, 'Tick 1 PO để xem từng item.')
+        cur = ctx['picked'](st, pd, df, 'cm_po', mcols, 'Tick 1 PO để xem từng item.', back='Quay lại danh sách PO')
         if cur is not None:
             r = df.iloc[cur]
             its = v['per_po'].get((r['Khách'], r['PO khách']), [])
@@ -454,7 +454,6 @@ def render(st, pd, data, year, customers, ctx):
             if pl: st.dataframe(_df(pd, [dict(x, Ngày=x['Ngày'].strftime('%d/%m/%Y') if x['Ngày'] else '') for x in pl],
                                     ['Ngày', 'Nguồn', 'Khoản', 'NCC', 'PO NCC', 'Số tiền', 'Ghi chú']), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Số tiền']))
     else: st.caption('Tháng này chưa có PO nào phát sinh tiền chi hoặc khách trả.')
-    st.markdown('**③ Theo NCC**')
     nb = {}
     for r in v['ledger']:
         if r['Nguồn'] != NCC or r['Tháng'] > m_: continue
@@ -462,8 +461,9 @@ def render(st, pd, data, year, customers, ctx):
         b['PO NCC'].add(K(r['PO NCC'])); b['Đã trả luỹ kế'] += r['Số tiền']
         if r['Tháng'] == m_: b['Đã trả tháng'] += r['Số tiền']
     nrows = [dict(b, **{'PO NCC': len(b['PO NCC'])}) for b in nb.values() if b['Đã trả tháng']]
-    if nrows: st.dataframe(pd.DataFrame(sorted(nrows, key=lambda b: -b['Đã trả tháng'])), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Đã trả tháng', 'Đã trả luỹ kế']))
-    else: st.caption('Tháng này chưa trả NCC.')
+    with st.expander(f'③ Theo NCC · {len(nrows)} NCC', expanded=False):   # 22/11 Single-Task
+      if nrows: st.dataframe(pd.DataFrame(sorted(nrows, key=lambda b: -b['Đã trả tháng'])), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Đã trả tháng', 'Đã trả luỹ kế']))
+      else: st.caption('Tháng này chưa trả NCC.')
     _issues_panel(st, pd, due, data, ctx)
     _lock_panel(st, m_, v, due, data, ctx)
 
