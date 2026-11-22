@@ -1314,6 +1314,18 @@ def open_or_new(key, placeholder):
     with st.container(key=f"crm_opennew_{key}"):
         return safe_str(st.text_input("Có thì mở, chưa có thì tạo", key=key, placeholder=f"🔎＋ {placeholder}", label_visibility="collapsed", width=OPEN_NEW_W))
 
+def paged_df(df, key, page_size=200, **kw):
+    """PA1/P5: bảng CHỈ XEM nhiều dòng -> chia trang (gửi ít dữ liệu xuống trình duyệt). Không dùng cho st.data_editor / bảng chọn dòng.
+    Tổng / lọc / xuất file vẫn tính trên toàn bộ df ở nơi gọi; ở đây chỉ cắt phần hiển thị."""
+    n = len(df)
+    if n <= page_size: return st.dataframe(df, **kw)
+    pages, k = -(-n // page_size), f"_pg_{key}"
+    if not 1 <= int(st.session_state.get(k, 1) or 1) <= pages: st.session_state[k] = 1   # lọc lại ít dòng hơn -> về trang 1
+    c1, c2 = st.columns([1, 3], vertical_alignment="bottom")
+    p = int(c1.number_input(f"Trang (1–{pages})", min_value=1, max_value=pages, step=1, key=k))
+    c2.caption(f"{n:,} dòng · đang xem {(p - 1) * page_size + 1:,}–{min(p * page_size, n):,}")
+    return st.dataframe(df.iloc[(p - 1) * page_size: p * page_size], **kw)
+
 def search_box(key, placeholder="Tìm…", width=240):
     """15/11 anh Alex: mọi tab dùng CHUNG 1 ô 🔍 ở thanh đầu. Ở tab không vẽ ô nhập nữa: gõ ở 🔍 thì chữ đổ vào đây,
     có chữ thì hiện chip "🔍 chữ ✕" (bấm ✕ bỏ lọc). Trả về chữ đang lọc như ô cũ."""
@@ -4941,7 +4953,10 @@ def _read_table_parallel(table, page_size=1000):
 
 _TABLE_STORE = _app_memo("table_store")   # bảng -> (phiên bản, lúc đọc, dữ liệu pickle) – dùng chung mọi người dùng
 _TABLE_BUSY = _app_memo("table_busy")     # bảng đang được làm mới nền
-STALE_MAX = 600                            # quá 10 phút không ai dùng -> đọc lại ngay (không dùng bản cũ)
+def _stale_max():
+    try: return int(st.secrets.get("stale_max", 3600))
+    except Exception: return 3600   # chưa có secrets (test / máy mới): mặc định 1 giờ
+STALE_MAX = _stale_max()   # 22/11 PA1/P5b: quá 1 giờ không ai dùng -> đọc lại ngay; dưới 1 giờ trả bản cũ ngay + đọc lại ở nền
 
 @st.cache_data(show_spinner=False)
 def _data_epoch():
