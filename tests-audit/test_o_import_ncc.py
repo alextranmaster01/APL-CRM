@@ -60,7 +60,7 @@ def _plan(recs, old):
     a = app(); render = a._ns.get("partner_import_plan")
     if render is None:   # hàm lồng trong tab Master data -> lấy nguồn để chạy
         import ast, pathlib
-        _f = pathlib.Path(a._ns["__file__"]); src = "\n".join(_p.read_text(encoding="utf-8") for _p in [_f, *sorted(_f.parent.glob("streamlit_tab_*.py"))])
+        src = pathlib.Path(a._ns["__file__"]).read_text(encoding="utf-8")
         node = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "partner_import_plan")
         node.decorator_list = []; exec(compile(ast.Module(body=[node], type_ignores=[]), "x", "exec"), a._ns); render = a._ns["partner_import_plan"]
     return render(recs, old, "NCC", "supp_code", {})

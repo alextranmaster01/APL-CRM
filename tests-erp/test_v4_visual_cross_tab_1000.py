@@ -132,7 +132,7 @@ def test_visual_is_from_canonical_theme_and_buttons_have_real_handlers():
     from streamlit_glass_theme import STAGING_GLASS_CSS
     src=(ROOT/"erp_v4_home.py").read_text(encoding="utf-8")
     style=(ROOT/"erp_v4_style.py").read_text(encoding="utf-8")
-    app="\n".join(_p.read_text(encoding="utf-8") for _p in [ROOT / "streamlit_app.py", *sorted((ROOT).glob("streamlit_tab_*.py"))])
+    app=(ROOT/"streamlit_app.py").read_text(encoding="utf-8")
     ast.parse(src)
     for marker in ("v4_kpi_go_", "v4_kb_", "v4_track_group_",
                    "v4_customer_", "_pending_unified_po"):
@@ -151,7 +151,7 @@ def test_visual_is_from_canonical_theme_and_buttons_have_real_handlers():
 
 
 def test_cross_tab_lazy_loader_is_role_scoped():
-    app="\n".join(_p.read_text(encoding="utf-8") for _p in [ROOT / "streamlit_app.py", *sorted((ROOT).glob("streamlit_tab_*.py"))])
+    app=(ROOT/"streamlit_app.py").read_text(encoding="utf-8")
     block=app.split("def _v4_fetch_related(table):",1)[1].split("_v4_errors =",1)[0]
     for identifier in ("crm_supplier_payments","crm_payments","crm_documents",
                        "db_customer_orders","crm_purchases","db_supplier_orders"):

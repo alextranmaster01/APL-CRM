@@ -146,7 +146,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_workflow_restricted_actions_are_not_available_in_two_app_frontends(self):
         repo = Path(__file__).resolve().parents[1]
-        py = "\n".join(_p.read_text(encoding="utf-8") for _p in [repo / "streamlit_app.py", *sorted((repo).glob("streamlit_tab_*.py"))])
+        py = (repo / "streamlit_app.py").read_text(encoding="utf8")
         ts = (repo / "web/lib/progress.ts").read_text(encoding="utf8")
         self.assertIn('if action != "reschedule":', py)
         self.assertIn('if (action !== "reschedule")', ts)
@@ -157,7 +157,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('render_dashboard_po_manager(sales_rows,', py)
 
     def test_navigation_and_mobile_layout_regression(self):
-        py = "\n".join(_p.read_text(encoding="utf-8") for _p in [Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
+        py = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text()
         # Reference design shows every EXISTING role-authorized page in the sidebar,
         # rather than hiding non-primary pages in the old expander.
         self.assertIn('for _p in NAV_PAGES:', py)
@@ -174,7 +174,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_navigation_policy_is_role_limited_in_main_source(self):
         path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
-        source = "\n".join(_p.read_text(encoding="utf-8") for _p in [path, *sorted(path.parent.glob("streamlit_tab_*.py"))])
+        source = path.read_text(encoding="utf8")
         ast.parse(source)
         self.assertIn('"Trung tâm công việc"', source)
         self.assertIn('if _nav == "Trung tâm công việc":', source)

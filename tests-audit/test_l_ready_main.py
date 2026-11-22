@@ -3,7 +3,7 @@
 import io, pathlib
 import pandas as pd
 
-SRC = "\n".join(_p.read_text(encoding="utf-8") for _p in [pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((pathlib.Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
+SRC = (pathlib.Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf8")
 
 
 def _xlsx(rows):

@@ -2,7 +2,7 @@
 import ast, io, re, unittest, pandas as pd, numpy as np
 from PIL import Image
 from openpyxl import Workbook
-SRC = "\n".join(_p.read_text(encoding="utf-8") for _p in [__import__("pathlib").Path(".") / "streamlit_app.py", *sorted((__import__("pathlib").Path(".")).glob("streamlit_tab_*.py"))])
+SRC = open("streamlit_app.py", encoding="utf-8").read()
 g = {"pd": pd, "np": np, "re": re, "io": io}
 exec("import json, math, datetime\nfrom datetime import datetime, timedelta", g)
 for n in ast.parse(SRC).body:

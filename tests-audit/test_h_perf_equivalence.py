@@ -97,7 +97,7 @@ def test_PF07_shared_table_stale_while_revalidate(A, monkeypatch):
     assert rows == [{"id": 2}] and len(reads) == 2
     rows[0]["id"] = 99
     assert A._read_table_shared("pf07", ver + 1) == [{"id": 2}]                           # bản sao riêng, sửa không lan
-    e = ns["_TABLE_STORE"]["pf07"]; ns["_TABLE_STORE"]["pf07"] = (e[0], e[1] - ns["STALE_MAX"] - 10) + tuple(e[2:])
-    assert A._read_table_shared("pf07", ver + 1) == [{"id": 2}] and len(reads) == 3      # quá STALE_MAX (P5b: 1 giờ): đọc lại ngay
+    e = ns["_TABLE_STORE"]["pf07"]; ns["_TABLE_STORE"]["pf07"] = (e[0], e[1] - 1000) + tuple(e[2:])
+    assert A._read_table_shared("pf07", ver + 1) == [{"id": 2}] and len(reads) == 3      # quá 10 phút: đọc lại ngay
     ns["_TABLE_STORE"]["pf07"] = ns["_TABLE_STORE"]["pf07"][:3] + ("epoch-cu",)
     A._read_table_shared("pf07", ver + 1); assert len(reads) == 4                         # ↻ Làm mới (đổi epoch): đọc lại ngay
