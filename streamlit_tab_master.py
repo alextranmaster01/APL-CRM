@@ -930,12 +930,7 @@ def render(
                         df_i = df_i[mask]
 
                 # 4. Hiển thị bảng (Requirement: Tăng chiều cao > 20 dòng)
-                st.dataframe(
-                    df_i, 
-                    width="stretch", 
-                    hide_index=True, 
-                    height=800  # ~25-30 dòng
-                )
+                paged_df(df_i, "import_master", width="stretch", hide_index=True, height=800)   # PA1/P5: 1.500+ dòng -> 200 dòng/trang
             except Exception as e:
                 st.info(f"Chưa có dữ liệu hoặc đang tải... ({e})")
 
