@@ -61,7 +61,7 @@ def render(
                    f"Chi tiết: {str(e)[:150]}")
     if _drive_err:
         st.error("Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn.")
-        with st.expander("Cách khắc phục Google Drive TEST", expanded=True):
+        with st.expander("Cách khắc phục Google Drive TEST", expanded=False):
             st.write("Streamlit Cloud → apl-crm-test → Settings → Secrets → mục [google_oauth].")
             st.write("Đối chiếu `client_id` + `client_secret` cùng OAuth Web Client đã dùng cấp `refresh_token` từ OAuth Playground. Tài khoản Gmail phải là tài khoản TEST được cấp quyền.")
             st.caption(f"Thông tin chẩn đoán: {_drive_err}")

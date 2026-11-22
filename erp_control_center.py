@@ -34,7 +34,7 @@ def _navigate(st, page, entry=None):
     st.rerun()
 
 
-def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors=(), drive_error="", my_customers=(), search=None):
+def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors=(), drive_error="", my_customers=(), search=None, po_steps=None):
     pages = tuple(pages)
     actions = action_queue(alerts, pages)
     by_id = {identity(a): a for a in actions}
@@ -161,6 +161,10 @@ def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors
                     st.caption(f"{parts['partner']} · {parts['due']} · Mức: {parts['priority']}")
                     st.write(f"**Cần làm:** {parts['next']}.")
                     st.caption(f"Nơi xử lý: {parts['owner']}. Thiếu bằng chứng không đồng nghĩa đã hoàn tất.")
+                    _steps = po_steps(parts["po"]) if po_steps else None   # 22/11: bấm 1 việc -> hiện luôn tiến độ 8 bước của PO đó (chỉ đọc)
+                    if _steps:
+                        import erp_ui_kit as UIK
+                        UIK.timeline(st, f"Tiến độ PO {parts['po']}", _steps, horizontal=True)
                     c_action, c_hub, c_close = st.columns([1.8, 1.8, 0.7], gap="small")
                     if c_action.button(f"➡️ Xử lý tại {parts['owner']}",
                                        key="erp_action_" + str(abs(hash(key))), type="primary", width="stretch"):

@@ -12260,6 +12260,11 @@ def render_supplier_payments(one=False):
                f"Dự kiến: {to_float(selected.get('amount_vnd_est')):,.0f} VND · "
                f"Ngoại tệ: {to_float(selected.get('amount_fc')):,.2f} {safe_str(selected.get('currency'))}. "
                "Ngay cả khi VND dự kiến trống, phải nhập VND thực tế trên sao kê.")
+    import erp_ui_kit as UIK   # 22/11 khung tiến độ đợt trả NCC (anh Alex chọn): Đến hạn → Đã trả, chỉ đọc ngày đã lưu
+    _sd = parse_date(selected.get("due_date"))
+    UIK.timeline(st, "Tiến độ đợt trả NCC", [("Lên lịch trả", safe_str(selected.get("stage")), "done"),
+                 ("Đến hạn", safe_str(selected.get("due_date")), "bad" if _sd and _sd < vn_now().date() else "doing"),
+                 ("Đã trả", "", "todo")], horizontal=True)
     with st.form(f"suppay_direct_{rid}"):
         f1, f2 = grid_row(n=2)
         actual = f1.number_input("① VND THỰC TRẢ *", min_value=0.0, value=0.0,
@@ -14444,7 +14449,17 @@ render_progress_update()
 _role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
 if _nav == "Trung tâm công việc":
     from streamlit_tab_control_center import render as _render_control_center_tab
+    def _cc_po_steps(po):   # 22/11 khung tiến độ PO trong Trung tâm công việc: cùng dữ liệu thanh 8 bước ở Quản lý PO
+        k = po_key(po)
+        if not k: return None
+        for g in cached_po_groups():
+            if po_key(g.get("number")) == k or any(po_key(r.get("po_number")) == k for r in g.get("suppliers") or []):
+                import erp_ui_kit as UIK
+                try: return UIK.flow_steps(po_flow_of(g))
+                except Exception: return None
+        return None
     _render_control_center_tab(
+        po_steps=_cc_po_steps,
         CURRENT_USER=CURRENT_USER,
         MY_CUSTOMERS=MY_CUSTOMERS,
         NAV_PAGES=NAV_PAGES,

@@ -22,6 +22,7 @@ def render(
     supplier_pay_rows,
     trk_line_due,
     vn_now,
+    po_steps=None,
 ):
     from erp_control_center import render_control_center
     from erp_workflow import follow_delivery_alerts
@@ -113,11 +114,15 @@ def render(
             return None
         return _v4_rows(table)
 
-    _v4_errors = tuple(k.removeprefix("_err_") for k in _RUN_CACHE if k.startswith("_err_"))
+    _v4_errors = tuple(k.removeprefix("_err_") for k in _RUN_CACHE if isinstance(k, str) and k.startswith("_err_"))   # 22/11 fix: fetch_rows dùng khoá tuple -> AttributeError
     # Alert bell must still open the exact old control-center group and selected PO.
     if st.session_state.get("_erp_alert_open_group"):
         st.session_state["_v4_full_alerts"] = True
-    render_v4_home(
+    # 22/11 Master-Detail + Single-Task (anh Alex): mở "Tất cả" / chuông -> chỉ còn danh sách chi tiết, ẩn tổng quan
+    if st.session_state.get("_erp_alert_open_group"): st.session_state["_v4_open_all"] = True   # giữ màn chi tiết tới khi bấm ← Quay lại
+    _v4_full = bool(st.session_state.get("_v4_open_all"))
+    if _v4_full: st.session_state["_v4_full_alerts"] = True
+    else: render_v4_home(
         st=st, user=CURRENT_USER, pages=NAV_PAGES, alerts=_erp_alerts,
         customer_orders=_v4_customer_orders, history=_v4_history,
         payments=_v4_payments, supplier_payments=_v4_supplier_pay,
@@ -131,13 +136,14 @@ def render(
     # Preserve the proven warning→row→owner flow, without making the home screen
     # another giant form. Never nest expanders (unsupported by Streamlit).
     if st.session_state.get("_v4_full_alerts") or st.session_state.get("_v4_open_all"):
-        st.markdown("### Chi tiết công việc · mở đúng hồ sơ PO")
-        if st.button("▴ Thu gọn danh sách chi tiết", key="v4_close_full_alerts"):
+        if st.button("← Quay lại tổng quan (Esc)", key="v4_close_full_alerts"):
             st.session_state["_v4_full_alerts"] = False; st.session_state.pop("_v4_open_all", None)
             st.rerun()
+        from erp_expenses import _esc_hook
+        _esc_hook(st)
         render_control_center(
             st=st, user=CURRENT_USER, pages=NAV_PAGES, alerts=_erp_alerts,
             customer_po_rows=_v4_customer_orders or [],
             data_errors=_v4_errors, drive_error=_drive_err,
-            my_customers=MY_CUSTOMERS, search=search_box,
+            my_customers=MY_CUSTOMERS, search=search_box, po_steps=po_steps,
         )
