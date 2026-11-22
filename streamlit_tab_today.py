@@ -47,7 +47,7 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
             _render_task_detail(st, open_work_item, labels, work, review)
             return
         st.session_state.pop("_today_peek", None)
-    filters, actions = st.columns([3, 2], gap="small", vertical_alignment="center")
+    filters, actions = st.columns([4, 1.4], gap="small", vertical_alignment="center")
     with actions.container(horizontal=True, horizontal_alignment="right", gap="small"):
         department = st.popover("Bộ phận · " + last_queue)
         tools = st.popover("Thao tác khác")
@@ -58,10 +58,12 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
     grouped = {lv: [row for row in items if row["lv"] == lv] for lv in ("bad", "warn", "info")}
     counts = {"all": len(items) + len(approvals), **{lv: len(rows) for lv, rows in grouped.items()}}
     current_filter = st.session_state.get("_today_filter", "all")
-    filters.radio("Lọc công việc", tuple(labels), index=tuple(labels).index(current_filter),
-             format_func=lambda key: f"{labels[key]} · {counts[key]}", horizontal=True,
-             key="today_filter", label_visibility="collapsed",
-             on_change=lambda: st.session_state.update(_today_filter=st.session_state["today_filter"]))
+    st.html(MW_CSS)
+    with filters.container(key="mw_filter_tiles"):
+        st.radio("Lọc công việc", tuple(labels), index=tuple(labels).index(current_filter),
+                 format_func=lambda key: f"{labels[key]} · {counts[key]}", horizontal=True,
+                 key="today_filter", label_visibility="collapsed",
+                 on_change=lambda: st.session_state.update(_today_filter=st.session_state["today_filter"]))
     current_filter = st.session_state.get("_today_filter", "all")
 
     with tools:
@@ -89,28 +91,122 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
                for i, row in enumerate(rows)]
     quote_rows = approvals[:30] if current_filter == "all" else []
     if not entries and not quote_rows:
-        st.caption("Không có việc khớp bộ lọc.")
+        st.markdown('<div class="mw-empty">Không có việc khớp bộ lọc.</div>', unsafe_allow_html=True)
         return
 
-    with st.container():
-        cols = st.columns([2.1, 1.3, 1])
-        for col, label in zip(cols, ("Việc cần làm", "Hồ sơ / Đối tác", "Mức ưu tiên")):
-            col.caption(label)
-        for lv, i, row in entries:
-            name, record, priority = st.columns([2.1, 1.3, 1], vertical_alignment="center")
-            name.button(row["Việc"], key=f"mw_action_{lv}_{i}", width="stretch",
-                        on_click=st.session_state.update, kwargs={"_today_peek": _task_identity(row)})
-            record.text(f"{row['PO']} · {row['Đối tác']}")
-            priority.caption(labels[lv])
-        for i, q in enumerate(quote_rows):
-            name, record, priority = st.columns([2.1, 1.3, 1], vertical_alignment="center")
-            name.button("Báo giá chờ duyệt", key=f"today_quote_review_{i}", width="stretch",
-                        on_click=st.session_state.update, kwargs={"_today_peek": ("approval", q["customer"], q["quote_no"])})
-            record.text(f"{q['quote_no']} · {q['customer']}")
-            priority.caption("Chờ duyệt")
-        if len(approvals) > len(quote_rows) and current_filter == "all":
-            st.caption(f"… còn {len(approvals) - len(quote_rows)} báo giá cũ hơn.")
+    # Group by task type ("Giao khách quá hạn", "Trả NCC"...), most urgent groups first.
+    groups = {}
+    for lv, i, row in entries:
+        groups.setdefault(_task_type(row["Việc"]), []).append((lv, i, row))
+    rank = {"bad": 0, "warn": 1, "info": 2}
+    ordered = sorted(groups.items(), key=lambda item: (min(rank[lv] for lv, _, _ in item[1]), -len(item[1])))
+    cards = [(name, rows) for name, rows in ordered]
+    if quote_rows:
+        cards.insert(0, ("Báo giá chờ duyệt", None))
+    # Two balanced columns: each card goes to the column with fewer visible rows (no gaps).
+    columns, heights = st.columns(2, gap="small"), [0, 0]
+    for name, rows in cards:
+        size = min(len(rows if rows is not None else quote_rows), GROUP_SIZE) + 2
+        side = heights.index(min(heights))
+        heights[side] += size
+        with columns[side].container(border=True, key=f"mw_group_{_slug(name)}"):
+            if rows is None:
+                _render_quote_group(st, quote_rows, approvals)
+            else:
+                _render_task_group(st, labels, name, rows)
 
+
+def _task_type(text):
+    import re
+    head = str(text).split(" · ", 1)[0]
+    return re.sub(r"\s*\(.*?\)", "", head).strip() or "Việc khác"
+
+
+def _slug(name):
+    import re, unicodedata
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", plain.lower()).strip("_") or "x"
+
+
+GROUP_SIZE = 3
+TONE = {"bad": "bad", "warn": "warn", "info": "info"}
+
+
+def _group_head(st, name, chips):
+    st.markdown(f'<div class="mw-group-h"><b>{_esc(name)}</b><span>{chips}</span></div>', unsafe_allow_html=True)
+
+
+def _render_task_group(st, labels, name, rows):
+    counts = {lv: sum(1 for r in rows if r[0] == lv) for lv in ("bad", "warn", "info")}
+    chips = "".join(f'<i class="mw-chip {TONE[lv]}">{labels[lv]} {n}</i>' for lv, n in counts.items() if n)
+    _group_head(st, name, chips)
+    more_key = f"_mw_more_{_slug(name)}"
+    shown = rows if st.session_state.get(more_key) else rows[:GROUP_SIZE]
+    for lv, i, row in shown:
+        detail = str(row["Việc"]).split(" · ", 1)[1] if " · " in str(row["Việc"]) else ""
+        text, action = st.columns([4.2, 1], vertical_alignment="center")
+        text.markdown(f'<div class="mw-row"><i class="mw-dot {TONE[lv]}"></i><span class="mw-po">{_esc(row["PO"])}</span>'
+                      f'<span class="mw-partner">{_esc(row["Đối tác"])}</span><span class="mw-detail {TONE[lv]}">{_esc(detail)}</span></div>',
+                      unsafe_allow_html=True)
+        action.button("Mở →", key=f"mw_action_{lv}_{i}", type="tertiary",
+                      on_click=st.session_state.update, kwargs={"_today_peek": _task_identity(row)})
+    if len(rows) > GROUP_SIZE:
+        expanded = bool(st.session_state.get(more_key))
+        st.button("Thu gọn" if expanded else f"Xem thêm {len(rows) - GROUP_SIZE} việc", key=f"mw_more_{_slug(name)}",
+                  type="tertiary", on_click=st.session_state.update, kwargs={more_key: not expanded})
+
+
+def _render_quote_group(st, quote_rows, approvals):
+    _group_head(st, "Báo giá chờ duyệt", f'<i class="mw-chip warn">Chờ duyệt {len(approvals)}</i>')
+    for i, q in enumerate(quote_rows[:GROUP_SIZE] if not st.session_state.get("_mw_more_quotes") else quote_rows):
+        text, action = st.columns([4.2, 1], vertical_alignment="center")
+        text.markdown(f'<div class="mw-row"><i class="mw-dot warn"></i><span class="mw-po">{_esc(q["quote_no"])}</span>'
+                      f'<span class="mw-partner">{_esc(q["customer"])}</span><span class="mw-detail">lãi {q["pct"]:.2f}%</span></div>',
+                      unsafe_allow_html=True)
+        action.button("Mở →", key=f"today_quote_review_{i}", type="tertiary",
+                      on_click=st.session_state.update, kwargs={"_today_peek": ("approval", q["customer"], q["quote_no"])})
+    if len(quote_rows) > GROUP_SIZE:
+        expanded = bool(st.session_state.get("_mw_more_quotes"))
+        st.button("Thu gọn" if expanded else f"Xem thêm {len(quote_rows) - GROUP_SIZE} báo giá", key="mw_more_quotes",
+                  type="tertiary", on_click=st.session_state.update, kwargs={"_mw_more_quotes": not expanded})
+    if len(approvals) > len(quote_rows):
+        st.caption(f"… còn {len(approvals) - len(quote_rows)} báo giá cũ hơn.")
+
+
+def _esc(value):
+    import html
+    return html.escape(str(value), quote=True)
+
+
+MW_CSS = """
+<style id="apl-my-work-v2">
+.st-key-mw_filter_tiles [role=radiogroup]{gap:10px !important;flex-wrap:wrap;}
+.st-key-mw_filter_tiles [role=radiogroup] label{min-width:140px;padding:9px 16px !important;border-radius:12px;border:1px solid rgba(187,231,255,.22);
+ background:var(--sti-glass, rgba(15,46,62,.88));margin:0 !important;}
+.st-key-mw_filter_tiles [role=radiogroup] label > div:first-child{display:none !important;}
+.st-key-mw_filter_tiles [role=radiogroup] label p{font-size:14px !important;color:#C3D2E2 !important;white-space:nowrap;}
+.st-key-mw_filter_tiles [role=radiogroup] label:has(input:checked){border-color:#2F9BFF;box-shadow:0 0 0 1px #2F9BFF inset;}
+.st-key-mw_filter_tiles [role=radiogroup] label:has(input:checked) p{color:#F6FAFF !important;font-weight:600;}
+.mw-group-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;font-size:15.5px;color:#EAF2FB;}
+.mw-chip{font-style:normal;font-size:11.5px;padding:1px 8px;border-radius:999px;margin-left:6px;border:1px solid;white-space:nowrap;}
+.mw-chip.bad{color:#F45D67;border-color:rgba(244,93,103,.55);background:rgba(244,93,103,.12);}
+.mw-chip.warn{color:#F4C46A;border-color:rgba(244,196,106,.55);background:rgba(244,196,106,.12);}
+.mw-chip.info{color:#8FD0FF;border-color:rgba(47,155,255,.55);background:rgba(47,155,255,.12);}
+.mw-row{display:flex;align-items:center;gap:10px;font-size:13px;color:#EAF2FB;min-width:0;}
+.mw-dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px;}
+.mw-dot.bad{background:#F45D67}.mw-dot.warn{background:#F4C46A}.mw-dot.info{background:#2F9BFF}
+.mw-po{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%;}
+.mw-partner{color:#C3D2E2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.mw-detail{margin-left:auto;white-space:nowrap;font-size:12px;color:#C3D2E2;}
+.mw-detail.bad{color:#F45D67}.mw-detail.warn{color:#F4C46A}
+[class*="st-key-mw_group_"]{padding:10px 14px !important;}
+[class*="st-key-mw_group_"] [data-testid=stVerticalBlock]{gap:2px !important;}
+[class*="st-key-mw_group_"] button[kind=tertiary]{min-height:26px !important;padding:0 6px !important;margin:0 !important;}
+[class*="st-key-mw_group_"] [data-testid=stHorizontalBlock]{align-items:center !important;}
+[class*="st-key-mw_group_"] [data-testid=stHorizontalBlock] [data-testid=stColumn]:last-child{display:flex;justify-content:flex-end;}
+.mw-empty{color:#C3D2E2;padding:12px 0;}
+</style>
+"""
 
 
 def _render_task_detail(st, open_work_item, labels, work, review):

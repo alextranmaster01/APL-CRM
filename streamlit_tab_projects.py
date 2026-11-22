@@ -81,9 +81,10 @@ def render(
             a6, a7 = grid_row(2, 1, n=3)
             n_next = a6.text_input("Bước tiếp theo", placeholder="vd: Khảo sát hiện trạng máy")
             n_due = a7.date_input("Hạn", value=None, format="DD/MM/YYYY")
-            n_img = st.file_uploader("Ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
-            n_docs = st.file_uploader("Tài liệu (bản vẽ, ảnh hiện trạng, yêu cầu KH…)", accept_multiple_files=True)
-            n_watch = st.checkbox("📌 Cả team theo dõi")
+            with st.expander("Thêm · ảnh, tài liệu, theo dõi chung", expanded=False):
+                n_img = st.file_uploader("Ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
+                n_docs = st.file_uploader("Tài liệu (bản vẽ, ảnh hiện trạng, yêu cầu KH…)", accept_multiple_files=True)
+                n_watch = st.checkbox("📌 Cả team theo dõi")
             if st.form_submit_button("💾 Tạo dự án", type="primary"):
                 codes = [safe_str(p.get("project_code")).upper() for p in _prj_all]
                 code = safe_str(n_code).strip().upper() or prj_next_code(codes, _today)
@@ -194,15 +195,19 @@ def render(
         _esc_hook(st)
         sel = safe_str(P.get("project_code"))
         _folder = safe_str(P.get("project_docs"))
-        st.markdown(f"#### {_esc(safe_str(P.get('project_name')))} <span style='font-size:.8em;opacity:.7'>({_esc(sel)} · {_esc(prj_stage(P))})</span>", unsafe_allow_html=True)
+        _prj_bar.markdown(f"<div style='font-size:18px;font-weight:600;line-height:1.3'>{_esc(safe_str(P.get('project_name')))} "
+                          f"<span style='font-size:.75em;opacity:.7;font-weight:400'>{_esc(sel)} · {_esc(prj_stage(P))}</span></div>", unsafe_allow_html=True)
         labels = ["📋 Tổng quan", "📝 Nhật ký", "🧩 Hạng mục nháp", "⏳ Thực hiện"] + (["💸 Chi phí"] if _is_gd else [])
-        active = st.radio("Nội dung dự án", labels, horizontal=True, key="_prj_detail_tab", label_visibility="collapsed")
+        with st.container(key="subtab_prj_detail", width="content"):   # same tab look as other sub-tabs
+            active = st.radio("Nội dung dự án", labels, horizontal=True, key="_prj_detail_tab", label_visibility="collapsed")
 
         # ---------- TỔNG QUAN ----------
         if active == labels[0]:
             if _is_gd and P.get("budget_vnd") not in (None, ""):
                 st.caption(f"Ngân sách: {fmt_num(to_float(P['budget_vnd']))} VND")
-            l, r = st.columns([1, 3])
+            has_side = (safe_str(P.get("project_image")).startswith("http") or _folder.startswith("http")
+                        or safe_str(P.get("quote_refs")) or safe_str(P.get("po_refs")))
+            l, r = st.columns([1, 3]) if has_side else (st.container(), st.container())
             with l:
                 if safe_str(P.get("project_image")).startswith("http"): st.image(drive_img_url(P.get("project_image"), 600), width="stretch")
                 if _folder.startswith("http"): st.link_button("📂 Thư mục tài liệu (Drive)", _folder, width="stretch")
@@ -222,10 +227,12 @@ def render(
                 b6, b7 = grid_row(2, 1, n=3)
                 e_next = b6.text_input("Bước tiếp theo", safe_str(P.get("next_action")))
                 e_due = b7.date_input("Hạn", value=parse_date(P.get("next_due")), format="DD/MM/YYYY")
-                e_close = st.text_input("Kết quả / lý do đóng (khi Thắng / Thua / Hoãn)", safe_str(P.get("close_note")))
-                e_watch = st.checkbox("📌 Cả team theo dõi", value=P.get("watch") in (True, "true", 1))
-                e_img = st.file_uploader("Đổi ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
-                e_docs = st.file_uploader("Thêm tài liệu", accept_multiple_files=True)
+                with st.expander("Thêm · kết quả đóng, ảnh, tài liệu, theo dõi chung"
+                                 + (" · đang có kết quả" if safe_str(P.get("close_note")) else ""), expanded=False):
+                    e_close = st.text_input("Kết quả / lý do đóng (khi Thắng / Thua / Hoãn)", safe_str(P.get("close_note")))
+                    e_watch = st.checkbox("📌 Cả team theo dõi", value=P.get("watch") in (True, "true", 1))
+                    e_img = st.file_uploader("Đổi ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
+                    e_docs = st.file_uploader("Thêm tài liệu", accept_multiple_files=True)
                 if st.form_submit_button("💾 Lưu", type="primary"):
                     new = {"project_name": e_name.strip(), "customer_name": safe_str(e_cust), "ptype": e_type, "stage": e_stage,
                            "owner": safe_str(e_owner), "next_action": e_next.strip(), "next_due": e_due.isoformat() if e_due else "",
@@ -254,7 +261,8 @@ def render(
                         st.session_state["_prj_msg"] = "Đã lưu dự án."
                     st.rerun()
             if can("danger"):
-                with st.popover("🗑 Xoá dự án"):
+                with _prj_actions.popover("Thao tác khác"):
+                    st.markdown("**🗑 Xoá dự án**")
                     st.warning("Xoá VĨNH VIỄN dự án + nhật ký + hạng mục + task + chi phí. Thường chỉ cần chuyển giai đoạn sang Đóng.")
                     _pw = st.text_input("Mật khẩu của bạn", type="password", key=f"prj_del_pw_{sel}")
                     if st.button("Xoá vĩnh viễn", key=f"btn_prj_del_{sel}", type="primary"):
@@ -413,12 +421,12 @@ def render(
                     _exp_rows = _rd_exp(supabase)
                 except Exception: _exp_rows = []
                 _bva = budget_vs_actual(P, fetch_all_rows("db_supplier_orders"), _exp_rows)
-                st.markdown("**Ngân sách vs thực tế** <small>(PO NCC + chi phí công ty theo PO khách của dự án)</small>", unsafe_allow_html=True)
-                b1, b2, b3, b4 = st.columns(4)
-                b1.metric("Ngân sách", fmt_num(float(_bva["budget"]))); b2.metric("Thực tế", fmt_num(float(_bva["actual"])))
-                b3.metric("Chênh lệch", fmt_num(float(_bva["diff"]))); b4.metric("% sử dụng", pct_text(_bva["pct"]))
                 if _bva["level"] == "bad": st.error(f"Vượt ngân sách: đã dùng {pct_text(_bva['pct'])}.")
                 elif _bva["level"] == "warn": st.warning(f"Sắp hết ngân sách: đã dùng {pct_text(_bva['pct'])}.")
+                with st.expander(f"Ngân sách vs thực tế · đã dùng {pct_text(_bva['pct'])} (PO NCC + chi phí công ty theo PO khách)", expanded=False):
+                    b1, b2, b3, b4 = st.columns(4)
+                    b1.metric("Ngân sách", fmt_num(float(_bva["budget"]))); b2.metric("Thực tế", fmt_num(float(_bva["actual"])))
+                    b3.metric("Chênh lệch", fmt_num(float(_bva["diff"]))); b4.metric("% sử dụng", pct_text(_bva["pct"]))
                 if _bva["sources"]:
                     with st.popover(f"Nguồn thực tế ({len(_bva['sources'])} dòng)"):
                         st.dataframe(pd.DataFrame([{"Nguồn": a, "Chứng từ": b, "Số tiền (VND)": float(c)} for a, b, c in _bva["sources"]]),
