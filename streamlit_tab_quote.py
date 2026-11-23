@@ -1520,6 +1520,30 @@ def _render():
                 st.toast(f"🎯 Đã tính giá theo LN {target_pct:.0f}%", icon="🎯")
                 st.rerun()
     if st.session_state.get("quote_msg"): st.warning(st.session_state.pop("quote_msg"))
+    def save_quote_draft():
+        # Save committed fields even before the first line of the quote is entered.
+        if (not st.session_state.quote_df.empty or cust_name or quote_no or entity
+                or st.session_state.get(quote_draft_slot(quote_mode))):
+            try:
+                draft_payload = json.dumps({"rows": json.loads(st.session_state.quote_df.to_json(orient="records", force_ascii=False)),
+                                            "params": dict(params), "nondeduct": nondeduct, "input_source": q_input_source,
+                                            "inputs": {k: st.session_state[k] for k in _draft_inputs if k in st.session_state},
+                                            "customer": cust_name, "quote_no": quote_no, "mode": quote_mode,
+                                            "entity": entity, "warranty": warranty, "owner": CURRENT_USER.get("username", "")}, ensure_ascii=False)
+                h = hash(draft_payload)
+                if st.session_state.pop("_skip_draft_once", False): st.session_state["_draft_saved_hash"] = h
+                if st.session_state.get("_draft_saved_hash") != h:
+                    rec = {"draft_key": draft_key(), "customer": cust_name, "quote_no": quote_no, "quote_mode": quote_mode,
+                           "data": draft_payload, "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+                    existing = supabase.table("crm_quote_drafts").select("draft_key").eq("draft_key", rec["draft_key"]).limit(1).execute().data
+                    if existing: db_update("crm_quote_drafts", rec, "draft_key", rec["draft_key"])
+                    else: db_insert("crm_quote_drafts", [rec])
+                    _bump("crm_quote_drafts")
+                    st.session_state["_draft_saved_hash"] = h
+                if st.session_state.get(quote_draft_slot(quote_mode)): st.caption("💾 Bản nháp đã lưu")
+            except Exception as e:
+                st.caption(f"(Chưa lưu được nháp: {str(e)[:120]})")
+
     # 5. ONE QUOTATION WORKSHEET
     # A Streamlit fragment can briefly run newer code with the previous app globals.
     target_columns = (TARGET_TYPE_COL, TARGET_PRICE_COL) if "TARGET_TYPE_COL" in globals() else ()
@@ -1951,6 +1975,8 @@ def _render():
         after = synced.to_json(orient="records", force_ascii=False)
         if before != after:
             st.session_state.quote_df = synced
+            save_quote_draft()
+            rerun_local(st)
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
 
@@ -2521,26 +2547,4 @@ def _render():
                     st.session_state.pop("_q_overwrite_ask", None)
                     st.session_state["_quote_saved_msg"] = "Không lưu gì thêm – dữ liệu đã có sẵn."; rerun_local(st)
 
-    # --- TỰ ĐỘNG LƯU NHÁP: đang làm dở mà F5 / tắt trình duyệt / mất mạng không mất báo giá ---
-    # Save committed fields even before the first line of the quote is entered.
-    if (not st.session_state.quote_df.empty or cust_name or quote_no or entity
-            or st.session_state.get(quote_draft_slot(quote_mode))):
-        try:
-            draft_payload = json.dumps({"rows": json.loads(st.session_state.quote_df.to_json(orient="records", force_ascii=False)),
-                                        "params": dict(params), "nondeduct": nondeduct, "input_source": q_input_source,
-                                        "inputs": {k: st.session_state[k] for k in _draft_inputs if k in st.session_state},
-                                        "customer": cust_name, "quote_no": quote_no, "mode": quote_mode,
-                                        "entity": entity, "warranty": warranty, "owner": CURRENT_USER.get("username", "")}, ensure_ascii=False)
-            h = hash(draft_payload)
-            if st.session_state.pop("_skip_draft_once", False): st.session_state["_draft_saved_hash"] = h
-            if st.session_state.get("_draft_saved_hash") != h:
-                rec = {"draft_key": draft_key(), "customer": cust_name, "quote_no": quote_no, "quote_mode": quote_mode,
-                       "data": draft_payload, "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-                existing = supabase.table("crm_quote_drafts").select("draft_key").eq("draft_key", rec["draft_key"]).limit(1).execute().data
-                if existing: db_update("crm_quote_drafts", rec, "draft_key", rec["draft_key"])
-                else: db_insert("crm_quote_drafts", [rec])
-                _bump("crm_quote_drafts")
-                st.session_state["_draft_saved_hash"] = h
-            if st.session_state.get(quote_draft_slot(quote_mode)): st.caption("💾 Bản nháp đã lưu")
-        except Exception as e:
-            st.caption(f"(Chưa lưu được nháp: {str(e)[:120]})")
+    save_quote_draft()
