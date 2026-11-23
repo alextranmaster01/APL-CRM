@@ -1,10 +1,11 @@
 "use client";
 import { toFloat } from "@/lib/num";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, entityQuoteNo, ENTITIES, Line, Params, applyTarget, roundPrice, pctStr } from "@/lib/quoteCalc";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Calc, calcLine, evalOnLine, isFormula, resolveLine, DEFAULT_PARAMS, emptyLine, ENTITIES, Line, Params, applyTarget, roundPrice, pctStr } from "@/lib/quoteCalc";
 import { headKey, isTotalRow, parsePaste, parseTSV } from "@/lib/pasteRows";
 import { saveQuoteAction, suggestNoAction, lookupKho, linkCustAction, matchAction, newBuyAction, newBuySaveAction } from "@/app/(app)/quotes/new/actions";
 
+type NumericParam = Exclude<keyof Params, "cit_on_sales">;
 const n0 = (v: number) => Math.round(v).toLocaleString("vi-VN");
 const inp = "w-full rounded-lg border border-white/10 bg-midnight/60 px-2 py-1.5 outline-none focus:border-cyan";
 const DRAFT = "apl_quote_draft";
@@ -32,7 +33,7 @@ const FULL: Col[] = [{ k: "code", l: "Part number/ code", w: "w-36" }, { k: "nam
   { k: "pct", l: "Profit (%)", w: "w-20", cost: true, out: pct }, { k: "supplier", l: "NCC", w: "w-28" }, { k: "leadtime", l: "Leadtime", w: "w-24" }];
 
 type Init = { customer: string; quoteNo: string; entity: string; warranty: string; params: Params; lines: Line[]; service?: boolean; project?: { code: string; name: string; ids: unknown[] } } | null;
-export default function QuoteEditor({ customers, suppliers = [], codes = {}, defaultRate, seeCost, init }: { customers: string[]; suppliers?: string[]; codes?: Record<string, string>; defaultRate: number; seeCost: boolean; init: Init }) {
+export default function QuoteEditor({ customers, suppliers = [], codes = {}, defaultRate, seeCost, init, draftScope }: { draftScope: string; customers: string[]; suppliers?: string[]; codes?: Record<string, string>; defaultRate: number; seeCost: boolean; init: Init }) {
   const [customer, setCustomer] = useState(""), [entity, setEntity] = useState(""), [quoteNo, setQuoteNo] = useState(""), [warranty, setWarranty] = useState(WARRANTY_DEFAULT);
   const [params, setParams] = useState<Params>({ ...DEFAULT_PARAMS, rate: defaultRate });
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
@@ -46,15 +47,61 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const [prj, setPrj] = useState<{ code: string; name: string; ids: unknown[] } | null>(null);
   const [full, setFull] = useState(false), [ver, setVer] = useState(0), [wOther, setWOther] = useState(false);   // bảo hành "Khác" -> ô tự điền   // đổi khi nạp báo giá cũ / nháp -> ô cấu hình hiện đúng số đã lưu
 
-  // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
-  useEffect(() => { if (init) { setCustomer(init.customer); setEntity(init.entity); setQuoteNo(init.quoteNo); setWarranty(init.warranty || WARRANTY_DEFAULT); setService(!!init.service); setCategory(init.lines.find((l) => l.category)?.category || (init.service ? "Service" : "Spare Part"));
-    setParams({ ...DEFAULT_PARAMS, ...init.params, rate: init.params.rate || defaultRate }); setLines(init.lines.length ? init.lines : [emptyLine()]); setPrj(init.project ?? null); setVer((v) => v + 1); return; }
-    try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (d?.lines?.length) { setCustomer(d.customer ?? ""); setEntity(d.entity ?? ""); setQuoteNo(d.quoteNo ?? ""); setWarranty(d.warranty || WARRANTY_DEFAULT); setService(!!d.service); setCategory(d.category || d.lines.find((l: Line) => l.category)?.category || "Spare Part"); setParams({ ...DEFAULT_PARAMS, ...d.params }); setLines(d.lines); setVer((v) => v + 1); } } catch {} }, [init, defaultRate]);
-  useEffect(() => { try { localStorage.setItem(DRAFT, JSON.stringify({ customer, entity, quoteNo, warranty, service, category, params, lines })); } catch {} }, [customer, entity, quoteNo, warranty, service, category, params, lines]);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftError, setDraftError] = useState(false);
+  const draftKey = `${DRAFT}:${draftScope}`;
 
-  const calc = useMemo(() => lines.map((l) => calcLine(l, params)), [lines, params]);
+  // Nháp tự lưu trong trình duyệt (mất mạng / tải lại trang không mất bảng)
+  useEffect(() => {
+    if (draftReady) return;
+    let draft;
+    try {
+      const raw = localStorage.getItem(draftKey) ?? (!init ? localStorage.getItem(DRAFT) : null);
+      draft = JSON.parse(raw ?? "null");
+    } catch {
+      setDraftError(true);
+    }
+    const data = draft ?? init;
+    if (data) {
+      setCustomer(data.customer ?? "");
+      setEntity(data.entity ?? "");
+      setQuoteNo(data.quoteNo ?? "");
+      setWarranty(data.warranty ?? WARRANTY_DEFAULT);
+      setWOther(!!data.wOther);
+      setService(!!data.service);
+      setCategory(data.category || data.lines?.find((line: Line) => line.category)?.category || (data.service ? "Service" : "Spare Part"));
+      setParams({ ...DEFAULT_PARAMS, rate: defaultRate, ...data.params });
+      setLines(data.lines?.length ? data.lines : [emptyLine()]);
+      setPrj(data.project ?? null);
+      setTarget(data.target ?? "15");
+      setFAp(data.fAp ?? "");
+      setFUnit(data.fUnit ?? "");
+      setPaste(data.paste ?? null);
+      setFull(!!data.full);
+      setVer((v) => v + 1);
+    }
+    setDraftReady(true);
+  }, [draftReady, draftKey, defaultRate, init]);
+
+  useLayoutEffect(() => {
+    if (!draftReady) return;
+    try {
+      localStorage.setItem(draftKey, JSON.stringify({
+        customer, entity, quoteNo, warranty, wOther, service, category, params, lines,
+        project: prj, target, fAp, fUnit, paste, full,
+      }));
+      if (!init) localStorage.removeItem(DRAFT);
+      setDraftError(false);
+    } catch {
+      setDraftError(true);
+    }
+  }, [draftReady, draftKey, init, customer, entity, quoteNo, warranty, wOther, service, category, params, lines, prj, target, fAp, fUnit, paste, full]);
+
+  const activeParams = useMemo(() => ({ ...params, cit_on_sales: service && !!params.cit_on_sales }), [params, service]);
+
+  const calc = useMemo(() => lines.map((l) => calcLine(l, activeParams)), [lines, activeParams]);
   const tot = calc.reduce((a, c) => ({ total: a.total + c.total, profit: a.profit + c.profit, cost: a.cost + c.btotal }), { total: 0, profit: 0, cost: 0 });
-  const summary = ([["rate", "Tỷ giá", ""], ["tax", "Thuế NK", "%"], ["vat", "VAT", "%"], ["end", "End user", "%"], ["buy", "Buyer", "%"], ["pay", "Payback", "%"], ["mgmt", "Quản lý", "%"], ["trans", "Vận chuyển", ""]] as [keyof Params, string, string][])
+  const summary = ([["rate", "Tỷ giá", ""], ["tax", "Thuế NK", "%"], ["vat", "VAT", "%"], ["end", "End user", "%"], ["buy", "Buyer", "%"], ["pay", "Payback", "%"], ["mgmt", "Quản lý", "%"], ["trans", "Vận chuyển", ""]] as [NumericParam, string, string][])
     .filter(([k]) => params[k]).map(([k, l, u]) => `${l} ${params[k].toLocaleString("vi-VN")}${u}`).join(" · ");
   const set = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
   // Apply cấu hình chi phí (như Streamlit): ghi % / vận chuyển / tỷ giá xuống TẤT CẢ dòng (đè giá trị riêng từng dòng) -> bảng tính lại ngay
@@ -62,7 +109,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
     setLines((ls) => ls.map((l) => ({ ...l, category, end: v(params.end), buyer: v(params.buy), tax: v(params.tax), vatPct: v(params.vat), mgmt: v(params.mgmt), pay: v(params.pay), ship: v(params.trans),
       ...(params.rate > 0 && toFloat(l.rmb) > 0 ? { rate: String(params.rate) } : {}) })));
     setMsg({ ok: true, t: `Đã áp cấu hình chi phí cho ${lines.length} dòng${summary ? ` (${summary})` : ""}.` }); };
-  const P = (k: keyof Params, v: string) => setParams((p) => ({ ...p, [k]: Number(v.replace(/[^\d.]/g, "")) || 0 }));
+  const P = (k: NumericParam, v: string) => setParams((p) => ({ ...p, [k]: Number(v.replace(/[^\d.]/g, "")) || 0 }));
   // Apply AP / Apply Unit (giống Streamlit): công thức không tự tham chiếu -> giữ công thức trong ô (liên kết như Excel); tự tham chiếu -> ghi số
   // Ô có công thức (=BUY*1.2): đang sửa thì hiện công thức, Enter / rời ô thì hiện kết quả (như Excel)
   const showCell = (l: Line, rl: Line, i: number, k: string) => { const raw = (l as any)[k] ?? ""; if (foc === `${i}:${k}` || !isFormula(raw)) return raw;
@@ -108,17 +155,16 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
       return { ...l, [k]: self ? String(k === "price" ? roundPrice(v, params.round_step) : v) : fx }; }));   // Streamlit: giữ đủ số lẻ, Unit làm tròn theo cấu hình
     setMsg(bad ? { ok: false, t: `Công thức ${k === "ap" ? "AP" : "giá bán"} không hợp lệ ở ${bad} dòng — giữ giá cũ.` } : { ok: true, t: `✨ Đã áp dụng công thức ${k === "ap" ? "AP" : "Unit Price"} cho ${n} dòng.` }); };
   const applyMargin = () => { let fail = 0;
-    setLines(lines.map((l) => { if (!(l.code || l.name || l.specs)) return l; const r = applyTarget(l, params, Number(target) || 0); if (!r) { fail++; return l; }
+    setLines(lines.map((l) => { if (!(l.code || l.name || l.specs)) return l; const r = applyTarget(l, activeParams, Number(target) || 0); if (!r) { fail++; return l; }
       return { ...resolveLine(l, params), ap: String(r.ap), ...(r.price != null ? { price: String(r.price) } : {}) }; }));   // Streamlit xóa công thức ô khi tính theo % LN
     setMsg(fail ? { ok: false, t: `${fail} dòng không đạt được % mục tiêu (thiếu giá vốn hoặc giá bán quá thấp).` } : { ok: true, t: `Đã tính giá theo LN ${target}% (dòng có giá bán: giữ giá, tính AP).` }); };
   const save = () => start(async () => {
     setMsg(null);
-    const typed = quoteNo.trim() || (await suggestNoAction());   // để trống -> tự sinh số BGyymmdd-NN
-    const no = entity ? entityQuoteNo(entity, typed) : typed;
-    const r = await saveQuoteAction({ customer, custCode: codes[customer] ?? "", quoteNo: no, entity, warranty, params, service, lines: lines.map((l) => ({ ...l, category })), ...(prj ? { project: { code: prj.code, ids: prj.ids } } : {}) });
+    if (!quoteNo.trim()) return setMsg({ ok: false, t: "Nhập số báo giá hoặc bấm Số tự động." });
+    const r = await saveQuoteAction({ customer, custCode: codes[customer] ?? "", quoteNo, entity, warranty, params, service, lines: lines.map((l) => ({ ...l, category })), ...(prj ? { project: { code: prj.code, ids: prj.ids } } : {}) });
     if (!r.ok) return setMsg({ ok: false, t: (r as any).msg });
-    const x = r as any; setQuoteNo(x.no); if (prj && x.status !== "same") setPrj(null);
-    setMsg({ ok: true, t: (x.status === "same" ? `Báo giá ${x.no} không đổi so với bản mới nhất – không lưu thêm.` : x.status === "rev" ? `Đã lưu bản sửa đổi ${x.no} (${x.n} dòng).` : `Đã lưu báo giá ${x.no} (${x.n} dòng).`) + (prj && x.status !== "same" ? ` Đã gắn vào dự án ${prj.code}.` : "") });
+    const x = r as any; if (prj && x.status !== "same") setPrj(null);
+    setMsg({ ok: true, t: (x.status === "same" ? `Báo giá ${x.no} không đổi so với bản đã lưu – không lưu thêm.` : `Đã lưu báo giá ${x.no} (${x.n} dòng).`) + (prj && x.status !== "same" ? ` Đã gắn vào dự án ${prj.code}.` : "") });
   });
   // Chọn khách / thêm dòng -> tự điền mã nội bộ KH + NCC từ Kho của khách (chỉ ô trống)
   const link = (ls: Line[], cust = customer) => { if (!customers.includes(cust) || !ls.some((l) => l.code || l.code2)) return;
@@ -179,8 +225,11 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const pick = (i: number, k: any) => { setLines((ls) => ls.map((l, j) => (j === i ? { ...l, code: l.code || k.code, name: l.name || k.name, specs: l.specs || k.specs, supplier: k.sup,
     rmb: k.rmb ? String(k.rmb) : l.rmb, buyVnd: !k.rmb && k.vnd ? String(k.vnd) : l.buyVnd, rate: k.rmb && k.vnd ? String(Math.round(k.vnd / k.rmb)) : l.rate } : l))); setLook(null); };
 
+  if (!draftReady) return null;
+
   return (
     <div className="space-y-[1vw]">
+      {draftError && <p role="alert" className="text-bad">Trình duyệt chưa lưu được bản nháp.</p>}
       <div className="flex gap-2">{["🆕 Hàng mới", "🔧 Sửa chữa & Dịch vụ"].map((t, i) => <button key={t} type="button" onClick={() => setService(!!i)}
         className={`rounded-lg px-3 py-1.5 text-sm ${service === !!i ? "bg-electric/70 text-ink" : "border border-white/15"}`}>{t}</button>)}
         {service && <span className="self-center text-xs text-sub">Thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn VND.</span>}</div>
@@ -189,8 +238,17 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
         <label className="text-sm text-sub">Pháp nhân<select value={entity} onChange={(e) => setEntity(e.target.value)} className={`${inp} mt-1 text-ink`}><option value="">(không)</option>{ENTITIES.map((e) => <option key={e}>{e}</option>)}</select></label>
         <label className="text-sm text-sub">Chọn Khách Hàng *<input list="custs" value={customer} onChange={(e) => { setCustomer(e.target.value); link(lines, e.target.value); }} className={`${inp} mt-1 text-ink`} /><datalist id="custs">{customers.map((c) => <option key={c} value={c} />)}</datalist></label>
         <label className="text-sm text-sub">Mã khách hàng<input value={codes[customer] ?? ""} disabled title="Mã định danh trong Master data, tự cập nhật khi chọn khách hàng." className={`${inp} mt-1 text-ink opacity-70`} /></label>
-        <label className="text-sm text-sub">Số Báo Giá<input value={quoteNo} onChange={(e) => setQuoteNo(e.target.value)} placeholder="Để trống = tự sinh số khi lưu" className={`${inp} mt-1 text-ink`} />
-          {entity && quoteNo && <span className="text-xs">Sẽ lưu: {entityQuoteNo(entity, quoteNo)}</span>}</label>
+        <div>
+          <label className="text-sm text-sub">Số Báo Giá<input value={quoteNo} onChange={(e) => setQuoteNo(e.target.value)} className={`${inp} mt-1 text-ink`} /></label>
+          <button type="button" disabled={pending} className="mt-1 text-xs text-cyan" onClick={() => start(async () => {
+            try {
+              const suggested = await suggestNoAction();
+              setQuoteNo((current) => current === quoteNo ? suggested : current);
+            } catch {
+              setMsg({ ok: false, t: "Chưa tạo được số báo giá tự động. Thử lại khi có kết nối." });
+            }
+          })}>Số tự động</button>
+        </div>
         <label className="text-sm text-sub">🛡 Bảo hành<select value={wOther || !WARRANTY_OPTS.includes(warranty) ? OTHER : warranty} onChange={(e) => { const v = e.target.value, o = v === OTHER; setWOther(o); setWarranty(o ? "" : v); }} className={`${inp} mt-1 text-ink`}>{[...WARRANTY_OPTS, OTHER].map((w) => <option key={w}>{w}</option>)}</select>
           {(wOther || !WARRANTY_OPTS.includes(warranty)) && <input autoFocus value={warranty} onChange={(e) => setWarranty(e.target.value)} placeholder="Nhập nội dung bảo hành" className={`${inp} mt-1 text-ink`} />}</label>
       </div>
@@ -198,7 +256,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
         <summary className="cursor-pointer font-semibold">⚙️ Cấu hình chi phí <span className="ml-2 text-sm font-normal text-sub">{summary || "chưa đặt (bấm để mở)"}</span></summary>
         <div key={ver} className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-5 xl:grid-cols-10">
           <label className="text-xs text-sub">Loại hàng<select value={category} onChange={(e) => setCategory(e.target.value)} className={`${inp} mt-1 text-ink`}>{["Spare Part", "Service", "Solution", "Other"].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
-          {([["end", "End user %"], ["buy", "Buyer %"], ["pay", "Payback %"], ["mgmt", "Quản lý %"], ["tax", "Thuế NK %"], ["vat", "VAT chi phí %"], ["trans", "Vận chuyển/dòng"], ["rate", "Tỷ giá RMB"], ["round_step", "Làm tròn giá"]] as [keyof Params, string][]).map(([k, l]) => (
+          {([["end", "End user %"], ["buy", "Buyer %"], ["pay", "Payback %"], ["mgmt", "Quản lý %"], ["tax", "Thuế NK %"], ["vat", "VAT chi phí %"], ["trans", "Vận chuyển/dòng"], ["rate", "Tỷ giá RMB"], ["round_step", "Làm tròn giá"]] as [NumericParam, string][]).map(([k, l]) => (
             <label key={k} className="text-xs text-sub">{l}{k === "vat" ? <select value={params.vat} onChange={(e) => P("vat", e.target.value)} className={`${inp} mt-1 text-ink`}>{[0, 8, 10].map((v) => <option key={v} value={v}>{v}%</option>)}</select>
               : k === "round_step" ? <select value={params.round_step} onChange={(e) => P("round_step", e.target.value)} className={`${inp} mt-1 text-ink`}>{[0, 100, 1000, 10000].map((v) => <option key={v} value={v}>{v ? `lên ${v.toLocaleString("vi-VN")}` : "không"}</option>)}</select>
               : <input defaultValue={params[k] || ""} onChange={(e) => P(k, e.target.value)} className={`${inp} mt-1 text-ink`} />}</label>))}
@@ -211,6 +269,16 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
           <label className="text-xs text-sub">Công thức AP<div className="mt-1 flex gap-1"><input value={fAp} onChange={(e) => setFAp(e.target.value)} placeholder="vd BUY*1.1" title={FHELP} className={`${inp} text-ink`} /><button type="button" onClick={() => applyF("ap", fAp)} className="whitespace-nowrap rounded-lg bg-electric/70 px-3 text-ink">Apply AP</button></div></label>
           <label className="text-xs text-sub">Công thức giá bán (Unit)<div className="mt-1 flex gap-1"><input value={fUnit} onChange={(e) => setFUnit(e.target.value)} placeholder="vd AP*1.2" title={FHELP} className={`${inp} text-ink`} /><button type="button" onClick={() => applyF("price", fUnit)} className="whitespace-nowrap rounded-lg bg-electric/70 px-3 text-ink">Apply Unit</button></div></label>
           <label className="text-xs text-sub">🎯 % lãi mục tiêu<div className="mt-1 flex gap-1"><input value={target} onChange={(e) => setTarget(e.target.value)} className={`${inp} text-ink`} /><button type="button" onClick={applyMargin} className="whitespace-nowrap rounded-lg bg-electric/70 px-3 text-ink" title="Tự tính giá để lãi = % này. Dòng đã có giá bán: giữ giá bán, tính AP.">🎯 Tính giá theo % LN</button></div></label>
+          {service && <label className="col-span-2 text-xs text-sub">Hóa đơn đầu vào
+            <select value={params.cit_on_sales ? "missing" : "present"}
+              onChange={(e) => setParams({ ...params, cit_on_sales: e.target.value === "missing" })} className={`${inp} mt-1 text-ink`}>
+              <option value="present">Có hóa đơn đầu vào</option>
+              <option value="missing">Không có hóa đơn đầu vào</option>
+            </select>
+          </label>}
+          {activeParams.cit_on_sales && <label className="text-xs text-sub">Thuế thu nhập doanh nghiệp %
+            <input type="number" min="0" step="any" value={params.cit} onChange={(e) => P("cit", e.target.value)} className={`${inp} mt-1 text-ink`} />
+          </label>}
         </div>
       </details>
       <div className="glass overflow-x-auto p-3">
@@ -278,6 +346,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
       </div>
       <div className="glass flex flex-wrap items-center gap-6 p-4">
         <div><div className="text-xs text-sub">Tổng giá bán</div><div className="font-display text-2xl font-extrabold">{n0(tot.total)} ₫</div></div>
+        {seeCost && activeParams.cit_on_sales && <div><div className="text-xs text-sub">Thuế thu nhập doanh nghiệp</div><div className="font-display text-2xl font-extrabold">{n0(calc.reduce((sum, row) => sum + row.citV, 0))} ₫</div></div>}
         {seeCost && <><div><div className="text-xs text-sub">Lãi</div><div className={`font-display text-2xl font-extrabold ${tot.profit < 0 ? "text-bad" : "text-ok"}`}>{n0(tot.profit)} ₫</div></div>
           <div><div className="text-xs text-sub">% lãi</div><div className="font-display text-2xl font-extrabold">{tot.total ? ((tot.profit / tot.total) * 100).toFixed(1) : "0"}%</div></div></>}
         <div className="ml-auto flex gap-2">
