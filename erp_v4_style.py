@@ -2211,5 +2211,35 @@ html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer]{opa
 html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer] p{color:rgb(190,204,218) !important}
 html body .stApp.stApp [data-testid=stSidebarCollapseButton] :is(svg,span){color:rgb(255,255,255) !important;fill:rgb(255,255,255) !important}
 html body .stApp.stApp [data-testid=stMain] [data-testid=stRadio] label:has(input:not(:checked)) p{opacity:1 !important}
+/* Opaque surfaces for Dashboard and Việc của tôi, including the layout without Issue. */
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab),
+html body .stApp.stApp [role="tabpanel"]:has(.st-key-subtab_today_queue),
+html body .stApp.stApp .block-container:has(.st-key-subtab_today_queue):not(:has([role="tabpanel"] .st-key-subtab_today_queue)) {
+  background:#0A121D !important;
+  border-radius:12px;
+}
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) :is(div.crm-kpi.crm-kpi, [data-testid="stMetric"], [class*="st-key-card_dash_"], [class*="st-key-dashbox_"]),
+html body .stApp.stApp [role="tabpanel"]:has(.st-key-subtab_today_queue) [data-testid="stExpander"] details,
+html body .stApp.stApp .block-container:has(.st-key-subtab_today_queue):not(:has([role="tabpanel"] .st-key-subtab_today_queue)) [data-testid="stExpander"] details {
+  background:#0F1B29 !important;
+}
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) :is(div.crm-kpi .val, [data-testid="stMetricValue"], .sti-alert-count, .dash-rank-row b) {
+  color:#F6FAFF !important;
+  font-weight:700 !important;
+}
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) :is(.crm-kpi .lbl, .crm-kpi .note, .sti-panel-meta),
+html body .stApp.stApp :is(.st-key-subtab_dash_tab, .st-key-subtab_today_queue) [role="radiogroup"] > label p {
+  color:#DBE8F5 !important;
+  opacity:1 !important;
+}
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) .crm-kpi .note.good {color:#80F3C5 !important;}
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) .crm-kpi .note.warn {color:#FFDB8C !important;}
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) .crm-kpi .note.bad {color:#FFABB6 !important;}
+html body .stApp.stApp [role="tabpanel"]:has(.st-key-subtab_today_queue) [data-testid="stExpander"] summary p,
+html body .stApp.stApp .block-container:has(.st-key-subtab_today_queue):not(:has([role="tabpanel"] .st-key-subtab_today_queue)) [data-testid="stExpander"] summary p {
+  color:#F6FAFF !important;
+  font-weight:700 !important;
+  opacity:1 !important;
+}
 </style>
 """
