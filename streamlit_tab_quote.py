@@ -1022,16 +1022,18 @@ def _render():
             r3 = cols[9]
             st.session_state.setdefault("input_cit", str(st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}"))
             cit_in = r3.text_input("TNDN %", key="input_cit",
-                                   help="Với sửa chữa không có hóa đơn đầu vào, thuế tính trên tổng hóa đơn đầu ra và trừ vào Profit.")
+                                   help="Thuế TNDN được trừ vào Profit của báo giá sửa chữa & dịch vụ.")
             st.session_state["pct_cit"] = cit_in
             params["cit"] = local_parse_money(cit_in)
             params["cit_on_sales"] = is_service and r3.selectbox(
                 "Hóa đơn đầu vào", [False, True], key="q_cit_on_sales",
                 format_func=lambda missing: "Không có hóa đơn đầu vào" if missing else "Có hóa đơn đầu vào",
-                help="Khi không có hóa đơn đầu vào, thuế TNDN tính trên tổng thanh toán của hóa đơn đầu ra, gồm VAT nếu có.")
+                help="Có hóa đơn đầu vào: tính trên lãi sau chi phí. Không có: tính trên tổng thanh toán hóa đơn đầu ra, gồm VAT nếu có.")
+            params["cit_on_profit"] = is_service and not params["cit_on_sales"]
             st.session_state.setdefault("q_nondeduct", list(NONDEDUCT_DEFAULT))
             nondeduct = cols[12].multiselect("Chi KHÔNG hóa đơn", list(NONDEDUCT_OPTS), key="q_nondeduct",
-                                       help="Các khoản này không được trừ khi tính thuế TNDN -> thuế tính trên cả phần đó")
+                                       disabled=is_service,
+                                       help="Áp dụng cho ước tính TNDN trên báo giá hàng mới.")
             qdf_ = st.session_state.quote_df
             # Loại hàng (Machine / Spare part / Service...): mặc định cho dòng chưa chọn + nút áp cho tất cả; sửa từng dòng ở cột 'Loại hàng'
             lc1, lc2 = cols[10], cols[11]
@@ -1065,9 +1067,9 @@ def _render():
                             qdf_.at[idx, "Exchange rate"] = to_float(record.get("__rate_before_global"))
                 st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
             params = dict(profile["params"])
-            params["cit_on_sales"] = candidate_params["cit_on_sales"]
-            if params["cit_on_sales"]:
-                params["cit"] = candidate_params["cit"]
+            if is_service:
+                for key in ("cit", "cit_on_sales", "cit_on_profit"):
+                    params[key] = candidate_params[key]
             nondeduct = list(profile["nondeduct"])
             round_step = params.get("round_step", 0)
             st.session_state["_q_costs_active"] = params
@@ -1452,13 +1454,16 @@ def _render():
                 if "__formulas" in st.session_state.quote_df:
                     st.session_state.quote_df["__formulas"] = [{} for _ in range(len(st.session_state.quote_df))]
                 t = target_pct / 100.0
+                cit_rate = quote_cit_rate(params)
+                if params.get("cit_on_profit"):
+                    t = t / (1 - cit_rate) if cit_rate < 1 else float("inf") if t > 0 else 0.0
+                pcit = cit_rate * (1 + quote_vat_out(params) / 100) if params.get("cit_on_sales") else 0.0
                 pe, pb, pt, pv, pm, pp = (params.get(k, 0) / 100.0 for k in ["end", "buy", "tax", "vat", "mgmt", "pay"])
                 trans = float(params.get("trans", 0))
                 n_fail = 0
                 for idx, row in st.session_state.quote_df.iterrows():
                     lp = {k: line_param(row, k, params) for k in LINE_PARAM_COLS}    # biến số của TỪNG dòng
                     pe, pb, pm, pp = (lp[k] / 100.0 for k in ("end", "buy", "mgmt", "pay")); trans = lp["trans"]
-                    pcit = quote_sales_cit_rate(params) * (1 + quote_vat_out(params) / 100)
                     qty = local_parse_money(row.get("Q'ty", 0)) or 1.0
                     buy_rmb = local_parse_money(row.get("Buying price(RMB)", 0)); rate = local_parse_money(row.get("Exchange rate", 0))
                     if params.get("rate", 0) > 0 and buy_rmb > 0: rate = params["rate"]
@@ -1535,7 +1540,7 @@ def _render():
                 _qd.at[i, CAT_COL] = learned or guess_category(r, is_service) or cat_default
 
         ordered_cols = ["Select", *QUOTE_SHEET_LABELS, "Cảnh báo", "__row_id"]
-        if params.get("cit_on_sales"): ordered_cols.append("TNDN(VND)")
+        if is_service: ordered_cols.append("TNDN(VND)")
         import uuid
         if "__row_id" not in _qd.columns: _qd["__row_id"] = [uuid.uuid4().hex for _ in range(len(_qd))]
         for col in QUOTE_SHEET_LABELS:
@@ -1931,7 +1936,7 @@ def _render():
             def request_match(): st.session_state["_q_pending_match"] = True
             _slot_q.button("🔗 Matching & tính giá tại bảng này", key="btn_q_man_add", type="primary", on_click=request_match)
         edited_df = st.data_editor(df_display, column_config=col_cfg, column_order=visible,
-                                  _crm_finance={"cit":params.get("cit",CIT_DEFAULT),"nondeduct":nondeduct,"cit_on_sales":params.get("cit_on_sales",False),"vat_out":quote_vat_out(params)},
+                                  _crm_finance={"cit":params.get("cit",CIT_DEFAULT),"nondeduct":nondeduct,"cit_on_sales":params.get("cit_on_sales",False),"vat_out":quote_vat_out(params),"cit_on_profit":params.get("cit_on_profit",False)},
                                   num_rows="dynamic" if manual_source else "fixed", width="stretch",
                                   row_height=row_height, height=min(690, max(190, 45 + row_height * (len(df_display) + 1))),
                                   key=f"main_editor_{st.session_state.get('editor_ver', 0)}", hide_index=True)
@@ -2450,7 +2455,7 @@ def _render():
                                            "Buying price(VND)", "Total buying price(VND)", "AP price(VND)", "AP total price(VND)",
                                            "Unit price(VND)", "Total price(VND)", "GAP", "End user(%)", "Buyer(%)", "Import tax(%)", "VAT",
                                            "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"]
-                    if params.get("cit_on_sales"): required_cols_order.insert(required_cols_order.index("Profit(VND)"), "TNDN(VND)")
+                    if is_service: required_cols_order.insert(required_cols_order.index("Profit(VND)"), "TNDN(VND)")
                     for c in required_cols_order:
                         if c not in df_save.columns: df_save[c] = ""
                     xlsx_buffer = io.BytesIO(); df_save[required_cols_order].to_excel(xlsx_buffer, index=False); xlsx_buffer.seek(0)

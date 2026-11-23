@@ -389,7 +389,7 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_ed
             if all(c in rows and (c not in cfg or cfg[c] is not None) for c in ("Total price(VND)","Profit(VND)")):
                 with st.popover("Tài chính",use_container_width=True):
                     records=rows.to_dict("records")
-                    tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT), finance.get("cit_on_sales", False), finance.get("vat_out", 0))
+                    tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT), finance.get("cit_on_sales", False), finance.get("vat_out", 0), finance.get("cit_on_profit", False))
                     for label,value in [("Doanh số",sum(parse_number(r.get("Total price(VND)"),0) for r in records)),
                                         ("Lãi trước thuế",tax["pre"]),("Thuế TNDN ước tính",tax["cit"]),("Lãi sau thuế",tax["after"])]:
                         st.caption(label);st.markdown(f"**{value:,.0f} VND**")
@@ -6852,7 +6852,7 @@ def quote_content_sig(recs):
             p = cfg.get("params") or {}
             forms, targets = grp.get(key[1], ([], []))
             cache[key] = (p, json.dumps({"params": {k: parse_number(p.get(k), CIT_DEFAULT if k == "cit" else 0)
-                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark", "image", "cit_on_sales")},
+                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark", "image", "cit_on_sales", "cit_on_profit")},
                               "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms, "targets": targets}, sort_keys=True))
         p, signature = cache[key]
         rates = tuple(parse_number(record.get(field), p.get(key, 0)) for field, key in
@@ -9589,7 +9589,9 @@ def quote_calculate(df, params):
     """
     if df is None or df.empty: return df
     result = []
-    cit_rate = quote_sales_cit_rate(params)
+    cit_on_profit = params.get("cit_on_profit") and not params.get("cit_on_sales")
+    cit_rate = quote_cit_rate(params)
+    sales_cit_rate = cit_rate if params.get("cit_on_sales") else 0.0
     output_vat_rate = quote_vat_out(params) / 100
     subtotal = 0.0
     for original in df.to_dict("records"):
@@ -9651,9 +9653,9 @@ def quote_calculate(df, params):
         new_subtotal = subtotal + total
         line_output_vat = round(new_subtotal * output_vat_rate) - round(subtotal * output_vat_rate)
         subtotal = new_subtotal
-        cit = (total + line_output_vat) * cit_rate
+        cit = (total + line_output_vat) * sales_cit_rate
         profit = total - (btotal + gap + end + buyer + tax + vat + shipping + management + cit) + payback
-        if params.get("cit_on_sales") or "TNDN(VND)" in row:
+        if params.get("cit_on_sales") or cit_on_profit or "TNDN(VND)" in row:
             row["TNDN(VND)"] = cit
         row.update({"Total buying price(rmb)": values["RMB"] * qty, "Total buying price(VND)": btotal,
                     "AP total price(VND)": aptotal, "Total price(VND)": total, "GAP": gap,
@@ -9673,6 +9675,20 @@ def quote_calculate(df, params):
         row["__formulas"] = formulas
         row["__formula_error"] = bool(errors)
         result.append(row)
+    if cit_on_profit:
+        net_profit = sum(row["Profit(VND)"] for row in result)
+        positive_profit = sum(max(row["Profit(VND)"], 0) for row in result)
+        effective_rate = cit_rate * net_profit / positive_profit if net_profit > 0 else 0.0
+        for row in result:
+            before_tax = row["Profit(VND)"]
+            cit = max(before_tax, 0) * effective_rate
+            profit = before_tax - cit
+            total = row["Total price(VND)"]
+            row["TNDN(VND)"] = cit
+            row["Profit(VND)"] = profit
+            row["Profit(%)"] = f"{profit / total * 100 if total else 0:.2f}%"
+            if total > 0 and row["Q'ty"] > 0 and row["GAP"] >= 0 and profit < .1 * total <= before_tax:
+                row["Cảnh báo"] = " | ".join(filter(None, (row["Cảnh báo"], "⚠️ (<10%)")))
     return pd.DataFrame(result)
 
 def supplier_options(extra=()):
@@ -9997,19 +10013,20 @@ def ap_over_rows(df):
             if safe_str(r.get("No")) != "TOTAL" and to_float(r.get("Unit price(VND)")) > 0
             and to_float(r.get("AP price(VND)")) > to_float(r.get("Unit price(VND)"))]
 
-def quote_sales_cit_rate(params):
-    return max(parse_number(params.get("cit"), CIT_DEFAULT), 0) / 100 if params.get("cit_on_sales") else 0.0
+def quote_cit_rate(params):
+    return min(max(parse_number(params.get("cit"), CIT_DEFAULT), 0), 100) / 100
 
-def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, cit_on_sales=False, vat_out=0):
+def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, cit_on_sales=False, vat_out=0, cit_on_profit=False):
     """Lãi ước tính SAU thuế TNDN cho cả báo giá/PO.
     Lãi trên sổ (chịu thuế) = Lãi trước thuế + các khoản chi KHÔNG có hóa đơn (không được trừ thuế);
     nếu GAP chi ngoài sổ thì Payback (phần GAP quay về) cũng ngoài sổ -> trừ ra. Thuế tính trên tổng (lỗ dòng này bù lãi dòng khác)."""
     num = lambda r, c: to_float(r.get(c))
     pre = sum(num(r, "Profit(VND)") for r in rows)
-    if cit_on_sales:
+    if cit_on_sales or cit_on_profit:
         sales = sum(num(r, "Total price(VND)") for r in rows)
         cit = sum(num(r, "TNDN(VND)") for r in rows)
-        return {"pre": pre + cit, "taxable": sales + round(sales * vat_out / 100), "cit": cit, "after": pre, "after_pct": pre / sales * 100 if sales else 0.0}
+        taxable = sales + round(sales * vat_out / 100) if cit_on_sales else max(pre + cit, 0)
+        return {"pre": pre + cit, "taxable": taxable, "cit": cit, "after": pre, "after_pct": pre / sales * 100 if sales else 0.0}
     off = sum(num(r, NONDEDUCT_OPTS[k]) for r in rows for k in nondeduct if k in NONDEDUCT_OPTS)
     if "GAP" in nondeduct: off -= sum(num(r, "Payback(%)") for r in rows)
     taxable = pre + off
