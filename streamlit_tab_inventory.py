@@ -53,6 +53,7 @@ def render(
     kho_overwrite_plan,
     kho_overwrite_rows,
     kho_search_mask,
+    render_quote_target_prices,
     kho_sig,
     load_workbook,
     match_customer_name,
@@ -543,6 +544,7 @@ def render(
 
         with nav:
             search = search_box("search_pur", "Tìm tên, mã, quy cách…", width=240)
+        render_quote_target_prices(search)
         if search and not df_pur.empty:
             df_pur = df_pur[kho_search_mask(df_pur, search)]
 
