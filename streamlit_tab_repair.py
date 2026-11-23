@@ -86,6 +86,131 @@ def render(
         output=io.BytesIO(); image.save(output,format="JPEG",quality=85)
         return output.getvalue()
 
+    REPAIR_BATCH_COLUMNS = {
+        "item_name": ("Tên hàng", "Name", "Item Name", "Sản phẩm"),
+        "specs": ("Model", "Specs", "Quy cách"),
+        "serial_no": ("Serial No", "Serial", "Serial Number", "S/N"),
+        "qty": ("Số lượng", "SL", "Qty", "Quantity"),
+        "unit": ("ĐVT", "Đơn vị tính", "Unit"),
+        "repair_cost": ("Giá sửa (VND)", "Giá sửa", "Repair Cost"),
+        "note": ("Ghi chú", "Note", "Notes"),
+    }
+
+
+    def read_repair_batch_excel(data, columns):
+        aliases = {
+            norm_key(label): field
+            for field, labels in REPAIR_BATCH_COLUMNS.items()
+            for label in (field, *labels)
+        }
+        sheet = pd.read_excel(io.BytesIO(data), header=None, dtype=str, keep_default_na=False)
+        if sheet.empty:
+            raise ValueError("File Excel trống.")
+        mapped = {}
+        for index, label in enumerate(sheet.iloc[0]):
+            field = aliases.get(norm_key(label))
+            if field in mapped:
+                raise ValueError(f"File Excel có nhiều cột cho {REPAIR_BATCH_COLUMNS[field][0]}.")
+            if field:
+                mapped[field] = index
+        if "item_name" not in mapped:
+            raise ValueError("Dòng đầu tiên của sheet đầu phải có cột Tên hàng hoặc Name.")
+        if "repair_cost" not in columns and "repair_cost" in mapped:
+            if sheet.iloc[1:, mapped["repair_cost"]].str.strip().ne("").any():
+                raise ValueError("Tài khoản này không có quyền nhập giá sửa.")
+        return pd.DataFrame({
+            field: sheet.iloc[1:, mapped[field]].reset_index(drop=True) if field in mapped else ""
+            for field in columns
+        }).replace(r"^\s*$", None, regex=True).dropna(how="all").fillna("").reset_index(drop=True)
+
+
+    def repair_batch_payloads(items, common, batch_key):
+        import math
+
+        payloads = []
+        errors = []
+        for index, row in enumerate(items.to_dict("records"), 1):
+            values = {field: str(value).strip() for field, value in row.items() if pd.notna(value)}
+            if not any(values.values()):
+                continue
+            try:
+                qty = float((values.get("qty") or "1").replace(",", "."))
+                cost = float((values.get("repair_cost") or "0").replace(",", "."))
+                if not math.isfinite(qty) or qty <= 0:
+                    raise ValueError("Số lượng phải lớn hơn 0.")
+                if not math.isfinite(cost) or cost < 0:
+                    raise ValueError("Giá sửa phải là số không âm.")
+            except ValueError:
+                errors.append(f"Dòng {index}: Số lượng phải lớn hơn 0 và giá sửa phải là số không âm. Không dùng dấu phân cách hàng nghìn.")
+                continue
+            payload = dict(
+                common, job_key=f"{batch_key}-{index:03d}",
+                item_name=values.get("item_name", ""), specs=values.get("specs", ""),
+                serial_no=values.get("serial_no", ""), qty=qty, unit=values.get("unit") or "EA",
+                repair_cost=cost, note=values.get("note", ""),
+            )
+            row_errors = validate_repair(payload)
+            if row_errors:
+                errors.append(f"Dòng {index}: " + " ".join(row_errors))
+            payloads.append(payload)
+        if errors:
+            raise ValueError("\n".join(errors))
+        if not payloads:
+            raise ValueError("Nhập ít nhất một dòng hàng.")
+        return payloads
+
+
+    def render_repair_batch(project, key):
+        import hashlib
+
+        columns = [field for field in REPAIR_BATCH_COLUMNS if field != "repair_cost" or can("see_cost")]
+        st.caption("Mỗi dòng tạo một phiếu trong dự án này. Có thể thêm hoặc sửa dòng trong bảng trước khi lưu.")
+        st.caption("Excel: dùng sheet đầu tiên, đặt tiêu đề ở dòng 1 theo tên cột trong bảng. Định dạng cột Serial No là Text để giữ số 0 đầu.")
+        upload = st.file_uploader("Tải danh sách Excel", type=["xlsx"], key="repair_batch_upload_" + key)
+        editor_version = "manual"
+        items = pd.DataFrame([dict.fromkeys(columns, "")])
+        if upload:
+            data = upload.getvalue()
+            try:
+                items = read_repair_batch_excel(data, columns)
+                if items.empty:
+                    raise ValueError("File Excel chưa có dòng hàng.")
+            except Exception as exc:
+                st.error(f"Không đọc được danh sách Excel: {exc}")
+                return False
+            editor_version = hashlib.sha256(data).hexdigest()[:16]
+
+        suppliers = [""] + sorted({safe_str(row.get("short_name")) for row in fetch_all_rows("crm_suppliers")} - {""})
+        with st.form("repair_batch_form_" + key):
+            st.caption("Khách hàng: " + project["customer"])
+            left, right = grid_row(1, 1)
+            supplier = left.selectbox("Nhà cung cấp sửa (chung)", suppliers)
+            received = right.date_input("Ngày nhận từ khách (chung)", value=vn_now().date(), format="DD/MM/YYYY")
+            edited = st.data_editor(
+                items, key=f"repair_batch_items_{key}_{editor_version}", hide_index=True,
+                num_rows="dynamic", use_container_width=True,
+                column_config={field: st.column_config.TextColumn(REPAIR_BATCH_COLUMNS[field][0]) for field in columns},
+            )
+            st.caption("Bỏ trống số lượng để dùng 1, đơn vị để dùng EA. Nhập giá bằng số, ví dụ 1500000.")
+            saved = st.form_submit_button("💾 Lưu toàn bộ danh sách", type="primary")
+        if not saved:
+            return False
+        try:
+            common = dict(
+                project_key=project["project_key"], customer=project["customer"], supplier=supplier,
+                received_on=received.isoformat(), warranty_required=False, warranty_months=0,
+                created_by=CURRENT_USER["username"], updated_at=datetime.utcnow().isoformat() + "Z",
+            )
+            payloads = repair_batch_payloads(edited[columns], common, key)
+            db_insert("crm_repair_jobs", payloads)
+        except Exception as exc:
+            for error in str(exc).splitlines():
+                st.error(error)
+            return False
+        st.toast(f"Đã lưu {len(payloads)} phiếu giao nhận.")
+        return True
+
+
     def render_repair_jobs():
         import uuid
         _rp_l, _rp_r = page_head("", "Repair/Warranty/Carryout", key="repair_warranty_carryout", both=True, page=True)
@@ -238,6 +363,18 @@ def render(
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
         if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
         if not selected and editable:
+            mode = st.radio(
+                "Cách nhập hàng", ["Danh sách (nhập tay / Excel)", "Một sản phẩm", "Ảnh Carry Out"],
+                horizontal=True, key="repair_input_mode_" + key,
+            )
+            if mode == "Danh sách (nhập tay / Excel)":
+                if render_repair_batch(project, key):
+                    st.session_state.pop(edit_slot, None)
+                    st.session_state["_repair_new_close"] = True
+                    st.session_state["repair_tbl__v"] = st.session_state.get("repair_tbl__v", 0) + 1
+                    rerun_local(st)
+                return
+        if not selected and editable and mode == "Ảnh Carry Out":
             with st.expander("📷 Nhập hàng loạt từ ảnh Carry Out", expanded=True):
                 from carryout_ocr import parse_grid, valid_quantity, sparse_table, extract_deadline
                 import hashlib
@@ -323,7 +460,7 @@ def render(
                             st.toast(f"Đã lưu {len(payloads)} phiếu giao nhận.")
                             rerun_local(st)
                         except Exception as e: st.error(f"Chưa xác nhận lưu lô: {e}. Kiểm tra danh sách trước khi thử lại.")
-                    return
+                return
         with st.form("repair_form_"+key):   # 16/11: lưới chuẩn 4 cột đều (grid_row) -> mọi ô thẳng hàng
             customers=[project["customer"]]
             suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
@@ -355,7 +492,7 @@ def render(
             return_due=st.date_input("Hạn cam kết trả khách",value=parse_date(original.get("return_due_on")),format="DD/MM/YYYY")
             methods=["","Taxi","Xe ghép","CPN","Giao tận nơi","Lái xe công ty","Khác"]
             method=b.selectbox("Phương thức gửi khách",methods,index=methods.index(safe_str(original.get("delivery_method"))) if original.get("delivery_method") in methods else 0)
-            note=st.text_area("Ghi chú",value=safe_str(original.get("note")))
+            repair_note=st.text_area("Ghi chú",value=safe_str(original.get("note")))
             # Mỗi serial là một phiếu riêng, cùng dự án và thông tin giao nhận.
             extra_serials = pd.DataFrame(columns=["Serial No", "Số lượng"])
             if not selected:
@@ -373,7 +510,7 @@ def render(
         if saved:
             payload=dict(project_key=project_key,job_key=key,item_name=name.strip(),specs=specs.strip(),serial_no=serial.strip(),qty=qty,unit=unit.strip(),customer=customer,supplier=supplier,
                          received_on=received,sent_on=sent,expected_return_on=expected,returned_on=returned,repair_success=None if result==result_opts[0] else result==result_opts[1],
-                         repair_cost=cost,warranty_required=required,warranty_months=int(months),warranty_claim_on=claim,delivered_on=delivered,delivery_method=method,note=note)
+                         repair_cost=cost,warranty_required=required,warranty_months=int(months),warranty_claim_on=claim,delivered_on=delivered,delivery_method=method,note=repair_note)
             payload["return_due_on"]=return_due.isoformat() if return_due else None
             errors=validate_repair(payload)
             extra_rows=[]
