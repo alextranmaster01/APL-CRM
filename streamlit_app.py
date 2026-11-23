@@ -1286,11 +1286,18 @@ def _esc(s):
 
 def sec(eyebrow, title, sub="", help="", page=False):
     """Tiêu đề mục kiểu mẫu thiết kế: nhãn nhỏ IBM Plex Mono màu nhấn ('01 · TERRITORY MAP') + tiêu đề 18px (+ dòng phụ).
-    help = hướng dẫn hiện khi rê chuột vào ⓘ (thay cho các banner hướng dẫn to chiếm chỗ).
+    help = hướng dẫn mở khi bấm ⓘ (thay cho các banner hướng dẫn to chiếm chỗ).
     15/11 anh Alex: dòng phụ dài là chữ giải thích cố định → gom vào ⓘ; chỉ giữ dòng phụ ngắn (ngày, số lượng)."""
     if len(re.sub(r"<[^>]+>", "", safe_str(sub))) > 40: help, sub = f"{sub} · {help}" if help else sub, ""
-    tip = f' <span class="crm-help" title="{_esc(help)}">ⓘ</span>' if help else ""
-    st.markdown(f'<div class="crm-sec{" crm-page" if page else ""}"><span class="crm-eyebrow">{eyebrow}</span><h2>{title}{tip}</h2>'
+    heading = f"<h2>{title}</h2>"
+    if help:
+        explanation = _esc(help).replace("\n", "<br>")
+        heading = (
+            '<div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">'
+            f'{heading}<details class="crm-note"><summary aria-label="Giải thích">ⓘ</summary>'
+            f'<div>{explanation}</div></details></div>'
+        )
+    st.markdown(f'<div class="crm-sec{" crm-page" if page else ""}"><span class="crm-eyebrow">{eyebrow}</span>{heading}'
                 + (f'<span class="crm-sub">{sub}</span>' if sub else "") + "</div>", unsafe_allow_html=True)
 
 # ---------------- THÀNH PHẦN GIAO DIỆN DÙNG CHUNG (gọn, chuyên nghiệp) ----------------
