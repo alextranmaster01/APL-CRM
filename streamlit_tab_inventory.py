@@ -544,7 +544,7 @@ def render(
 
         with nav:
             search = search_box("search_pur", "Tìm tên, mã, quy cách…", width=240)
-        render_quote_target_prices(search)
+        target_price_for = render_quote_target_prices(search)
         if search and not df_pur.empty:
             df_pur = df_pur[kho_search_mask(df_pur, search)]
 
@@ -643,6 +643,10 @@ def render(
             col_order = ["Select", "_gop", *leading_stock] + [
                 c for c in col_order if c not in {"Select", "_gop", "item_code", *leading_stock}]
             col_order = [c for c in col_order if c in df_pur.columns]
+            if callable(target_price_for):
+                anchor = "po_unit_price_vnd"
+                position = col_order.index(anchor) + 1 if anchor in col_order else len(col_order)
+                col_order.insert(position, "_target_price")
 
             # --- 3. CẤU HÌNH HIỂN THỊ ---
             column_config = {f: st.column_config.TextColumn(h) for f, h in KHO_FORM}
@@ -681,14 +685,23 @@ def render(
                 column_config["qty"] = st.column_config.NumberColumn("Q'ty", disabled=True, help="Tổng SL các lần cùng giá – sửa ở 'Xem toàn bộ lịch sử'")
 
             _slot_inv = sel_slot("inv")
+            editor_rows = df_pur
+            if callable(target_price_for):
+                column_config["_target_price"] = st.column_config.TextColumn(
+                    "Giá target", width="large", disabled=True,
+                    help="Giá nội bộ gần nhất theo từng loại, cùng khách hàng và mặt hàng.")
+                editor_rows = df_pur.assign(_target_price=[
+                    target_price_for(row) for row in df_pur.to_dict("records")
+                ])
             edited_df = st.data_editor(
-                df_pur,
+                editor_rows,
                 column_config=column_config, column_order=col_order,
                 width="stretch",
                 height=_grid_height, row_height=_rh,
                 hide_index=True,
                 key=f"data_editor_inventory_{st.session_state.get('inv_ver', 0)}"
             )
+            edited_df = edited_df.drop(columns=["_target_price"], errors="ignore")
             # Cột No kiểu Excel: kéo 1 số xuống / để trống -> tự đánh tiếp (chỉ khi xem cả bảng, không lọc)
             if "no" in edited_df.columns and not search and not _inv_group and not zero_hidden:
                 edited_df = edited_df.copy(); edited_df["no"] = autonumber_edited(df_pur["no"].tolist(), edited_df["no"].tolist())

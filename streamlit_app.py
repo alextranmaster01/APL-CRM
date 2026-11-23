@@ -6813,16 +6813,46 @@ def quote_target_prices(logs):
     return targets
 
 
+def quote_target_stock_index(targets):
+    by_item = {}
+    for target in targets:
+        customer = norm_key(target.get("Khách"))
+        specs = norm_key(target.get("Specs"))
+        code = norm_key(target.get("Mã hàng"))
+        name = norm_key(target.get("Tên hạng mục"))
+        if not customer or not (code or name):
+            continue
+        key = (customer, specs, "code", code) if code else (customer, specs, "name", name)
+        by_item.setdefault(key, {})[target[TARGET_TYPE_COL]] = target[TARGET_PRICE_COL]
+    return by_item
+
+
 def render_quote_target_prices(search):
-    if can("see_cost") and st.toggle("Xem giá target từ Báo giá", key="inv_target_prices"):
-        targets = pd.DataFrame(quote_target_prices(fetch_all_rows("crm_quotations_log")))
-        if search and not targets.empty:
-            targets = targets.loc[kho_search_mask(targets.drop(columns=["Ngày", TARGET_PRICE_COL]), search)]
-        if targets.empty:
+    targets = quote_target_prices(fetch_all_rows("crm_quotations_log"))
+    if st.toggle("Xem lịch sử giá target từ Báo giá", key="inv_target_prices"):
+        table = pd.DataFrame(targets)
+        if search and not table.empty:
+            table = table.loc[kho_search_mask(table.drop(columns=["Ngày", TARGET_PRICE_COL]), search)]
+        if table.empty:
             st.caption("Không tìm thấy giá target đã lưu.")
         else:
-            st.dataframe(targets, hide_index=True, width="stretch",
+            st.dataframe(table, hide_index=True, width="stretch",
                          column_config={TARGET_PRICE_COL: st.column_config.NumberColumn(TARGET_PRICE_COL, format="localized")})
+
+    by_item = quote_target_stock_index(targets)
+
+    def for_stock(row):
+        customer, specs = norm_key(row.get("customer")), norm_key(row.get("specs"))
+        codes = dict.fromkeys(norm_key(row.get(field)) for field in ("item_code", "hev_code", "sku"))
+        prices = {}
+        for code in filter(None, codes):
+            for kind, price in by_item.get((customer, specs, "code", code), {}).items():
+                prices.setdefault(kind, price)
+        if not prices:
+            prices = by_item.get((customer, specs, "name", norm_key(row.get("item_name"))), {})
+        return " · ".join(f"{kind}: {fmt_num(prices[kind])} VND" for kind in TARGET_PRICE_TYPES if kind in prices)
+
+    return for_stock
 
 
 def quote_content_sig(recs):
@@ -9450,6 +9480,10 @@ def quote_restore_costs(config):
     if vo > 0: st.session_state["q_vat_rate"] = "10" if vo >= 9 else "8"
     st.session_state["q_cit_on_sales"] = bool(params.get("cit_on_sales"))
     st.session_state["q_nego_on"] = bool(params.get("nego"))
+    st.session_state["q_target_on"] = bool(params["target_on"]) if "target_on" in params else any(
+        parse_number(row.get(TARGET_PRICE_COL), 0) > 0
+        for row in (config.get("full_data") or config.get("rows") or [])
+    )
     st.session_state["q_remark_on"] = bool(params.get("remark"))
     st.session_state["q_image_on"] = bool(params.get("image"))
     if config.get("input_source") in ("✍️ Nhập tay", "📥 Import Excel/CSV"):
@@ -9869,6 +9903,8 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
                     "Mã khách hàng": customer_code, "SKU": safe_str(previous.get("SKU") or incoming.get("SKU")), "Select": is_true(incoming.get("Select"))})
         formulas = dict(previous.get("__formulas")) if isinstance(previous.get("__formulas"), dict) else {}
         for col in QUOTE_EDIT_FIELDS:
+            if col in (TARGET_TYPE_COL, TARGET_PRICE_COL) and col not in incoming:
+                continue
             value = incoming.get(col)
             if col == TARGET_PRICE_COL:
                 row[col] = parse_number(value, None)

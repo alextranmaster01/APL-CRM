@@ -84,7 +84,7 @@ def _render():
     _q_panel = st.session_state.get("_panel_q")
     _q_shadow = st.session_state.setdefault("_q_widget_keep", {})
     for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct",
-               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales",
+               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales", "q_target_on",
                "f_ap", "f_unit", "target_pct", "rfq_append", "nk_short", "nk_name", "nk_term",
                "qh_cust", "qh_year", "qh_month",
                *(f"q_cat_default_{mode}" for mode in ("🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ")),
@@ -1119,7 +1119,11 @@ def _render():
         remark_on = _zr.toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
         nego_on = _z3[2].toggle("Nego", key="q_nego_on",
                                 help="Bật: thêm cột Nego price (giá sau giảm) ngay sau Unit price. Thành tiền, lãi, PO tính theo Nego; dòng để trống Nego = theo Unit price.")
-        params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on), image=bool(image_on))
+        target_on = False
+        if "TARGET_TYPE_COL" in globals():
+            target_on = _z3[2].toggle("Giá target", key="q_target_on",
+                                      help="Bật để nhập giá target nội bộ và lưu để tra trong Kho hàng. Tắt để ẩn cột, giá đã nhập vẫn được giữ.")
+        params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on), image=bool(image_on), target_on=target_on)
         if image_on and not st.session_state.quote_df.empty:   # Image bật: dòng MỚI (chưa thử) tự lấy ảnh Kho 1 lần; ảnh đã gắn/đã bỏ giữ nguyên
             _qd = st.session_state.quote_df
             _new = [i for i in _qd.index if not safe_str(_qd.at[i, IMAGE_COL] if IMAGE_COL in _qd else "")
@@ -1912,6 +1916,8 @@ def _render():
                             "AP price(VND)", "Unit price(VND)", NEGO_COL, "Leadtime", REMARK_COL, CAT_COL) if c in visible]
         visible = quote_first + hand + [c for c in visible if c not in quote_first and c not in hand]
         _off = {c for c, k in ((NEGO_COL, "nego"), (REMARK_COL, "remark"), (IMAGE_COL, "image")) if not params.get(k)}
+        if not params.get("target_on"):
+            _off.update(target_columns)
         visible = [c for c in visible if c not in _off]   # Nego/Remark/Image tắt: ẩn hẳn cột (lọc SAU khi xếp thứ tự, 'hand' không thêm lại)
         table_labels = dict(QUOTE_SHEET_LABELS)
         if not full_cols:
@@ -1947,7 +1953,7 @@ def _render():
         _pick = {"Supplier": supplier_options(), CAT_COL: PRODUCT_CATS, UNIT_COL: UNIT_OPTS}
         col_cfg[CAT_COL] = pick_col(QUOTE_SHEET_LABELS[CAT_COL], PRODUCT_CATS, width=widths.get(CAT_COL, 140))
         col_cfg[UNIT_COL] = pick_col(QUOTE_SHEET_LABELS[UNIT_COL], UNIT_OPTS, width=widths.get(UNIT_COL, 90))
-        if target_columns:
+        if target_columns and params.get("target_on"):
             col_cfg[TARGET_TYPE_COL] = pick_col(TARGET_TYPE_COL, TARGET_PRICE_TYPES, width=150)
             df_display[TARGET_PRICE_COL] = df_display[TARGET_PRICE_COL].map(lambda v: parse_number(v, None)).astype(float)
             col_cfg[TARGET_PRICE_COL] = st.column_config.NumberColumn(TARGET_PRICE_COL, width=150, min_value=1, format="localized")
@@ -1960,6 +1966,8 @@ def _render():
         if manual_source:
             def request_match(): st.session_state["_q_pending_match"] = True
             _slot_q.button("🔗 Matching & tính giá tại bảng này", key="btn_q_man_add", type="primary", on_click=request_match)
+        if target_columns and not params.get("target_on"):
+            df_display = df_display.drop(columns=list(target_columns))
         edited_df = st.data_editor(df_display, column_config=col_cfg, column_order=visible,
                                   _crm_finance={"cit":params.get("cit",CIT_DEFAULT),"nondeduct":nondeduct,"cit_on_sales":params.get("cit_on_sales",False),"vat_out":quote_vat_out(params)},
                                   num_rows="dynamic" if manual_source else "fixed", width="stretch",
@@ -2060,6 +2068,7 @@ def _render():
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
         Đã chọn pháp nhân + có form QUOTE-<PN> -> điền form của pháp nhân (theo nhãn / tên cột).
         Chưa chọn pháp nhân: template 'AAA-QUOTATION' nếu có; không có thì tự tạo form chuẩn."""
+        qdf = qdf.drop(columns=list(target_columns), errors="ignore")
         tmpl_id = None
         df_tmpl = load_data("crm_templates")
         if entity:
