@@ -2405,6 +2405,7 @@ def _render():
                     st.session_state["_q_match_msg"] = (f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + (f" – BẢN SỬA ĐỔI, giữ nguyên bản {prev}" if old else "") + "!"
                                + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "") + _q_stock_msg(_n_kho, _no_ncc)
                                + (f"  \n📂 [Folder Lịch Sử]({lnk})" if lnk else ""))
+                    _bump("crm_quotations_log"); clear_data_cache()
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = bool(_no_ncc)   # chỉ mở khung kho khi còn dòng thiếu NCC
                     st.session_state.pop("_q_overwrite_ask", None)
@@ -2414,6 +2415,9 @@ def _render():
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
                     if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
+                    st.session_state["_panel_q"] = True
+                    st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
+                    st.session_state.pop("_q_history_quick_edit", None)
                     rerun_local(st)
                 except _QuoteUnchanged as e:
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))
