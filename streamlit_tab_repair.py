@@ -67,16 +67,6 @@ def render(
         if is_true(row.get("warranty_required")) and int(to_float(row.get("warranty_months"))) <= 0: errors.append("Nhập số tháng bảo hành lớn hơn 0.")
         return list(dict.fromkeys(errors))
 
-    def save_repair_job(payload, original=None):
-        errors = validate_repair(payload)
-        if errors: raise ValueError(" ".join(errors))
-        payload = dict(payload,updated_at=datetime.utcnow().isoformat()+"Z")
-        if original:
-            query = supabase.table("crm_repair_jobs").update(payload).eq("job_key",payload["job_key"]).eq("updated_at",original["updated_at"])
-            result = query.execute()
-            if not result.data: raise ValueError("Phiếu đã được người khác sửa. Tải lại phiếu trước khi lưu để không ghi đè.")
-        else: db_insert("crm_repair_jobs",[payload])
-
     @st.cache_data(ttl=300,max_entries=12,show_spinner=False)
     def repair_image_bytes(file_id):
         from PIL import Image
@@ -86,21 +76,37 @@ def render(
         output=io.BytesIO(); image.save(output,format="JPEG",quality=85)
         return output.getvalue()
 
-    REPAIR_BATCH_COLUMNS = {
+    repair_columns = {
         "item_name": ("Tên hàng", "Name", "Item Name", "Sản phẩm"),
         "specs": ("Model", "Specs", "Quy cách"),
         "serial_no": ("Serial No", "Serial", "Serial Number", "S/N"),
         "qty": ("Số lượng", "SL", "Qty", "Quantity"),
         "unit": ("ĐVT", "Đơn vị tính", "Unit"),
+        "customer": ("Khách hàng", "Customer"),
+        "supplier": ("Nhà cung cấp sửa", "NCC", "Supplier"),
+        "received_on": ("Ngày nhận từ khách", "Nhận từ khách"),
+        "sent_on": ("Ngày gửi đi sửa", "Gửi sửa"),
+        "expected_return_on": ("Ngày dự kiến nhận về", "Hẹn nhận về"),
+        "returned_on": ("Ngày thực tế nhận về", "Nhận về"),
+        "repair_success": ("Kết quả sửa", "Kết quả"),
         "repair_cost": ("Giá sửa (VND)", "Giá sửa", "Repair Cost"),
+        "warranty_required": ("Có bảo hành", "Bảo hành"),
+        "warranty_months": ("Bảo hành (tháng)", "Số tháng bảo hành"),
+        "warranty_claim_on": ("Ngày yêu cầu bảo hành", "Yêu cầu BH"),
+        "delivered_on": ("Ngày gửi trả khách", "Trả khách"),
+        "delivery_method": ("Phương thức gửi khách", "Cách trả"),
+        "return_due_on": ("Hạn cam kết trả khách", "Hạn trả khách"),
         "note": ("Ghi chú", "Note", "Notes"),
     }
+    date_fields = ("received_on", "sent_on", "expected_return_on", "returned_on",
+                   "warranty_claim_on", "delivered_on", "return_due_on")
+    results = {None: "Chưa có kết quả", True: "Sửa thành công", False: "Không sửa được"}
+    methods = ["", "Taxi", "Xe ghép", "CPN", "Giao tận nơi", "Lái xe công ty", "Khác"]
 
-
-    def read_repair_batch_excel(data, columns):
+    def read_repair_excel(data, columns, customer):
         aliases = {
             norm_key(label): field
-            for field, labels in REPAIR_BATCH_COLUMNS.items()
+            for field, labels in repair_columns.items()
             for label in (field, *labels)
         }
         sheet = pd.read_excel(io.BytesIO(data), header=None, dtype=str, keep_default_na=False)
@@ -110,106 +116,207 @@ def render(
         for index, label in enumerate(sheet.iloc[0]):
             field = aliases.get(norm_key(label))
             if field in mapped:
-                raise ValueError(f"File Excel có nhiều cột cho {REPAIR_BATCH_COLUMNS[field][0]}.")
+                raise ValueError(f"Excel có nhiều cột cho {repair_columns[field][0]}.")
             if field:
                 mapped[field] = index
         if "item_name" not in mapped:
-            raise ValueError("Dòng đầu tiên của sheet đầu phải có cột Tên hàng hoặc Name.")
+            raise ValueError("Dòng 1 của sheet đầu cần có cột Tên hàng hoặc Name.")
         if "repair_cost" not in columns and "repair_cost" in mapped:
             if sheet.iloc[1:, mapped["repair_cost"]].str.strip().ne("").any():
                 raise ValueError("Tài khoản này không có quyền nhập giá sửa.")
-        return pd.DataFrame({
+        rows = pd.DataFrame({
             field: sheet.iloc[1:, mapped[field]].reset_index(drop=True) if field in mapped else ""
             for field in columns
         }).replace(r"^\s*$", None, regex=True).dropna(how="all").fillna("").reset_index(drop=True)
+        if rows.empty:
+            raise ValueError("File Excel chưa có dòng hàng.")
+        if any(value.strip() not in ("", customer) for value in rows["customer"]):
+            raise ValueError("Khách hàng trong Excel phải khớp với khách hàng của dự án.")
+        rows["customer"] = customer
+        for field in date_fields:
+            rows[field] = rows[field].map(
+                lambda value: parsed.strftime("%d/%m/%Y") if (parsed := parse_date(value)) else value
+            )
+        for field, choices in (
+            ("repair_success", {"true": results[True], "false": results[False], **{norm_key(v): v for v in results.values()}}),
+            ("warranty_required", {"true": "Có", "1": "Có", "co": "Có", "false": "Không", "0": "Không", "khong": "Không"}),
+        ):
+            rows[field] = rows[field].map(lambda value: choices.get(norm_key(value), value))
+        rows.insert(0, "job_key", "")
+        return rows
 
-
-    def repair_batch_payloads(items, common, batch_key):
+    def parse_grid_rows(edited, original, project, batch_key, visible_fields):
         import math
 
-        payloads = []
+        existing = None
+        additions = []
         errors = []
-        for index, row in enumerate(items.to_dict("records"), 1):
+        for index, row in enumerate(edited.to_dict("records"), 1):
             values = {field: str(value).strip() for field, value in row.items() if pd.notna(value)}
-            if not any(values.values()):
+            job_key = values.get("job_key", "")
+            if not job_key and not any(values.get(field) for field in visible_fields if field != "customer"):
                 continue
             try:
                 qty = float((values.get("qty") or "1").replace(",", "."))
-                cost = float((values.get("repair_cost") or "0").replace(",", "."))
-                if not math.isfinite(qty) or qty <= 0:
-                    raise ValueError("Số lượng phải lớn hơn 0.")
-                if not math.isfinite(cost) or cost < 0:
-                    raise ValueError("Giá sửa phải là số không âm.")
+                price = values.get("repair_cost") or "0"
+                cost = float(price.replace(",", ".")) if "repair_cost" in visible_fields else (original.get("repair_cost") if job_key else 0)
+                months = int(values.get("warranty_months") or "0")
+                if not math.isfinite(qty) or qty <= 0 or (cost is not None and (not math.isfinite(float(cost)) or float(cost) < 0)) or not 0 <= months <= 120:
+                    raise ValueError
             except ValueError:
-                errors.append(f"Dòng {index}: Số lượng phải lớn hơn 0 và giá sửa phải là số không âm. Không dùng dấu phân cách hàng nghìn.")
+                errors.append(f"Dòng {index}: Kiểm tra số lượng, giá sửa và số tháng bảo hành (0–120).")
                 continue
+            dates = {}
+            row_errors = []
+            for field in date_fields:
+                raw = values.get(field, "")
+                parsed = parse_date(raw) if raw else None
+                if raw and not parsed:
+                    row_errors.append(f"{repair_columns[field][0]} phải là ngày hợp lệ (DD/MM/YYYY).")
+                dates[field] = parsed.isoformat() if parsed else None
+            if not job_key and not values.get("received_on"):
+                dates["received_on"] = vn_now().date().isoformat()
+            if dates["return_due_on"] and dates["received_on"] and dates["return_due_on"] < dates["received_on"]:
+                row_errors.append("Hạn trả khách không được trước ngày nhận.")
+            result = values.get("repair_success", "")
+            valid_results = {label: flag for flag, label in results.items()}
+            if result and result not in valid_results:
+                row_errors.append("Chọn kết quả sửa hợp lệ.")
+            warranty = values.get("warranty_required", "")
+            if warranty not in ("", "Có", "Không"):
+                row_errors.append("Cột Có bảo hành nhận Có hoặc Không.")
             payload = dict(
-                common, job_key=f"{batch_key}-{index:03d}",
-                item_name=values.get("item_name", ""), specs=values.get("specs", ""),
+                dates, job_key=job_key or f"{batch_key}-{index:03d}", project_key=project["project_key"],
+                customer=project["customer"], item_name=values.get("item_name", ""), specs=values.get("specs", ""),
                 serial_no=values.get("serial_no", ""), qty=qty, unit=values.get("unit") or "EA",
-                repair_cost=cost, note=values.get("note", ""),
+                supplier=values.get("supplier", ""), repair_cost=cost, repair_success=valid_results.get(result),
+                warranty_required=warranty == "Có", warranty_months=months,
+                delivery_method=values.get("delivery_method", ""), note=values.get("note", ""), images=[],
             )
-            row_errors = validate_repair(payload)
+            if not job_key:
+                payload["created_by"] = CURRENT_USER["username"]
+            row_errors.extend(validate_repair(payload))
             if row_errors:
                 errors.append(f"Dòng {index}: " + " ".join(row_errors))
-            payloads.append(payload)
+            if job_key:
+                if job_key != original.get("job_key") or existing is not None:
+                    errors.append(f"Dòng {index}: Mã phiếu không hợp lệ.")
+                existing = payload
+            else:
+                additions.append(payload)
+        if original and existing is None:
+            errors.append("Phiếu đang sửa phải có trong bảng. Bấm Tải lại phiếu để khôi phục dòng đã xóa.")
+        if not original and not additions and not errors:
+            errors.append("Nhập ít nhất một dòng hàng.")
         if errors:
             raise ValueError("\n".join(errors))
-        if not payloads:
-            raise ValueError("Nhập ít nhất một dòng hàng.")
-        return payloads
+        return existing, additions
 
-
-    def render_repair_batch(project, key):
+    def show_repair_grid(project, original, batch_key, editable):
         import hashlib
+        from PIL import Image
 
-        columns = [field for field in REPAIR_BATCH_COLUMNS if field != "repair_cost" or can("see_cost")]
-        st.caption("Mỗi dòng tạo một phiếu trong dự án này. Có thể thêm hoặc sửa dòng trong bảng trước khi lưu.")
-        st.caption("Excel: dùng sheet đầu tiên, đặt tiêu đề ở dòng 1 theo tên cột trong bảng. Định dạng cột Serial No là Text để giữ số 0 đầu.")
-        upload = st.file_uploader("Tải danh sách Excel", type=["xlsx"], key="repair_batch_upload_" + key)
-        editor_version = "manual"
-        items = pd.DataFrame([dict.fromkeys(columns, "")])
-        if upload:
-            data = upload.getvalue()
+        fields = [field for field in repair_columns if field != "repair_cost" or can("see_cost")]
+        images = original.get("images") or []
+        if isinstance(images, str):
             try:
-                items = read_repair_batch_excel(data, columns)
-                if items.empty:
-                    raise ValueError("File Excel chưa có dòng hàng.")
-            except Exception as exc:
-                st.error(f"Không đọc được danh sách Excel: {exc}")
-                return False
-            editor_version = hashlib.sha256(data).hexdigest()[:16]
-
-        suppliers = [""] + sorted({safe_str(row.get("short_name")) for row in fetch_all_rows("crm_suppliers")} - {""})
-        with st.form("repair_batch_form_" + key):
-            st.caption("Khách hàng: " + project["customer"])
-            left, right = grid_row(1, 1)
-            supplier = left.selectbox("Nhà cung cấp sửa (chung)", suppliers)
-            received = right.date_input("Ngày nhận từ khách (chung)", value=vn_now().date(), format="DD/MM/YYYY")
-            edited = st.data_editor(
-                items, key=f"repair_batch_items_{key}_{editor_version}", hide_index=True,
-                num_rows="dynamic", use_container_width=True,
-                column_config={field: st.column_config.TextColumn(REPAIR_BATCH_COLUMNS[field][0]) for field in columns},
-            )
-            st.caption("Bỏ trống số lượng để dùng 1, đơn vị để dùng EA. Nhập giá bằng số, ví dụ 1500000.")
-            saved = st.form_submit_button("💾 Lưu toàn bộ danh sách", type="primary")
-        if not saved:
-            return False
-        try:
-            common = dict(
-                project_key=project["project_key"], customer=project["customer"], supplier=supplier,
-                received_on=received.isoformat(), warranty_required=False, warranty_months=0,
-                created_by=CURRENT_USER["username"], updated_at=datetime.utcnow().isoformat() + "Z",
-            )
-            payloads = repair_batch_payloads(edited[columns], common, key)
-            db_insert("crm_repair_jobs", payloads)
-        except Exception as exc:
-            for error in str(exc).splitlines():
-                st.error(error)
-            return False
-        st.toast(f"Đã lưu {len(payloads)} phiếu giao nhận.")
-        return True
-
+                images = json.loads(images)
+            except ValueError:
+                images = []
+        slot = "_repair_grid_draft"
+        draft = st.session_state.get(slot)
+        if not draft or draft["key"] != batch_key:
+            rows = []
+            if original:
+                row = {field: str(original[field]) if original.get(field) is not None else "" for field in fields}
+                row["job_key"] = original["job_key"]
+                row["repair_success"] = results[None if original.get("repair_success") is None else is_true(original["repair_success"])]
+                row["warranty_required"] = "Có" if is_true(original.get("warranty_required")) else "Không"
+                for field in date_fields:
+                    day = parse_date(original.get(field))
+                    row[field] = day.strftime("%d/%m/%Y") if day else row[field]
+                rows.append(row)
+            frame = pd.DataFrame(rows, columns=["job_key", *fields]).astype("string").fillna("")
+            draft = {"key": batch_key, "base": frame, "edited": frame, "version": 0, "imports": set()}
+            st.session_state[slot] = draft
+        st.caption(f"Khách hàng: {project['customer']} · Ngày nhận của dòng mới để trống sẽ dùng hôm nay.")
+        if editable:
+            excel = st.file_uploader("Thêm dòng từ Excel (.xlsx)", type=["xlsx"], key="repair_grid_excel_" + batch_key)
+            if excel:
+                data = excel.getvalue()
+                signature = hashlib.sha256(data).hexdigest()
+                if signature not in draft["imports"]:
+                    try:
+                        imported = read_repair_excel(data, fields, project["customer"])
+                        draft["base"] = pd.concat([draft["edited"], imported], ignore_index=True).astype("string").fillna("")
+                        draft["version"] += 1
+                        draft["imports"].add(signature)
+                    except Exception as exc:
+                        st.error(f"Không đọc được Excel: {exc}")
+            st.caption("Thêm dòng trực tiếp hoặc dùng sheet đầu của Excel với tiêu đề ở dòng 1. Đặt cột Serial No ở dạng Text để giữ số 0 đầu.")
+        config = {field: st.column_config.TextColumn(repair_columns[field][0]) for field in fields}
+        config["job_key"] = st.column_config.TextColumn("Phiếu đã lưu")
+        # Dropdowns retain historical and Excel values so they can be corrected in place.
+        def options(field, defaults):
+            return list(dict.fromkeys([*defaults, *draft["base"][field].dropna().tolist()]))
+        suppliers = sorted({safe_str(row.get("short_name")) for row in fetch_all_rows("crm_suppliers")} - {""})
+        config["supplier"] = st.column_config.SelectboxColumn("Nhà cung cấp sửa", options=options("supplier", ["", *suppliers]))
+        config["repair_success"] = st.column_config.SelectboxColumn("Kết quả sửa", options=options("repair_success", ["", *results.values()]))
+        config["warranty_required"] = st.column_config.SelectboxColumn("Có bảo hành", options=options("warranty_required", ["", "Có", "Không"]))
+        config["delivery_method"] = st.column_config.SelectboxColumn("Phương thức gửi khách", options=options("delivery_method", methods))
+        edited = st.data_editor(
+            draft["base"], key=f"repair_grid_{batch_key}_{draft['version']}", hide_index=True,
+            num_rows="dynamic" if editable else "fixed", width="stretch",
+            disabled=["job_key", "customer"] if editable else True, column_config=config,
+        )
+        draft["edited"] = edited
+        if editable:
+            photo_label = "Ảnh của phiếu đang mở" if original else "Ảnh của dòng hàng đầu tiên"
+            photos = st.file_uploader(photo_label, type=["png", "jpg", "jpeg", "webp"],
+                                      accept_multiple_files=True, key="repair_grid_photos_" + batch_key)
+            if st.button("💾 Lưu bảng Repair", type="primary", key="repair_grid_save_" + batch_key):
+                try:
+                    existing, additions = parse_grid_rows(edited, original, project, batch_key, fields)
+                    if len(photos) > 4 or any(photo.size > 5 * 1024 * 1024 for photo in photos):
+                        raise ValueError("Mỗi lần tối đa 4 ảnh, mỗi ảnh không quá 5 MB.")
+                    target = existing if existing is not None else additions[0]
+                    saved_images = list(images)
+                    for photo in photos:
+                        data = photo.getvalue()
+                        digest = hashlib.sha256(data).hexdigest()
+                        if any(item.get("sha256") == digest for item in saved_images):
+                            continue
+                        image = Image.open(io.BytesIO(data)).convert("RGB")
+                        image.thumbnail((1600, 1600))
+                        out = io.BytesIO()
+                        image.save(out, format="JPEG", quality=88)
+                        out.seek(0)
+                        folders = ["GIAO_NHAN", target["received_on"][:4], safe_fname(project["customer"]), target["job_key"]]
+                        _, file_id = upload_to_drive_structured(out, folders, digest[:12] + ".jpg", public=False)
+                        if not file_id:
+                            raise ValueError("Ảnh chưa lưu được lên Drive.")
+                        saved_images.append(dict(file_id=file_id, file_name=photo.name, sha256=digest))
+                    target["images"] = saved_images
+                    supabase.rpc("crm_save_repair_grid", dict(
+                        p_project_key=project["project_key"], p_job_key=original.get("job_key"),
+                        p_expected_updated_at=original.get("updated_at"), p_item=existing, p_new_items=additions,
+                    )).execute()
+                except Exception as exc:
+                    for error in str(exc).splitlines():
+                        st.error(error)
+                else:
+                    st.session_state.pop(slot, None)
+                    st.toast(f"Đã lưu {len(additions) + int(existing is not None)} phiếu.")
+                    return target["job_key"]
+        if images and st.toggle(f"Xem ảnh hàng ({len(images)})", key="repair_show_photos_" + batch_key):
+            for photo in images:
+                try:
+                    data = repair_image_bytes(photo["file_id"])
+                    if data:
+                        st.image(data, caption=photo.get("file_name", ""), width=240)
+                except Exception:
+                    st.caption("Chưa tải được ảnh. Kiểm tra kết nối Google Drive.")
+        return None
 
     def render_repair_jobs():
         import uuid
@@ -362,26 +469,12 @@ def render(
             st.warning("Đến / quá hạn cam kết trả hàng cho khách.")
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
         if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
-        if selected and editable:
-            with st.expander("＋ Thêm nhiều item vào dự án (nhập tay / Excel)", expanded=True):
-                st.caption("Lưu danh sách để tạo các phiếu mới. Dùng nút lưu ở form bên dưới để cập nhật phiếu đang mở.")
-                if render_repair_batch(project, st.session_state["_repair_new_key"]):
-                    st.session_state["_repair_new_key"] = "SC-" + vn_now().strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
-                    st.session_state["repair_tbl__v"] = st.session_state.get("repair_tbl__v", 0) + 1
-                    rerun_local(st)
+        ocr_mode = False
         if not selected and editable:
-            mode = st.radio(
-                "Cách nhập hàng", ["Danh sách (nhập tay / Excel)", "Một sản phẩm", "Ảnh Carry Out"],
-                horizontal=True, key="repair_input_mode_" + key,
-            )
-            if mode == "Danh sách (nhập tay / Excel)":
-                if render_repair_batch(project, key):
-                    st.session_state.pop(edit_slot, None)
-                    st.session_state["_repair_new_close"] = True
-                    st.session_state["repair_tbl__v"] = st.session_state.get("repair_tbl__v", 0) + 1
-                    rerun_local(st)
-                return
-        if not selected and editable and mode == "Ảnh Carry Out":
+            ocr_mode = st.radio(
+                "Nguồn nhập", ["Bảng Repair", "Ảnh Carry Out"], horizontal=True, key="repair_input_mode_" + key,
+            ) == "Ảnh Carry Out"
+        if ocr_mode:
             with st.expander("📷 Nhập hàng loạt từ ảnh Carry Out", expanded=True):
                 from carryout_ocr import parse_grid, valid_quantity, sparse_table, extract_deadline
                 import hashlib
@@ -468,111 +561,12 @@ def render(
                             rerun_local(st)
                         except Exception as e: st.error(f"Chưa xác nhận lưu lô: {e}. Kiểm tra danh sách trước khi thử lại.")
                 return
-        with st.form("repair_form_"+key):   # 16/11: lưới chuẩn 4 cột đều (grid_row) -> mọi ô thẳng hàng
-            customers=[project["customer"]]
-            suppliers=[""]+sorted(({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_suppliers")} | {safe_str(original.get("supplier"))}) - {""})
-            a,b,c,d=grid_row()
-            name=a.text_input("Name",value=safe_str(original.get("item_name")))
-            specs=b.text_input("Specs",value=safe_str(original.get("specs")))
-            serial=c.text_input("Serial No",value=safe_str(original.get("serial_no")) or ("" if selected or _exact else _q))
-            qty=d.number_input("Số lượng",min_value=0.001,value=to_float(original.get("qty")) or 1.0,step=1.0)
-            a,b,c,d=grid_row()
-            unit=a.text_input("Đơn vị tính",value=safe_str(original.get("unit")) or "EA")
-            customer=b.selectbox("Khách hàng",customers,index=0,disabled=True)
-            supplier=c.selectbox("Nhà cung cấp sửa",suppliers,index=suppliers.index(safe_str(original.get("supplier"))))
-            received=d.date_input("Ngày nhận từ khách",value=parse_date(original.get("received_on")) or vn_now().date(),format="DD/MM/YYYY")
-            a,b,c,d=grid_row()
-            sent=a.date_input("Ngày gửi đi sửa",value=parse_date(original.get("sent_on")),format="DD/MM/YYYY")
-            expected=b.date_input("Ngày dự kiến nhận về",value=parse_date(original.get("expected_return_on")),format="DD/MM/YYYY")
-            returned=c.date_input("Ngày thực tế nhận về",value=parse_date(original.get("returned_on")),format="DD/MM/YYYY")
-            result_opts=["Chưa có kết quả","Sửa thành công","Không sửa được"]
-            result=d.selectbox("Kết quả sửa",result_opts,index=0 if original.get("repair_success") is None else (1 if is_true(original.get("repair_success")) else 2))
-            a,b,c,d=grid_row(valign="bottom")
-            cost=to_float(original.get("repair_cost"))
-            if can("see_cost"): cost=a.number_input("Giá sửa (VND)",min_value=0.0,value=cost,step=1000.0)
-            else: a.caption("🔒 Giá sửa chỉ hiển thị cho người có quyền xem chi phí.")
-            required=b.checkbox("Có bảo hành",value=is_true(original.get("warranty_required")))
-            months=c.number_input("Bảo hành (tháng)",min_value=0,max_value=120,value=int(to_float(original.get("warranty_months"))),step=1)
-            claim=d.date_input("Ngày yêu cầu bảo hành",value=parse_date(original.get("warranty_claim_on")),format="DD/MM/YYYY")
-            a,b=grid_row(1,1)
-            delivered=a.date_input("Ngày gửi trả khách",value=parse_date(original.get("delivered_on")),format="DD/MM/YYYY")
-            return_due=st.date_input("Hạn cam kết trả khách",value=parse_date(original.get("return_due_on")),format="DD/MM/YYYY")
-            methods=["","Taxi","Xe ghép","CPN","Giao tận nơi","Lái xe công ty","Khác"]
-            method=b.selectbox("Phương thức gửi khách",methods,index=methods.index(safe_str(original.get("delivery_method"))) if original.get("delivery_method") in methods else 0)
-            repair_note=st.text_area("Ghi chú",value=safe_str(original.get("note")))
-            # Mỗi serial là một phiếu riêng, cùng dự án và thông tin giao nhận.
-            extra_serials = pd.DataFrame(columns=["Serial No", "Số lượng"])
-            if not selected:
-                st.caption("Có nhiều serial? Thêm từng dòng Serial No + Số lượng bên dưới. Dòng đầu sử dụng hai ô Serial No / Số lượng phía trên.")
-                extra_serials = st.data_editor(extra_serials, num_rows="dynamic", hide_index=True,
-                    key="repair_extra_serials_"+key, width="stretch",
-                    column_config={"Serial No": st.column_config.TextColumn("Serial No", required=True),
-                                   "Số lượng": st.column_config.NumberColumn("Số lượng", min_value=0.001, step=1, required=True)})
-            photos=st.file_uploader("Ảnh hàng (tối đa 4 ảnh mỗi lần, 5 MB/ảnh)",type=["png","jpg","jpeg","webp"],accept_multiple_files=True,key="repair_photos_"+key)
-            saved=st.form_submit_button("💾 Lưu phiếu giao nhận",disabled=not editable,type="primary")
-        images=original.get("images") or []
-        if isinstance(images,str):
-            try: images=json.loads(images)
-            except Exception: images=[]
-        if saved:
-            payload=dict(project_key=project_key,job_key=key,item_name=name.strip(),specs=specs.strip(),serial_no=serial.strip(),qty=qty,unit=unit.strip(),customer=customer,supplier=supplier,
-                         received_on=received,sent_on=sent,expected_return_on=expected,returned_on=returned,repair_success=None if result==result_opts[0] else result==result_opts[1],
-                         repair_cost=cost,warranty_required=required,warranty_months=int(months),warranty_claim_on=claim,delivered_on=delivered,delivery_method=method,note=repair_note)
-            payload["return_due_on"]=return_due.isoformat() if return_due else None
-            errors=validate_repair(payload)
-            extra_rows=[]
-            if not selected:
-                for idx, extra in enumerate(extra_serials.to_dict("records"), start=2):
-                    extra_sn=safe_str(extra.get("Serial No")).strip()
-                    extra_qty=to_float(extra.get("Số lượng"))
-                    if not extra_sn or extra_qty <= 0:
-                        errors.append(f"Serial dòng {idx}: cần điền Serial No và số lượng hợp lệ.")
-                    else:
-                        extra_rows.append((extra_sn, extra_qty))
-                serials=[serial.strip(), *(sn for sn, _ in extra_rows)]
-                if len([sn.casefold() for sn in serials if sn]) != len(set(sn.casefold() for sn in serials if sn)):
-                    errors.append("Không được nhập trùng Serial No trong cùng một lần nhận hàng.")
-            if return_due and return_due<received: errors.append("Hạn trả khách không được trước ngày nhận.")
-            if len(photos or [])>4 or any(getattr(p,"size",len(p.getvalue()))>5*1024*1024 for p in photos or []): errors.append("Mỗi lần tối đa 4 ảnh, mỗi ảnh không quá 5 MB.")
-            if errors: st.error(" ".join(errors))
-            else:
-                try:
-                    import hashlib
-                    from PIL import Image
-                    images=list(images)
-                    for photo in photos or []:
-                        data=photo.getvalue(); digest=hashlib.sha256(data).hexdigest()
-                        if any(i.get("sha256")==digest for i in images): continue
-                        image=Image.open(io.BytesIO(data)).convert("RGB"); image.thumbnail((1600,1600))
-                        out=io.BytesIO(); image.save(out,format="JPEG",quality=88); out.seek(0)
-                        filename=digest[:12]+".jpg"
-                        folder,fid=upload_to_drive_structured(out,["GIAO_NHAN",str(received.year),safe_fname(customer),key],filename,public=False)
-                        if not fid: raise ValueError("Ảnh chưa lưu được lên Drive; phiếu chưa được cập nhật.")
-                        images.append(dict(file_id=fid,file_name=photo.name,sha256=digest))
-                    for c,v in list(payload.items()):
-                        if hasattr(v,"isoformat"): payload[c]=v.isoformat()
-                    payload["images"]=images
-                    if not original: payload["created_by"]=CURRENT_USER["username"]
-                    if extra_rows and not original:
-                        # Validate toàn bộ trước khi ghi: không tạo phiếu đầu nếu serial khác thiếu dữ liệu.
-                        payloads=[payload]
-                        for idx, (extra_sn, extra_qty) in enumerate(extra_rows, start=2):
-                            child=dict(payload, job_key=f"{key}-{idx:03d}", serial_no=extra_sn, qty=extra_qty)
-                            child_errors=validate_repair(child)
-                            if child_errors: raise ValueError(f"Serial dòng {idx}: "+" ".join(child_errors))
-                            payloads.append(child)
-                        db_insert("crm_repair_jobs",payloads)
-                    else:
-                        save_repair_job(payload,original or None)
-                    st.session_state.pop(edit_slot,None); st.session_state["repair_tbl__pick"]=key; st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
-                    st.session_state["_repair_new_close"]=True
-                    st.toast("Đã lưu phiếu giao nhận."); rerun_local(st)
-                except Exception as e: st.error(f"Chưa lưu phiếu: {e}")
-        if images and st.toggle(f"Xem ảnh hàng ({len(images)})",key="repair_show_photos_"+key):
-            for photo in images:
-                try:
-                    data=repair_image_bytes(photo["file_id"])
-                    if data: st.image(data,caption=photo.get("file_name",""),width=240)
-                except Exception: st.caption("Chưa tải được ảnh. Kiểm tra kết nối Google Drive.")
+        saved_key = show_repair_grid(project, original, st.session_state["_repair_new_key"], editable)
+        if saved_key:
+            st.session_state.pop(edit_slot, None)
+            st.session_state["repair_tbl__pick"] = saved_key
+            st.session_state["repair_tbl__v"] = st.session_state.get("repair_tbl__v", 0) + 1
+            st.session_state["_repair_new_close"] = True
+            rerun_local(st)
 
     return render_repair_jobs()
