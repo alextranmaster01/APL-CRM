@@ -25,6 +25,7 @@ def render(
     pd,
     safe_fname,
     safe_str,
+    save_repair_grid,
     st,
     supabase,
     to_float,
@@ -297,10 +298,10 @@ def render(
                             raise ValueError("Ảnh chưa lưu được lên Drive.")
                         saved_images.append(dict(file_id=file_id, file_name=photo.name, sha256=digest))
                     target["images"] = saved_images
-                    supabase.rpc("crm_save_repair_grid", dict(
+                    save_repair_grid(dict(
                         p_project_key=project["project_key"], p_job_key=original.get("job_key"),
                         p_expected_updated_at=original.get("updated_at"), p_item=existing, p_new_items=additions,
-                    )).execute()
+                    ))
                 except Exception as exc:
                     for error in str(exc).splitlines():
                         st.error(error)
