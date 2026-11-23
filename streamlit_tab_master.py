@@ -273,19 +273,19 @@ def render(
                            [_nm.get(sales_of(_per, s, datetime.now().date()), sales_of(_per, s, datetime.now().date())) for s in df_edit["short_name"]])
         _slot_m = sel_slot(key)
         ed = st.data_editor(df_edit, num_rows="fixed", width="stretch", hide_index=True, key=f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}",
-                            height=min(560, 38 + 35 * (len(df_edit) + 1)),
+                            height=min(560, max(260, 38 + 35 * (len(df_edit) + 1))),
                             column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small", help="Tick để sao chép / xóa"),
                                            "_sales": st.column_config.TextColumn("👤 Sales phụ trách", disabled=True,
                                                                                  help="Đổi ở ⋯ Công cụ › 👤 Gán Sales phụ trách (lưu lịch sử từng giai đoạn)"),
-                                           "short_name": st.column_config.TextColumn("Tên viết tắt *"),
+                                           "short_name": st.column_config.TextColumn("Tên viết tắt *", width="medium"),
                                            code_col: st.column_config.TextColumn("🔐 Mã kín", help="Gõ 2 chữ (vd HE) -> app tự cấp đủ mã"),
                                            "misa_code": st.column_config.TextColumn("Mã MISA", help="Mã đối tượng bên kế toán (thường = MST)"),
                                            "is_epe": st.column_config.CheckboxColumn("Chế xuất", help="Doanh nghiệp chế xuất (VAT 0%): VAT đầu vào tính chi phí"),
                                            "province": st.column_config.TextColumn("Tỉnh/thành", help="Tự lấy từ địa chỉ công ty; sửa tay nếu sai"),
                                            "no": st.column_config.TextColumn("No", width="small", help="Kéo / chép số xuống như Excel: số trùng hoặc ô trống tự đánh tiếp khi Lưu"),
-                                           "eng_name": st.column_config.TextColumn("Tên tiếng Anh"), "vn_name": st.column_config.TextColumn("Tên tiếng Việt"),
-                                           "address_1": st.column_config.TextColumn("Địa chỉ"), "address_2": st.column_config.TextColumn("Địa chỉ 2"),
-                                           "contact_person": st.column_config.TextColumn("Người liên hệ"), "director": st.column_config.TextColumn("Giám đốc"),
+                                           "eng_name": st.column_config.TextColumn("Tên tiếng Anh", width="large"), "vn_name": st.column_config.TextColumn("Tên tiếng Việt", width="large"),
+                                           "address_1": st.column_config.TextColumn("Địa chỉ", width="large"), "address_2": st.column_config.TextColumn("Địa chỉ 2"),
+                                           "contact_person": st.column_config.TextColumn("Người liên hệ", width="medium"), "director": st.column_config.TextColumn("Giám đốc"),
                                            "phone": st.column_config.TextColumn("Điện thoại"), "tax_code": st.column_config.TextColumn("MST"),
                                            "payment_term": st.column_config.TextColumn("Thanh toán"), "destination": st.column_config.TextColumn("Nơi giao")})
         sel = [r for r in ed.to_dict("records") if is_true(r.get("Chọn"))]
