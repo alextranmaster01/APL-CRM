@@ -648,11 +648,13 @@ def _render():
                         _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
                                                   height=min(680, max(300, 80 + 68 * len(_pick))),
                                                   disabled=[c for c in _pick.columns if c not in
-                                                            (("Chọn", "Q'ty", "Buying price(VND)", "Unit price(VND)") if _quick_edit else ("Chọn",))],
-                                                  column_config={**_history_money_cfg, "Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
+                                                            (("Chọn", "Q'ty", "Buying price(VND)", "Unit price(VND)", "Supplier") if _quick_edit else ("Chọn",))],
+                                                  column_config={**_history_money_cfg, "Supplier": st.column_config.SelectboxColumn("Supplier", options=supplier_options(_pick["Supplier"])),
+                                                                 "Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
                                                                  "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                  "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
                         _preview_dirty = False
+                        _preview_price_dirty = False
                         if _quick_edit:
                             st.markdown("**8 khoản chi phí · sửa trực tiếp từng dòng**")
                             st.caption("GAP điều chỉnh qua giá AP; các khoản còn lại sửa tỷ lệ % hoặc tiền vận chuyển. Thành tiền và lợi nhuận tự tính bên dưới.")
@@ -670,6 +672,12 @@ def _render():
                             for _col in _cost_fields:
                                 _pick_ed[_col] = _cost_live[_col].to_numpy()
                             _preview_df = df_full.copy(deep=True)
+                            if "Supplier" in _pick_ed:
+                                for _idx in range(len(df_full)):
+                                    _new_supplier = safe_str(_pick_ed.iloc[_idx]["Supplier"]).strip()
+                                    if _new_supplier != safe_str(df_full.iloc[_idx].get("Supplier")).strip():
+                                        _preview_dirty = True
+                                        _preview_df.at[_preview_df.index[_idx], "Supplier"] = _new_supplier
                             for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)", *_line_cost_inputs.values()):
                                 if _field in _pick_ed:
                                     for _idx in range(len(df_full)):
@@ -678,11 +686,12 @@ def _render():
                                         _old = (_line_cost_value(df_full.iloc[_idx], _cost_key, clean_config_for_ui) if _cost_key else local_parse_money(df_full.iloc[_idx].get(_field)))
                                         if _new != _old:
                                             _preview_dirty = True
+                                            _preview_price_dirty = True
                                             _preview_df.at[_preview_df.index[_idx], _field] = _new
                                             _formulas = _preview_df.iloc[_idx].get("__formulas")
                                             if isinstance(_formulas, dict):
                                                 _preview_df.at[_preview_df.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
-                            if _preview_dirty:
+                            if _preview_price_dirty:
                                 _preview_df = quote_calculate(_preview_df, dict(clean_config_for_ui, nego=False))
                             _preview_total = _preview_df["Total price(VND)"].apply(local_parse_money).sum()
                             st.metric("Tổng tiền báo giá (VND) · xem trước", local_fmt_vnd(_preview_total))
@@ -692,7 +701,7 @@ def _render():
                                 if _c in _preview_show: _preview_show[_c] = _preview_show[_c].apply(lambda v: local_fmt_vnd(local_parse_money(v)))
                             st.dataframe(_preview_show, hide_index=True, width="stretch", height=min(260, 38 + 35 * (len(_preview_show) + 1)))
                             if _preview_dirty:
-                                st.info("Giá hoặc chi phí đã thay đổi. Áp dụng vào bảng tính và lưu bản mới trước khi chuyển PO.")
+                                st.info("NCC, giá hoặc chi phí đã thay đổi. Áp dụng vào bảng tính và lưu bản mới trước khi chuyển PO.")
                         _preview_apply = _quick_edit and st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
                         if _preview_apply:
                             df_full = _preview_df
