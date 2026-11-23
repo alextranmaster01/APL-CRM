@@ -78,6 +78,26 @@ def test_service_without_input_invoice_charges_tax_once_on_order_revenue(A):
     assert summary["after"] == -170000
 
 
+def test_service_with_input_invoice_charges_tax_on_net_profit_after_costs(A):
+    profitable = line(buy="200000", ap="400000", unit="400000", end="5", buyer="5")
+    loss = line(buy="400000", ap="300000", unit="300000")
+    results = calc(A, [profitable, loss], cit=20, cit_on_profit=True, vat_out=10)
+    assert [r["TNDN(VND)"] for r in results] == pytest.approx([12000, 0])
+    assert [r["Profit(VND)"] for r in results] == pytest.approx([148000, -100000])
+    summary = A.estimate_after_tax(results, 20, cit_on_profit=True, vat_out=10)
+    assert summary["taxable"] == pytest.approx(60000)
+    assert summary["after"] == pytest.approx(48000)
+    assert calc(A, [loss], cit=20, cit_on_profit=True)[0]["TNDN(VND)"] == 0
+
+
+@pytest.mark.parametrize("params,base", [({"cit_on_profit": True}, 4000000), ({"cit_on_sales": True}, 22000000)])
+def test_service_uses_the_adjustable_income_tax_rate(A, params, base):
+    rows = [line(qty="2", buy="9000000", ap="11000000", unit="11000000")]
+    result = calc(A, rows, cit="17,5", **params)[0]
+    assert result["TNDN(VND)"] == pytest.approx(base * .175)
+    assert result["Profit(VND)"] == pytest.approx(4000000 - base * .175)
+
+
 def test_QF017_rmb_x_rate(A):
     r = calc(A, [line(qty="2", rmb="120", rate="3600", ap="600000", unit="600000")])[0]
     assert r["Buying price(VND)"] == 432000 and r["Total buying price(VND)"] == 864000
