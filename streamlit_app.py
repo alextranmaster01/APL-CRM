@@ -361,7 +361,7 @@ def grid_column_pages(df, cfg, order=None, budget=1040):
 COST_OVERVIEW = {
     "GAP":"GAP", "End user(%)":"End user", "Buyer(%)":"Buyer",
     "Import tax(%)":"Thuế nhập khẩu", "VAT":"VAT", "Transportation":"Vận chuyển",
-    "Management fee(%)":"Quản lý", "Payback(%)":"Payback",
+    "Management fee(%)":"Quản lý", "Payback(%)":"Payback", "TNDN(VND)":"Thuế thu nhập doanh nghiệp",
 }
 
 def cost_overview_data(df, cfg=None):
@@ -389,7 +389,7 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_ed
             if all(c in rows and (c not in cfg or cfg[c] is not None) for c in ("Total price(VND)","Profit(VND)")):
                 with st.popover("Tài chính",use_container_width=True):
                     records=rows.to_dict("records")
-                    tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT))
+                    tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT), finance.get("cit_on_sales", False), finance.get("vat_out", 0))
                     for label,value in [("Doanh số",sum(parse_number(r.get("Total price(VND)"),0) for r in records)),
                                         ("Lãi trước thuế",tax["pre"]),("Thuế TNDN ước tính",tax["cit"]),("Lãi sau thuế",tax["after"])]:
                         st.caption(label);st.markdown(f"**{value:,.0f} VND**")
@@ -6000,8 +6000,8 @@ def template_bytes(name):
 def put_document_number(ws, number, kind="quote", header_row=None):
     """Overwrite every recognized document-number field, including inline/merged labels."""
     from openpyxl.cell.cell import MergedCell
-    number = safe_str(number).strip()
-    if not number: raise ValueError("Nhập số báo giá / PO trước khi xuất file.")
+    number = str(number) if kind == "quote" and number is not None else safe_str(number)
+    if not number.strip(): raise ValueError("Nhập số báo giá / PO trước khi xuất file.")
     keys = {"quoteno", "quotationno", "quotenumber", "quotationnumber", "sobaogia", "baogiaso"}
     if kind == "po": keys |= {"pono", "ponumber", "purchaseorderno", "purchaseordernumber", "sopo"}
     found = 0
@@ -6013,12 +6013,16 @@ def put_document_number(ws, number, kind="quote", header_row=None):
             if mt and mt.group(2).strip(): cell.value = f"{mt.group(1).strip()}: {number}"
             else:
                 end = next((mr.max_col for mr in ws.merged_cells.ranges if cell.coordinate in mr), cell.column)
-                ws.cell(cell.row, end + 1).value = number
+                target = ws.cell(cell.row, end + 1)
+                target.value = number
+                if kind == "quote": target.data_type = "s"
             found += 1
     if not found:
         row = ws.max_row + 2
         ws.cell(row, 1).value = "PO No." if kind == "po" else "Quote No."
-        ws.cell(row, 2).value = number
+        target = ws.cell(row, 2)
+        target.value = number
+        if kind == "quote": target.data_type = "s"
     return found
 
 def fill_supplier_po(data, entity, po_no, supplier, lines, currency="CNY", ship_to="", leadtime=""):
@@ -6848,7 +6852,7 @@ def quote_content_sig(recs):
             p = cfg.get("params") or {}
             forms, targets = grp.get(key[1], ([], []))
             cache[key] = (p, json.dumps({"params": {k: parse_number(p.get(k), CIT_DEFAULT if k == "cit" else 0)
-                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark", "image")},
+                              for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark", "image", "cit_on_sales")},
                               "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms, "targets": targets}, sort_keys=True))
         p, signature = cache[key]
         rates = tuple(parse_number(record.get(field), p.get(key, 0)) for field, key in
@@ -6859,12 +6863,14 @@ def quote_content_sig(recs):
                    round(to_float(r.get("unit_price")), 8), round(to_float(r.get("ap_price_vnd")), 8), round(to_float(r.get("buying_price_vnd")), 8), costs(r))
                   for r in recs)
 
-def quote_log_rows(quote_no):
-    """Dòng crm_quotations_log có số BG cùng gốc (…, …-R1, …-R2) – đủ cho kiểm tra trùng số + plan_quote_save, không đọc cả bảng."""
+def quote_log_rows(quote_no, exact=False):
+    """Đọc theo đúng số báo giá hoặc lấy cả họ bản sửa đổi khi được yêu cầu."""
     pat = "%" + re.sub(r"[\\%]", "_", quote_base(quote_no)) + "%"   # \ và % -> _ (1 ký tự bất kỳ): luôn là tập lớn hơn, lọc chính xác ở Python
     rows, start = [], 0
     while True:
-        batch = supabase.table("crm_quotations_log").select("*").ilike("quote_no", pat).range(start, start + 999).execute().data or []
+        query = supabase.table("crm_quotations_log").select("*")
+        query = query.eq("quote_no", quote_no) if exact else query.ilike("quote_no", pat)
+        batch = query.range(start, start + 999).execute().data or []
         rows.extend(batch)
         if len(batch) < 1000: return rows
         start += 1000
@@ -9442,6 +9448,7 @@ def quote_restore_costs(config):
     vo = parse_number(params.get("vat_out"), 0)
     st.session_state["q_vat_on"] = vo > 0
     if vo > 0: st.session_state["q_vat_rate"] = "10" if vo >= 9 else "8"
+    st.session_state["q_cit_on_sales"] = bool(params.get("cit_on_sales"))
     st.session_state["q_nego_on"] = bool(params.get("nego"))
     st.session_state["q_remark_on"] = bool(params.get("remark"))
     st.session_state["q_image_on"] = bool(params.get("image"))
@@ -9582,6 +9589,9 @@ def quote_calculate(df, params):
     """
     if df is None or df.empty: return df
     result = []
+    cit_rate = quote_sales_cit_rate(params)
+    output_vat_rate = quote_vat_out(params) / 100
+    subtotal = 0.0
     for original in df.to_dict("records"):
         row = dict(original)
         for k, col in LINE_PARAM_COLS.items(): row[col] = line_param(row, k, params)
@@ -9637,7 +9647,14 @@ def quote_calculate(df, params):
         management = total * row[LINE_PARAM_COLS["mgmt"]] / 100.0
         shipping = row[LINE_PARAM_COLS["trans"]]
         payback = gap * row[LINE_PARAM_COLS["pay"]] / 100.0
-        profit = total - (btotal + gap + end + buyer + tax + vat + shipping + management) + payback
+        # Allocate the invoice's rounded VAT across lines without rounding each line independently.
+        new_subtotal = subtotal + total
+        line_output_vat = round(new_subtotal * output_vat_rate) - round(subtotal * output_vat_rate)
+        subtotal = new_subtotal
+        cit = (total + line_output_vat) * cit_rate
+        profit = total - (btotal + gap + end + buyer + tax + vat + shipping + management + cit) + payback
+        if params.get("cit_on_sales") or "TNDN(VND)" in row:
+            row["TNDN(VND)"] = cit
         row.update({"Total buying price(rmb)": values["RMB"] * qty, "Total buying price(VND)": btotal,
                     "AP total price(VND)": aptotal, "Total price(VND)": total, "GAP": gap,
                     "End user(%)": end, "Buyer(%)": buyer, "Import tax(%)": tax, "VAT": vat,
@@ -9980,12 +9997,19 @@ def ap_over_rows(df):
             if safe_str(r.get("No")) != "TOTAL" and to_float(r.get("Unit price(VND)")) > 0
             and to_float(r.get("AP price(VND)")) > to_float(r.get("Unit price(VND)"))]
 
-def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT):
+def quote_sales_cit_rate(params):
+    return max(parse_number(params.get("cit"), CIT_DEFAULT), 0) / 100 if params.get("cit_on_sales") else 0.0
+
+def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, cit_on_sales=False, vat_out=0):
     """Lãi ước tính SAU thuế TNDN cho cả báo giá/PO.
     Lãi trên sổ (chịu thuế) = Lãi trước thuế + các khoản chi KHÔNG có hóa đơn (không được trừ thuế);
     nếu GAP chi ngoài sổ thì Payback (phần GAP quay về) cũng ngoài sổ -> trừ ra. Thuế tính trên tổng (lỗ dòng này bù lãi dòng khác)."""
     num = lambda r, c: to_float(r.get(c))
     pre = sum(num(r, "Profit(VND)") for r in rows)
+    if cit_on_sales:
+        sales = sum(num(r, "Total price(VND)") for r in rows)
+        cit = sum(num(r, "TNDN(VND)") for r in rows)
+        return {"pre": pre + cit, "taxable": sales + round(sales * vat_out / 100), "cit": cit, "after": pre, "after_pct": pre / sales * 100 if sales else 0.0}
     off = sum(num(r, NONDEDUCT_OPTS[k]) for r in rows for k in nondeduct if k in NONDEDUCT_OPTS)
     if "GAP" in nondeduct: off -= sum(num(r, "Payback(%)") for r in rows)
     taxable = pre + off

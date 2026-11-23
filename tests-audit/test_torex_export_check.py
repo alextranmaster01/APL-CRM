@@ -72,7 +72,8 @@ def flow():
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
         quote_no='APL-APL20261116-1-20261116', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
-        _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q: copy.deepcopy(db), db_insert=insert,
+        target_columns=("Loại giá target", "Giá target (VND)"),
+        _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q, **kw: copy.deepcopy(db), db_insert=insert,
         customs_save=Mock(), learn_aliases=Mock(return_value=0), upload_to_drive_structured=upload,
         delete_draft=Mock(), qa_cfg=lambda: {'enabled':False},
         _q_save_stock=lambda rows, qno: (0, []), _q_stock_msg=lambda n, miss: '')   # 16/11: lưu giá Kho test riêng ở e2e_luu_bg_kho
@@ -109,14 +110,22 @@ def test_export_unchanged_does_not_duplicate(flow):
     save(ns)
     assert len(db) == 1 and ns['st'].session_state['_q_export_go']
 
-def test_changed_price_creates_revision(flow):
+def test_changed_price_requires_explicit_revision_number(flow):
     ns, db, events = flow
+    ns['quote_no'] = '0007/manual  a'
     save(ns)
+    assert db[0]['quote_no'] == ns['quote_no']
+    ns['st'].session_state.pop('_q_export_go')
     ns['st'].session_state.quote_df.loc[0, 'Unit price(VND)'] = 110000
     save(ns)
+    assert len(db) == 1
+    assert not ns['st'].session_state.get('_q_export_go')
+    assert not ns['st'].session_state.get('_pending_q_no')
+
+    ns['quote_no'] = '0007/manual  a-R4'
+    save(ns)
     assert len(db) == 2
-    assert db[1]['quote_no'] == ns['quote_no'] + '-R1'
-    assert ns['st'].session_state['_pending_q_no'] == db[1]['quote_no']
+    assert db[1]['quote_no'] == ns['quote_no']
 
 def test_db_failure_blocks_export(flow):
     ns, db, events = flow
@@ -128,7 +137,7 @@ def test_db_failure_blocks_export(flow):
 
 def test_fresh_database_customer_conflict_blocks_export(flow):
     ns, db, events = flow
-    ns['quote_log_rows'] = lambda q: [{'customer':'OTHER', 'quote_no':ns['quote_no'], 'history_id':'saved'}]
+    ns['quote_log_rows'] = lambda q, **kw: [{'customer':'OTHER', 'quote_no':ns['quote_no'], 'history_id':'saved'}]
     save(ns)
     assert not db and not events and not ns['st'].session_state.get('_q_export_go')
     assert ns['st'].error.called

@@ -65,6 +65,19 @@ def test_QF_hand_cases(A, name, v, pct):
     assert math.isclose(r["Profit(VND)"], float(o["profit"]), rel_tol=1e-9, abs_tol=1e-3), name
 
 
+def test_service_without_input_invoice_charges_tax_once_on_order_revenue(A):
+    rows = [line(qty="2", buy="100000", ap="160000", unit="200000", end="5", buyer="5"),
+            line(qty="1", buy="400000", ap="300000", unit="300000")]
+    results = calc(A, rows, cit=20, cit_on_sales=True, vat_out=10)
+    assert [r["TNDN(VND)"] for r in results] == [88000, 66000]
+    assert [r["Profit(VND)"] for r in results] == [-4000, -166000]
+    summary = A.estimate_after_tax(results, 20, cit_on_sales=True, vat_out=10)
+    assert summary["taxable"] == 770000
+    assert summary["pre"] == -16000
+    assert summary["cit"] == 154000
+    assert summary["after"] == -170000
+
+
 def test_QF017_rmb_x_rate(A):
     r = calc(A, [line(qty="2", rmb="120", rate="3600", ap="600000", unit="600000")])[0]
     assert r["Buying price(VND)"] == 432000 and r["Total buying price(VND)"] == 864000
