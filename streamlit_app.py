@@ -6772,6 +6772,55 @@ def quote_rev_num(q):
 def quote_item_key(code, name="", specs=""):
     return norm_key(code) or (norm_key(name) + "|" + norm_key(specs))
 
+TARGET_TYPE_COL = "Loại giá target"
+TARGET_PRICE_COL = "Giá target (VND)"
+TARGET_PRICE_TYPES = ("Giá mua mới", "Giá đang sửa")
+
+
+def quote_target_prices(logs):
+    """Read target amounts from the saved quote lines, once per history snapshot."""
+    targets, seen = [], set()
+    for record in logs:
+        raw = record.get("config_data")
+        if not raw or "full_data" not in raw:
+            continue
+        hid = safe_str(record.get("history_id"))
+        if hid and hid in seen:
+            continue
+        try:
+            config = raw if isinstance(raw, dict) else json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        lines = config.get("full_data") if isinstance(config, dict) else None
+        if not isinstance(lines, list):
+            continue
+        if hid:
+            seen.add(hid)
+        for line in lines:
+            if not isinstance(line, dict):
+                continue
+            kind = safe_str(line.get(TARGET_TYPE_COL))
+            price = parse_number(line.get(TARGET_PRICE_COL), 0)
+            if kind in TARGET_PRICE_TYPES and price > 0:
+                targets.append({"Ngày": fmt_dmy(record.get("date")), "Khách": record.get("customer"),
+                                "Số báo giá": record.get("quote_no"), "Mã hàng": line.get("Item code"),
+                                "Tên hạng mục": line.get("Item name"), "Specs": line.get("Specs"),
+                                TARGET_TYPE_COL: kind, TARGET_PRICE_COL: price})
+    return targets
+
+
+def render_quote_target_prices(search):
+    if can("see_cost") and st.toggle("Xem giá target từ Báo giá", key="inv_target_prices"):
+        targets = pd.DataFrame(quote_target_prices(fetch_all_rows("crm_quotations_log")))
+        if search and not targets.empty:
+            targets = targets.loc[kho_search_mask(targets.drop(columns=["Ngày", TARGET_PRICE_COL]), search)]
+        if targets.empty:
+            st.caption("Không tìm thấy giá target đã lưu.")
+        else:
+            st.dataframe(targets, hide_index=True, width="stretch",
+                         column_config={TARGET_PRICE_COL: st.column_config.NumberColumn(TARGET_PRICE_COL, format="localized")})
+
+
 def quote_content_sig(recs):
     """Chữ ký nội dung 1 bản báo giá (để biết có thay đổi không trước khi tạo bản sửa đổi).
     Chỉ so dữ liệu người dùng nhập (hàng, SL, giá bán, AP, giá vốn); KHÔNG so lãi – lãi tính ra theo công thức, bản lưu bằng công thức cũ
@@ -6786,16 +6835,21 @@ def quote_content_sig(recs):
         return raw, parsed[raw]
     for r in recs:   # 17/11: full_data chỉ nằm ở 1 dòng của bản lưu -> công thức lấy theo history_id (bản cũ mọi dòng đều có, kết quả như nhau)
         fd = cfg_of(r)[1].get("full_data")
-        if fd: grp.setdefault(safe_str(r.get("history_id")), [(norm_key(x.get("Item code")), x.get("__formulas") or {}) for x in fd])
+        if fd:
+            forms = [(norm_key(x.get("Item code")), x.get("__formulas") or {}) for x in fd]
+            targets = [(i, safe_str(x.get(TARGET_TYPE_COL)), parse_number(x.get(TARGET_PRICE_COL), 0))
+                       for i, x in enumerate(fd)
+                       if safe_str(x.get(TARGET_TYPE_COL)) or parse_number(x.get(TARGET_PRICE_COL), 0)]
+            grp.setdefault(safe_str(r.get("history_id")), (forms, targets))
     def costs(record):
         raw, cfg = cfg_of(record)
         key = (raw, safe_str(record.get("history_id")))
         if key not in cache:
             p = cfg.get("params") or {}
-            forms = grp.get(key[1], [])
+            forms, targets = grp.get(key[1], ([], []))
             cache[key] = (p, json.dumps({"params": {k: parse_number(p.get(k), CIT_DEFAULT if k == "cit" else 0)
                               for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark", "image")},
-                              "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms}, sort_keys=True))
+                              "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms, "targets": targets}, sort_keys=True))
         p, signature = cache[key]
         rates = tuple(parse_number(record.get(field), p.get(key, 0)) for field, key in
                       [("end_user_pct", "end"), ("buyer_pct", "buy"), ("import_tax_pct", "tax"),
@@ -9296,6 +9350,7 @@ QUOTE_SHEET_LABELS = {
     "Item name": "Tên hạng mục", "Specs": "Specs", "Loại hàng": "Loại hàng", "Q'ty": "Q'ty", "ĐVT": "ĐVT",
     "Exchange rate": "Exchange rate", "Buying price(RMB)": "Buying price (RMB)",
     "Total buying price(rmb)": "Total buying price (RMB)", "Buying price(VND)": "Buying price (VND)",
+    TARGET_TYPE_COL: TARGET_TYPE_COL, TARGET_PRICE_COL: TARGET_PRICE_COL,
     "Total buying price(VND)": "Total buying price (VND)", "AP price(VND)": "AP price (VND)",
     "AP total price(VND)": "AP total price (VND)", "Unit price(VND)": "Unit price (VND)", "Nego price(VND)": "Nego price (VND)",
     "Total price(VND)": "Total price (VND)", "GAP": "GAP", "End user(%)": "End user (VND)",
@@ -9341,7 +9396,8 @@ def quote_vat_out(params):
     return parse_number((params or {}).get("vat_out"), 0)
 REMARK_COL = "Remark"   # 17/11: ghi chú từng dòng gửi khách (nút gạt Remark)
 IMAGE_COL = "Image"     # 18/11: link ảnh SP từng dòng (nút gạt Image) – tự lấy từ Kho hoặc upload tay; bảng + Review + file BG
-QUOTE_EDIT_FIELDS = ["Item code", "Item name", "Specs", "English name for customs", "Tên VAT", "Loại hàng", "ĐVT", "Supplier", "Leadtime", REMARK_COL, *QUOTE_PRICE_VARS]
+QUOTE_EDIT_FIELDS = ["Item code", "Item name", "Specs", "English name for customs", "Tên VAT", "Loại hàng", "ĐVT", "Supplier", "Leadtime",
+                     REMARK_COL, TARGET_TYPE_COL, TARGET_PRICE_COL, *QUOTE_PRICE_VARS]
 
 def quote_row_active(row):
     if any(safe_str(row.get(c)) for c in ("Item code", "Item name", "Specs", "SKU", "Supplier")): return True
@@ -9797,6 +9853,9 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
         formulas = dict(previous.get("__formulas")) if isinstance(previous.get("__formulas"), dict) else {}
         for col in QUOTE_EDIT_FIELDS:
             value = incoming.get(col)
+            if col == TARGET_PRICE_COL:
+                row[col] = parse_number(value, None)
+                continue
             if col not in QUOTE_PRICE_VARS:
                 row[col] = safe_str(value)
                 continue
@@ -14840,6 +14899,7 @@ if t2:
         kho_overwrite_plan=kho_overwrite_plan,
         kho_overwrite_rows=kho_overwrite_rows,
         kho_search_mask=kho_search_mask,
+        render_quote_target_prices=render_quote_target_prices,
         kho_sig=kho_sig,
         load_workbook=load_workbook,
         match_customer_name=match_customer_name,
