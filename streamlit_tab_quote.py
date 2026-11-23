@@ -664,9 +664,12 @@ def _render():
                                 **{col: _line_cost_value(row, k, clean_config_for_ui) for k, col in _line_cost_inputs.items()}}
                                 for i, row in enumerate(full_data)])
                             _cost_labels = {"AP price(VND)": "AP → GAP (VND)", "Ship/dòng": "Vận chuyển (VND)"}
+                            # Text inputs accept VN separators/decimal commas; preview uses existing local_parse_money.
+                            for _money_col in _cost_fields:
+                                _cost_grid[_money_col] = _cost_grid[_money_col].map(lambda v: f"{float(v):g}")
                             _cost_live = st.data_editor(_cost_grid, hide_index=True, width="stretch",
                                 key=f"qh_cost_{sel_quote_hist}", disabled=["No", "Item name"],
-                                column_config={c: st.column_config.NumberColumn(_cost_labels.get(c, c), format="localized") for c in _cost_fields},
+                                column_config={c: st.column_config.TextColumn(_cost_labels.get(c, c), help="Nhập số / %, ví dụ 5 hoặc 1.500.000") for c in _cost_fields},
                                 height=min(340, max(110, 45+36*len(_cost_grid))))
                             _pick_ed = _pick_ed.copy()
                             for _col in _cost_fields:
