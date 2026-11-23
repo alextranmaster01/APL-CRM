@@ -2169,10 +2169,10 @@ html body .stApp [data-testid=stMain] .block-container{max-width:1100px !importa
 html body .stApp.stApp [data-testid=stMain] .crm-sec.crm-page{flex-direction:row !important;align-items:baseline !important;gap:12px !important;margin:8px 0 10px !important;min-height:0 !important}
 html body .stApp.stApp [data-testid=stMain] .crm-sec.crm-page h2{font-size:30px !important;font-weight:700 !important;line-height:1.2 !important;color:rgb(246,250,255) !important;order:1 !important;letter-spacing:-.2px}
 html body .stApp.stApp [data-testid=stMain] .st-key-erp_center [data-testid=stHeading] h1{font-size:30px !important;font-weight:700 !important;line-height:1.2 !important;color:rgb(246,250,255) !important;padding:8px 0 2px !important}
-html body .stApp.stApp [data-testid=stMain] .crm-sec.crm-page :is(.crm-eyebrow,.crm-sub){order:2 !important;font:400 13px/1.2 Inter,system-ui,sans-serif !important;letter-spacing:.2px !important;color:rgb(142,163,184) !important;opacity:1 !important}
+html body .stApp.stApp [data-testid=stMain] .crm-sec.crm-page :is(.crm-eyebrow,.crm-sub){order:2 !important;font:400 13px/1.2 Inter,system-ui,sans-serif !important;letter-spacing:.2px !important;color:rgb(170,188,206) !important;opacity:1 !important}
 /* nhãn nhỏ trên tiêu đề mục: chữ xám, bỏ viên thuốc + vạch màu */
 html body .stApp.stApp [data-testid=stMain] :is(.crm-eyebrow,.crm-sub){background:none !important;background-color:transparent !important;text-shadow:none !important;padding:0 !important;border:0 !important;box-shadow:none !important}
-html body .stApp.stApp [data-testid=stMain] .crm-eyebrow{color:rgb(142,163,184) !important}
+html body .stApp.stApp [data-testid=stMain] .crm-eyebrow{color:rgb(170,188,206) !important}
 html body .stApp.stApp [data-testid=stMain] .crm-eyebrow::before{display:none !important}
 /* tab: chữ + gạch chân trắng 2px, đường nền mảnh */
 html body .stApp.stApp [data-testid=stMain] [data-baseweb=tab-list],
@@ -2180,7 +2180,7 @@ html body .stApp.stApp [data-testid=stMain] :is([class*=st-key-subtab_],.st-key-
 html body .stApp.stApp [data-testid=stMain] button[data-baseweb=tab],
 html body .stApp.stApp [data-testid=stMain] :is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label{background:transparent !important;border:0 !important;border-bottom:2px solid transparent !important;border-radius:0 !important;box-shadow:none !important;transform:none !important;padding:6px 1px !important;margin:0 0 -1px 0 !important;height:auto !important;min-height:0 !important}
 html body .stApp.stApp [data-testid=stMain] :is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label>div:first-child{display:none !important}
-html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label) p{color:rgb(142,163,184) !important;font-weight:500 !important;font-size:14px !important;text-shadow:none !important}
+html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label) p{color:rgb(170,188,206) !important;font-weight:500 !important;font-size:14px !important;text-shadow:none !important}
 html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label):hover p{color:rgb(220,232,242) !important}
 html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab][aria-selected=true],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label:has(input:checked)){border-bottom-color:rgb(255,255,255) !important;background:transparent !important}
 html body .stApp.stApp [data-testid=stMain] :is(button[data-baseweb=tab][aria-selected=true],:is([class*=st-key-subtab_],.st-key-quote_mode) [role=radiogroup]>label:has(input:checked)) p{color:rgb(246,250,255) !important;font-weight:700 !important}
@@ -2197,6 +2197,19 @@ html body .stApp.stApp [data-testid=stMain] .crm-eyebrow:empty{display:none !imp
 /* thẻ số: phẳng, kẻ trái mảnh */
 html body .stApp.stApp [data-testid=stMain] [data-testid=stMetric]{background:transparent !important;background-color:transparent !important;border:0 !important;border-left:1px solid rgba(187,231,255,.12) !important;border-radius:0 !important;box-shadow:none !important;backdrop-filter:none !important;padding:4px 14px !important}
 html body .stApp.stApp [data-testid=stMain] [data-testid=stMetric]::before,html body .stApp.stApp [data-testid=stMain] [data-testid=stMetric]::after{display:none !important}
-html body .stApp.stApp [data-testid=stMain] [data-testid=stMetricLabel] p{color:rgb(142,163,184) !important;font-size:13px !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stMetricLabel] p{color:rgb(170,188,206) !important;font-size:13px !important}
+</style>
+"""
+
+# 23/11 anh Alex: "nền chữ nhiều chỗ bị mờ" – chỉ tăng tương phản chữ/nền cục bộ (≥ 4.5:1, đo bằng ảnh chụp). Theme Ambient giữ nguyên.
+V4_STYLE += r"""
+<style id="apl-text-contrast-20261123">
+html body .stApp.stApp .crm-selhint{color:rgb(170,184,200) !important}
+html body .stApp.stApp details.crm-note>summary{color:rgb(170,188,206) !important;opacity:1 !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stCode] pre{background:rgb(8,18,32) !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer]{opacity:1 !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer] p{color:rgb(190,204,218) !important}
+html body .stApp.stApp [data-testid=stSidebarCollapseButton] :is(svg,span){color:rgb(255,255,255) !important;fill:rgb(255,255,255) !important}
+html body .stApp.stApp [data-testid=stMain] [data-testid=stRadio] label:has(input:not(:checked)) p{opacity:1 !important}
 </style>
 """
