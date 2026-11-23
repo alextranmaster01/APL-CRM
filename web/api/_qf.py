@@ -136,8 +136,8 @@ PO_NCC_RELABEL = {"quotation": "PURCHASE ORDER", "baogia": "PURCHASE ORDER", "qu
 def put_document_number(ws, number, kind="quote", header_row=None):
     """Overwrite every recognized document-number field, including inline/merged labels."""
     from openpyxl.cell.cell import MergedCell
-    number = str(number) if kind == "quote" and number is not None else safe_str(number).strip()
-    if not number.strip(): raise ValueError("Nhập số báo giá / PO trước khi xuất file.")
+    number = safe_str(number).strip()
+    if not number: raise ValueError("Nhập số báo giá / PO trước khi xuất file.")
     keys = {"quoteno", "quotationno", "quotenumber", "quotationnumber", "sobaogia", "baogiaso"}
     if kind == "po": keys |= {"pono", "ponumber", "purchaseorderno", "purchaseordernumber", "sopo"}
     found = 0
@@ -149,16 +149,12 @@ def put_document_number(ws, number, kind="quote", header_row=None):
             if mt and mt.group(2).strip(): cell.value = f"{mt.group(1).strip()}: {number}"
             else:
                 end = next((mr.max_col for mr in ws.merged_cells.ranges if cell.coordinate in mr), cell.column)
-                target = ws.cell(cell.row, end + 1)
-                target.value = number
-                if kind == "quote": target.data_type = "s"
+                ws.cell(cell.row, end + 1).value = number
             found += 1
     if not found:
         row = ws.max_row + 2
         ws.cell(row, 1).value = "PO No." if kind == "po" else "Quote No."
-        target = ws.cell(row, 2)
-        target.value = number
-        if kind == "quote": target.data_type = "s"
+        ws.cell(row, 2).value = number
     return found
 
 def fill_supplier_po(data, entity, po_no, supplier, lines, currency="CNY", ship_to="", leadtime=""):

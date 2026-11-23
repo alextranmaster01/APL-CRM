@@ -4,8 +4,8 @@ import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { canPage } from "./roles";
 import { fmtDate, parseDate } from "./today";
 import { normKey, toFloat } from "./num";
-import { DEFAULT_PARAMS, type Line, type Params } from "./quoteCalc";
-import { fullData, planSave, qBase, qRev, quoteSig, quoteRecords, FORMULA_COLS, type RecIn } from "./quoteRecs";
+import { Line, Params } from "./quoteCalc";
+import { fullData, planSave, qBase, qRev, quoteRecords, FORMULA_COLS, type RecIn } from "./quoteRecs";
 import type { User } from "./auth";
 
 // Lưu báo giá = cùng bảng / cột / luật số -R như nút "LƯU LỊCH SỬ" của Streamlit (phần tính ở quoteRecs.ts, có test so khớp Python).
@@ -15,11 +15,11 @@ const base = qBase;
 export { fullData, planSave };
 
 export type QuoteIn = RecIn;
-export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; status: "new" | "same"; n: number }> {
+export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; status: "new" | "rev" | "same"; n: number }> {
   if (!canPage(u.role, "Báo giá")) throw new Error("Không có quyền báo giá.");
-  const customer = s(q.customer), quoteNo = q.quoteNo;
+  const customer = s(q.customer), quoteNo = s(q.quoteNo);
   if (!customer) throw new Error("Chọn khách!");
-  if (!quoteNo.trim()) throw new Error("Nhập Số Báo Giá trước khi lưu!");
+  if (!quoteNo) throw new Error("Nhập Số Báo Giá trước khi lưu!");
   const hid = `${customer}_${Math.floor(Date.now() / 1000)}_${Math.random().toString(16).slice(2, 8)}`;
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
   const all = quoteRecords({ ...q, customer, quoteNo }, u.username, hid, today);
@@ -29,20 +29,18 @@ export async function saveQuote(u: User, q: QuoteIn): Promise<{ no: string; stat
   const recs: Row[] = all.map(({ _bad, ...r }) => r);
   if (isQuoteArchived(await archivedQuoteKeys(), customer, quoteNo)) throw new Error("Báo giá đã nằm trong Thùng rác. Cần khôi phục trước khi sửa.");
   const logs = await fetchAll("crm_quotations_log");
-  const existing = logs.filter((h) => h.quote_no === quoteNo && !s(h.history_id).startsWith("IMP-"));
-  const taken = [...new Set(existing.filter((h) => s(h.customer) !== customer).map((h) => s(h.customer)))];
+  const taken = [...new Set(logs.filter((h) => s(h.quote_no) === quoteNo && s(h.customer) !== customer && !s(h.history_id).startsWith("IMP-")).map((h) => s(h.customer)))];
   if (taken.length) throw new Error(`Số báo giá ${quoteNo} đã dùng cho khách ${taken.join(", ")} – đổi số khác.`);
-  if (existing.length) {
-    if (quoteSig(existing) === quoteSig(recs)) return { no: quoteNo, status: "same", n: 0 };
-    throw new Error(`Số báo giá ${quoteNo} đã tồn tại. Nhập số riêng cho bản sửa đổi.`);
-  }
+  const [no, prev] = planSave(quoteNo, customer, recs, logs);
+  if (!no) return { no: prev, status: "same", n: 0 };
+  recs.forEach((r) => (r.quote_no = no));
   if (!MOCK) {
     const { error } = await sb().from("crm_quotations_log").insert(recs);
     if (error) throw new Error(error.message);
     const ts = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
-    await sb().from("crm_audit").insert({ ts, username: u.username, role: u.role, action: `Lưu báo giá ${quoteNo} (web)`, tbl: "crm_quotations_log", detail: `${customer} · ${recs.length} dòng` });
+    await sb().from("crm_audit").insert({ ts, username: u.username, role: u.role, action: `Lưu báo giá ${no} (web)`, tbl: "crm_quotations_log", detail: `${customer} · ${recs.length} dòng` });
   }
-  return { no: quoteNo, status: "new", n: recs.length };
+  return { no, status: prev === "new" ? "new" : "rev", n: recs.length };
 }
 
 /** Số tự động BGyymmdd-NN chưa dùng (suggest_quote_no khi không chọn pháp nhân). */
@@ -57,8 +55,8 @@ export async function suggestNo() {
 export async function loadQuote(no: string, customer: string) {
   const rows = (await fetchAll("crm_quotations_log")).filter((h) => qBase(h.quote_no) === qBase(no) && (!customer || s(h.customer) === s(customer)) && !s(h.history_id).startsWith("IMP-"));
   if (!rows.length) return null;
-  const latest = rows.some((r) => r.quote_no === no) ? no : [...new Set(rows.map((r) => String(r.quote_no)))].sort((a, b) => qRev(b) - qRev(a))[0];
-  const candidates = rows.filter((r) => r.quote_no === latest);
+  const latest = [...new Set(rows.map((r) => s(r.quote_no)))].sort((a, b) => qRev(b) - qRev(a))[0];
+  const candidates = rows.filter((r) => s(r.quote_no) === latest);
   const hid = candidates.map((r) => s(r.history_id)).sort().pop()!, mine = candidates.filter((r) => s(r.history_id) === hid);
   let cfg: any = {}; try { cfg = JSON.parse(s(mine[0].config_data) || "{}"); } catch {}
   const st = (v: any) => (v == null || v === 0 || v === "0" ? "" : String(v));
@@ -71,11 +69,7 @@ export async function loadQuote(no: string, customer: string) {
       qty: String(r.qty ?? 1), rmb: st(r.buying_price_rmb), rate: st(r.exchange_rate), buyVnd: toFloat(r.buying_price_rmb) ? "" : st(r.buying_price_vnd), ap: st(r.ap_price_vnd),
       price: st(r.unit_price), tax: s(r.import_tax_pct), vatPct: s(r.vat_pct), end: s(r.end_user_pct), buyer: s(r.buyer_pct), mgmt: s(r.management_fee_pct), pay: s(r.payback_pct) }));
   const p = cfg.params ?? {};
-  const params: Params = { ...DEFAULT_PARAMS };
-  for (const [key, fallback] of Object.entries(DEFAULT_PARAMS)) {
-    params[key as keyof typeof DEFAULT_PARAMS] = toFloat(p[key], fallback);
-  }
-  params.cit_on_sales = cfg.quote_type === "service" && !!p.cit_on_sales;
+  const params = Object.fromEntries(Object.keys({ end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 }).map((k) => [k, toFloat(p[k], k === "cit" ? 20 : 0)])) as Params;
   return { customer: s(mine[0].customer), date: fmtDate(mine[0].date), iso: (() => { const d = parseDate(mine[0].date); return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : ""; })(), quoteNo: latest, entity: s(cfg.entity), warranty: s(cfg.warranty), params, lines, service: cfg.quote_type === "service" };
 }
 
