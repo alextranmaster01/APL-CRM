@@ -93,13 +93,16 @@ def flag(cfg, o):
     return "✅"
 
 
-def advise(cfg, opts, miss):
+def advise(cfg, opts, miss, *, include_warnings=True):
     """-> (kênh gợi ý, lý do 1-3 câu)."""
     best, nxt = opts[0], opts[1] if len(opts) > 1 else None
     why = [f"**{best['ch']}** rẻ nhất: {vnd(best['total'])}đ (phí {vnd(best['fee'])} + cước {vnd(best['ship'])} + thuế NK {vnd(best['tax'])})"
            + (f", rẻ hơn {nxt['ch']} {vnd(nxt['total'] - best['total'])}đ." if nxt else ".")]
     dhl = next(o for o in opts if o["ch"] == "DHL")
-    if best["ch"] != "DHL" and dhl["tax"] > 0: why.append(f"DHL phải nộp thuế NK ≈ {vnd(dhl['tax'])}đ theo mã HS.")
+    if best["ch"] != "DHL" and dhl["tax"] > 0 and (include_warnings or not miss["hs"]):
+        why.append(f"DHL phải nộp thuế NK ≈ {vnd(dhl['tax'])}đ theo mã HS.")
+    if not include_warnings:
+        return best["ch"], " ".join(why)
     if best["profit"] is not None:
         if best["profit"] < 0: why.append(f"🔴 Kể cả kênh rẻ nhất PO vẫn LỖ {vnd(-best['profit'])}đ – xem lại giá bán / gộp đơn.")
         elif best["margin"] is not None and best["margin"] < cfg["low_margin"]: why.append(f"⚠️ Biên lãi còn {best['margin']:.1f}%.")
@@ -203,7 +206,7 @@ def render(st, df, *, key_of, names, hist_hs, settings, save_setting, save_hs, a
     pb = sum(num(r.get("Profit(VND)")) + num(r.get("Import tax(%)")) + num(r.get("Transportation")) for r in recs) if rev else None
     m3 = st.session_state.get("imp_ch_m3", 0.0) or 0.0
     opts, miss = compare(cfg, lines, m3, pb, rev)
-    best, why = advise(cfg, opts, miss)
+    best, why = advise(cfg, opts, miss, include_warnings=False)
     cur = {str(r.get(C.get("decl", "Khai báo")) or "") for r in recs}
     chosen = next(iter(cur)) if len(cur) == 1 else ""
     ch_opt = next((o for o in opts if o["ch"] == chosen), None)
