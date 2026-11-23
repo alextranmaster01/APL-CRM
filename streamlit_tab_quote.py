@@ -563,13 +563,14 @@ def _render():
                     if len(_family) > 1:
                         _family = _family.sort_values(["date", "quote_no"], ascending=[False, False])
                         _family_displays = _family["display"].tolist()
+                        if sel_quote_hist not in _family_displays: _family_displays.insert(0, sel_quote_hist)
                         _family_choice = st.selectbox(
                             f"📑 {len(_family)} phiên bản báo giá · chọn bản cần xem / giữ / xóa",
                             _family_displays, index=_family_displays.index(sel_quote_hist),
                             format_func=lambda disp: ("Bản gốc" if safe_str(disp.split(" | Quote: ")[-1]).lower() == quote_base(_sel_quote_no).lower()
                                 else safe_str(disp.split(" | Quote: ")[-1])[len(quote_base(_sel_quote_no)):].lstrip("-"))
                                 + " · " + disp,
-                            key="qh_family_version")
+                            key=f"qh_family_version_{sel_quote_hist}")
                         if _family_choice != sel_quote_hist:
                             st.session_state["qh_sel"] = _family_choice
                             st.session_state.pop("_q_history_quick_edit", None)
