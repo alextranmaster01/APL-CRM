@@ -10325,9 +10325,9 @@ def po_where(g, closed=False):
 def po_stage_legend():
     """Thang màu khối nổi (gradient + bóng) trên bảng PO: màu = công đoạn, chữ nhỏ = tab đang xử lý."""
     chips = "".join(f'<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;white-space:nowrap;'
-                    f'color:#fff;font-weight:700;background:linear-gradient(180deg,{lt} 0%,{dk} 100%);'
-                    f'box-shadow:0 2px 6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45);border:1px solid {dk}">{n}'
-                    f'<span style="font-weight:500;opacity:.85">· {t}</span></span>' for n, dk, lt, t in PO_STAGE_SCALE)
+                    f'color:#fff;font-weight:700;background:linear-gradient(180deg,{dk} 0%,color-mix(in srgb,{dk} 78%,#000) 100%);'
+                    f'box-shadow:0 2px 6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.30);border:1px solid {lt}">{n}'
+                    f'<span style="font-weight:500">· {t}</span></span>' for n, dk, lt, t in PO_STAGE_SCALE)
     st.markdown(f'<div style="font-size:.78rem;display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px">{chips}</div>', unsafe_allow_html=True)
 
 _STAGE_LEGEND_DONE = []   # file chạy lại mỗi lần bấm → thang màu chỉ hiện 1 lần / trang
@@ -10343,8 +10343,8 @@ def stage_chip(name, extra=""):
     if n not in STAGE_RGB: return ""
     dk, lt, t = STAGE_RGB[n]
     return (f'<span style="display:inline-flex;align-items:center;gap:6px;padding:3px 12px;border-radius:999px;white-space:nowrap;font-size:.8rem;'
-            f'color:#fff;font-weight:700;background:linear-gradient(180deg,{lt} 0%,{dk} 100%);box-shadow:0 2px 6px rgba(0,0,0,.45),'
-            f'inset 0 1px 0 rgba(255,255,255,.45);border:1px solid {dk}">{n}<span style="font-weight:500;opacity:.85">· {extra or t}</span></span>')
+            f'color:#fff;font-weight:700;background:linear-gradient(180deg,{dk} 0%,color-mix(in srgb,{dk} 78%,#000) 100%);box-shadow:0 2px 6px rgba(0,0,0,.45),'
+            f'inset 0 1px 0 rgba(255,255,255,.30);border:1px solid {lt}">{n}<span style="font-weight:500">· {extra or t}</span></span>')
 
 def po_stage_colors():
     """{po_key(PO khách hoặc PO NCC con): màu công đoạn} – từ nhóm PO đã cache (không gọi DB thêm), tính 1 lần / lần chạy."""
