@@ -1511,6 +1511,8 @@ def _render():
                 st.rerun()
     if st.session_state.get("quote_msg"): st.warning(st.session_state.pop("quote_msg"))
     # 5. ONE QUOTATION WORKSHEET
+    # A Streamlit fragment can briefly run newer code with the previous app globals.
+    target_columns = (TARGET_TYPE_COL, TARGET_PRICE_COL) if "TARGET_TYPE_COL" in globals() else ()
     if manual_source or not st.session_state.quote_df.empty:
         if st.session_state.quote_df.empty:
             st.session_state.quote_df = pd.DataFrame(columns=["Select", "__row_id", "Cảnh báo", "SKU", *QUOTE_SHEET_LABELS])
@@ -1864,7 +1866,7 @@ def _render():
                           f"**Tổng gồm VAT {local_fmt_vnd(_sub + round(_sub * _vo / 100))}** VND")
         else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Đơn vị: VND")   # 20/11 (duyệt): bỏ chữ công thức (đã có ở Cấu hình chi phí & Công thức giá)
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
-        compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)", TARGET_TYPE_COL, TARGET_PRICE_COL,
+        compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)", *target_columns,
                    "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Total price(VND)", REMARK_COL,
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
         _show_line_costs = view.toggle("Sửa chi phí từng dòng", value=True, key="q_line_costs", help="Sửa tỷ lệ/chi phí đầu vào. GAP tự tính theo giá bán và AP.")
@@ -1873,7 +1875,7 @@ def _render():
             visible += [c for c in _line_cost_inputs.values() if c not in visible]
         quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
-        hand = [c for c in (IMAGE_COL, "Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)", TARGET_TYPE_COL, TARGET_PRICE_COL,
+        hand = [c for c in (IMAGE_COL, "Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)", *target_columns,
                             "AP price(VND)", "Unit price(VND)", NEGO_COL, "Leadtime", REMARK_COL, CAT_COL) if c in visible]
         visible = quote_first + hand + [c for c in visible if c not in quote_first and c not in hand]
         _off = {c for c, k in ((NEGO_COL, "nego"), (REMARK_COL, "remark"), (IMAGE_COL, "image")) if not params.get(k)}
@@ -1911,9 +1913,10 @@ def _render():
         _pick = {"Supplier": supplier_options(), CAT_COL: PRODUCT_CATS, UNIT_COL: UNIT_OPTS}
         col_cfg[CAT_COL] = pick_col(QUOTE_SHEET_LABELS[CAT_COL], PRODUCT_CATS, width=widths.get(CAT_COL, 140))
         col_cfg[UNIT_COL] = pick_col(QUOTE_SHEET_LABELS[UNIT_COL], UNIT_OPTS, width=widths.get(UNIT_COL, 90))
-        col_cfg[TARGET_TYPE_COL] = pick_col(TARGET_TYPE_COL, TARGET_PRICE_TYPES, width=150)
-        df_display[TARGET_PRICE_COL] = df_display[TARGET_PRICE_COL].map(lambda v: parse_number(v, None)).astype(float)
-        col_cfg[TARGET_PRICE_COL] = st.column_config.NumberColumn(TARGET_PRICE_COL, width=150, min_value=1, format="localized")
+        if target_columns:
+            col_cfg[TARGET_TYPE_COL] = pick_col(TARGET_TYPE_COL, TARGET_PRICE_TYPES, width=150)
+            df_display[TARGET_PRICE_COL] = df_display[TARGET_PRICE_COL].map(lambda v: parse_number(v, None)).astype(float)
+            col_cfg[TARGET_PRICE_COL] = st.column_config.NumberColumn(TARGET_PRICE_COL, width=150, min_value=1, format="localized")
         col_cfg["Supplier"] = pick_col(table_labels.get("Supplier", "Supplier"), _sup_opts, width=widths.get("Supplier", 160),
                                        help="Tên Excel khác hoa thường / NCC mới: nút 📋 Dán cả cột. Gán nhiều dòng: tick dòng → ô 'NCC cho dòng đã chọn'")
         # All editable numeric cells are text-capable to accept Excel-like formulas.
@@ -2335,11 +2338,12 @@ def _render():
             if _q_auto: st.caption("📤 Xuất báo giá: đang lưu Lịch sử báo giá trước…")
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             _target_invalid = []
-            for r in st.session_state.quote_df.to_dict("records"):
-                kind = safe_str(r.get(TARGET_TYPE_COL))
-                price = parse_number(r.get(TARGET_PRICE_COL), None)
-                if (kind or price is not None) and (kind not in TARGET_PRICE_TYPES or price is None or price <= 0):
-                    _target_invalid.append(safe_str(r.get("No")))
+            if target_columns:
+                for r in st.session_state.quote_df.to_dict("records"):
+                    kind = safe_str(r.get(TARGET_TYPE_COL))
+                    price = parse_number(r.get(TARGET_PRICE_COL), None)
+                    if (kind or price is not None) and (kind not in TARGET_PRICE_TYPES or price is None or price <= 0):
+                        _target_invalid.append(safe_str(r.get("No")))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
             if not cust_name: st.error("Chọn khách!")
             elif not customer_code: st.error("Khách chưa có mã nội bộ. Bổ sung cust_code tại Master Data trước khi lưu báo giá.")
@@ -2355,7 +2359,7 @@ def _render():
                 for r in _q_rows:
                     clean_row = {}
                     for k_row, v_row in r.items():
-                        if k_row == TARGET_PRICE_COL: clean_row[k_row] = parse_number(v_row, None)
+                        if target_columns and k_row == TARGET_PRICE_COL: clean_row[k_row] = parse_number(v_row, None)
                         elif isinstance(v_row, (pd.Timestamp, datetime)): clean_row[k_row] = str(v_row)
                         elif isinstance(v_row, (np.integer,)): clean_row[k_row] = int(v_row)
                         elif isinstance(v_row, (np.floating, float)): clean_row[k_row] = 0.0 if (np.isnan(v_row) or np.isinf(v_row)) else float(v_row)
