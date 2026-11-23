@@ -1,6 +1,7 @@
 import unittest
 import httpx
-from supabase import create_client, ClientOptions
+from supabase import ClientOptions
+from supabase._sync.client import create_client   # bản gốc: test khác (fragment_quote_flow) gán đè supabase.create_client = fake
 from crm_recovery_transport import RecoveryClient
 class TransportTests(unittest.TestCase):
     def test_write_headers_are_per_request_and_never_mutate_shared_client(self):
