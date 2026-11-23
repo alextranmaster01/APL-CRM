@@ -11693,6 +11693,14 @@ def clean_po_items(df):
 from streamlit_tab_repair import render as _render_repair_tab
 
 
+def save_repair_grid(payload):
+    supabase.rpc("crm_save_repair_grid", payload).execute()
+    _RUN_CACHE.pop("crm_repair_jobs", None)
+    _bump("crm_repair_jobs")
+    audit("lưu bảng Repair", "crm_repair_jobs",
+          f"{payload['p_project_key']} · {payload['p_job_key'] or 'phiếu mới'} · thêm {len(payload['p_new_items'])} dòng")
+
+
 def render_repair_jobs():
     return _render_repair_tab(
         CURRENT_USER=CURRENT_USER,
@@ -11718,6 +11726,7 @@ def render_repair_jobs():
         pd=pd,
         safe_fname=safe_fname,
         safe_str=safe_str,
+        save_repair_grid=save_repair_grid,
         st=st,
         supabase=supabase,
         to_float=to_float,
