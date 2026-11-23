@@ -525,6 +525,10 @@ def _render():
                                        "Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
                                 .sort_values("date", ascending=False))
                         _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
+                        # Group quotation revisions visually; preserve exact quote_no for navigation/deletion.
+                        _sum.insert(2, "Phiên bản", _sum["quote_no"].apply(
+                            lambda no: "Bản gốc" if safe_str(no).lower() == quote_base(no).lower()
+                            else safe_str(no)[len(quote_base(no)):].lstrip("-") or "Bản gốc"))
                         try: _oc_all = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
                         except Exception: _oc_all = {}
                         _keys = {}
@@ -549,6 +553,28 @@ def _render():
                         st.caption("Không tìm thấy báo giá phù hợp.")
                 else:
                     hist_rows = df_hist_idx[df_hist_idx['display'] == sel_quote_hist]
+                    # Every saved revision is an independent choice; never merge or mutate historical rows.
+                    _sel_quote_no = safe_str(hist_rows.iloc[0]["quote_no"])
+                    _sel_quote_customer = safe_str(hist_rows.iloc[0]["customer"])
+                    _family = df_hist_idx[
+                        (df_hist_idx["customer"].astype(str).str.casefold() == _sel_quote_customer.casefold())
+                        & (df_hist_idx["quote_no"].astype(str).apply(lambda no: quote_base(no).casefold()) == quote_base(_sel_quote_no).casefold())
+                    ].drop_duplicates(subset=["quote_no"]).copy()
+                    if len(_family) > 1:
+                        _family = _family.sort_values(["date", "quote_no"], ascending=[False, False])
+                        _family_displays = _family["display"].tolist()
+                        _family_choice = st.selectbox(
+                            f"📑 {len(_family)} phiên bản báo giá · chọn bản cần xem / giữ / xóa",
+                            _family_displays, index=_family_displays.index(sel_quote_hist),
+                            format_func=lambda disp: ("Bản gốc" if safe_str(disp.split(" | Quote: ")[-1]).lower() == quote_base(_sel_quote_no).lower()
+                                else safe_str(disp.split(" | Quote: ")[-1])[len(quote_base(_sel_quote_no)):].lstrip("-"))
+                                + " · " + disp,
+                            key="qh_family_version")
+                        if _family_choice != sel_quote_hist:
+                            st.session_state["qh_sel"] = _family_choice
+                            st.session_state.pop("_q_history_quick_edit", None)
+                            rerun_local(st)
+                        st.caption("Mỗi phiên bản giữ riêng dữ liệu. Xóa bản đang mở bằng nút 🗑 ở phía trên; bản khác không bị xóa.")
                     _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
                     hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
                     _history_nav.button("← Quay lại danh sách", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc")
