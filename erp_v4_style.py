@@ -2215,13 +2215,13 @@ html body .stApp.stApp [data-testid=stMain] [data-testid=stRadio] label:has(inpu
 html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab),
 html body .stApp.stApp [role="tabpanel"]:has(.st-key-subtab_today_queue),
 html body .stApp.stApp .block-container:has(.st-key-subtab_today_queue):not(:has([role="tabpanel"] .st-key-subtab_today_queue)) {
-  background:#0A121D !important;
+  background:#0C1521 !important;
   border-radius:12px;
 }
 html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) :is(div.crm-kpi.crm-kpi, [data-testid="stMetric"], [class*="st-key-card_dash_"], [class*="st-key-dashbox_"]),
 html body .stApp.stApp [role="tabpanel"]:has(.st-key-subtab_today_queue) [data-testid="stExpander"] details,
 html body .stApp.stApp .block-container:has(.st-key-subtab_today_queue):not(:has([role="tabpanel"] .st-key-subtab_today_queue)) [data-testid="stExpander"] details {
-  background:#0F1B29 !important;
+  background:#111F2F !important;
 }
 html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) :is(div.crm-kpi .val, [data-testid="stMetricValue"], .sti-alert-count, .dash-rank-row b) {
   color:#F6FAFF !important;
