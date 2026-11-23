@@ -356,6 +356,14 @@ def render(
             methods=["","Taxi","Xe ghép","CPN","Giao tận nơi","Lái xe công ty","Khác"]
             method=b.selectbox("Phương thức gửi khách",methods,index=methods.index(safe_str(original.get("delivery_method"))) if original.get("delivery_method") in methods else 0)
             note=st.text_area("Ghi chú",value=safe_str(original.get("note")))
+            # Mỗi serial là một phiếu riêng, cùng dự án và thông tin giao nhận.
+            extra_serials = pd.DataFrame(columns=["Serial No", "Số lượng"])
+            if not selected:
+                st.caption("Có nhiều serial? Thêm từng dòng Serial No + Số lượng bên dưới. Dòng đầu sử dụng hai ô Serial No / Số lượng phía trên.")
+                extra_serials = st.data_editor(extra_serials, num_rows="dynamic", hide_index=True,
+                    key="repair_extra_serials_"+key, width="stretch",
+                    column_config={"Serial No": st.column_config.TextColumn("Serial No", required=True),
+                                   "Số lượng": st.column_config.NumberColumn("Số lượng", min_value=0.001, step=1, required=True)})
             photos=st.file_uploader("Ảnh hàng (tối đa 4 ảnh mỗi lần, 5 MB/ảnh)",type=["png","jpg","jpeg","webp"],accept_multiple_files=True,key="repair_photos_"+key)
             saved=st.form_submit_button("💾 Lưu phiếu giao nhận",disabled=not editable,type="primary")
         images=original.get("images") or []
@@ -368,6 +376,18 @@ def render(
                          repair_cost=cost,warranty_required=required,warranty_months=int(months),warranty_claim_on=claim,delivered_on=delivered,delivery_method=method,note=note)
             payload["return_due_on"]=return_due.isoformat() if return_due else None
             errors=validate_repair(payload)
+            extra_rows=[]
+            if not selected:
+                for idx, extra in enumerate(extra_serials.to_dict("records"), start=2):
+                    extra_sn=safe_str(extra.get("Serial No")).strip()
+                    extra_qty=to_float(extra.get("Số lượng"))
+                    if not extra_sn or extra_qty <= 0:
+                        errors.append(f"Serial dòng {idx}: cần điền Serial No và số lượng hợp lệ.")
+                    else:
+                        extra_rows.append((extra_sn, extra_qty))
+                serials=[serial.strip(), *(sn for sn, _ in extra_rows)]
+                if len([sn.casefold() for sn in serials if sn]) != len(set(sn.casefold() for sn in serials if sn)):
+                    errors.append("Không được nhập trùng Serial No trong cùng một lần nhận hàng.")
             if return_due and return_due<received: errors.append("Hạn trả khách không được trước ngày nhận.")
             if len(photos or [])>4 or any(getattr(p,"size",len(p.getvalue()))>5*1024*1024 for p in photos or []): errors.append("Mỗi lần tối đa 4 ảnh, mỗi ảnh không quá 5 MB.")
             if errors: st.error(" ".join(errors))
@@ -389,7 +409,17 @@ def render(
                         if hasattr(v,"isoformat"): payload[c]=v.isoformat()
                     payload["images"]=images
                     if not original: payload["created_by"]=CURRENT_USER["username"]
-                    save_repair_job(payload,original or None)
+                    if extra_rows and not original:
+                        # Validate toàn bộ trước khi ghi: không tạo phiếu đầu nếu serial khác thiếu dữ liệu.
+                        payloads=[payload]
+                        for idx, (extra_sn, extra_qty) in enumerate(extra_rows, start=2):
+                            child=dict(payload, job_key=f"{key}-{idx:03d}", serial_no=extra_sn, qty=extra_qty)
+                            child_errors=validate_repair(child)
+                            if child_errors: raise ValueError(f"Serial dòng {idx}: "+" ".join(child_errors))
+                            payloads.append(child)
+                        db_insert("crm_repair_jobs",payloads)
+                    else:
+                        save_repair_job(payload,original or None)
                     st.session_state.pop(edit_slot,None); st.session_state["repair_tbl__pick"]=key; st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
                     st.session_state["_repair_new_close"]=True
                     st.toast("Đã lưu phiếu giao nhận."); rerun_local(st)
