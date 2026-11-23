@@ -708,7 +708,13 @@ def _render():
     st.session_state.po_main_df = clean_po_items(st.session_state.po_main_df)
     # --- 4. HIỂN THỊ & EDIT ---
     if not st.session_state.po_main_df.empty:
-        for m in st.session_state.get("_po_load_msgs", []): (st.info if m.startswith("🔎") else st.warning)(m)
+        _source_notes = []
+        for m in st.session_state.get("_po_load_msgs", []):
+            if m.startswith("📋 Từ báo giá "):
+                _source_notes.append(m)
+            else:
+                (st.info if m.startswith("🔎") else st.warning)(m)
+        _po_import_advice = st.container()
         # Từ Lịch sử báo giá: giá Kho mới nhất khác giá mua lúc báo giá -> CHỌN giá mua (cùng khung ⚖️ như ở Báo giá). Giá bán / AP giữ như báo giá.
         _bc = st.session_state.get("_po_load_buy_choices") or []
         if _bc:
@@ -844,12 +850,19 @@ def _render():
                 audit("lưu " + what, "crm_settings", k, before=old, after=val)
             def _apply_ch(ch):
                 st.session_state.po_main_df[DECL_COL] = ch; st.session_state["po_all_decl"] = ch; bump_po_editor()
-            IMPC.render(st, st.session_state.po_main_df, key_of=customs_key, names=customs_names, hist_hs=_hist_hs, settings=_setting,
-                        save_setting=_save_setting, apply=_apply_ch, can_cfg=can("see_cost"), cols={"decl": DECL_COL},
-                        save_hs=lambda k, c, n, hs, tx: HS.save(lambda rec: (supabase.table(CUSTOMS_TABLE).upsert(rec, on_conflict="item_key").execute(),
-                                                                             _bump(CUSTOMS_TABLE)), k, c, n, hs, tx or 0, "Tư vấn kênh NK", CURRENT_USER.get("username", "")))
+            with _po_import_advice:
+                IMPC.render(st, st.session_state.po_main_df, key_of=customs_key, names=customs_names, hist_hs=_hist_hs, settings=_setting,
+                            save_setting=_save_setting, apply=_apply_ch, can_cfg=can("see_cost"), cols={"decl": DECL_COL},
+                            source_notes=_source_notes,
+                            save_hs=lambda k, c, n, hs, tx: HS.save(lambda rec: (supabase.table(CUSTOMS_TABLE).upsert(rec, on_conflict="item_key").execute(),
+                                                                                 _bump(CUSTOMS_TABLE)), k, c, n, hs, tx or 0, "Tư vấn kênh NK", CURRENT_USER.get("username", "")))
         except Exception as _ich_err:
-            st.caption("⚠️ Chưa tính được gợi ý kênh nhập khẩu: " + str(_ich_err)[:160])
+            with _po_import_advice:
+                st.caption("⚠️ Chưa tính được gợi ý kênh nhập khẩu: " + str(_ich_err)[:160])
+                if _source_notes:
+                    with st.popover("ⓘ Nguồn báo giá"):
+                        for m in _source_notes:
+                            st.write(m)
 
         def po_column_summary(column):
             values = st.session_state.po_main_df[column].map(safe_str).unique()
