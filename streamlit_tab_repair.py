@@ -355,13 +355,20 @@ def render(
                                                           "done" if d else "doing" if i==_rn else "todo") for i,((n,k),d) in enumerate(zip(_rs,_rd))],horizontal=True)
         if warranty["end"]:
             (st.success if warranty["days"]>=0 else st.warning)(f"Bảo hành từ {warranty['start']:%d/%m/%Y} đến {warranty['end']:%d/%m/%Y} · " + (f"còn {warranty['days']} ngày" if warranty["days"]>=0 else f"đã hết {-warranty['days']} ngày"))
-        elif original.get("warranty_required"): note("Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
+        elif original.get("warranty_required"): st.caption("Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
         if original.get("expected_return_on") and not original.get("returned_on") and days_left(original["expected_return_on"]) < 0:
             st.warning("Phiếu đã quá ngày dự kiến nhận về; cần kiểm tra với NCC.")
         if original.get("return_due_on") and not original.get("delivered_on") and days_left(original["return_due_on"]) <= 0:
             st.warning("Đến / quá hạn cam kết trả hàng cho khách.")
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
         if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
+        if selected and editable:
+            with st.expander("＋ Thêm nhiều item vào dự án (nhập tay / Excel)", expanded=True):
+                st.caption("Lưu danh sách để tạo các phiếu mới. Dùng nút lưu ở form bên dưới để cập nhật phiếu đang mở.")
+                if render_repair_batch(project, st.session_state["_repair_new_key"]):
+                    st.session_state["_repair_new_key"] = "SC-" + vn_now().strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
+                    st.session_state["repair_tbl__v"] = st.session_state.get("repair_tbl__v", 0) + 1
+                    rerun_local(st)
         if not selected and editable:
             mode = st.radio(
                 "Cách nhập hàng", ["Danh sách (nhập tay / Excel)", "Một sản phẩm", "Ảnh Carry Out"],
