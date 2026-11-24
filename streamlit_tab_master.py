@@ -65,7 +65,6 @@ def render(
     render_sales_assign,
     render_stock_count,
     reset_box,
-    resolve_partner_code,
     safe_fname,
     safe_str,
     sales_of,
@@ -169,15 +168,13 @@ def render(
             blank = df_edit["province"] == ""
             if blank.any(): df_edit.loc[blank, "province"] = df_edit[blank].apply(lambda r: customer_province(r.to_dict()), axis=1)
         n_nocode = int((df_edit[code_col] == "").sum())
-        ex = "CHE482 (C + HE = Hansol Electronics + 3 số)" if kind == "KH" else "SKM305 (S + KM = Kami + 3 số)"
         if st.session_state.get(f"_msg_{key}"): st.toast(st.session_state.pop(f"_msg_{key}"), icon="✅")
 
         # --- Tiêu đề + thanh công cụ (tìm · thêm · công cụ) trên 1 hàng ---
         with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
             sec(f"MASTER DATA · {who.upper()}", f"Danh sách {who}",
                 f"{len(df_edit)} {who}" + (f" · {n_nocode} chưa có mã kín" if n_nocode else ""),
-                help=f"Mã kín dùng trên chứng từ gửi NCC thay cho tên thật, dạng {ex}. Gõ 2 chữ (vd {'HE' if kind == 'KH' else 'KM'}) vào cột Mã kín "
-                     f"rồi bấm Lưu – app tự cấp 3 số ngẫu nhiên, không trùng, không cấp lại. Sửa trực tiếp trên bảng; tick ô đầu dòng để sao chép / xóa.")
+                help="Nhập mã kín trực tiếp trên bảng rồi bấm Lưu. Chọn ô đầu dòng để sao chép hoặc xóa.")
         def _add_partner(rec, code):
             db_insert(table, [rec])
             if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
@@ -190,13 +187,13 @@ def render(
                 with st.form(f"f_add_{key}", clear_on_submit=True):
                     a_short = st.text_input("Tên viết tắt *"); a_eng = st.text_input("Tên công ty (tiếng Anh)"); a_vn = st.text_input("Tên công ty (tiếng Việt)")
                     a_tax = st.text_input("Mã số thuế"); a_addr = st.text_input("Địa chỉ")
-                    a_code = st.text_input("Mã kín – gõ 2 chữ (vd HE)", max_chars=8)
+                    a_code = st.text_input("Mã kín")
                     if st.form_submit_button("Thêm", type="primary"):
                         if not a_short.strip(): st.error("Cần tên viết tắt.")
                         elif a_short.strip().upper() in {safe_str(r.get("short_name")).upper() for r in rows}: st.error(f"'{a_short}' đã có.")
                         else:
-                            code, err = resolve_partner_code(kind, a_code, used_codes(kind)) if a_code.strip() else ("", "")
-                            if err: st.error(err)
+                            code = a_code.strip()
+                            if code and code.upper() in used_codes(kind): st.error(f"Mã {code} đã được dùng.")
                             else:
                                 rec = {"short_name": a_short.strip(), "eng_name": a_eng.strip(), "vn_name": a_vn.strip(), "tax_code": a_tax.strip(),
                                        "address_1": a_addr.strip(), code_col: code}
@@ -278,7 +275,7 @@ def render(
                                            "_sales": st.column_config.TextColumn("👤 Sales phụ trách", disabled=True,
                                                                                  help="Đổi ở ⋯ Công cụ › 👤 Gán Sales phụ trách (lưu lịch sử từng giai đoạn)"),
                                            "short_name": st.column_config.TextColumn("Tên viết tắt *"),
-                                           code_col: st.column_config.TextColumn("🔐 Mã kín", help="Gõ 2 chữ (vd HE) -> app tự cấp đủ mã"),
+                                           code_col: st.column_config.TextColumn("🔐 Mã kín"),
                                            "misa_code": st.column_config.TextColumn("Mã MISA", help="Mã đối tượng bên kế toán (thường = MST)"),
                                            "is_epe": st.column_config.CheckboxColumn("Chế xuất", help="Doanh nghiệp chế xuất (VAT 0%): VAT đầu vào tính chi phí"),
                                            "province": st.column_config.TextColumn("Tỉnh/thành", help="Tự lấy từ địa chỉ công ty; sửa tay nếu sai"),
@@ -317,7 +314,7 @@ def render(
         if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary") and del_pass(_ok_m):
             before = {r["id"]: r for r in df_edit.drop(columns=["Chọn"]).to_dict("records") if pd.notna(r.get("id"))}
             n_up, n_ins = 0, 0
-            # 1) Kiểm tra / cấp mã kín cho cả bảng TRƯỚC khi ghi -> sai 1 dòng thì không ghi dòng nào
+            # Kiểm tra mã mới cho cả bảng trước khi ghi.
             taken = used_codes(kind); errors, new_codes, recs_all = [], [], []
             ed = ed.copy()
             if "no" in ed.columns:      # đánh số kiểu Excel (chỉ khi bảng không lọc – lọc thì số ẩn ở dòng khác vẫn có thể trùng)
@@ -327,15 +324,14 @@ def render(
                 rec = {c: safe_str(r.get(c)) for c in data_cols if c != "is_epe"}
                 if "is_epe" in data_cols: rec["is_epe"] = "Y" if is_true(r.get("is_epe")) else ""
                 if not rec.get("short_name"): continue
-                old_code = safe_str(before.get(r.get("id"), {}).get(code_col)).upper() if r.get("id") in before else ""
-                typed = rec[code_col].upper().replace(" ", "")
-                if typed != old_code:
-                    code, err = resolve_partner_code(kind, typed, taken)
-                    if err: errors.append(f"{rec['short_name']}: {err}")
-                    elif code and code in taken: errors.append(f"{rec['short_name']}: mã {code} đã được dùng")
-                    elif code: taken.add(code); new_codes.append((code, rec["short_name"]))
-                    rec[code_col] = code
-                else: rec[code_col] = old_code
+                old_code = safe_str(before.get(r.get("id"), {}).get(code_col))
+                code = rec[code_col]
+                if code and code.upper() != old_code.upper():
+                    if code.upper() in taken:
+                        errors.append(f"{rec['short_name']}: mã {code} đã được dùng")
+                    else:
+                        taken.add(code.upper())
+                        new_codes.append((code, rec["short_name"]))
                 if "payment_term" in rec and rec["payment_term"] != safe_str(before.get(r.get("id"), {}).get("payment_term")) \
                         and pay_term_error(rec["payment_term"]):
                     errors.append(f"{rec['short_name']}: {pay_term_error(rec['payment_term'])}")

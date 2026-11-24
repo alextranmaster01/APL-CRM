@@ -3951,18 +3951,6 @@ def gen_partner_code(kind, letters, taken, rng=None):
     if not pool: raise ValueError(f"Hết số cho {prefix}")
     return prefix + rng.choice(pool)
 
-def resolve_partner_code(kind, typed, taken):
-    """Người dùng gõ 2 chữ ('HT') -> sinh mã đầy đủ; gõ mã đầy đủ -> kiểm tra đúng quy định. Trả (mã, lỗi)."""
-    t = safe_str(typed).upper().replace(" ", "")
-    if not t: return "", ""
-    if re.fullmatch(r"[A-Z][A-Z0-9]", t):
-        try: return gen_partner_code(kind, t, taken), ""
-        except ValueError as e: return "", str(e)
-    if PARTNER_CODE_RE[kind].fullmatch(t):
-        if t[3:6] in _BANNED_3: return "", f"{t}: 3 số cuối dễ đoán, chỉ cần gõ 2 chữ để app tự cấp"
-        return t, ""
-    return "", f"'{typed}' sai quy định – gõ 2 chữ (vd HE) hoặc mã đủ dạng {'CHE482' if kind == 'KH' else 'SKM305'}"
-
 def read_code_file(data):
     """File mã kín (Mục CRM | Tên công ty | Mã kín). Ô 'Mục CRM' có nhiều tên cách dấu phẩy (ONSEMI, OSI) -> chung mã + đuôi -1, -2.
     Mã chỉ có 3 chữ ('CHE' / 'CHE###') -> app tự cấp 3 số. Trả list {names, company, prefix, digits, raw}."""
@@ -16045,7 +16033,6 @@ if t6:
         render_sales_assign=render_sales_assign,
         render_stock_count=render_stock_count,
         reset_box=reset_box,
-        resolve_partner_code=resolve_partner_code,
         safe_fname=safe_fname,
         safe_str=safe_str,
         sales_of=sales_of,
