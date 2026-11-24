@@ -6,6 +6,9 @@ on:
     branches: [staging, fix/po-linked-rename-pdca-20261112]
     paths:
       - "streamlit_app.py"
+      - "streamlit_tab_quote.py"
+      - "crm_quote_draft.py"
+      - "crm_quote_browser/**"
       - "streamlit_glass_theme.py"
       - ".streamlit/config.toml"
       - "erp_*.py"
