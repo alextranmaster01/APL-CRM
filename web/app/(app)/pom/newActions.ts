@@ -4,14 +4,15 @@ import { canPage } from "@/lib/roles";
 import { MOCK, fetchAll } from "@/lib/db";
 import { pyPost } from "@/lib/py";
 import { confirmPo } from "@/lib/poSave";
+import type { PoLine } from "@/lib/poSave";
 import { filesFrom, saveDocs } from "@/lib/docs";
-import { DEFAULT_PARAMS, type Line } from "@/lib/quoteCalc";
+import { DEFAULT_PARAMS } from "@/lib/quoteCalc";
 
 // ☰ Nhập PO mới (Quản lý PO): cấu hình chi phí mặc định theo khách, 🚀 Tải PO & Load lịch sử (Python = đúng code app cũ), lưu PO.
 export type Cfg = { tax: number; end: number; buy: number; vat: number; mgmt: number; pay: number };
 export type PoRow = { warn: string; code: string; name: string; specs: string; qty: number; sku: string; quote_no: string; quote_price: number | null; quote_total?: number | null; category: string;
   rmb: number; rate: number; buy: number; ap: number; price: number; tax: number; vat: number; end: number; buyer: number; mgmt: number; pay: number; trans: number;
-  supplier: string; leadtime: string; src_quote: string; logo?: string; customs?: string;
+  supplier: string; leadtime: string; src_quote: string; logo?: string; customs?: string; replacement?: string;
   // PR #138 Streamlit: tính theo công thức Báo giá (auto) – công thức AP/Unit của dòng báo giá, round_step, AP/SL báo giá để đối chiếu
   forms?: Record<string, string>; round_step?: number; auto?: boolean; bg_ap?: number; bg_qty?: number };
 const need = () => { const u = getUser(); if (!u || !canPage(u.role, "Quản lý PO")) throw new Error("Không có quyền."); return u; };
@@ -43,7 +44,7 @@ export async function poLoadAction(fd: FormData): Promise<{ rows?: PoRow[]; msgs
 export async function poSaveAction(fd: FormData): Promise<{ ok?: string; warn?: string; err?: string }> {
   try {
     const u = need(), p = JSON.parse(String(fd.get("payload")));
-    const kind = String(fd.get("kind")), lines: Line[] = p.lines, src: string[] = p.srcQuotes ?? [];
+    const kind = String(fd.get("kind")), lines: PoLine[] = p.lines, src: string[] = p.srcQuotes ?? [];
     const r = await confirmPo(u, { poNo: p.poNo, customer: p.customer, quoteNo: "", params: { ...DEFAULT_PARAMS, ...p.params }, lines, srcQuotes: src,
       poDate: p.poDate, overwrite: !!p.overwrite, salesOnly: kind === "sales", nccOnly: kind === "ncc" });
     let warn = "";
@@ -73,7 +74,7 @@ export async function poOpenAction(customer: string, number: string): Promise<{ 
     }
     const n = (v: any) => Number(String(v ?? "").replace(/,/g, "")) || 0, t = (v: any) => String(v ?? "").trim();
     if (saved.length) return { poNo: number, customer, poDate, msgs: [], rows: saved.filter((x) => x && typeof x === "object").map((x) => ({
-      warn: t(x["Cảnh báo"]), code: t(x["Item code"]), name: t(x["Item name"]), specs: t(x.SPECS ?? x.Specs), qty: n(x["Q'ty"]) || 1, sku: t(x.SKU), quote_no: t(x["Báo giá nguồn"]),
+      warn: t(x["Cảnh báo"]), code: t(x["Item code"]), name: t(x["Item name"]), specs: t(x.SPECS ?? x.Specs), replacement: t(x["Tên quy đổi"]), qty: n(x["Q'ty"]) || 1, sku: t(x.SKU), quote_no: t(x["Báo giá nguồn"]),
       quote_price: x["Giá báo giá(VND)"] == null || x["Giá báo giá(VND)"] === "" ? null : n(x["Giá báo giá(VND)"]),
       quote_total: x["Total báo giá(VND)"] == null || x["Total báo giá(VND)"] === "" ? null : n(x["Total báo giá(VND)"]), category: t(x["Loại hàng"]), logo: t(x.Logo), customs: t(x["Khai báo"]),
       rmb: n(x["Buying price(RMB)"]), rate: n(x["Exchange rate"]), buy: n(x["Buying price(VND)"]), ap: n(x["AP price(VND)"]), price: n(x["Unit price(VND)"]),

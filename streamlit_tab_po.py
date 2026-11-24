@@ -783,6 +783,7 @@ def _render():
                      "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Management fee(%)", "Transportation", "Payback(%)",
                      "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"]
         cols_show[cols_show.index("SPECS") + 1:cols_show.index("SPECS") + 1] = [CUSTOMS_EN_COL, VAT_NAME_COL]
+        cols_show.insert(cols_show.index("Item code") + 1, PO_REPLACEMENT_COL)
         for c in cols_show:
             if c not in st.session_state.po_main_df.columns: st.session_state.po_main_df[c] = ""
         customs_fill(st.session_state.po_main_df)
@@ -898,6 +899,10 @@ def _render():
         if _miss_ld: _ap_summary += f" · ⚠️ {len(_miss_ld)} dòng còn thiếu"
         with st.expander(_ap_summary, expanded=bool(_miss_ld)):
             _ap = st.container(horizontal=True, vertical_alignment="bottom")
+        show_replacement = st.toggle(PO_REPLACEMENT_COL, key="po_show_replacement",
+                                      help="Bật để nhập mã đặt NCC. Tắt để ẩn cột; mã đã nhập vẫn được dùng khi xuất PO NCC.")
+        col_cfg[PO_REPLACEMENT_COL] = (st.column_config.TextColumn(PO_REPLACEMENT_COL, width="medium",
+                                        help="Nhập part number thay thế cho dòng hàng này.") if show_replacement else None)
         for _c, _opts, _k in ((LOGO_COL, LOGO_OPTS, "po_all_logo"), (DECL_COL, CUSTOMS_PROVIDERS, "po_all_decl")):
             def _set_all(_c=_c, _k=_k):
                 if st.session_state.get(_k): st.session_state.po_main_df[_c] = st.session_state[_k]; bump_po_editor()
@@ -938,7 +943,7 @@ def _render():
                 st.session_state.po_main_df["✅"] = [is_true(v) for v in df_new["✅"].tolist()]
             if CAT_COL in df_new.columns:   # loại hàng sửa tay (chữ, không cần tính lại)
                 st.session_state.po_main_df[CAT_COL] = [safe_str(v) for v in df_new[CAT_COL].tolist()]
-            for _c in (LOGO_COL, DECL_COL, CUSTOMS_EN_COL, VAT_NAME_COL):
+            for _c in (LOGO_COL, DECL_COL, CUSTOMS_EN_COL, VAT_NAME_COL, PO_REPLACEMENT_COL):
                 if _c in df_new.columns: st.session_state.po_main_df[_c] = [safe_str(v) for v in df_new[_c].tolist()]
             for i, row_n in df_new.iterrows():
                 row_o = st.session_state.po_main_df.iloc[i]
@@ -1151,6 +1156,7 @@ def _render():
                              "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))} for r in group.to_dict('records')]
                     new_ids += _inserted_ids(db_insert("db_supplier_orders", with_line_keys(recs, "db_supplier_orders")))
                     rmb = group["Buying price(RMB)"].apply(to_float).sum() > 0
+                    export_rows = [supplier_po_export_row(r) for r in group.to_dict("records")]
                     data = None
                     if tmpl:
                         try:
@@ -1159,11 +1165,11 @@ def _render():
                                 {"short": supp_name, "name": safe_str(srow.get("eng_name")) or safe_str(srow.get("vn_name")) or supp_name,
                                  "address": safe_str(srow.get("address_1")), "contact": safe_str(srow.get("contact_person")), "phone": safe_str(srow.get("phone"))},
                                 [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("SPECS"), "qty": to_float(r.get("Q'ty")), "unit": "EA",
-                                  "price": to_float(r.get("Buying price(RMB)" if rmb else "Buying price(VND)"))} for r in group.to_dict("records")],
+                                  "price": to_float(r.get("Buying price(RMB)" if rmb else "Buying price(VND)"))} for r in export_rows],
                                 "CNY" if rmb else "VND", leadtime=max(lts, key=leadtime_days) if lts else "")
                         except Exception as e: st.session_state["_ncc_form_err"] = str(e)[:200]
                     if data is None:                                                          # chưa có form QUOTE-APL -> file bảng đơn giản
-                        data = _wb_from(group, cols_ncc, "PO NCC", ["TOTAL", "", "", "", group["Q'ty"].apply(to_float).sum(), "",
+                        data = _wb_from(pd.DataFrame(export_rows), cols_ncc, "PO NCC", ["TOTAL", "", "", "", group["Q'ty"].apply(to_float).sum(), "",
                                         group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""],
                                         head=[["PO No.", ncc_po, "", "Date", today_s], [PO_NCC_NOTE], []]).getvalue()
                     fname = f"{safe_fname(ncc_po)}.xlsx"
@@ -1173,7 +1179,7 @@ def _render():
                         link = ""; st.session_state["_ncc_drive_err"] = str(e)[:200]
                     upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist(), now))   # chờ xác nhận đã đặt (≤ 24h)
                     created.append(f"{supp_name}: {ncc_po}")
-                    text = supplier_po_text(group.to_dict('records'), rmb, ncc_po, today_s)
+                    text = supplier_po_text(export_rows, rmb, ncc_po, today_s)
                     txt_folder = ""
                     try:
                         txt_folder, txt_id = upload_to_drive_structured(io.BytesIO(text.encode('utf-8')),supplier_po_path(supp_name,curr_po),f"{safe_fname(ncc_po)}.txt",public=False)
@@ -1211,6 +1217,11 @@ def _render():
 
         def check_ready(need_cust=True, need_supplier=False):
             if need_supplier:   # đặt NCC / XÁC NHẬN PO: bắt buộc Logo + Khai báo (Chỉ lưu doanh số – PO cũ – không bắt)
+                invalid = [safe_str(r.get("No")) for r in st.session_state.po_main_df.to_dict("records")
+                           if safe_str(r.get(PO_REPLACEMENT_COL)).startswith("=")]
+                if invalid:
+                    st.error(f"Tên quy đổi tại dòng {', '.join(invalid)} phải là mã hàng.")
+                    return False
                 _m = po_missing_logo_decl(st.session_state.po_main_df)
                 if _m: st.error("Dòng " + ", ".join(_m) + " chưa ghi Logo / Khai báo. Chọn ở cột Logo, Khai báo hoặc ô 'áp cho cả PO'."); return False
             editing=st.session_state.get("_po_edit_identity")

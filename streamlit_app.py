@@ -11849,6 +11849,18 @@ def reset_po_workspace():
     st.session_state["po_main_df"] = pd.DataFrame()
     st.session_state["po_upload_ver"] = st.session_state.get("po_upload_ver", 0) + 1
 
+PO_REPLACEMENT_COL = "Tên quy đổi"
+
+
+def supplier_po_export_row(row):
+    code = safe_str(row.get(PO_REPLACEMENT_COL))
+    if not code:
+        return row
+    original = safe_str(row.get("Item code")) or safe_str(row.get("Item name")) or f"line {row['No']}"
+    return {**row, "Item code": code, "Item name": f"Replacement part {code}",
+            "SPECS": f"{code} (Customer item: {original})"}
+
+
 def supplier_po_text(rows, rmb=False, po_no="", order_date=""):
     """Supplier PO TXT: six aligned columns plus purchase request and order identity.
 
