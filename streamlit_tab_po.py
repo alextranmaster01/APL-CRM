@@ -507,7 +507,10 @@ def _render():
                     for i, r in enumerate(df_po.to_dict('records')):
                         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
                         p_qty = r["qty"] or 1.0
-                        po_price = r.get("unit_price", 0.0)
+                        po_price = to_float(r.get("unit_price"))
+                        keep_po_price = po_price > 0 or (
+                            bool((_fq or {}).get("reopen_saved")) and r.get("unit_price") is not None
+                        )
                         # Match identity first, then prefer same PO unit price *within the same identity*.
                         # Blank Item code is common in historical quotes; never match by blank code alone.
                         match_hist, match_status = match_quote_line(
@@ -609,6 +612,13 @@ def _render():
                                     buy_choices.append({"no": i + 1, "item": p_code or p_name, "quote": q_opt, "kho": dict(lb)})
                                     warning = (warning + " | " if warning else "") + "⚖️ Giá Kho mới nhất khác báo giá – chọn giá mua"
                             elif not match_hist and match_status != "ambiguous": warning = "⚠️ Chưa có giá mua trong Kho"
+                        saved_supplier = r.get("saved_supplier_line")
+                        if isinstance(saved_supplier, dict):
+                            supplier = safe_str(saved_supplier.get("supplier")) or supplier
+                            leadtime = safe_str(saved_supplier.get("leadtime")) or leadtime
+                            buy_rmb = to_float(saved_supplier.get("buying_price_rmb"))
+                            ex_rate = to_float(saved_supplier.get("exchange_rate"))
+                            buy_vnd = to_float(saved_supplier.get("buying_price_vnd"))
                         if not supplier:
                             warning = (warning + " | " if warning else "") + "⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"
                         if not hidden_cfg: hidden_cfg = {'tax': g_tax, 'end': g_end, 'buy': g_buy, 'vat': g_vat, 'mgmt': g_mgmt, 'pay': g_pay}
@@ -617,7 +627,7 @@ def _render():
 
                         # Giá bán: ưu tiên giá trên PO của khách (doanh thu thật)
                         bg_price = unit_price if match_hist else None
-                        if po_price > 0:
+                        if keep_po_price:
                             if unit_price > 0 and abs(po_price - unit_price) / unit_price > 0.005:
                                 warning = (warning + " | " if warning else "") + f"⚠️ Giá PO {fmt_num(po_price)} ≠ báo giá {fmt_num(unit_price)}"
                             unit_price = po_price
@@ -645,7 +655,7 @@ def _render():
                             except Exception: pass
                         if vpct is None: vpct = float(p_vat_ * 100 if match_hist else g_vat)
                         if tpct is None: tpct = p_tax_ * 100
-                        if po_price > 0: q_forms.pop("Unit price(VND)", None)   # giá bán = giá trên PO khách (doanh thu thật)
+                        if keep_po_price: q_forms.pop("Unit price(VND)", None)   # giá bán đã lưu, kể cả 0
                         if match_hist and ap_vnd < to_float(match_hist.get("ap_price_vnd")): q_forms.pop("AP price(VND)", None)   # AP đã hạ theo giá PO
                         m_tax = round(curr_buy_total * tpct / 100.0, 0)
                         m_vat = round(curr_buy_total * vpct / 100.0, 0)
