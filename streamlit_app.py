@@ -824,6 +824,14 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
 [data-testid="stHeader"] [data-testid="stToolbar"] :is(button, a, [role="button"]) { pointer-events: auto; }
 .st-key-crm_header button, .st-key-crm_header button:hover, .st-key-crm_header button:active { transform: none !important; transition: background-color .1s, border-color .1s !important; }
 .block-container { padding: 3.4rem 2rem 2.5rem !important; max-width: none !important; }   /* tràn hết màn hình rộng (anh Alex 30/10: 2 bên trống lãng phí) */   /* chừa chỗ thanh công cụ Streamlit phía trên */
+/* Khung nội dung dùng hết phần ngang còn lại bên cạnh sidebar. */
+html body .stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"] {
+  box-sizing: border-box;
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0;
+  padding-inline: clamp(8px, 0.8vw, 16px) !important;
+}
 [data-testid="stVerticalBlock"] { gap: 0.7rem; }
 hr { margin: 0.6rem 0 !important; border-color: #18212B !important; }
 a { color: #7FE3D6; } a:hover { color: #B3F0E8; }
@@ -9940,7 +9948,7 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
         rows.append(row)
     return quote_calculate(pd.DataFrame(rows), params) if rows else pd.DataFrame(columns=current.columns)
 
-def quote_table_geometry(df, labels, compact=False):
+def quote_table_geometry(df, labels, compact=False, desktop=False):
     """Fit complete headers and wrap body text instead of clipping it."""
     import math, unicodedata
     units = lambda text: sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
@@ -9960,6 +9968,8 @@ def quote_table_geometry(df, labels, compact=False):
                      "Buying price(VND)": 106, "AP price(VND)": 106, "Unit price(VND)": 106,
                      "Total price(VND)": 122, "Profit(VND)": 106}.get(col, width)
             if col != "Select": width = max(width, header)
+        if desktop and col in ("Item code", "Item name", "Specs", "Supplier"):
+            width += 16
         widths[col] = int(width)
         if col in ("Select", "No"): continue
         capacity = max(1, (width - 24) // 7)
