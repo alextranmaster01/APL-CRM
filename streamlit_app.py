@@ -824,14 +824,6 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
 [data-testid="stHeader"] [data-testid="stToolbar"] :is(button, a, [role="button"]) { pointer-events: auto; }
 .st-key-crm_header button, .st-key-crm_header button:hover, .st-key-crm_header button:active { transform: none !important; transition: background-color .1s, border-color .1s !important; }
 .block-container { padding: 3.4rem 2rem 2.5rem !important; max-width: none !important; }   /* tràn hết màn hình rộng (anh Alex 30/10: 2 bên trống lãng phí) */   /* chừa chỗ thanh công cụ Streamlit phía trên */
-/* Khung nội dung dùng hết phần ngang còn lại bên cạnh sidebar. */
-html body .stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"] {
-  box-sizing: border-box;
-  width: 100% !important;
-  max-width: none !important;
-  min-width: 0;
-  padding-inline: clamp(8px, 0.8vw, 16px) !important;
-}
 [data-testid="stVerticalBlock"] { gap: 0.7rem; }
 hr { margin: 0.6rem 0 !important; border-color: #18212B !important; }
 a { color: #7FE3D6; } a:hover { color: #B3F0E8; }
@@ -1287,6 +1279,23 @@ if UI_THEME == "dark":
             import time as _imp_time; _imp_time.sleep(0.05 * (_imp_try + 1))
     st.html(STAGING_GLASS_CSS)
     st.html(V4_STYLE)
+
+st.html("""
+<style id="apl-crm-workspace-width">
+html body [data-testid="stAppViewContainer"] .stMain {
+  min-width: 0;
+}
+html body [data-testid="stAppViewContainer"] .stMain > [data-testid="stMainBlockContainer"] {
+  box-sizing: border-box;
+  align-self: stretch;
+  width: auto !important;
+  max-width: none !important;
+  min-width: 0;
+  margin-inline: 0 !important;
+  padding-inline: clamp(8px, 0.65vw, 12px) !important;
+}
+</style>
+""")
 
 def _esc(s):
     import html
