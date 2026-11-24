@@ -24,6 +24,14 @@
           }), args.timer.delay);
         }
       }
+      if (args.acks?.length) {
+        try {
+          const bridge = QuoteDraft.attach(window.parent);
+          for (const ack of args.acks) bridge.acknowledge(args.scope, ack);
+        } catch (error) {
+          console.warn("Quotation browser draft acknowledgement failed", error);
+        }
+      }
       return;
     }
     try {
