@@ -65,17 +65,18 @@ def test_QF_hand_cases(A, name, v, pct):
     assert math.isclose(r["Profit(VND)"], float(o["profit"]), rel_tol=1e-9, abs_tol=1e-3), name
 
 
-def test_service_without_input_invoice_charges_tax_once_on_order_revenue(A):
+@pytest.mark.parametrize("vat_out", [0, 8, 10])
+def test_service_without_input_invoice_charges_tax_once_on_order_revenue(A, vat_out):
     rows = [line(qty="2", buy="100000", ap="160000", unit="200000", end="5", buyer="5"),
             line(qty="1", buy="400000", ap="300000", unit="300000")]
-    results = calc(A, rows, cit=20, cit_on_sales=True, vat_out=10)
-    assert [r["TNDN(VND)"] for r in results] == [88000, 66000]
-    assert [r["Profit(VND)"] for r in results] == [-4000, -166000]
-    summary = A.estimate_after_tax(results, 20, cit_on_sales=True, vat_out=10)
-    assert summary["taxable"] == 770000
+    results = calc(A, rows, cit=20, cit_on_sales=True, vat_out=vat_out)
+    assert [r["TNDN(VND)"] for r in results] == [80000, 60000]
+    assert [r["Profit(VND)"] for r in results] == [4000, -160000]
+    summary = A.estimate_after_tax(results, 20, cit_on_sales=True)
+    assert summary["taxable"] == 700000
     assert summary["pre"] == -16000
-    assert summary["cit"] == 154000
-    assert summary["after"] == -170000
+    assert summary["cit"] == 140000
+    assert summary["after"] == -156000
 
 
 def test_service_with_input_invoice_charges_tax_on_net_profit_after_costs(A):
@@ -84,7 +85,7 @@ def test_service_with_input_invoice_charges_tax_on_net_profit_after_costs(A):
     results = calc(A, [profitable, loss], cit=20, cit_on_profit=True, vat_out=10)
     assert [r["TNDN(VND)"] for r in results] == pytest.approx([12000, 0])
     assert [r["Profit(VND)"] for r in results] == pytest.approx([148000, -100000])
-    summary = A.estimate_after_tax(results, 20, cit_on_profit=True, vat_out=10)
+    summary = A.estimate_after_tax(results, 20, cit_on_profit=True)
     assert summary["taxable"] == pytest.approx(60000)
     assert summary["after"] == pytest.approx(48000)
     assert calc(A, [loss], cit=20, cit_on_profit=True)[0]["TNDN(VND)"] == 0
@@ -96,6 +97,15 @@ def test_service_uses_the_adjustable_income_tax_rate(A, params, base):
     result = calc(A, rows, cit="17,5", **params)[0]
     assert result["TNDN(VND)"] == pytest.approx(base * .175)
     assert result["Profit(VND)"] == pytest.approx(4000000 - base * .175)
+
+
+def test_service_with_invoice_excludes_input_vat_from_tax_base(A):
+    rows = [line(buy="600000", ap="1000000", unit="1000000", vat="10")]
+    result = calc(A, rows, cit=20, cit_on_profit=True, vat_out=10)
+    assert result[0]["VAT"] == pytest.approx(95000)
+    assert result[0]["TNDN(VND)"] == pytest.approx(80000)
+    assert result[0]["Profit(VND)"] == pytest.approx(225000)
+    assert A.estimate_after_tax(result, cit_on_profit=True)["taxable"] == pytest.approx(400000)
 
 
 def test_QF017_rmb_x_rate(A):
