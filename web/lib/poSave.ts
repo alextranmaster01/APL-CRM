@@ -29,7 +29,8 @@ const eta = (lt: any) => ddmmyyyy(addDays(vnNow(), leadtimeDays(lt)));
 const maxEta = (lts: any[]) => ddmmyyyy(addDays(vnNow(), Math.max(0, ...lts.map(leadtimeDays))));
 const followKey = (r: Row, n: number) => createHash("sha1").update([normKey(r.po_no), normKey(r.customer), s(r.po_date), normKey(r.item_code), normKey(r.item_name), String(n)].join("|")).digest("hex").slice(0, 20);
 
-export type PoIn = { poNo: string; customer: string; quoteNo: string; params: Params; lines: Line[]; salesOnly?: boolean; nccOnly?: boolean; poDate?: string; overwrite?: boolean; srcQuotes?: string[] };
+export type PoLine = Line & { replacement?: string };
+export type PoIn = { poNo: string; customer: string; quoteNo: string; params: Params; lines: PoLine[]; salesOnly?: boolean; nccOnly?: boolean; poDate?: string; overwrite?: boolean; srcQuotes?: string[] };
 
 async function upsertTracking(po: string, partner: string, type: "KH" | "NCC", status: string, e: string) {
   const ex = (await fetchAll("crm_tracking")).find((r) => s(r.po_no).toUpperCase() === po.toUpperCase());
@@ -42,6 +43,8 @@ export async function confirmPo(u: User, q: PoIn) {
   if (!po) throw new Error("Thiếu số PO khách hàng.");
   if (!cust) throw new Error("Chưa chọn khách hàng.");
   if (!lines.length) throw new Error("PO chưa có dòng hàng.");
+  const invalidReplacement = lines.findIndex((l) => s(l.replacement).startsWith("="));
+  if (!q.salesOnly && invalidReplacement >= 0) throw new Error(`Tên quy đổi tại dòng ${invalidReplacement + 1} phải là mã hàng.`);
   const miss = lines.map((l, i) => (s(l.supplier) ? 0 : i + 1)).filter(Boolean);
   if (miss.length && !q.salesOnly) throw new Error(`Thiếu nhà cung cấp tại dòng ${miss.join(", ")}.`);
   const mLd = missingLogoDecl(lines);   // Chỉ lưu doanh số (PO cũ) không bắt
@@ -102,13 +105,19 @@ export async function confirmPo(u: User, q: PoIn) {
       item_name: lines[i].name, specs: lines[i].specs, qty: calc[i].qty, buying_price_rmb: calc[i].rmb, total_rmb: calc[i].rmb * calc[i].qty, exchange_rate: calc[i].rate,
       buying_price_vnd: calc[i].buy, total_vnd: calc[i].btotal, leadtime: s(lines[i].leadtime), eta: eta(lines[i].leadtime) }));
     await ins("db_supplier_orders", recs);
-    await storeSupplierPo(p.no, p.sup, po, cust, today, recs).catch(() => ""); // lỗi Drive không chặn chốt PO
+    const exportRows = recs.map((row, index) => {
+      const code = s(lines[p.idx[index]].replacement);
+      if (!code) return row;
+      const original = s(row.item_code) || s(row.item_name);
+      return { ...row, item_code: code, item_name: `Replacement part ${code}`, specs: `${code} (Customer item: ${original})` };
+    });
+    await storeSupplierPo(p.no, p.sup, po, cust, today, exportRows).catch(() => ""); // lỗi Drive không chặn chốt PO
     await upsertTracking(p.no, p.sup, "NCC", ORDER_WAIT, maxEta(p.idx.map((i) => lines[i].leadtime)));
   }
   // 3. chi phí (Dashboard)
   const oldH = (await fetchAll("crm_shared_history")).filter((r) => same(r, "quote_no")).map((r) => r.id).filter((x) => x != null);
   if (oldH.length) chk(await db.from("crm_shared_history").delete().in("id", oldH));
-  const ts = Math.floor(Date.now() / 1000), cfg = JSON.stringify({ full_data: fullData(lines, q.params).map((d, i) => ({ ...d, Logo: s(lines[i].logo), "Khai báo": s(lines[i].customs) })) });
+  const ts = Math.floor(Date.now() / 1000), cfg = JSON.stringify({ full_data: fullData(lines, q.params).map((d, i) => ({ ...d, Logo: s(lines[i].logo), "Khai báo": s(lines[i].customs), "Tên quy đổi": s(lines[i].replacement) })) });
   chk(await db.from("crm_shared_history").insert(lines.map((l, i) => ({ history_id: `PO_${po}_${ts}_${i}`, date: iso, quote_no: po, customer: cust, item_code: l.code, qty: calc[i].qty,
     unit_price: calc[i].unit, total_price_vnd: calc[i].total, profit_vnd: calc[i].profit, config_data: cfg }))));
   await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role, action: `Xác nhận PO ${po} (web)`, tbl: "db_customer_orders", detail: `${cust} · ${lines.length} dòng · ${plan.length} PO NCC` });
