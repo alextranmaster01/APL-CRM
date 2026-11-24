@@ -55,20 +55,19 @@ const QuoteDraft = (() => {
         registered = {scope, editor};
       },
       read(scope) {
-        let latest = null;
+        const entries = [];
         const scopePrefix = storageKey(scope, "");
         for (let i = 0; i < storage.length; i++) {
           const key = storage.key(i);
           if (!key?.startsWith(scopePrefix) || key.startsWith(scopePrefix + "closed:")) continue;
           try {
             const entry = JSON.parse(storage.getItem(key));
-            if (entry?.delta && !storage.getItem(storageKey(scope, "closed:" + entry.draft)) &&
-                (!latest || entry.editedAt > latest.editedAt)) latest = entry;
+            if (entry?.delta && !storage.getItem(storageKey(scope, "closed:" + entry.draft))) entries.push(entry);
           } catch (error) {
             console.warn("Quotation browser draft could not be read", error);
           }
         }
-        return {entry: latest};
+        return {entries: entries.sort((a, b) => b.editedAt - a.editedAt)};
       },
       remove(scope, draft) {
         storage.setItem(storageKey(scope, "closed:" + draft), "1");
