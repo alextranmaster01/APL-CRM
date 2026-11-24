@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<script src="draft.js"></script>
+<script>
+  const send = (type, fields) => window.parent.postMessage({
+    isStreamlitMessage: true, type, ...fields,
+  }, window.location.origin);
+
+  let reportedScope;
+  window.addEventListener("message", event => {
+    if (event.origin !== window.location.origin || event.source !== window.parent ||
+        event.data?.type !== "streamlit:render") return;
+    const args = event.data.args;
+    try {
+      const host = window.parent;
+      const bridge = QuoteDraft.attach(host);
+      if (args.remove) bridge.remove(args.scope, args.remove);
+      if (args.editor) {
+        bridge.register(args.scope, args.editor);
+      } else if (args.scope !== reportedScope) {
+        send("streamlit:setComponentValue", {value: bridge.read(args.scope), dataType: "json"});
+        reportedScope = args.scope;
+      }
+    } catch (error) {
+      console.warn("Quotation browser draft unavailable", error);
+      if (!args.editor && args.scope !== reportedScope) {
+        send("streamlit:setComponentValue", {value: {unavailable: true}, dataType: "json"});
+        reportedScope = args.scope;
+      }
+    }
+  });
+  send("streamlit:componentReady", {apiVersion: 1});
+  send("streamlit:setFrameHeight", {height: 0});
+</script>
+</html>

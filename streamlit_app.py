@@ -465,6 +465,7 @@ def _wrap_rows(fn):
         import hashlib
         cfg = dict(kw.get("column_config") or {})
         finance=kw.pop("_crm_finance",None)
+        live_costs=kw.pop("_crm_live_costs",None)
         edit_costs=kw.pop("_crm_edit_costs",False)
         pct_editor=kw.pop("_crm_cost_pct",None)
         owner = getattr(fn, "__self__", None) or st._main
@@ -475,7 +476,7 @@ def _wrap_rows(fn):
         order=[c for c in kw.get("column_order",df.columns) if edit_costs or c not in costs]   # bảng sửa (PO): chi phí ở ngay trong bảng để thấy/sửa
         pages, widths = grid_column_pages(df, cfg, order, budget=320 if _is_mobile() else 1480)
         with st.container(key="crm_grid_" + identity):
-            changes=render_cost_overview(df,cfg,identity,finance,pct_editor=pct_editor) if costs else []
+            changes=render_cost_overview(df if live_costs is None else live_costs,cfg,identity,finance,pct_editor=pct_editor) if costs else []
             if not edit_costs:
                 for c in costs:cfg[c]=None
             leading = ([c for c in ("Select", "_gop", "no", "sku", "item_name", "hev_code") if c in pages[0]]

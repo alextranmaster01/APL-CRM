@@ -12,6 +12,9 @@ def render(app_globals):
 
 def _render():
     from crm_tab_fragment import crm_tab_fragment, rerun_local
+    from crm_quote_draft import DraftQueue, apply_grid_edits, browser, edit_digest, recovery_status
+    from hashlib import sha256
+    from uuid import uuid4
     global CUSTOMER_COLS, FORMULA_HELP, PN_MATCH_TAG, QUOTE_MODES, ROUND_OPTS, _, _B, _F
     global _V, _age, _all, _all_drafts, _apm, _auto, _buy, _bv
     global _c, _cfg_bar, _cfg_left, _cfg_rows, _cheapest, _cidx, _custs_h, _cut
@@ -207,20 +210,43 @@ def _render():
     # --- BẢN NHÁP (tự động lưu) ---
     _draft_inputs = ("f_ap", "f_unit", "target_pct", "q_round", "q_nondeduct",
                      *(f"input_{key}" for key in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr")))
+    draft_owner = CURRENT_USER.get("username", "")
+    draft_scope = sha256(f"{draft_owner}\0{quote_mode}".encode()).hexdigest()
+    if "_quote_draft_queue" not in st.session_state:
+        st.session_state["_quote_draft_queue"] = DraftQueue()
+    draft_queue = st.session_state["_quote_draft_queue"]
+    draft_writer = st.session_state.setdefault("_quote_draft_writer", uuid4().hex)
+    recovery_key = "_quote_browser_recovery"
+    browser_result = None
+    if not _q_panel or st.session_state.get(f"_quote_browser_remove_{draft_scope}"):
+        browser_result = browser(
+            scope=draft_scope, remove=st.session_state.get(f"_quote_browser_remove_{draft_scope}"),
+            key=f"quote_browser_restore_{draft_scope}", default=None,
+        ) if st.__version__ == "1.52.1" else {"unavailable": True}
+
     def draft_key():
-        import uuid
-        return st.session_state.setdefault(quote_draft_slot(quote_mode), uuid.uuid4().hex[:12])
+        return st.session_state.setdefault(quote_draft_slot(quote_mode), uuid4().hex[:12])
+
+    def remove_quote_draft(k):
+        draft_queue.forget(k)
+        supabase.table("crm_quote_drafts").delete().eq("draft_key", k).execute()
+        _bump("crm_quote_drafts")
+        st.session_state[f"_quote_browser_remove_{draft_scope}"] = k
 
     def delete_draft():
         k = st.session_state.pop(quote_draft_slot(quote_mode), None)
         if k:
             try:
-                supabase.table("crm_quote_drafts").delete().eq("draft_key", k).execute()
-                _bump("crm_quote_drafts")
-            except Exception: pass
+                remove_quote_draft(k)
+            except Exception:
+                st.session_state["_quote_draft_delete_failed"] = True
 
-    def _open_draft(d, toast=""):
+    def _open_draft(d, toast="", recovery=None):
         data = json.loads(d.get("data") or "{}")
+        draft_queue.forget(d["draft_key"])
+        if "updated_at" in d:
+            draft_queue.revisions[d["draft_key"]] = d["updated_at"]
+        st.session_state[recovery_key] = recovery
         st.session_state.quote_df = pd.DataFrame(data.get("rows", []))
         quote_restore_costs(data)
         st.session_state["_pending_q_no"] = data.get("quote_no", "")
@@ -234,23 +260,44 @@ def _render():
         if data.get("input_source") and data["input_source"] != st.session_state.get("q_input_source"):
             st.session_state["_q_reset_source"] = data["input_source"]; st.session_state["_q_loaded_workspace"] = True
         st.session_state[f"_draft_key_{quote_mode}_{data.get('input_source') or st.session_state.get('q_input_source', '✍️ Nhập tay')}"] = d["draft_key"]
-        st.session_state["_skip_draft_once"] = True
+        st.session_state["_skip_draft_once"] = recovery is None
         st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
         if toast: st.session_state["_q_match_msg"] = toast
         st.rerun()
 
     _all_drafts = fetch_all_rows("crm_quote_drafts") if not _q_panel else []
+    if not _q_panel and browser_result and browser_result.get("unavailable"):
+        st.warning("Lưu nháp trên trình duyệt chưa khả dụng. Hãy đợi đồng bộ trước khi tải lại trang.")
     # Mở lại bản nháp gần nhất của người dùng khi bắt đầu phiên mới.
-    if not _q_panel and not st.session_state.get(f"_q_auto_restored_{quote_mode}"):
+    if not _q_panel and browser_result is not None and not st.session_state.get(f"_q_auto_restored_{quote_mode}"):
         st.session_state[f"_q_auto_restored_{quote_mode}"] = True
         if st.session_state.quote_df.empty:
-            _me_d = CURRENT_USER.get("username", "")
+            entry = browser_result.get("entry")
+            if (isinstance(entry, dict) and isinstance(entry.get("payload"), dict)
+                    and entry["payload"].get("owner") == draft_owner
+                    and entry["payload"].get("mode") == quote_mode):
+                database = next((d for d in _all_drafts if d.get("draft_key") == entry["draft"]), None)
+                status = recovery_status(entry, database)
+                if status == "restore":
+                    _open_draft({**(database or {}), "draft_key": entry["draft"], "data": json.dumps(entry["payload"])},
+                                "↩️ Đã khôi phục nháp trên trình duyệt.", entry)
+                if status == "conflict":
+                    st.session_state[f"_quote_browser_conflict_{draft_scope}"] = entry
             for d in sorted(_all_drafts, key=lambda d: safe_str(d.get("updated_at")), reverse=True):
                 if d.get("quote_mode") != quote_mode: continue
                 try: _dd = json.loads(d.get("data") or "{}")
                 except Exception: continue
-                if _dd.get("owner") == _me_d:
+                if _dd.get("owner") == draft_owner:
                     _open_draft(d, f"↩️ Đã mở lại báo giá đang làm dở ({len(_dd.get('rows', []))} dòng, lưu lúc {safe_str(d.get('updated_at'))[11:16]}) – không mất dữ liệu đã điền.")
+    if not _q_panel and (conflict := st.session_state.get(f"_quote_browser_conflict_{draft_scope}")):
+        with _slot_drafts:
+            st.warning("Có bản nháp trên trình duyệt khác với bản trên máy chủ.")
+            if st.button("Mở bản trên trình duyệt thành nháp mới", key=f"quote_recover_{draft_scope}"):
+                st.session_state.pop(f"_quote_browser_conflict_{draft_scope}")
+                _open_draft({"draft_key": uuid4().hex[:12], "data": json.dumps(conflict["payload"])},
+                            "↩️ Đã mở bản nháp trên trình duyệt.", conflict)
+    if st.session_state.pop("_quote_draft_delete_failed", False):
+        st.warning("Báo giá đã lưu nhưng chưa xóa được bản nháp trên máy chủ.")
     drafts = sorted([d for d in _all_drafts if d.get("quote_mode") == quote_mode and d.get("draft_key") != st.session_state.get(quote_draft_slot(quote_mode))],
                     key=lambda d: safe_str(d.get("updated_at")), reverse=True)[:30]
     if drafts and not _q_panel:
@@ -264,7 +311,8 @@ def _render():
             dc1, dc2 = st.columns(2)
             if dc1.button("📂 Mở bản nháp", key="btn_open_draft"): _open_draft(labels_d[pick])
             if pw_button("🗑️ Xóa bản nháp này", "btn_del_draft", dc2):
-                supabase.table("crm_quote_drafts").delete().eq("draft_key", labels_d[pick]["draft_key"]).execute(); st.rerun()
+                remove_quote_draft(labels_d[pick]["draft_key"])
+                st.rerun()
 
     # Danh sách cột đầy đủ của 1 dòng báo giá
     def make_quote_row(no, code, name, specs, qty, match=None, warning="", buying_vnd_manual=0.0, sku="", code2="", vat=None):
@@ -1535,29 +1583,48 @@ def _render():
                 st.toast(f"🎯 Đã tính giá theo LN {target_pct:.0f}%", icon="🎯")
                 st.rerun()
     if st.session_state.get("quote_msg"): st.warning(st.session_state.pop("quote_msg"))
+    draft_slot = quote_draft_slot(quote_mode)
+    draft_fields = {
+        "params": dict(params), "nondeduct": nondeduct, "input_source": q_input_source,
+        "inputs": {k: st.session_state[k] for k in _draft_inputs if k in st.session_state},
+        "customer": cust_name, "quote_no": quote_no, "mode": quote_mode,
+        "entity": entity, "warranty": warranty, "owner": draft_owner,
+    }
+
+    def quote_draft_payload():
+        rows = json.loads(st.session_state.quote_df.to_json(orient="records", force_ascii=False))
+        return {**draft_fields, "rows": rows}
+
     def save_quote_draft():
-        # Save committed fields even before the first line of the quote is entered.
-        if (not st.session_state.quote_df.empty or cust_name or quote_no or entity
-                or st.session_state.get(quote_draft_slot(quote_mode))):
-            try:
-                draft_payload = json.dumps({"rows": json.loads(st.session_state.quote_df.to_json(orient="records", force_ascii=False)),
-                                            "params": dict(params), "nondeduct": nondeduct, "input_source": q_input_source,
-                                            "inputs": {k: st.session_state[k] for k in _draft_inputs if k in st.session_state},
-                                            "customer": cust_name, "quote_no": quote_no, "mode": quote_mode,
-                                            "entity": entity, "warranty": warranty, "owner": CURRENT_USER.get("username", "")}, ensure_ascii=False)
-                h = hash(draft_payload)
-                if st.session_state.pop("_skip_draft_once", False): st.session_state["_draft_saved_hash"] = h
-                if st.session_state.get("_draft_saved_hash") != h:
-                    rec = {"draft_key": draft_key(), "customer": cust_name, "quote_no": quote_no, "quote_mode": quote_mode,
-                           "data": draft_payload, "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-                    existing = supabase.table("crm_quote_drafts").select("draft_key").eq("draft_key", rec["draft_key"]).limit(1).execute().data
-                    if existing: db_update("crm_quote_drafts", rec, "draft_key", rec["draft_key"])
-                    else: db_insert("crm_quote_drafts", [rec])
-                    _bump("crm_quote_drafts")
-                    st.session_state["_draft_saved_hash"] = h
-                if st.session_state.get(quote_draft_slot(quote_mode)): st.caption("💾 Bản nháp đã lưu")
-            except Exception as e:
-                st.caption(f"(Chưa lưu được nháp: {str(e)[:120]})")
+        if _q_panel or (browser_result is None and not st.session_state.get(draft_slot)):
+            return
+        payload = quote_draft_payload()
+        key = st.session_state.get(draft_slot)
+        if st.session_state.pop("_skip_draft_once", False):
+            if key:
+                draft_queue.queue(key, payload, already_saved=True)
+            st.session_state[f"_quote_draft_suppressed_{draft_slot}"] = payload
+            return
+        if payload == st.session_state.get(f"_quote_draft_suppressed_{draft_slot}"):
+            return
+        if payload["rows"] or cust_name or quote_no or entity or key in draft_queue.revisions or key in draft_queue.pending:
+            key = key or draft_key()
+            draft_queue.queue(key, payload, st.session_state.get(f"_quote_draft_grid_{key}"))
+
+    @st.fragment(run_every=1)
+    def sync_quote_drafts():
+        due = any(next_write <= time.monotonic() for next_write, _ in draft_queue.pending.values())
+        if due:
+            if time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60:
+                st.rerun()
+            draft_queue.flush(supabase, _bump)
+        key = st.session_state.get(draft_slot)
+        if key in draft_queue.errors:
+            st.caption(draft_queue.errors[key])
+        elif key in draft_queue.pending:
+            st.caption("Đang chờ đồng bộ bản nháp…")
+        elif key in draft_queue.saved:
+            st.caption("💾 Đã đồng bộ bản nháp")
 
     # 5. ONE QUOTATION WORKSHEET
     # A Streamlit fragment can briefly run newer code with the previous app globals.
@@ -1981,23 +2048,102 @@ def _render():
             _slot_q.button("🔗 Matching & tính giá tại bảng này", key="btn_q_man_add", type="primary", on_click=request_match)
         if target_columns and not params.get("target_on"):
             df_display = df_display.drop(columns=list(target_columns))
-        edited_df = st.data_editor(df_display, column_config=col_cfg, column_order=visible,
-                                  _crm_finance={"cit":params.get("cit",CIT_DEFAULT),"nondeduct":nondeduct,"cit_on_sales":params.get("cit_on_sales",False),"cit_on_profit":params.get("cit_on_profit",False)},
-                                  num_rows="dynamic" if manual_source else "fixed", width="stretch",
-                                  row_height=row_height, height=min(690, max(190, 45 + row_height * (len(df_display) + 1))),
-                                  key=f"main_editor_{st.session_state.get('editor_ver', 0)}", hide_index=True)
-        edited_df = quote_rescue_paste(edited_df, df_display)
-        edited_df, _unk = paste_pick(edited_df, _pick)
-        paste_pick_note(_unk, {"Supplier": "NCC", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, strict=(CAT_COL,), opts=_pick)
-        synced = quote_sync_editor(edited_df, st.session_state.quote_df, params, customer_code, cat_default)
-        if _show_line_costs:
-            synced = _merge_line_costs(synced, edited_df, params)
-        before = st.session_state.quote_df.to_json(orient="records", force_ascii=False)
-        after = synced.to_json(orient="records", force_ascii=False)
-        if before != after:
-            st.session_state.quote_df = synced
+        # Streamlit hashes the input frame into the native widget identity.
+        # Keep one ordered baseline per render and consume native deltas in the
+        # callback, including when a toolbar click causes a full rerun.
+        grid_widget = f"main_editor_{uuid4().hex}"
+        grid_base = df_display.copy()
+        canonical_base = st.session_state.quote_df.copy()
+        grid_config = dict(col_cfg)
+        grid_columns = list(visible)
+        grid_params = dict(params)
+        grid_picks = dict(_pick)
+        grid_dynamic = manual_source
+        grid_customer_code, grid_category = customer_code, cat_default
+        grid_line_costs = _show_line_costs
+        grid_access = {"Select", *QUOTE_EDIT_FIELDS}
+        if grid_line_costs:
+            grid_access.update(_line_cost_inputs.values())
+        grid_height = min(690, max(190, 45 + row_height * (len(grid_base) + 1)))
+        grid_row_height = row_height
+        grid_draft_key = draft_key()
+        grid_unknown = {}
+        needs_page_refresh = False
+
+        def commit_grid_delta(delta, base, writer, widget):
+            nonlocal grid_unknown
+            edited = apply_grid_edits(base, delta, grid_access, grid_dynamic)
+            edited = quote_rescue_paste(edited, base)
+            edited, grid_unknown = paste_pick(edited, grid_picks)
+            for position, row in enumerate(edited.to_dict("records")):
+                if not safe_str(row.get("__row_id")) and quote_row_active(row):
+                    edited.at[edited.index[position], "__row_id"] = sha256(f"{widget}:{position}".encode()).hexdigest()[:32]
+            updated = quote_sync_editor(edited, canonical_base, grid_params, grid_customer_code, grid_category)
+            if grid_line_costs:
+                updated = _merge_line_costs(updated, edited, grid_params)
+            st.session_state.quote_df = updated
+            marker = {"writer": writer, "edit": edit_digest(widget, delta)}
+            st.session_state[f"_quote_draft_grid_{grid_draft_key}"] = marker
             save_quote_draft()
-            rerun_local(st)
+
+        recovery = st.session_state.pop(recovery_key, None)
+        if recovery:
+            try:
+                recovery_grid = pd.DataFrame(**recovery["grid"])
+                commit_grid_delta(recovery["delta"], recovery_grid, recovery["writer"], recovery["widget"])
+            except (KeyError, ValueError, TypeError):
+                st.warning("Không đọc được thay đổi đã lưu trên trình duyệt.")
+            else:
+                st.rerun()
+
+        def on_grid_change():
+            nonlocal needs_page_refresh
+            if time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60:
+                # Revalidate through the app before applying the browser delta.
+                st.session_state[recovery_key] = {
+                    "grid": json.loads(grid_base.to_json(orient="split", index=False)),
+                    "delta": st.session_state[grid_widget], "writer": draft_writer, "widget": grid_widget,
+                }
+                needs_page_refresh = True
+                return
+            old_rows = st.session_state.quote_df
+            commit_grid_delta(st.session_state[grid_widget], grid_base, draft_writer, grid_widget)
+            new_rows = st.session_state.quote_df
+            def selected_ids(rows):
+                return set(rows.loc[rows["Select"].map(is_true), "__row_id"]) if {"Select", "__row_id"} <= set(rows) else set()
+            # Selection changes expose different row actions. The first / last
+            # line also changes which quotation actions the page can display.
+            needs_page_refresh = old_rows.empty != new_rows.empty or selected_ids(old_rows) != selected_ids(new_rows)
+
+        if st.__version__ == "1.52.1":
+            browser(scope=draft_scope, editor={
+                "widget": grid_widget, "writer": draft_writer, "draft": grid_draft_key,
+                "revision": draft_queue.revisions.get(grid_draft_key), "payload": quote_draft_payload(),
+                "grid": json.loads(grid_base.to_json(orient="split", index=False)),
+            }, key="quote_browser_editor")
+
+        @st.fragment
+        def render_quote_grid():
+            if needs_page_refresh:
+                st.rerun()
+            st.data_editor(grid_base, column_config=grid_config, column_order=grid_columns,
+                           _crm_finance={"cit": grid_params.get("cit", CIT_DEFAULT),
+                                         "nondeduct": draft_fields["nondeduct"],
+                                         "cit_on_sales": grid_params.get("cit_on_sales", False),
+                                         "cit_on_profit": grid_params.get("cit_on_profit", False)},
+                           _crm_live_costs=st.session_state.quote_df,
+                           num_rows="dynamic" if grid_dynamic else "fixed", width="stretch",
+                           row_height=grid_row_height, height=grid_height, key=grid_widget,
+                           hide_index=True, on_change=on_grid_change)
+            paste_pick_note(grid_unknown, {"Supplier": "NCC", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]},
+                            strict=(CAT_COL,), opts=grid_picks)
+            priced = st.session_state.quote_df.get("Total price(VND)", pd.Series(dtype=float))
+            subtotal = priced.apply(local_parse_money).sum()
+            tax = quote_vat_out(grid_params)
+            total = subtotal + round(subtotal * tax / 100)
+            st.caption(f"{len(st.session_state.quote_df)} hạng mục · Tổng {'gồm VAT ' if tax else ''}{local_fmt_vnd(total)} VND")
+
+        render_quote_grid()
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
 
@@ -2570,3 +2716,5 @@ def _render():
                     st.session_state["_quote_saved_msg"] = "Không lưu gì thêm – dữ liệu đã có sẵn."; rerun_local(st)
 
     save_quote_draft()
+    if not _q_panel:
+        sync_quote_drafts()
