@@ -272,17 +272,20 @@ def _render():
     if not _q_panel and browser_result is not None and not st.session_state.get(f"_q_auto_restored_{quote_mode}"):
         st.session_state[f"_q_auto_restored_{quote_mode}"] = True
         if st.session_state.quote_df.empty:
-            entry = browser_result.get("entry")
-            if (isinstance(entry, dict) and isinstance(entry.get("payload"), dict)
-                    and entry["payload"].get("owner") == draft_owner
-                    and entry["payload"].get("mode") == quote_mode):
+            for entry in browser_result.get("entries", []):
+                if not (isinstance(entry, dict) and isinstance(entry.get("payload"), dict)
+                        and entry["payload"].get("owner") == draft_owner
+                        and entry["payload"].get("mode") == quote_mode
+                        and all(isinstance(entry.get(k), str) for k in ("draft", "writer", "widget"))
+                        and all(isinstance(entry.get(k), dict) for k in ("grid", "delta"))):
+                    continue
                 database = next((d for d in _all_drafts if d.get("draft_key") == entry["draft"]), None)
                 status = recovery_status(entry, database)
                 if status == "restore":
                     _open_draft({**(database or {}), "draft_key": entry["draft"], "data": json.dumps(entry["payload"])},
                                 "↩️ Đã khôi phục nháp trên trình duyệt.", entry)
                 if status == "conflict":
-                    st.session_state[f"_quote_browser_conflict_{draft_scope}"] = entry
+                    st.session_state.setdefault(f"_quote_browser_conflict_{draft_scope}", entry)
             for d in sorted(_all_drafts, key=lambda d: safe_str(d.get("updated_at")), reverse=True):
                 if d.get("quote_mode") != quote_mode: continue
                 try: _dd = json.loads(d.get("data") or "{}")
@@ -1613,7 +1616,8 @@ def _render():
             return
         if payload["rows"] or cust_name or quote_no or entity or key in draft_queue.revisions or key in draft_queue.pending:
             key = key or draft_key()
-            draft_queue.queue(key, payload, st.session_state.get(f"_quote_draft_grid_{key}"))
+            marker = st.session_state.get(f"_quote_draft_grid_{key}", {"writer": draft_writer, "edit": None})
+            draft_queue.queue(key, payload, marker)
 
     def sync_quote_drafts():
         timer_key = "quote_draft_sync_timer"
