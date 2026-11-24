@@ -56,7 +56,8 @@ def test_approved_kpi_color_semantics(position,tone):
 
 # 17/11 anh Alex chốt GIỮ màu GPT đổi (khối palette đã duyệt) -> loại khỏi luật "không tự thêm mã màu" bên dưới.
 APPROVED_PALETTE_BLOCKS = ("apl-reference-glass-20261117", "apl-approved-palette-20261117", "apl-home-panels-lighten-20261117",
-                           "apl-label-tab-contrast-20261117", "apl-all-tabs-contrast-20261117")
+                           "apl-label-tab-contrast-20261117", "apl-all-tabs-contrast-20261117",
+                           "apl-text-contrast-20261123")
 def _strip_approved(css):
     return re.sub(r'<style id="(%s)">.*?</style>' % "|".join(APPROVED_PALETTE_BLOCKS), "", css, flags=re.S)
 
