@@ -389,7 +389,7 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_ed
             if all(c in rows and (c not in cfg or cfg[c] is not None) for c in ("Total price(VND)","Profit(VND)")):
                 with st.popover("Tài chính",use_container_width=True):
                     records=rows.to_dict("records")
-                    tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT), finance.get("cit_on_sales", False), finance.get("vat_out", 0), finance.get("cit_on_profit", False))
+                    tax=estimate_after_tax(records,finance.get("cit",CIT_DEFAULT),finance.get("nondeduct",NONDEDUCT_DEFAULT), finance.get("cit_on_sales", False), finance.get("cit_on_profit", False))
                     for label,value in [("Doanh số",sum(parse_number(r.get("Total price(VND)"),0) for r in records)),
                                         ("Lãi trước thuế",tax["pre"]),("Thuế TNDN ước tính",tax["cit"]),("Lãi sau thuế",tax["after"])]:
                         st.caption(label);st.markdown(f"**{value:,.0f} VND**")
@@ -3950,18 +3950,6 @@ def gen_partner_code(kind, letters, taken, rng=None):
     pool = [f"{n}" for n in range(100, 1000) if f"{n}" not in _BANNED_3 and f"{prefix}{n}" not in taken]
     if not pool: raise ValueError(f"Hết số cho {prefix}")
     return prefix + rng.choice(pool)
-
-def resolve_partner_code(kind, typed, taken):
-    """Người dùng gõ 2 chữ ('HT') -> sinh mã đầy đủ; gõ mã đầy đủ -> kiểm tra đúng quy định. Trả (mã, lỗi)."""
-    t = safe_str(typed).upper().replace(" ", "")
-    if not t: return "", ""
-    if re.fullmatch(r"[A-Z][A-Z0-9]", t):
-        try: return gen_partner_code(kind, t, taken), ""
-        except ValueError as e: return "", str(e)
-    if PARTNER_CODE_RE[kind].fullmatch(t):
-        if t[3:6] in _BANNED_3: return "", f"{t}: 3 số cuối dễ đoán, chỉ cần gõ 2 chữ để app tự cấp"
-        return t, ""
-    return "", f"'{typed}' sai quy định – gõ 2 chữ (vd HE) hoặc mã đủ dạng {'CHE482' if kind == 'KH' else 'SKM305'}"
 
 def read_code_file(data):
     """File mã kín (Mục CRM | Tên công ty | Mã kín). Ô 'Mục CRM' có nhiều tên cách dấu phẩy (ONSEMI, OSI) -> chung mã + đuôi -1, -2.
@@ -9626,8 +9614,6 @@ def quote_calculate(df, params):
     cit_on_profit = params.get("cit_on_profit") and not params.get("cit_on_sales")
     cit_rate = quote_cit_rate(params)
     sales_cit_rate = cit_rate if params.get("cit_on_sales") else 0.0
-    output_vat_rate = quote_vat_out(params) / 100
-    subtotal = 0.0
     for original in df.to_dict("records"):
         row = dict(original)
         for k, col in LINE_PARAM_COLS.items(): row[col] = line_param(row, k, params)
@@ -9683,11 +9669,7 @@ def quote_calculate(df, params):
         management = total * row[LINE_PARAM_COLS["mgmt"]] / 100.0
         shipping = row[LINE_PARAM_COLS["trans"]]
         payback = gap * row[LINE_PARAM_COLS["pay"]] / 100.0
-        # Allocate the invoice's rounded VAT across lines without rounding each line independently.
-        new_subtotal = subtotal + total
-        line_output_vat = round(new_subtotal * output_vat_rate) - round(subtotal * output_vat_rate)
-        subtotal = new_subtotal
-        cit = (total + line_output_vat) * sales_cit_rate
+        cit = total * sales_cit_rate
         profit = total - (btotal + gap + end + buyer + tax + vat + shipping + management + cit) + payback
         if params.get("cit_on_sales") or cit_on_profit or "TNDN(VND)" in row:
             row["TNDN(VND)"] = cit
@@ -9710,12 +9692,13 @@ def quote_calculate(df, params):
         row["__formula_error"] = bool(errors)
         result.append(row)
     if cit_on_profit:
-        net_profit = sum(row["Profit(VND)"] for row in result)
-        positive_profit = sum(max(row["Profit(VND)"], 0) for row in result)
-        effective_rate = cit_rate * net_profit / positive_profit if net_profit > 0 else 0.0
-        for row in result:
+        taxable_by_line = [row["Profit(VND)"] + row["VAT"] for row in result]
+        taxable_profit = sum(taxable_by_line)
+        positive_profit = sum(max(amount, 0) for amount in taxable_by_line)
+        effective_rate = cit_rate * taxable_profit / positive_profit if taxable_profit > 0 else 0.0
+        for row, taxable in zip(result, taxable_by_line):
             before_tax = row["Profit(VND)"]
-            cit = max(before_tax, 0) * effective_rate
+            cit = max(taxable, 0) * effective_rate
             profit = before_tax - cit
             total = row["Total price(VND)"]
             row["TNDN(VND)"] = cit
@@ -9723,6 +9706,8 @@ def quote_calculate(df, params):
             row["Profit(%)"] = f"{profit / total * 100 if total else 0:.2f}%"
             if total > 0 and row["Q'ty"] > 0 and row["GAP"] >= 0 and profit < .1 * total <= before_tax:
                 row["Cảnh báo"] = " | ".join(filter(None, (row["Cảnh báo"], "⚠️ (<10%)")))
+            if total > 0 and row["Q'ty"] > 0 and row["GAP"] >= 0 and profit < 0 <= before_tax:
+                row["Cảnh báo"] = " | ".join(filter(None, (row["Cảnh báo"].replace("⚠️ (<10%)", "").strip(" |"), "🔴 LỖ")))
     return pd.DataFrame(result)
 
 def supplier_options(extra=()):
@@ -10052,7 +10037,7 @@ def ap_over_rows(df):
 def quote_cit_rate(params):
     return min(max(parse_number(params.get("cit"), CIT_DEFAULT), 0), 100) / 100
 
-def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, cit_on_sales=False, vat_out=0, cit_on_profit=False):
+def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, cit_on_sales=False, cit_on_profit=False):
     """Lãi ước tính SAU thuế TNDN cho cả báo giá/PO.
     Lãi trên sổ (chịu thuế) = Lãi trước thuế + các khoản chi KHÔNG có hóa đơn (không được trừ thuế);
     nếu GAP chi ngoài sổ thì Payback (phần GAP quay về) cũng ngoài sổ -> trừ ra. Thuế tính trên tổng (lỗ dòng này bù lãi dòng khác)."""
@@ -10061,7 +10046,7 @@ def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, c
     if cit_on_sales or cit_on_profit:
         sales = sum(num(r, "Total price(VND)") for r in rows)
         cit = sum(num(r, "TNDN(VND)") for r in rows)
-        taxable = sales + round(sales * vat_out / 100) if cit_on_sales else max(pre + cit, 0)
+        taxable = sales if cit_on_sales else max(pre + cit + sum(num(r, "VAT") for r in rows), 0)
         return {"pre": pre + cit, "taxable": taxable, "cit": cit, "after": pre, "after_pct": pre / sales * 100 if sales else 0.0}
     off = sum(num(r, NONDEDUCT_OPTS[k]) for r in rows for k in nondeduct if k in NONDEDUCT_OPTS)
     if "GAP" in nondeduct: off -= sum(num(r, "Payback(%)") for r in rows)
@@ -16081,7 +16066,6 @@ if t6:
         render_sales_assign=render_sales_assign,
         render_stock_count=render_stock_count,
         reset_box=reset_box,
-        resolve_partner_code=resolve_partner_code,
         safe_fname=safe_fname,
         safe_str=safe_str,
         sales_of=sales_of,

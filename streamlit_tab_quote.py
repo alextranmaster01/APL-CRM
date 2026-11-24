@@ -1058,7 +1058,7 @@ def _render():
             params["cit_on_sales"] = is_service and r3.selectbox(
                 "Hóa đơn đầu vào", [False, True], key="q_cit_on_sales",
                 format_func=lambda missing: "Không có hóa đơn đầu vào" if missing else "Có hóa đơn đầu vào",
-                help="Có hóa đơn đầu vào: tính trên lãi sau chi phí. Không có: tính trên tổng thanh toán hóa đơn đầu ra, gồm VAT nếu có.")
+                help="Có hóa đơn đầu vào: tính trên doanh thu trừ chi phí, đều chưa VAT. Không có: tính trên doanh thu chưa VAT.")
             params["cit_on_profit"] = is_service and not params["cit_on_sales"]
             st.session_state.setdefault("q_nondeduct", list(NONDEDUCT_DEFAULT))
             nondeduct = cols[12].multiselect("Chi KHÔNG hóa đơn", list(NONDEDUCT_OPTS), key="q_nondeduct",
@@ -1491,7 +1491,8 @@ def _render():
                 cit_rate = quote_cit_rate(params)
                 if params.get("cit_on_profit"):
                     t = t / (1 - cit_rate) if cit_rate < 1 else float("inf") if t > 0 else 0.0
-                pcit = cit_rate * (1 + quote_vat_out(params) / 100) if params.get("cit_on_sales") else 0.0
+                pcit = cit_rate if params.get("cit_on_sales") else 0.0
+                vat_weight = 1 / (1 - cit_rate) if params.get("cit_on_profit") and cit_rate < 1 else 1.0
                 pe, pb, pt, pv, pm, pp = (params.get(k, 0) / 100.0 for k in ["end", "buy", "tax", "vat", "mgmt", "pay"])
                 trans = float(params.get("trans", 0))
                 n_fail = 0
@@ -1512,13 +1513,14 @@ def _render():
                         tax, v_cost = quote_import_cost(u_tot, {**row, TAX_PCT_COL: pt * 100 if lt is None or safe_str(lt) == "" else lt,
                                                                 "VAT %": row.get("VAT %", params_vat_default())})   # 17/11: theo giá khai HQ
                         denom = 1 - pe - pp
-                        ap_tot = (t * u_tot + buy_tot + tax + trans + v_cost + u_tot * (pb + pm + pcit) - pp * u_tot) / denom if denom > 0 else 0
+                        ap_tot = (t * u_tot + buy_tot + tax + trans + v_cost * vat_weight + u_tot * (pb + pm + pcit) - pp * u_tot) / denom if denom > 0 else 0
                         if 0 < ap_tot <= u_tot:
                             st.session_state.quote_df.at[idx, "AP price(VND)"] = round(ap_tot / qty, 0)
                         else: n_fail += 1
                     else:              # Chưa có giá bán: AP = Unit (không GAP)
                         _r = {**row, TAX_PCT_COL: pt * 100 if lt is None or safe_str(lt) == "" else lt, "VAT %": row.get("VAT %", params_vat_default())}
-                        denom = 1 - pe - pb - pm - t - pcit - sum(quote_import_cost(1.0, _r))   # 17/11: thuế NK + VAT tỉ lệ theo giá bán
+                        duty_rate, vat_cost_rate = quote_import_cost(1.0, _r)
+                        denom = 1 - pe - pb - pm - t - pcit - duty_rate - vat_cost_rate * vat_weight   # 17/11: thuế NK + VAT tỉ lệ theo giá bán
                         if denom > 0 and buy_tot > 0:
                             u = round_price(round((buy_tot + trans) / denom / qty, 0))
                             st.session_state.quote_df.at[idx, "AP price(VND)"] = u
@@ -1974,7 +1976,7 @@ def _render():
         if target_columns and not params.get("target_on"):
             df_display = df_display.drop(columns=list(target_columns))
         edited_df = st.data_editor(df_display, column_config=col_cfg, column_order=visible,
-                                  _crm_finance={"cit":params.get("cit",CIT_DEFAULT),"nondeduct":nondeduct,"cit_on_sales":params.get("cit_on_sales",False),"vat_out":quote_vat_out(params),"cit_on_profit":params.get("cit_on_profit",False)},
+                                  _crm_finance={"cit":params.get("cit",CIT_DEFAULT),"nondeduct":nondeduct,"cit_on_sales":params.get("cit_on_sales",False),"cit_on_profit":params.get("cit_on_profit",False)},
                                   num_rows="dynamic" if manual_source else "fixed", width="stretch",
                                   row_height=row_height, height=min(690, max(190, 45 + row_height * (len(df_display) + 1))),
                                   key=f"main_editor_{st.session_state.get('editor_ver', 0)}", hide_index=True)
