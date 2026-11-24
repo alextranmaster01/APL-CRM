@@ -95,7 +95,7 @@ class T(unittest.TestCase):
         old = [dict(r, history_id="OLD", config_data=full) for r in base]
         self.assertEqual(g["quote_content_sig"](new), g["quote_content_sig"](old))
         self.assertIn('config_light if recs else config_json', SRC)
-        self.assertIn('_fresh = quote_log_rows(quote_no.strip())', SRC)
+        self.assertIn('_fresh = quote_log_rows(quote_no, exact=True)', SRC)
         self.assertNotIn('_fresh = _read_table("crm_quotations_log")', SRC)
 
 if __name__ == "__main__": unittest.main()

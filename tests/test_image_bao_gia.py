@@ -42,7 +42,7 @@ class T(unittest.TestCase):
         self.assertTrue(g["xl_put_image"](ws, 5, 3, PNG)); self.assertEqual(len(ws._images), 1); self.assertGreaterEqual(ws.row_dimensions[5].height, 64)
         self.assertFalse(g["xl_put_image"](ws, 6, 3, b"khong-phai-anh"))
     def test_nut_gat_image(self):
-        for t in ('key="q_image_on"', '(IMAGE_COL, "image")', '"remark", "image")'): self.assertIn(t, SRC)
+        for t in ('key="q_image_on"', '(IMAGE_COL, "image")', '"remark", "image",'): self.assertIn(t, SRC)
         self.assertNotIn('key="q_add_img"', SRC)
 
 if __name__ == "__main__": unittest.main()
