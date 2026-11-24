@@ -1615,13 +1615,18 @@ def _render():
             key = key or draft_key()
             draft_queue.queue(key, payload, st.session_state.get(f"_quote_draft_grid_{key}"))
 
-    @st.fragment(run_every=1)
     def sync_quote_drafts():
-        due = any(next_write <= time.monotonic() for next_write, _ in draft_queue.pending.values())
-        if due:
+        timer_key = "quote_draft_sync_timer"
+        due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
+        if due <= time.monotonic() and st.session_state.get(timer_key) == str(due):
             if time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60:
                 st.rerun()
             draft_queue.flush(supabase, _bump)
+            due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
+        timer = None
+        if due != float("inf"):
+            timer = {"token": str(due), "delay": max(30, int((due - time.monotonic()) * 1000) + 30)}
+        browser(timer=timer, key=timer_key)
         key = st.session_state.get(draft_slot)
         if key in draft_queue.errors:
             st.caption(draft_queue.errors[key])
@@ -1633,7 +1638,8 @@ def _render():
     # 5. ONE QUOTATION WORKSHEET
     # A Streamlit fragment can briefly run newer code with the previous app globals.
     target_columns = (TARGET_TYPE_COL, TARGET_PRICE_COL) if "TARGET_TYPE_COL" in globals() else ()
-    if manual_source or not st.session_state.quote_df.empty:
+    show_quote_grid = manual_source or not st.session_state.quote_df.empty
+    if show_quote_grid:
         if st.session_state.quote_df.empty:
             st.session_state.quote_df = pd.DataFrame(columns=["Select", "__row_id", "Cảnh báo", "SKU", *QUOTE_SHEET_LABELS])
         st.session_state.quote_df = recalculate_quote_logic(st.session_state.quote_df, params)
@@ -2148,7 +2154,9 @@ def _render():
             tax = quote_vat_out(grid_params)
             total = subtotal + round(subtotal * tax / 100)
             st.caption(f"{len(st.session_state.quote_df)} hạng mục · Tổng {'gồm VAT ' if tax else ''}{local_fmt_vnd(total)} VND")
+            sync_quote_drafts()
 
+        save_quote_draft()
         render_quote_grid()
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
@@ -2723,6 +2731,6 @@ def _render():
                     st.session_state.pop("_q_overwrite_ask", None)
                     st.session_state["_quote_saved_msg"] = "Không lưu gì thêm – dữ liệu đã có sẵn."; rerun_local(st)
 
-    save_quote_draft()
-    if not _q_panel:
-        sync_quote_drafts()
+    if not _q_panel and not show_quote_grid:
+        save_quote_draft()
+        st.fragment(sync_quote_drafts)()
