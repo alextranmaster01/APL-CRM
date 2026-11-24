@@ -8,10 +8,24 @@
   }, window.location.origin);
 
   let reportedScope;
+  let timerId, timerToken;
   window.addEventListener("message", event => {
     if (event.origin !== window.location.origin || event.source !== window.parent ||
         event.data?.type !== "streamlit:render") return;
     const args = event.data.args;
+    if (Object.hasOwn(args, "timer")) {
+      const nextToken = args.timer?.token;
+      if (nextToken !== timerToken) {
+        clearTimeout(timerId);
+        timerToken = nextToken;
+        if (nextToken) {
+          timerId = setTimeout(() => send("streamlit:setComponentValue", {
+            value: nextToken, dataType: "json",
+          }), args.timer.delay);
+        }
+      }
+      return;
+    }
     try {
       const host = window.parent;
       const bridge = QuoteDraft.attach(host);
