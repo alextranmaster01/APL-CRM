@@ -1,15 +1,15 @@
 "use server";
 import { getUser } from "@/lib/auth";
 import { canPage } from "@/lib/roles";
-import { MOCK, fetchAll } from "@/lib/db";
+import { MOCK, fetchAll, writeDb } from "@/lib/db";
 import { pyPost } from "@/lib/py";
-import { confirmPo } from "@/lib/poSave";
-import type { PoLine } from "@/lib/poSave";
+import { confirmPo, withPoSaveLock, type PoLine } from "@/lib/poSave";
 import { filesFrom, saveDocs } from "@/lib/docs";
 import { DEFAULT_PARAMS } from "@/lib/quoteCalc";
 
 // ☰ Nhập PO mới (Quản lý PO): cấu hình chi phí mặc định theo khách, 🚀 Tải PO & Load lịch sử (Python = đúng code app cũ), lưu PO.
 export type Cfg = { tax: number; end: number; buy: number; vat: number; mgmt: number; pay: number };
+export type PoBatch = { poNo: string; customer: string; poDate: string; items: { code: string; name: string; specs: string; qty: number; price: number }[] }[];
 export type PoRow = { warn: string; code: string; name: string; specs: string; qty: number; sku: string; quote_no: string; quote_price: number | null; quote_total?: number | null; category: string;
   rmb: number; rate: number; buy: number; ap: number; price: number; tax: number; vat: number; end: number; buyer: number; mgmt: number; pay: number; trans: number;
   supplier: string; leadtime: string; src_quote: string; logo?: string; customs?: string; replacement?: string;
@@ -24,7 +24,7 @@ export async function poDefaultsAction(customer: string): Promise<Cfg> {
   try { return await (await pyPost("po_read", { mode: "defaults", customer })).json(); } catch { return zero; }
 }
 
-export async function poLoadAction(fd: FormData): Promise<{ rows?: PoRow[]; msgs?: string[]; po_no?: string; po_date?: string; customer?: string; err?: string }> {
+export async function poLoadAction(fd: FormData): Promise<{ batch?: PoBatch; rows?: PoRow[]; msgs?: string[]; po_no?: string; po_date?: string; customer?: string; err?: string }> {
   try {
     need();
     const fs = fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
@@ -36,8 +36,61 @@ export async function poLoadAction(fd: FormData): Promise<{ rows?: PoRow[]; msgs
       msgs: [], po_no: "", po_date: "", customer: customer || "Samsung Electronics" };
     const files = await Promise.all(fs.map(async (f) => ({ name: f.name, b64: Buffer.from(await f.arrayBuffer()).toString("base64") })));
     const custList = [...new Set((await fetchAll("crm_customers")).map((r) => String(r.short_name ?? "").trim()).filter(Boolean))];
-    return await (await pyPost("po_read", { mode: "load", customer, cust_list: custList, params, files })).json();
+    return await (await pyPost("po_read", { mode: "load", customer, cust_list: custList, poDate: String(fd.get("poDate") ?? ""), params, files })).json();
   } catch (e: any) { return { err: e?.message ?? String(e) }; }
+}
+
+export async function poSaveBatchAction(batch: PoBatch): Promise<{ ok?: string; warn?: string; err?: string }> {
+  try {
+    const u = need();
+    return await withPoSaveLock(u, () => saveBatch(u, batch));
+  } catch (e: any) { return { err: e?.message ?? String(e) }; }
+}
+
+async function saveBatch(u: ReturnType<typeof need>, batch: PoBatch) {
+  const key = (customer: string, number: string) => JSON.stringify([customer.trim().toLowerCase(), number.trim().toLowerCase()]);
+  const [customers, orders, assignments] = await Promise.all([
+    fetchAll("crm_customers", "short_name"),
+    fetchAll("db_customer_orders", "customer,po_number"),
+    fetchAll("crm_sales_assignments"),
+  ]);
+  const names = new Set(customers.map((r) => String(r.short_name ?? "").trim())), seen = new Set<string>();
+  const existing = new Set(orders.map((r) => key(String(r.customer ?? ""), String(r.po_number ?? ""))));
+  const today = new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10);
+  const skipped: string[] = [], records = [];
+  let saved = 0;
+  for (const { customer, poNo, poDate, items } of batch) {
+    const id = key(customer, poNo);
+    if (!names.has(customer) || !poNo.trim() || !items.length || seen.has(id)) throw new Error("Danh sách Multi PO có PO thiếu thông tin hoặc trùng.");
+    const date = new Date(poDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(poDate) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== poDate) {
+      throw new Error(`Ngày PO ${poNo} không hợp lệ.`);
+    }
+    seen.add(id);
+    if (existing.has(id)) { skipped.push(`${customer} / ${poNo}`); continue; }
+    const owner = assignments.filter((r) => String(r.customer ?? "").trim().toLowerCase() === customer.toLowerCase()
+      && r.from_date <= today && (!r.to_date || today <= r.to_date)).at(-1)?.sales_user ?? "";
+    for (const item of items) {
+      if (!(item.code || item.name || item.specs) || !Number.isFinite(item.qty) || item.qty <= 0
+        || !Number.isFinite(item.price) || item.price < 0 || !Number.isFinite(item.qty * item.price)) {
+        throw new Error(`PO ${poNo} có dòng hàng không hợp lệ.`);
+      }
+      records.push({ customer, po_number: poNo.trim(), order_date: poDate.split("-").reverse().join("/"),
+        item_code: item.code, item_name: item.name, specs: item.specs, qty: item.qty, unit_price: item.price,
+        total_price: Math.round(item.qty * item.price), created_by: u.username, sales_owner: owner,
+        eta: "", category: "", quote_ref: "" });
+    }
+    saved++;
+  }
+  if (records.length && !MOCK) {
+    const db = writeDb();
+    const { error } = await db.from("db_customer_orders").insert(records);
+    if (error) throw new Error(error.message);
+    await db.from("crm_audit").insert({ ts: new Date().toISOString(), username: u.username, role: u.role,
+      action: "Import Multi PO (web)", tbl: "db_customer_orders", detail: `${saved} PO · ${records.length} dòng` });
+  }
+  return { ok: `Đã lưu ${saved} PO khách · ${records.length} dòng hàng.`,
+    warn: skipped.length ? `PO đã tồn tại được bỏ qua: ${skipped.join(", ")}` : undefined };
 }
 
 /** kind: all = ✅ XÁC NHẬN PO · sales = 💰 Chỉ lưu doanh số · ncc = 🏭 Đặt hàng NCC (+ chi phí). */

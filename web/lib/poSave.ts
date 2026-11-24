@@ -1,6 +1,6 @@
 import "server-only";
 import { storeSupplierPo } from "./poFile";
-import { createHash, randomInt } from "crypto";
+import { createHash, randomInt, randomUUID } from "crypto";
 import { fetchAll, MOCK, Row, writeDb } from "./db";
 import { normKey, toFloat } from "./num";
 import { calcLine, Line, Params } from "./quoteCalc";
@@ -38,7 +38,24 @@ async function upsertTracking(po: string, partner: string, type: "KH" | "NCC", s
   else await writeDb().from("crm_tracking").insert({ po_no: po, partner, status, order_type: type, last_update: ddmmyyyy(vnNow()), eta: e, created_ts: new Date().toISOString().slice(0, 19) });
 }
 
+export async function withPoSaveLock<T>(u: User, save: () => Promise<T>): Promise<T> {
+  if (MOCK) return save();
+  const table = () => writeDb().from("crm_save_locks"), owner = randomUUID();
+  const now = new Date();
+  const expired = await table().delete().eq("lock_key", "po").lt("expires_at", now.toISOString());
+  if (expired.error && ["42P01", "PGRST205"].includes(expired.error.code)) return save();
+  if (expired.error) throw new Error(expired.error.message);
+  const { error } = await table().insert({ lock_key: "po", owner, holder: u.username, expires_at: new Date(now.getTime() + 90_000).toISOString() });
+  if (error) throw new Error(error.code === "23505" ? "Đang có người lưu PO. Vui lòng thử lại sau vài giây." : error.message);
+  try { return await save(); }
+  finally { await table().delete().eq("lock_key", "po").eq("owner", owner).then(() => undefined, () => undefined); }
+}
+
 export async function confirmPo(u: User, q: PoIn) {
+  return withPoSaveLock(u, () => confirmPoUnlocked(u, q));
+}
+
+async function confirmPoUnlocked(u: User, q: PoIn) {
   const po = s(q.poNo), cust = s(q.customer), lines = q.lines.filter((l) => l.code || l.name);
   if (!po) throw new Error("Thiếu số PO khách hàng.");
   if (!cust) throw new Error("Chưa chọn khách hàng.");

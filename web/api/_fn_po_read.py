@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler
 sys.path.insert(0, os.path.dirname(__file__))
 import _qm_stub
 from _po import *
+from _po_batch import group_po_batch
 
 KEY = hashlib.sha256(os.environ.get("GOOGLE_CLIENT_SECRET", "").encode()).hexdigest()
 is_true = lambda v: safe_str(v).strip().lower() in ("true", "1", "yes", "y", "x")
@@ -47,7 +48,12 @@ def load(d):
         if not f.name.lower().endswith(('.xlsx', '.xls', '.csv', '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.docx', '.doc', '.odt', '.rtf')): continue
         dd, msg = read_po_file(f, known_codes)
         if msg: msgs.append(msg)
-        if not dd.empty: df_po = dd; break
+        if not dd.empty:
+            if f.name.lower().endswith((".xlsx", ".xls", ".csv")):
+                batch = group_po_batch(dd.to_dict("records"), cust_list, cust_name, po_file_date, safe_str(d.get("poDate")))
+                if batch: return dict(batch=batch, msgs=msgs)
+            df_po = dd
+            break
     eff_cust = cust_name
     if not eff_cust and not df_po.empty:
         file_cust = next((c for c in df_po["customer"] if c), "")
