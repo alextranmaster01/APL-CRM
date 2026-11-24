@@ -254,16 +254,17 @@ def table_to_po_lines(raw_rows):
     pn_col = None if "specs" in hmap else next((j for j, c in enumerate(hrow) if norm_key(c) in PN_KEYS or norm_key(re.sub(r"\(.*?\)", "", safe_str(c))) in PN_KEYS), None)
     out = []
     for row in raw_rows[hdr_idx + 1:]:
-        get = lambda f: safe_str(row[hmap[f]]) if f in hmap and hmap[f] < len(row) else ""
+        raw = lambda f: row[hmap[f]] if f in hmap and hmap[f] < len(row) else ""
+        get = lambda f: safe_str(raw(f))
         code, name, specs = get("code"), get("name"), get("specs")
         if pn_col is not None and pn_col < len(row) and not specs: specs = safe_str(row[pn_col])
         codes = {lbl: safe_str(row[j]) for j, lbl in extra if j < len(row) and safe_str(row[j])}
-        if any(norm_key(x).startswith(("total", "grandtotal", "tongcong")) for x in row) and not to_float(get("qty")) and not specs: break   # dòng TOTAL -> hết bảng hàng
+        if any(norm_key(x).startswith(("total", "grandtotal", "tongcong")) for x in row) and not to_float(raw("qty")) and not specs: break   # dòng TOTAL -> hết bảng hàng
         if not (code or name or specs or codes): continue          # dòng tổng / dòng trống / chữ ký
         if all(norm_key(x) in HDR_WORDS for x in (code, name, specs) if x): continue      # tiêu đề bảng lặp lại (sang trang)
         if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong")
                or _norm_header(x).startswith(("grandtotal", "subtotal", "tongcong")) for x in (code, name, specs)): continue
-        qty, price, amt = to_float(get("qty")), to_float(get("unit_price")), to_float(get("amount"))
+        qty, price, amt = (to_float(raw(f)) for f in ("qty", "unit_price", "amount"))
         if is_terms_line(code, name, specs): continue
         if price == 0 and amt > 0 and qty > 0: price = round(amt / qty, 2)     # PO chỉ ghi Thành tiền
         out.append({"code": code, "name": name, "specs": specs, "qty": qty,
@@ -526,7 +527,7 @@ def read_po_file(fobj, known_codes=None):
     name = fobj.name.lower(); data = fobj.getvalue()
     try:
         if name.endswith((".xlsx", ".xls")):
-            raw = pd.read_excel(io.BytesIO(data), header=None, dtype=str).fillna("").values.tolist()
+            raw = pd.read_excel(io.BytesIO(data), header=None, dtype=object).fillna("").values.tolist()
         elif name.endswith(".csv"):
             raw = pd.read_csv(io.BytesIO(data), header=None, dtype=str).fillna("").values.tolist()
         elif name.endswith((".docx",".doc",".odt",".rtf")):

@@ -4,7 +4,7 @@ import { calcLine, DEFAULT_PARAMS, pctStr, type Line } from "@/lib/quoteCalc";
 import type { PoLine } from "@/lib/poSave";
 import { toFloat } from "@/lib/num";
 import { CUSTOMS_PROVIDERS, LOGO_OPTS, missingLogoDecl } from "@/lib/poLogo";
-import { poDefaultsAction, poLoadAction, poOpenAction, poSaveAction, type Cfg, type Money, type PoRow } from "@/app/(app)/pom/newActions";
+import { poDefaultsAction, poLoadAction, poOpenAction, poSaveAction, poSaveBatchAction, type Cfg, type Money, type PoBatch, type PoRow } from "@/app/(app)/pom/newActions";
 
 // ☰ Nhập PO mới – giống Streamlit: Số PO (tạo số tạm) · Khách · Ngày PO · Upload PO · ⚙️ Cấu hình chi phí · 🚀 Tải PO & Load Lịch Sử
 // -> bảng PO (cột như cols_show) -> Ghi đè · ✅ XÁC NHẬN PO · 💰 Chỉ lưu doanh số · 🏭 Đặt hàng NCC.
@@ -67,6 +67,7 @@ const CFG: [keyof Cfg, string][] = [["tax", "Thuế NK (%)"], ["end", "End User 
 export default function PoNew({ customers, edit }: { customers: string[]; edit?: { customer: string; number: string } | null }) {
   const [poNo, setPoNo] = useState(""), [cust, setCust] = useState(""), [poDate, setPoDate] = useState(new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10));
   const [cfg, setCfg] = useState<Cfg>({ tax: 0, end: 0, buy: 0, vat: 0, mgmt: 0, pay: 0 }), [rows, setRows] = useState<R[]>([]);
+  const [batch, setBatch] = useState<PoBatch>([]), [batchSaved, setBatchSaved] = useState(false);
   const [showReplacement, setShowReplacement] = useState(false);
   const [msgs, setMsgs] = useState<string[]>([]), [res, setRes] = useState<{ ok?: string; warn?: string; err?: string }>({}), [over, setOver] = useState(false);
   const [busy, start] = useTransition(), fileRef = useRef<HTMLInputElement>(null), [open, setOpen] = useState(false);
@@ -74,6 +75,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
   const cs = useMemo(() => rows.map(calc), [rows]);
   const sum = (g: (c: ReturnType<typeof calc>) => number) => cs.reduce((a, c) => a + g(c), 0);
   useEffect(() => { if (!edit) return; start(async () => {
+    setBatch([]); setBatchSaved(false);
     const r = await poOpenAction(edit.customer, edit.number); if (r.err) return setRes({ err: r.err });
     setPoNo(r.poNo ?? ""); setCust(r.customer ?? ""); if (r.poDate) setPoDate(r.poDate); setMsgs(r.msgs ?? []); setRows((r.rows ?? []).map(money)); setEditId(r.poNo ?? ""); setOver(true); setRes({});
   }); }, [edit?.customer, edit?.number]);
@@ -86,10 +88,15 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
 
   const pickCust = (c: string) => { setCust(c); start(async () => setCfg(await poDefaultsAction(c))); };
   const load = () => start(async () => {
+    setBatch([]); setBatchSaved(false);
     const fd = new FormData(); for (const f of Array.from(fileRef.current?.files ?? [])) fd.append("files", f);
-    fd.set("customer", cust); fd.set("params", JSON.stringify(cfg));
+    fd.set("customer", cust); fd.set("poDate", poDate); fd.set("params", JSON.stringify(cfg));
     const r = await poLoadAction(fd); setRes(r.err ? { err: r.err } : {});
     if (r.err) return;
+    if (r.batch?.length) {
+      setBatch(r.batch); setRows([]); setEditId(""); setOver(false); setOpen(false);
+      return;
+    }
     setMsgs(r.msgs ?? []); setRows((r.rows ?? []).map(money)); setEditId("");
     if (r.po_no) setPoNo(r.po_no); if (r.po_date) setPoDate(r.po_date);
     if (r.customer && r.customer !== cust) { setCust(r.customer); setCfg(await poDefaultsAction(r.customer)); }
@@ -135,6 +142,7 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
             <label className="space-y-1"><span className="text-sub">Ngày PO</span><input type="date" value={poDate} onChange={(e) => setPoDate(e.target.value)} className={`${inp} w-full`} /></label>
           </div>
           <label className="block space-y-1"><span className="text-sub">Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)</span><input ref={fileRef} type="file" multiple className="block w-full text-sm" /></label>
+          <p className="text-xs text-sub">Multi PO (Excel/CSV): điền Số PO trên mỗi dòng hàng. Các dòng cùng khách hàng và số PO sẽ vào cùng một đơn.</p>
           <details><summary className="cursor-pointer">⚙️ Cấu hình chi phí mặc định (bấm để sửa)</summary>
             <p className="my-1 text-xs text-sub">Tự nạp theo khách: {cust || "mặc định"}. Dòng đã báo giá dùng đúng cấu hình của báo giá đó.</p>
             <div className="grid grid-cols-3 gap-2 md:grid-cols-6">{CFG.map(([k, l]) => <label key={k} className="space-y-1"><span className="text-xs text-sub">{l}</span>
@@ -144,6 +152,34 @@ export default function PoNew({ customers, edit }: { customers: string[]; edit?:
         </div>}
       </div>
       {res.err && <p className="text-sm text-rose-400">{res.err}</p>}
+      {batchSaved && <div className="space-y-1 text-sm">
+        <p className="text-emerald-400">{res.ok}</p>
+        {res.warn && <p className="text-warn">{res.warn}</p>}
+      </div>}
+      {batch.length > 0 && <section className="glass space-y-3 p-4">
+        <h2 className="font-semibold">Multi PO · {batch.length} PO · {batch.reduce((n, g) => n + g.items.length, 0)} dòng hàng</h2>
+        <div className="max-h-[460px] overflow-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="sticky top-0 bg-midnight text-sub"><tr>
+              {["Số PO", "Khách hàng", "Ngày PO", "Mã hàng", "Tên hàng", "Số lượng", "Đơn giá"].map((label) => <th scope="col" className="px-2 py-1.5" key={label}>{label}</th>)}
+            </tr></thead>
+            <tbody>{batch.flatMap((g, group) => g.items.map((item, i) => <tr className="border-t border-white/10" key={`${group}-${i}`}>
+              {[g.poNo, g.customer, g.poDate.split("-").reverse().join("/"), item.code, item.name, item.qty, item.price].map((value, j) =>
+                <td className="px-2 py-1.5" key={j}>{value}</td>)}
+            </tr>))}</tbody>
+          </table>
+        </div>
+        <p className="text-xs text-sub">Các PO đã tồn tại sẽ được bỏ qua.</p>
+        <div className="flex flex-wrap gap-2 text-sm">
+          <button type="button" disabled={busy} className="rounded-xl bg-gradient-to-b from-electric to-royal px-5 py-2 font-semibold disabled:opacity-50"
+            onClick={() => start(async () => {
+              const result = await poSaveBatchAction(batch);
+              setRes(result);
+              if (!result.err) { setBatch([]); setBatchSaved(true); }
+            })}>Lưu PO mới vào doanh số</button>
+          <button type="button" disabled={busy} onClick={() => { setBatch([]); setRes({}); }} className="rounded-xl bg-white/10 px-4 py-2">Đóng bản xem trước Multi PO</button>
+        </div>
+      </section>}
       {rows.length > 0 && <div className="glass space-y-3 p-4">
         {msgs.map((m, i) => <p key={i} className={`text-sm ${m.startsWith("🔎") ? "text-cyan" : "text-warn"}`}>{m}</p>)}
         {badAp.length > 0 && <p className="text-sm text-rose-400">🔴 Dòng {badAp.join(", ")}: AP price &gt; Unit price (GAP âm) → lãi đang bị tính cao hơn thực tế. Kiểm tra lại AP.</p>}

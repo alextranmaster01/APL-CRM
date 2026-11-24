@@ -412,6 +412,7 @@ def _render():
     po_date = c_inD.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key="po_date_val",
                                help="Ngày trên PO của khách – doanh số tính theo ngày này (file có cột PO date thì tự điền)")
     uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)", type=None, accept_multiple_files=True,key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
+    c_in3.caption("Multi PO (Excel/CSV): điền Số PO trên mỗi dòng hàng. Các dòng cùng khách hàng và số PO sẽ vào cùng một đơn.")
 
     # --- 3.2 LOGIC TỰ ĐỘNG LOAD CẤU HÌNH TỪ LỊCH SỬ ---
     # VAT ở đây = VAT tính CHI PHÍ trên giá mua (khách chế xuất: VAT đầu vào không lấy lại được). Khách thường mặc định 0%.
@@ -456,6 +457,8 @@ def _render():
     # --- ACTION: TẢI PO (từ file PO, hoặc từ item đã chọn trong 1 báo giá cũ – menu Báo giá › Lịch sử) ---
     _fq = st.session_state.pop("_po_from_quote", None)
     if po_import.button("🚀 Tải PO & Load Lịch Sử", key="btn_load_po_action", type="primary", width="stretch") or _fq:
+        st.session_state.pop("_po_load_batch", None)
+        st.session_state.pop("_po_load_batch_saved", None)
         if not uploaded_files and not _fq:
             st.error("Chưa upload file PO!")
         else:
@@ -477,6 +480,10 @@ def _render():
                     if msg: msgs.append(msg)
                     if not d.empty: df_po = d; break
                 for m in msgs: (st.info if m.startswith("🔎") else st.warning)(m)
+                batch = []
+                if not _fq and not df_po.empty and f.name.lower().endswith((".xlsx", ".xls", ".csv")):
+                    from web.api._po_batch import group_po_batch
+                    batch = group_po_batch(df_po.to_dict("records"), cust_list, cust_name, po_file_date, po_date.isoformat())
 
                 # Khách hàng: chọn tay, hoặc tự nhận từ cột Customer trong file
                 eff_cust = (_fq or {}).get("customer") or cust_name
@@ -486,7 +493,10 @@ def _render():
                     if not eff_cust and file_cust:   # vd OCR dòng 'Buyer: CÔNG TY TNHH HANSOL ELECTRONICS...' -> HANSOL
                         hits = [c for c in cust_list if len(c.strip()) >= 3 and re.search(rf"(?<!\w){re.escape(c.strip())}(?!\w)", file_cust, re.I)]
                         eff_cust = max(hits, key=len) if hits else ""
-                if df_po.empty:
+                if batch:
+                    st.session_state["_po_load_batch"] = batch
+                    rerun_local()
+                elif df_po.empty:
                     if not msgs: st.warning("⚠️ Không tìm thấy file Excel/CSV/PDF dữ liệu trong các file đã upload.")
                 elif not eff_cust:
                     st.error("Chưa chọn Khách hàng (và không nhận được từ file)!")
@@ -729,9 +739,52 @@ def _render():
                     st.rerun()
             except Exception as e: st.error(f"Lỗi: {e}")
 
+    if st.session_state.get("_po_load_batch_saved"):
+        st.success(st.session_state["_po_load_batch_saved"])
+    if batch := st.session_state.get("_po_load_batch"):
+        from web.api._po_batch import po_batch_key
+        st.subheader(f"Multi PO · {len(batch)} PO · {sum(len(g['items']) for g in batch)} dòng hàng")
+        st.dataframe([{"Số PO": g["poNo"], "Khách hàng": g["customer"], "Ngày PO": g["poDate"],
+                       "Mã hàng": r["code"], "Tên hàng": r["name"], "Số lượng": r["qty"], "Đơn giá": r["price"]}
+                      for g in batch for r in g["items"]], hide_index=True, width="stretch")
+        save_batch, cancel_batch = st.columns(2)
+        if cancel_batch.button("Đóng bản xem trước Multi PO"):
+            st.session_state.pop("_po_load_batch", None)
+            rerun_local()
+        if save_batch.button("Lưu PO mới vào doanh số", type="primary", help="Các PO đã tồn tại sẽ được bỏ qua."):
+            try:
+                with _po_save_lock():
+                    existing = {po_batch_key(safe_str(r["customer"]), safe_str(r["po_number"]))
+                                for r in _read_table("db_customer_orders")}
+                    fresh = [g for g in batch if po_batch_key(g["customer"], g["poNo"]) not in existing]
+                    skipped = [f"{g['customer']} / {g['poNo']}" for g in batch
+                               if po_batch_key(g["customer"], g["poNo"]) in existing]
+                    today = vn_now().date()
+                    periods = sales_periods(load_sales_assignments()[0])
+                    records = []
+                    for g in fresh:
+                        order_date = datetime.fromisoformat(g["poDate"]).strftime("%d/%m/%Y")
+                        owner = sales_of(periods, g["customer"], today)
+                        records.extend(with_line_keys([
+                            {"po_number": g["poNo"], "customer": g["customer"], "order_date": order_date,
+                             "item_code": r["code"], "item_name": r["name"], "specs": r["specs"],
+                             "qty": r["qty"], "unit_price": r["price"], "total_price": round(r["qty"] * r["price"]),
+                             "created_by": CURRENT_USER["username"], "sales_owner": owner,
+                             "eta": "", "category": "", "quote_ref": ""}
+                            for r in g["items"]], "db_customer_orders"))
+                    if records:
+                        db_insert("db_customer_orders", records)
+                message = f"Đã lưu {len(fresh)} PO khách · {len(records)} dòng hàng."
+                if skipped:
+                    message += " PO đã tồn tại được bỏ qua: " + ", ".join(skipped)
+                st.session_state["_po_load_batch_saved"] = message
+                st.session_state.pop("_po_load_batch", None)
+                rerun_local()
+            except Exception as e:
+                st.error(f"Lỗi lưu Multi PO: {e}")
     st.session_state.po_main_df = clean_po_items(st.session_state.po_main_df)
     # --- 4. HIỂN THỊ & EDIT ---
-    if not st.session_state.po_main_df.empty:
+    if not st.session_state.get("_po_load_batch") and not st.session_state.po_main_df.empty:
         _source_notes = []
         for m in st.session_state.get("_po_load_msgs", []):
             if m.startswith("📋 Từ báo giá "):

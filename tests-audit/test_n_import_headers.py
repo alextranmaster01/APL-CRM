@@ -56,3 +56,29 @@ def test_N06_item_name_with_soluong_not_header():
     """Tên hàng dài có chữ 'số lượng' (Bộ đếm số lượng sản phẩm) không bị nhận là cột SL."""
     a = app()
     assert "qty" not in a._map_header_row(["1", "Bộ đếm số lượng sản phẩm", "cái"])
+
+
+def test_multi_po_groups_non_adjacent_items_and_keeps_each_po_date():
+    from web.api._po_batch import group_po_batch
+
+    a = app()
+    f = _xlsx([
+        ["No", "PO Date", "Số PO (PO no)", "Customer", "Item code", "Item name", "Quantity", "Unit Price"],
+        [1, "23/11/2026", 2652687, "IMV-HSL", "A", "Gear", 3, 3180000],
+        [2, "24/11/2026", 2652655, "IMV-HSL", "B", "Motor", 1, 125500000],
+        [3, "", 2652687, "IMV-HSL", "C", "Cable", 1.125, 1000],
+        [4, "24/11/2026", 2652687, "OTHER", "D", "Board", 4, 5000],
+    ])
+    df, msg = a.read_po_file(f)
+    assert len(df) == 4, msg
+    groups = group_po_batch(df.to_dict("records"), ["IMV-HSL", "OTHER"], "", a.po_file_date, "2026-11-25")
+    assert [(g["poNo"], g["customer"], g["poDate"], [r["code"] for r in g["items"]]) for g in groups] == [
+        ("2652687", "IMV-HSL", "2026-11-23", ["A", "C"]),
+        ("2652655", "IMV-HSL", "2026-11-24", ["B"]),
+        ("2652687", "OTHER", "2026-11-24", ["D"]),
+    ]
+    assert groups[0]["items"][1]["qty"] == 1.125
+    assert not group_po_batch(df.iloc[[0, 2]].to_dict("records"), ["IMV-HSL"], "", a.po_file_date, "2026-11-25")
+    df.loc[2, "po_no"] = ""
+    with pytest.raises(ValueError, match="dòng hàng 3"):
+        group_po_batch(df.to_dict("records"), ["IMV-HSL", "OTHER"], "", a.po_file_date, "2026-11-25")
