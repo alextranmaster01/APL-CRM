@@ -225,10 +225,10 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
-STAGING_REFERENCE_SHA = "c9c11c146a6fb5e466846c6d1b5f438a11a03f70"
+STAGING_REFERENCE_SHA = "4490dceb9edee5b30047c1be724d5deb4f1b2945"
 STAGING_REFERENCE_NAMES = (
     "estimate_after_tax", "put_document_number", "quote_cit_rate",
-    "quote_sync_editor", "quote_target_prices", "quote_target_stock_index",
+    "quote_service_tax_addback", "quote_sync_editor", "quote_target_prices", "quote_target_stock_index",
     "render_quote_target_prices", "resolve_partner_code", "save_repair_grid",
 )
 staging_reference = defs(ast.parse(subprocess.check_output(
