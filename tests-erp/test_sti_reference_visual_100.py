@@ -235,7 +235,10 @@ staging_reference = defs(ast.parse(subprocess.check_output(
     ["git", "show", f"{STAGING_REFERENCE_SHA}:streamlit_app.py"],
     cwd=ROOT, text=True, encoding="utf-8",
 )))
-ORIGINAL_DEFS.update({name: staging_reference[name] for name in STAGING_REFERENCE_NAMES})
+for name in STAGING_REFERENCE_NAMES:
+    ORIGINAL_DEFS.pop(name, None)
+    if name in staging_reference:
+        ORIGINAL_DEFS[name] = staging_reference[name]
 
 @pytest.mark.parametrize("case", range(100))
 def test_100_role_safe_reference_ui_regressions(case):
