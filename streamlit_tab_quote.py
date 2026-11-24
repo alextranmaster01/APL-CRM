@@ -1566,6 +1566,10 @@ def _render():
         rows = json.loads(st.session_state.quote_df.to_json(orient="records", force_ascii=False))
         return {**draft_fields, "rows": rows}
 
+    def quote_has_input_errors(frame):
+        return any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0
+                   for r in frame.to_dict("records"))
+
     def save_quote_draft():
         if _q_panel or (browser_result is None and not st.session_state.get(draft_slot)):
             return
@@ -2083,8 +2087,10 @@ def _render():
             def selected_ids(rows):
                 return set(rows.loc[rows["Select"].map(is_true), "__row_id"]) if {"Select", "__row_id"} <= set(rows) else set()
             # Selection changes expose different row actions. The first / last
-            # line also changes which quotation actions the page can display.
-            needs_page_refresh = old_rows.empty != new_rows.empty or selected_ids(old_rows) != selected_ids(new_rows)
+            # line or a validation change affects the available quote actions.
+            needs_page_refresh = (old_rows.empty != new_rows.empty
+                                  or selected_ids(old_rows) != selected_ids(new_rows)
+                                  or quote_has_input_errors(old_rows) != quote_has_input_errors(new_rows))
 
         if st.__version__ == "1.52.1":
             browser(scope=draft_scope, editor={
@@ -2385,8 +2391,9 @@ def _render():
             st.warning(st.session_state.pop("_q_ap_warn"))
         # 16/11 anh Alex: báo giá Torex có file trên Drive (đã XUẤT) nhưng không có trong Lịch sử vì chưa bấm 💾 LƯU.
         # Từ nay XUẤT = tự LƯU LỊCH SỬ trước (bản sửa đổi -R1… nếu đổi, không đổi thì giữ bản cũ), lưu được rồi mới xuất file / lên Drive.
+        quote_input_errors = quote_has_input_errors(st.session_state.quote_df)
         if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", help="Tự lưu Lịch sử báo giá trước rồi mới xuất file + lưu Google Drive",
-                        disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))):
+                        disabled=quote_input_errors) and not quote_input_errors:
             st.session_state.update(_q_autosave=True, _q_export_next=True)
         if st.session_state.pop("_q_export_go", False):
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
@@ -2509,7 +2516,8 @@ def _render():
         def _q_stock_msg(n, no_ncc):
             return ((f" 💲 Đã lưu {n} giá mua mới vào Kho." if n else "")
                     + (f" ⚠️ Dòng {', '.join(no_ncc)} chưa có NCC nên chưa lưu giá vào Kho – điền NCC ở khung bên dưới." if no_ncc else ""))
-        if c_sv.button("💾 LƯU LỊCH SỬ (QUAN TRỌNG)", type="primary", disabled=any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0 for r in st.session_state.quote_df.to_dict("records"))) or _q_auto:
+        if (c_sv.button("💾 LƯU LỊCH SỬ (QUAN TRỌNG)", type="primary", disabled=quote_input_errors)
+                or _q_auto) and not quote_input_errors:
             if _q_auto: st.caption("📤 Xuất báo giá: đang lưu Lịch sử báo giá trước…")
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             _target_invalid = []
