@@ -1450,7 +1450,8 @@ def _render():
     with c_form3:
         # % lợi nhuận mong muốn (workflow): tự tính giá để Profit(%) = mục tiêu
         _fi, _fb = _cfg_rows[2]
-        target_pct = _fi.number_input("🎯 % lãi mục tiêu", min_value=0.0, max_value=90.0, value=15.0, step=1.0, key="target_pct",
+        st.session_state.setdefault("target_pct", 15.0)
+        target_pct = _fi.number_input("🎯 % lãi mục tiêu", min_value=0.0, max_value=90.0, step=1.0, key="target_pct",
                                       help="Tự tính giá để lãi trước thuế (đã gồm Payback) = % này. Dòng đã có giá bán: giữ giá bán, tính AP.")
         if _fb.button("🎯 Theo % lãi", width="stretch", help="Tính giá theo % lãi mục tiêu cho mọi dòng"):
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
