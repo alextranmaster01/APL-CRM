@@ -10,6 +10,7 @@ def render(
     ORDER_SOON_HOURS,
     ORDER_WAIT,
     ROW_PICK,
+    TRACK_TRANSIT_STATUSES,
     _bump,
     _erp_section_fold,
     _esc,
@@ -345,9 +346,10 @@ def render(
                         st.caption("👉 Đã giao – đơn chỉ kết thúc khi nhận được thanh toán (Hóa đơn & Chứng từ › Thanh toán).")
 
                 # PO NCC: "Chờ đặt hàng" (Waiting cũ gộp vào) · PO khách: "Chờ hàng về" – mỗi loại chỉ 1 trạng thái chờ
-                ops = [ORDER_WAIT, "Ordered", "Shipping", "Arrived", "Delivered"] if otype == "NCC" else ["Waiting", "Delivered"]   # KH: các bước NCC tự tính (po_state_vi)
+                ops = ([ORDER_WAIT, "Ordered", "Shipping", *TRACK_TRANSIT_STATUSES, "Arrived", "Delivered"]
+                       if otype == "NCC" else ["Waiting", *TRACK_TRANSIT_STATUSES, "Delivered"])
                 st_now = safe_str(curr.get("status")) or "Ordered"
-                if otype != "NCC": st_now = "Delivered" if st_now == "Delivered" else "Waiting"
+                if otype != "NCC" and st_now not in ops: st_now = "Waiting"
                 if otype == "NCC" and st_now == "Waiting": st_now = ORDER_WAIT
                 # 22/11 khung tiến độ dọc (anh Alex chọn): chỉ hiển thị trạng thái + ngày đang lưu, không đổi trạng thái
                 import erp_ui_kit as UIK
@@ -355,7 +357,7 @@ def render(
                 _tdate = {"Shipping": f"ETA {safe_str(curr.get('eta'))}" if safe_str(curr.get("eta")) else "",
                           "Arrived": safe_str(curr.get("received_on")), "Delivered": safe_str(curr.get("delivered_on"))}
                 UIK.timeline(st, f"Tiến độ {'PO NCC' if otype == 'NCC' else 'PO khách'}",
-                             [(track_status_vi(o, otype) if otype == "NCC" else ("Đã giao" if o == "Delivered" else "Chờ hàng về / giao"),
+                             [("Chờ hàng về / giao" if otype == "KH" and o == "Waiting" else track_status_vi(o, otype),
                                _tdate.get(o, "") if i <= _ti else "",
                                "done" if i < _ti or (i == _ti and o == "Delivered") else "doing" if i == _ti else "todo") for i, o in enumerate(ops)], horizontal=True)
                 if otype == "NCC" and st_now == ORDER_WAIT:     # xuất PO NCC xong phải xác nhận đã đặt hàng (≤ 24h)
@@ -372,7 +374,8 @@ def render(
                         _trk_receive(pn)
                 _fc1, _fc2, _fc3 = st.columns(3)
                 new_st = _fc1.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
-                                      format_func=lambda v, t=otype: track_status_vi(v, t) if t == "NCC" else ("Đã giao" if v == "Delivered" else f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"))
+                                      format_func=lambda v: f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"
+                                      if otype == "KH" and v == "Waiting" else track_status_vi(v, otype))
                 _line_due = otype == "KH" and (po_key(sel_po), norm_key(curr.get("partner"))) in kh_line_due(po_follow_rows()[0])
                 new_eta = _fc2.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}",
                                         disabled=_line_due, help="PO khách: hạn = dòng hàng chưa giao sớm nhất – sửa hạn từng dòng ở ⏱️ Đếm ngược" if _line_due else None)
@@ -425,7 +428,7 @@ def render(
                         if new_st != st_now or (_old_eta and _old_eta != new_eta):        # Telegram: chỉ khi trạng thái / hạn THẬT SỰ đổi
                             _ic = {"Arrived": "📦 Hàng về", "Delivered": "✅ Đã giao", "Shipping": "🚚 Đang vận chuyển", "Waiting": "⏸ Chờ"}.get(new_st, "🔄")
                             tg_event(f"trk:{sel_po}", f"{_ic} PO <b>{tg_esc(sel_po)}</b> · {tg_esc(curr.get('partner'))}"
-                                     + (f": {tg_esc(st_now)} → <b>{tg_esc(new_st)}</b>" if new_st != st_now else "")
+                                     + (f": {tg_esc(track_status_vi(st_now, otype))} → <b>{tg_esc(track_status_vi(new_st, otype))}</b>" if new_st != st_now else "")
                                      + (f" · hạn mới {new_eta:%d/%m}" if _old_eta and _old_eta != new_eta else ""), "po")
 
                         # KH Delivered -> tự tạo phiếu theo dõi xuất hóa đơn / thanh toán

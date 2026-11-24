@@ -821,6 +821,8 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
 [class*="st-key-crm_barr_"] { flex: 1 1 auto !important; flex-wrap: wrap !important; gap: 8px !important; justify-content: flex-end !important; min-width: min(100%, 240px) !important; }
 [class*="st-key-crm_bar_"] :is(.stButton, .stDownloadButton, .stPopover) button { min-height: 36px !important; height: 36px !important; border-radius: 10px !important; padding: 0 12px !important; white-space: nowrap !important; }
 [class*="st-key-crm_bar_"] button, [class*="st-key-crm_bar_"] button:hover, [class*="st-key-crm_bar_"] button:active { transform: none !important; }
+.st-key-crm_bar_follow .crm-sec { margin: 0; }
+.st-key-crm_bar_follow .st-key-crm_barr_follow { min-width: 0 !important; }
 [data-testid="stHeader"] [data-testid="stToolbar"] :is(button, a, [role="button"]) { pointer-events: auto; }
 .st-key-crm_header button, .st-key-crm_header button:hover, .st-key-crm_header button:active { transform: none !important; transition: background-color .1s, border-color .1s !important; }
 .block-container { padding: 3.4rem 2rem 2.5rem !important; max-width: none !important; }   /* tràn hết màn hình rộng (anh Alex 30/10: 2 bên trống lãng phí) */   /* chừa chỗ thanh công cụ Streamlit phía trên */
@@ -9000,20 +9002,27 @@ def track_status_vi(status, otype=""):
     if otype == "NCC" and s_ in ("", "Waiting", ORDER_WAIT): return ORDER_WAIT
     return TRACK_STATUS_VI.get(s_, s_)
 
-NCC_STATE_OPTS = ["Chờ đặt hàng", "Đã đặt hàng", "Đang vận chuyển", "Hàng đã về kho", "Đã giao", "Chưa có tracking"]
+TRACK_TRANSIT_STATUSES = {
+    "ImportClearance": "Đang làm thủ tục nhập khẩu",
+    "AtOffice": "Hàng đã ở văn phòng",
+}
+TRACK_STATUS_VI.update(TRACK_TRANSIT_STATUSES)
+
+NCC_STATE_OPTS = ["Chờ đặt hàng", "Đã đặt hàng", "Đang vận chuyển", *TRACK_TRANSIT_STATUSES.values(), "Hàng đã về kho", "Đã giao", "Chưa có tracking"]
 def ncc_state_label(tr):
     """Trạng thái PO NCC theo Tracking (Ordered/Shipping/…) -> nhãn tiếng Việt dùng cho lọc & bảng (cùng nhãn Tracking/Dashboard)."""
     if not tr: return "Chưa có tracking"
     return track_status_vi((tr or {}).get("status"), "NCC")
 
-# TRẠNG THÁI PO KHÁCH THỐNG NHẤT MỌI TAB (anh Alex 01/11): tính từ các PO NCC con, KHÔNG dùng trạng thái gõ tay Ordered/Shipping
-# của dòng tracking KH (trước đây 2 PO khách cùng tình trạng hiện 'Đã đặt hàng' / 'Chờ hàng về' khác nhau). Web: web/lib/poState.ts.
+# PO khách ưu tiên trạng thái giao, nhập khẩu hoặc ở văn phòng đã lưu trong Tracking.
+# Các trạng thái còn lại được suy ra từ PO NCC con.
 CUST_WAIT_ORDER = "Chờ đặt hàng NCC"
 CUST_WAIT_GOODS = "Đã đặt NCC – chờ hàng về"
 def cust_po_state(status, kids):
-    """Đã giao > NCC về đủ = Hàng đã về kho > còn PO NCC chưa xác nhận đặt = Chờ đặt hàng NCC > Đã đặt NCC – chờ hàng về."""
+    """Hiển thị trạng thái Tracking đã lưu hoặc suy ra tiến độ từ các PO NCC con."""
     s_ = safe_str(status)
     if s_ == "Delivered": return "Đã giao"
+    if s_ in TRACK_TRANSIT_STATUSES: return track_status_vi(s_)
     ks = [safe_str(k.get("status")) for k in kids]
     if not ks: return "Hàng đã về kho" if s_ == "Arrived" else CUST_WAIT_ORDER
     if all(k in ("Arrived", "Delivered") for k in ks): return "Hàng đã về kho"
@@ -9081,7 +9090,7 @@ def po_ncc_matching(po_khs, supp_rows, trk):
 #      (số PO kín trong invoice PDF; không có thì theo tên NCC nếu NCC chỉ có 1 PO đang chờ hàng) – còn lại chờ chọn tay
 #  (2) Tracking: nhập tay / chụp bill -> OCR gợi ý số PO + AWB -> bấm gán
 BILL_INBOX = "crm_bill_inbox"
-BILL_OPEN = (ORDER_WAIT, "Ordered", "Shipping", "Waiting", "")   # PO NCC còn chờ hàng
+BILL_OPEN = (ORDER_WAIT, "Ordered", "Shipping", "Waiting", "", *TRACK_TRANSIT_STATUSES)
 
 def pn_find(text):
     """Mọi số PO NCC kín HỢP LỆ trong 1 đoạn chữ (email / invoice OCR); ký tự kiểm tra loại số giả."""
@@ -9135,12 +9144,13 @@ def bill_candidates(pns, sender, trk, suppliers=()):
     return [safe_str(r.get("po_no")) for r in ncc if safe_str(r.get("status")) in BILL_OPEN and same(r.get("partner"))]
 
 def bill_apply(po_no, awb, carrier="DHL", note="", by=""):
-    """Gán bill vào PO NCC -> 'Shipping' (giữ nguyên nếu đã Arrived/Delivered)."""
+    """Gán bill vào PO NCC và chuyển trạng thái chờ sang Shipping."""
     r = next((x for x in fetch_all_rows("crm_tracking") if safe_str(x.get("po_no")).upper() == safe_str(po_no).upper()), None)
     if not r: return False
     load = {"awb": safe_str(awb).upper(), "carrier": carrier, "bill_note": note, "bill_at": vn_now().strftime("%Y-%m-%d %H:%M"),
             "last_update": datetime.now().strftime("%d/%m/%Y")}
-    if safe_str(r.get("status")) in BILL_OPEN: load["status"] = "Shipping"
+    status = safe_str(r.get("status"))
+    if status in BILL_OPEN and status not in TRACK_TRANSIT_STATUSES: load["status"] = "Shipping"
     db_update("crm_tracking", load, "po_no", r["po_no"])
     if by == "email" and safe_str(r.get("status")) == ORDER_WAIT:   # có bill = NCC đã giao vận -> chắc chắn đã đặt
         db_update("crm_tracking", {"ordered_at": load["bill_at"], "ordered_by": "auto:bill"}, "po_no", r["po_no"])
@@ -12045,7 +12055,7 @@ def supplier_pay_create(po_list=None):
     have = {safe_str(r.get("supplier_po")).upper() for r in cur}
     tots = supplier_po_totals(fetch_all_rows("db_supplier_orders"))
     if po_list is None:
-        open_st = {"", "Waiting", ORDER_WAIT, "Ordered", "Shipping"}
+        open_st = {"", "Waiting", ORDER_WAIT, "Ordered", "Shipping", *TRACK_TRANSIT_STATUSES}
         po_list = [safe_str(r.get("po_no")) for r in fetch_all_rows("crm_tracking")
                    if r.get("order_type") == "NCC" and safe_str(r.get("status")) in open_st]
     terms = {norm_key(r.get("short_name")): safe_str(r.get("payment_term")) for r in fetch_all_rows("crm_suppliers")}
@@ -15685,12 +15695,13 @@ def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
     today = vn_now().date()   # giờ VN (Cloud chạy UTC: 0h–7h VN là ngày hôm trước)
-    with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
+    heading, sync = action_bar("follow")
+    with heading:
         sec("TRACKING · ĐẾM NGƯỢC GIAO HÀNG", "PO cần giao",
             help=f"Mọi PO đang mở ở 1 chỗ: PO có sẵn (đồng bộ từ file theo dõi PO, KHÔNG cần báo giá) + PO xác nhận trong app. "
                  f"Hạn giao = ngày PO + {FOLLOW_LEAD_DAYS} ngày (sửa được ở cột Hạn giao). Màu càng gắt càng gần hạn. "
                  f"Chọn số PO để xem item và cập nhật giao hàng; giao sau hạn app ghi rõ trễ bao nhiêu ngày.")
-    with action_bar('follow')[1]:
+    with sync:
         q = search_box("pf_q", "Tìm PO, khách, mã, tên hàng…", width=260)
         with st.popover("⟳ Đồng bộ PO", help="Lấy PO mới từ file theo dõi PO (Google Sheet / Excel)"):
             link = st.text_input("Link Google Sheet / Drive", value=safe_str(st.secrets.get("po_follow_sheet", "")) if hasattr(st, "secrets") else "",
@@ -15942,6 +15953,7 @@ if t5:
         ORDER_SOON_HOURS=ORDER_SOON_HOURS,
         ORDER_WAIT=ORDER_WAIT,
         ROW_PICK=ROW_PICK,
+        TRACK_TRANSIT_STATUSES=TRACK_TRANSIT_STATUSES,
         _bump=_bump,
         _erp_section_fold=_erp_section_fold,
         _esc=_esc,
