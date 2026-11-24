@@ -1935,7 +1935,9 @@ def _render():
             table_labels.update({"Supplier": "Nhà cung cấp", "Buying price(RMB)": "Giá mua (RMB)", "Buying price(VND)": "Giá vốn (VND)", "AP price(VND)": "AP", "Unit price(VND)": "Giá bán", NEGO_COL: "Nego price",
                                  "Total price(VND)": "Thành tiền", "End user(%)": "End user", "Buyer(%)": "Buyer", "Import tax(%)": "Thuế NK",
                                  "VAT": "VAT", "Transportation": "Vận chuyển", "Management fee(%)": "Quản lý", "Payback(%)": "Payback", "Profit(VND)": "Lãi", "Profit(%)":"Lãi (%)"})
-        widths, row_height = quote_table_geometry(df_display[visible], table_labels, compact=not full_cols)
+        widths, row_height = quote_table_geometry(
+            df_display[visible], table_labels, compact=not full_cols, desktop=not IS_MOBILE,
+        )
         for col in df_display:
             if col not in (CAT_COL, UNIT_COL, "Select", IMAGE_COL, *_line_cost_inputs.values()):
                 df_display[col] = df_display[col].map(lambda v: "" if not safe_str(v) else v)
