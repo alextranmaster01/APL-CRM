@@ -229,6 +229,7 @@ def _render():
 
     def remove_quote_draft(k):
         draft_queue.forget(k)
+        st.session_state.pop(f"_quote_draft_ack_{k}", None)
         supabase.table("crm_quote_drafts").delete().eq("draft_key", k).execute()
         _bump("crm_quote_drafts")
         st.session_state[f"_quote_browser_remove_{draft_scope}"] = k
@@ -1592,16 +1593,22 @@ def _render():
 
     def sync_quote_drafts():
         timer_key = "quote_draft_sync_timer"
+        acks = []
         due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
         if due <= time.monotonic() and st.session_state.get(timer_key) == str(due):
             if time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60:
                 st.rerun()
+            pending = set(draft_queue.pending)
             draft_queue.flush(supabase, _bump)
+            for saved_key in pending.difference(draft_queue.pending):
+                ack = st.session_state.pop(f"_quote_draft_ack_{saved_key}", None)
+                if ack and ack["scope"] == draft_scope:
+                    acks.append(ack)
             due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
         timer = None
         if due != float("inf"):
             timer = {"token": str(due), "delay": max(30, int((due - time.monotonic()) * 1000) + 30)}
-        browser(timer=timer, key=timer_key)
+        browser(timer=timer, acks=acks, scope=draft_scope, key=timer_key)
         key = st.session_state.get(draft_slot)
         if key in draft_queue.errors:
             st.caption(draft_queue.errors[key])
@@ -2069,6 +2076,9 @@ def _render():
             st.session_state.quote_df = updated
             marker = {"writer": writer, "edit": edit_digest(widget, delta)}
             st.session_state[f"_quote_draft_grid_{grid_draft_key}"] = marker
+            st.session_state[f"_quote_draft_ack_{grid_draft_key}"] = {
+                "scope": draft_scope, "writer": writer, "draft": grid_draft_key, "widget": widget, "delta": delta,
+            }
             save_quote_draft()
 
         recovery = st.session_state.pop(recovery_key, None)

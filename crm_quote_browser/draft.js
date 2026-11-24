@@ -2,6 +2,14 @@
  * This bridge observes only the explicitly registered quotation widget.
  */
 const QuoteDraft = (() => {
+  function canonical(value) {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+    }
+    return value;
+  }
+
   function managerFor(document) {
     const app = document.querySelector('[data-testid="stApp"]');
     const key = Object.keys(app ?? {}).find(name => name.startsWith("__reactFiber$"));
@@ -51,6 +59,14 @@ const QuoteDraft = (() => {
       return setStringValue.call(this, widget, value, source, fragmentId);
     };
     const bridge = {
+      acknowledge(scope, ack) {
+        const key = storageKey(scope, ack.writer + ":" + ack.draft);
+        const entry = JSON.parse(storage.getItem(key));
+        if (entry?.widget === ack.widget &&
+            JSON.stringify(canonical(entry.delta)) === JSON.stringify(canonical(ack.delta))) {
+          storage.removeItem(key);
+        }
+      },
       register(scope, editor) {
         registered = {scope, editor};
       },
