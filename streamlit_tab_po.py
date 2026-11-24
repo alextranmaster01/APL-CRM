@@ -495,7 +495,7 @@ def _render():
                         eff_cust = max(hits, key=len) if hits else ""
                 if batch:
                     st.session_state["_po_load_batch"] = batch
-                    rerun_local()
+                    rerun_local(st)
                 elif df_po.empty:
                     if not msgs: st.warning("⚠️ Không tìm thấy file Excel/CSV/PDF dữ liệu trong các file đã upload.")
                 elif not eff_cust:
@@ -750,7 +750,7 @@ def _render():
         save_batch, cancel_batch = st.columns(2)
         if cancel_batch.button("Đóng bản xem trước Multi PO"):
             st.session_state.pop("_po_load_batch", None)
-            rerun_local()
+            rerun_local(st)
         if save_batch.button("Lưu PO mới vào doanh số", type="primary", help="Các PO đã tồn tại sẽ được bỏ qua."):
             try:
                 with _po_save_lock():
@@ -779,7 +779,7 @@ def _render():
                     message += " PO đã tồn tại được bỏ qua: " + ", ".join(skipped)
                 st.session_state["_po_load_batch_saved"] = message
                 st.session_state.pop("_po_load_batch", None)
-                rerun_local()
+                rerun_local(st)
             except Exception as e:
                 st.error(f"Lỗi lưu Multi PO: {e}")
     st.session_state.po_main_df = clean_po_items(st.session_state.po_main_df)
