@@ -223,6 +223,20 @@ DATA_CHANGES_20261106 = {
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
 
+# These functions had already changed on staging before the PO fix. Compare
+# their exact definitions with that staging revision instead of ignoring them.
+STAGING_REFERENCE_SHA = "c9c11c146a6fb5e466846c6d1b5f438a11a03f70"
+STAGING_REFERENCE_NAMES = (
+    "estimate_after_tax", "put_document_number", "quote_cit_rate",
+    "quote_sync_editor", "quote_target_prices", "quote_target_stock_index",
+    "render_quote_target_prices", "resolve_partner_code", "save_repair_grid",
+)
+staging_reference = defs(ast.parse(subprocess.check_output(
+    ["git", "show", f"{STAGING_REFERENCE_SHA}:streamlit_app.py"],
+    cwd=ROOT, text=True, encoding="utf-8",
+)))
+ORIGINAL_DEFS.update({name: staging_reference[name] for name in STAGING_REFERENCE_NAMES})
+
 @pytest.mark.parametrize("case", range(100))
 def test_100_role_safe_reference_ui_regressions(case):
     role = list(ROLES)[case % len(ROLES)]
