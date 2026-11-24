@@ -83,11 +83,11 @@ def test_service_with_input_invoice_charges_tax_on_net_profit_after_costs(A):
     profitable = line(buy="200000", ap="400000", unit="400000", end="5", buyer="5")
     loss = line(buy="400000", ap="300000", unit="300000")
     results = calc(A, [profitable, loss], cit=20, cit_on_profit=True, vat_out=10)
-    assert [r["TNDN(VND)"] for r in results] == pytest.approx([12000, 0])
-    assert [r["Profit(VND)"] for r in results] == pytest.approx([148000, -100000])
+    assert [r["TNDN(VND)"] for r in results] == pytest.approx([20000, 0])
+    assert [r["Profit(VND)"] for r in results] == pytest.approx([140000, -100000])
     summary = A.estimate_after_tax(results, 20, cit_on_profit=True)
-    assert summary["taxable"] == pytest.approx(60000)
-    assert summary["after"] == pytest.approx(48000)
+    assert summary["taxable"] == pytest.approx(100000)
+    assert summary["after"] == pytest.approx(40000)
     assert calc(A, [loss], cit=20, cit_on_profit=True)[0]["TNDN(VND)"] == 0
 
 
@@ -105,6 +105,14 @@ def test_service_with_invoice_excludes_input_vat_from_tax_base(A):
     assert result[0]["VAT"] == pytest.approx(95000)
     assert result[0]["TNDN(VND)"] == pytest.approx(80000)
     assert result[0]["Profit(VND)"] == pytest.approx(225000)
+    assert A.estimate_after_tax(result, cit_on_profit=True)["taxable"] == pytest.approx(400000)
+
+
+def test_service_with_invoice_adds_back_non_deductible_expenses(A):
+    row = line(buy="600000", ap="900000", unit="1000000", end="10", buyer="5", ship="60000", pay="20")
+    result = calc(A, [row], cit=20, cit_on_profit=True)
+    assert result[0]["TNDN(VND)"] == pytest.approx(80000)
+    assert result[0]["Profit(VND)"] == pytest.approx(40000)
     assert A.estimate_after_tax(result, cit_on_profit=True)["taxable"] == pytest.approx(400000)
 
 

@@ -9692,7 +9692,7 @@ def quote_calculate(df, params):
         row["__formula_error"] = bool(errors)
         result.append(row)
     if cit_on_profit:
-        taxable_by_line = [row["Profit(VND)"] + row["VAT"] for row in result]
+        taxable_by_line = [row["Profit(VND)"] + quote_service_tax_addback(row) for row in result]
         taxable_profit = sum(taxable_by_line)
         positive_profit = sum(max(amount, 0) for amount in taxable_by_line)
         effective_rate = cit_rate * taxable_profit / positive_profit if taxable_profit > 0 else 0.0
@@ -10037,6 +10037,12 @@ def ap_over_rows(df):
 def quote_cit_rate(params):
     return min(max(parse_number(params.get("cit"), CIT_DEFAULT), 0), 100) / 100
 
+def quote_service_tax_addback(row):
+    # Payback offsets the GAP already charged to Profit.
+    return (sum(parse_number(row.get(col), 0) for col in
+                ("VAT", "End user(%)", "Buyer(%)", "GAP", "Transportation"))
+            - parse_number(row.get("Payback(%)"), 0))
+
 def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, cit_on_sales=False, cit_on_profit=False):
     """Lãi ước tính SAU thuế TNDN cho cả báo giá/PO.
     Lãi trên sổ (chịu thuế) = Lãi trước thuế + các khoản chi KHÔNG có hóa đơn (không được trừ thuế);
@@ -10046,7 +10052,7 @@ def estimate_after_tax(rows, cit_pct=CIT_DEFAULT, nondeduct=NONDEDUCT_DEFAULT, c
     if cit_on_sales or cit_on_profit:
         sales = sum(num(r, "Total price(VND)") for r in rows)
         cit = sum(num(r, "TNDN(VND)") for r in rows)
-        taxable = sales if cit_on_sales else max(pre + cit + sum(num(r, "VAT") for r in rows), 0)
+        taxable = sales if cit_on_sales else max(pre + cit + sum(quote_service_tax_addback(r) for r in rows), 0)
         return {"pre": pre + cit, "taxable": taxable, "cit": cit, "after": pre, "after_pct": pre / sales * 100 if sales else 0.0}
     off = sum(num(r, NONDEDUCT_OPTS[k]) for r in rows for k in nondeduct if k in NONDEDUCT_OPTS)
     if "GAP" in nondeduct: off -= sum(num(r, "Payback(%)") for r in rows)
