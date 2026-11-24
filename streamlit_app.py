@@ -14027,31 +14027,13 @@ def po_open_saved(customer, number):
             if isinstance(cfg, str): cfg = json.loads(cfg)
             saved = cfg.get("full_data", []) or saved
         except (ValueError, TypeError, AttributeError): pass
-    supplier_lines = {}
-    chosen_keys = collections.Counter(order_line_key(
-        r.get("item_code"), r.get("item_name"), r.get("specs")) for r in chosen)
-    if not saved:
-        for r in fetch_all_rows("db_supplier_orders"):
-            if po_register_key(r.get("customer"), r.get("customer_po")) == po_register_key(customer, number):
-                key = order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"))
-                supplier_lines.setdefault(key, []).append(r)
-    lines = []
-    for r in chosen:
-        key = order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"))
-        matches = supplier_lines.get(key, [])
-        supplier_line = matches[0] if (
-            chosen_keys[key] == len(matches) == 1
-            and to_float(matches[0].get("qty")) == to_float(r.get("qty"))
-        ) else None
-        lines.append(dict(code=r.get("item_code"), name=r.get("item_name"), specs=r.get("specs"),
-                          qty=r.get("qty"), unit_price=r.get("unit_price"), leadtime="", po_no=number,
-                          po_date=r.get("order_date"), customer=customer, logo=r.get("has_logo"),
-                          customs=r.get("customs_method"), saved_supplier_line=supplier_line))
     reset_po_workspace()
     st.session_state.update(_pending_po_no=number, _pending_po_cust=customer,
                             _pending_po_date=parse_date(chosen[0].get("order_date")) or vn_now().date())
-    st.session_state["_po_from_quote"] = dict(customer=customer, po_no=number, quote_no="",
-        saved_full=saved, reopen_saved=True, lines=lines)
+    st.session_state["_po_from_quote"] = dict(customer=customer, po_no=number, quote_no="", saved_full=saved,
+        lines=[dict(code=r.get("item_code"), name=r.get("item_name"), specs=r.get("specs"), qty=r.get("qty"),
+                    unit_price=r.get("unit_price"), leadtime="", po_no=number, po_date=r.get("order_date"), customer=customer,
+                    logo=r.get("has_logo"), customs=r.get("customs_method")) for r in chosen])
     st.rerun()
 
 
