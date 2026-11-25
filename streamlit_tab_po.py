@@ -1359,8 +1359,7 @@ def _render():
                 if new_ids:
                     supabase.table("db_supplier_orders").delete().in_("id", new_ids).execute()
                 raise
-            if old_ids:
-                supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
+            if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
             # Keep the assigned references in the order table if Tracking or Drive needs a retry.
             for _, eta, out in prepared:
                 upsert_tracking(out["po"], out["supplier"], "NCC", ORDER_WAIT, eta)
