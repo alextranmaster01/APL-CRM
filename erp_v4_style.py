@@ -2211,10 +2211,8 @@ html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer]{opa
 html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer] p{color:rgb(190,204,218) !important}
 html body .stApp.stApp [data-testid=stSidebarCollapseButton] :is(svg,span){color:rgb(255,255,255) !important;fill:rgb(255,255,255) !important}
 html body .stApp.stApp [data-testid=stMain] [data-testid=stRadio] label:has(input:not(:checked)) p{opacity:1 !important}
-/* Opaque surfaces for Dashboard and Việc của tôi, including the layout without Issue. */
-html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab),
-html body .stApp.stApp [role="tabpanel"]:has(.st-key-subtab_today_queue),
-html body .stApp.stApp .block-container:has(.st-key-subtab_today_queue):not(:has([role="tabpanel"] .st-key-subtab_today_queue)) {
+/* Opaque Dashboard surface. */
+html body .stApp.stApp .block-container:has(.st-key-subtab_dash_tab) {
   background:#0C1521 !important;
   border-radius:12px;
 }
