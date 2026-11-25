@@ -16,7 +16,7 @@ def _render():
     from hashlib import sha256
     from uuid import uuid4
     global CUSTOMER_COLS, FORMULA_HELP, PN_MATCH_TAG, QUOTE_MODES, ROUND_OPTS, _, _B, _F
-    global _V, _age, _all, _all_drafts, _apm, _auto, _buy, _bv
+    global _age, _all, _all_drafts, _apm, _auto, _buy, _bv
     global _c, _cfg_bar, _cfg_left, _cfg_rows, _cheapest, _cidx, _custs_h, _cut
     global _dd, _desc, _dfh, _dfh_txt, _disp, _ev, _fb, _fcust
     global _fi, _field, _fmonth, _formulas, _fq_no, _fresh, _fyear, _go_ncc
@@ -35,7 +35,7 @@ def _render():
     global _reload_history, _rows_ow, _rows_sel, _same_cust, _same_q, _sel_lines, _selr, _slot_drafts
     global _slot_q, _sold, _stock_origin, _sts, _sub, _sum, _sup_opts, _t
     global _taken, _today, _unk, _vat_amt, _vo, _warehouse_quote, _wd, _years
-    global _z, _z3, _zr, _zv, a, after, age, already_stored
+    global _z, a, after, age, already_stored
     global ap, ap_f, ap_tot, apply_all_costs, b_no, b_yes, bad_ap, before
     global blank, bo, bp, bs, build_master_index, build_quote_workbook, bump_editor, buy
     global buy_options, buy_rmb, buy_tot, buy_unit, c, c0, c1, c2
@@ -1027,17 +1027,15 @@ def _render():
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
         # 16/11 V2 anh Alex: LƯỚI thẳng hàng – trái 8 ô đơn vị (chi phí), phải Công thức giá + nút Apply cùng hàng.
         # gap=None + padding cột (CSS .st-key-q_cfg_box) -> ô rộng 2 đơn vị = đúng 2 ô 1 đơn vị => mép trên/dưới thẳng nhau.
-        # 17/11 anh Alex: 3 KHU rõ rệt – ① Cấu hình chi phí | ② Công thức giá | ③ VAT & Nego (nút gạt, mặc định tắt)
-        _F, _B, _V = 2.6, 1.4, 1.9
-        _h = st.columns([8, _F + _B, _V], gap=None)
-        for _c, _t, _z in zip(_h, ("① Cấu hình chi phí", "② Công thức giá", "③ VAT · Nego · Remark"), ("1", "2", "3")):
+        _F, _B = 2.6, 1.4
+        _h = st.columns([8, _F + _B], gap=None)
+        for _c, _t, _z in zip(_h, ("Chi phí", "Công thức giá"), ("1", "2")):
             _c.html(f'<div class="q-zone-h q-zone-{_z}">{_t}</div>')
-        _r1 = st.columns([1] * 8 + [_F, _B, _V], gap=None, vertical_alignment="bottom")
-        _r2 = st.columns([2, 1, 2, 3, _F, _B, _V], gap=None, vertical_alignment="bottom")
-        _r3 = st.columns([3, 2, 3, _F, _B, _V], gap=None, vertical_alignment="bottom")
+        _r1 = st.columns([1] * 8 + [_F, _B], gap=None, vertical_alignment="bottom")
+        _r2 = st.columns([2, 1, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
+        _r3 = st.columns([3, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
         _cfg_rows = [(_r1[8].container(key="q_z2_r1"), _r1[9]), (_r2[4].container(key="q_z2_r2"), _r2[5]),
                      (_r3[3].container(key="q_z2_r3"), _r3[4])]   # Công thức AP / Giá bán / % lãi
-        _z3 = [_r1[10].container(key="q_z3_r1"), _r2[6].container(key="q_z3_r2"), _r3[5].container(key="q_z3_r3")]
         _cfg_left = st.container()
         with _cfg_left:
             cols = list(_r1[:8]) + [_r2[0], _r2[1], _r2[2], _r3[1], _r2[3], _r3[2]]   # 0-7 ô số, 8 Làm tròn, 9 TNDN, 10 Loại hàng, 11 Áp mọi dòng, 12 Chi không HĐ, 13 Apply
@@ -1128,27 +1126,25 @@ def _render():
             st.session_state["_q_costs_active"] = params
             if candidate_params != params:
                 st.caption("Có thay đổi chưa áp dụng — bấm Apply để tính lại.")
-        # ③ VAT & Nego: bật mới có tác dụng ngay (không cần Apply). Giá vốn/lãi/Dashboard vẫn tính TRƯỚC VAT.
-        _zv = _z3[0].container(horizontal=True, vertical_alignment="center", gap="small")   # VAT: nút gạt + % cùng 1 hàng
-        vat_on = _zv.toggle("VAT", key="q_vat_on", help="Bật: báo giá + file xuất có dòng VAT và Tổng gồm VAT. Tắt: chưa gồm VAT (như cũ).")
+        quote_options = st.container(key="q_cfg_toggles", horizontal=True, vertical_alignment="center", gap="small")
+        vat_on = quote_options.toggle("VAT", key="q_vat_on", help="Bật: báo giá + file xuất có dòng VAT và Tổng gồm VAT. Tắt: chưa gồm VAT (như cũ).")
         vat_rate = st.session_state.get("q_vat_rate", "8")
         if vat_on:
-            vat_rate = _zv.selectbox("VAT ghi báo giá", ["8", "10"], key="q_vat_rate", format_func=lambda v: f"{v}%",
-                                     label_visibility="collapsed", width=72)
+            vat_rate = quote_options.selectbox("VAT ghi báo giá", ["8", "10"], key="q_vat_rate", format_func=lambda v: f"{v}%",
+                                               label_visibility="collapsed", width=72)
         # 17/11 anh Alex: Remark bật/tắt như VAT & Nego – bật: cột Remark hiện trên bảng + Review + file báo giá; tắt: ẩn hết (giữ chữ đã gõ)
-        _zr = _z3[1].container(horizontal=True, vertical_alignment="center", gap="small")   # Remark + Image cùng 1 hàng
         # 18/11 anh Alex: Image bật/tắt như Remark – khách nào cần ảnh thì bật; bật lần đầu tự lấy ảnh từ Kho cho dòng chưa có ảnh
         if st.session_state.pop("_q_image_turn_on", False): st.session_state["q_image_on"] = True
-        image_on = _zr.toggle("Image", key="q_image_on", help="Bật: thêm cột ảnh sản phẩm vào bảng + Review + file báo giá (tự lấy ảnh từ Kho theo item; "
+        image_on = quote_options.toggle("Image", key="q_image_on", help="Bật: thêm cột ảnh sản phẩm vào bảng + Review + file báo giá (tự lấy ảnh từ Kho theo item; "
                               "tick dòng → 📷 upload ảnh tay). Tắt: ẩn khỏi bảng và file (ảnh đã gắn vẫn giữ).")
-        remark_on = _zr.toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
-        nego_on = _z3[2].toggle("Nego", key="q_nego_on",
+        remark_on = quote_options.toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
+        nego_on = quote_options.toggle("Nego", key="q_nego_on",
                                 help="Bật: thêm cột Nego price (giá sau giảm) ngay sau Unit price. Thành tiền, lãi, PO tính theo Nego; dòng để trống Nego = theo Unit price.")
         target_on = False
         if "TARGET_TYPE_COL" in globals():
-            target_on = _z3[2].toggle("Giá target", key="q_target_on",
+            target_on = quote_options.toggle("Giá target", key="q_target_on",
                                       help="Bật để nhập giá target nội bộ và lưu để tra trong Kho hàng. Tắt để ẩn cột, giá đã nhập vẫn được giữ.")
-        _z3[2].toggle(PO_REPLACEMENT_COL, key="q_show_replacement",
+        quote_options.toggle(PO_REPLACEMENT_COL, key="q_show_replacement",
                       help="Hiện cột mã thay thế dùng khi tạo PO nhà cung cấp. Tắt để ẩn cột và giữ mã đã nhập.")
         params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on), image=bool(image_on), target_on=target_on)
         if image_on and not st.session_state.quote_df.empty:   # Image bật: dòng MỚI (chưa thử) tự lấy ảnh Kho 1 lần; ảnh đã gắn/đã bỏ giữ nguyên
