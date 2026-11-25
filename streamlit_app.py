@@ -790,14 +790,17 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
 .cost-strip .cost-it { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
 .cost-strip .cost-it span { font-size: 12px; opacity: .75; }
 .cost-strip .cost-it b { font-size: 15px; font-variant-numeric: tabular-nums; }
-/* 17/11: 3 khu rõ rệt trong khối cấu hình – tiêu đề nhỏ + vạch ngăn trái khu ② ③ */
+/* Báo giá: lưới chi phí và công thức, với các tùy chọn xếp ngang bên dưới. */
 .st-key-q_cfg_box .q-zone-h { font-size: 11px; font-weight: 600; letter-spacing: .3px; padding: 0 6px 2px; border-bottom: 2px solid #3DD6C3; color: #A9B5C3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-key-q_cfg_box .q-zone-2 { border-bottom-color: #F5B54A; border-left: 1px solid #2A3A4A; }
-.st-key-q_cfg_box .q-zone-3 { border-bottom-color: #8AB4F8; border-left: 1px solid #2A3A4A; }
-.st-key-q_cfg_box [class*="st-key-q_z2_"], .st-key-q_cfg_box [class*="st-key-q_z3_"] { border-left: 1px solid #2A3A4A; padding-left: 6px; }
-.st-key-q_cfg_box [class*="st-key-q_z3_"] [data-testid="stCheckbox"] { min-height: 30px; display: flex; align-items: center; }
+.st-key-q_cfg_box [class*="st-key-q_z2_"] { border-left: 1px solid #2A3A4A; padding-left: 6px; }
 .st-key-q_cfg_box [data-testid="stVerticalBlock"] { gap: 4px !important; }
 .st-key-q_cfg_box [data-testid="stHorizontalBlock"] { gap: 0 !important; flex-wrap: nowrap !important; }
+.st-key-q_cfg_box .st-key-q_cfg_toggles,
+.st-key-q_cfg_box .st-key-q_cfg_toggles [data-testid="stHorizontalBlock"] {
+  gap: 4px 14px !important;
+  flex-wrap: wrap !important;
+}
 .st-key-q_cfg_box [data-testid="stColumn"] { min-width: 0 !important; padding-right: 6px !important; box-sizing: border-box; }
 .st-key-q_cfg_box [data-testid="stWidgetLabel"], .st-key-q_cfg_box [data-testid="stWidgetLabel"] p { font-size: 11px !important; min-height: 0 !important; margin-bottom: 1px !important; line-height: 1.2 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-key-q_cfg_box input, .st-key-q_cfg_box [data-baseweb="select"] div, .st-key-q_cfg_box [data-testid="stMarkdownContainer"] p { font-size: 12px !important; }
