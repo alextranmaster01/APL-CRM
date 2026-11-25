@@ -236,6 +236,7 @@ STAGING_REFERENCES = {
     # Released Tracking statuses and supplier PO replacement-part export.
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
+    "c8994427cd3e3cc3a98bbb5c98d6d3a3f7f5abac": ("quote_sync_editor", "po_register_is_done"),
 }
 for revision, names in STAGING_REFERENCES.items():
     staging_reference = defs(ast.parse(subprocess.check_output(

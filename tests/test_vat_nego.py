@@ -82,9 +82,20 @@ class T(unittest.TestCase):
         ws = fill(b.getvalue(), {"remark": True}, lines); hdr = [c.value for c in ws[1]]
         self.assertEqual(hdr[-1], "Remark"); self.assertEqual(ws.cell(2, len(hdr)).value, "Hàng có sẵn")   # không có -> thêm cột Remark cuối
         ws = fill(b.getvalue(), {}, [dict(lines[0], note="")]); self.assertNotIn("Remark", [c.value for c in ws[1]])   # tắt: không thêm
-    def test_ui_3_khu_mac_dinh_tat(self):
-        for t in ("① Cấu hình chi phí", "② Công thức giá", "③ VAT & Nego", 'key="q_vat_on"', 'key="q_nego_on"', 'key="q_remark_on"'): self.assertIn(t, SRC)
-        self.assertNotIn('key="q_vat_on", value=True', SRC)
+    def test_ui_vat_nego_and_remark_default_off(self):
+        quote_source = __import__("pathlib").Path("streamlit_tab_quote.py").read_text(encoding="utf-8")
+        self.assertIn("Cấu hình chi phí & Công thức giá", quote_source)
+        toggles = {}
+        for call in ast.walk(ast.parse(quote_source)):
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "toggle":
+                keywords = {kw.arg: kw.value for kw in call.keywords}
+                key = keywords.get("key")
+                if isinstance(key, ast.Constant):
+                    toggles[key.value] = (call, keywords)
+        for key in ("q_vat_on", "q_nego_on", "q_remark_on"):
+            call, keywords = toggles[key]
+            default = keywords.get("value", call.args[1] if len(call.args) > 1 else ast.Constant(False))
+            self.assertIs(ast.literal_eval(default), False)
     def test_luu_lon_full_data_1_dong(self):
         """17/11: >200 item timeout – full_data chỉ ghi dòng đầu; chữ ký bản cũ (mọi dòng có full_data) = bản mới."""
         import json
