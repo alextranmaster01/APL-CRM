@@ -36,6 +36,7 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const [customer, setCustomer] = useState(""), [entity, setEntity] = useState(""), [quoteNo, setQuoteNo] = useState(""), [warranty, setWarranty] = useState(WARRANTY_DEFAULT);
   const [params, setParams] = useState<Params>({ ...DEFAULT_PARAMS, rate: defaultRate });
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
+  const [showReplacement, setShowReplacement] = useState(false);
   const [category, setCategory] = useState("Spare Part");
   const [service, setService] = useState(false), [target, setTarget] = useState("15"), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [pending, start] = useTransition();
   const [paste, setPaste] = useState<string | null>(null);
@@ -124,7 +125,9 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
   const link = (ls: Line[], cust = customer) => { if (!customers.includes(cust) || !ls.some((l) => l.code || l.code2)) return;
     start(async () => { const r = await linkCustAction(ls, cust); if (r.n) { setLines((cur) => (cur.length === r.lines.length ? r.lines.map((l, i) => ({ ...cur[i], code: cur[i].code || l.code, code2: cur[i].code2 || l.code2, supplier: cur[i].supplier || l.supplier })) : cur));
       setMsg({ ok: true, t: `Đã tự điền mã nội bộ KH / NCC cho ${r.n} dòng (từ Kho của ${cust}).` }); } }); };
-  const cols = (full ? FULL : COMPACT).filter((x) => seeCost || !x.cost), editKeys = cols.filter((x) => !x.out).map((x) => x.k);
+  const cols = (full ? FULL : COMPACT).filter((x) => seeCost || !x.cost);
+  if (showReplacement) cols.splice(1, 0, { k: "replacement", l: "Tên quy đổi", w: "w-36" });
+  const editKeys = cols.filter((x) => !x.out).map((x) => x.k);
   // Dán như Excel: vùng nhiều dòng × nhiều cột từ ô đang đứng -> điền xuống & sang phải theo đúng thứ tự cột đang hiện, thiếu dòng thì thêm.
   // Linh hoạt: có dòng tiêu đề -> ghép theo TÊN cột; cột đầu là STT 1,2,3… mà dán vào ô Part number -> bỏ cột STT; bỏ dòng Total/Tổng cộng.
   const pasteGrid = (e: React.ClipboardEvent<HTMLInputElement>, i: number, k: string) => { if (applyPaste(e.clipboardData.getData("text/plain"), i, k)) e.preventDefault(); };
@@ -215,7 +218,8 @@ export default function QuoteEditor({ customers, suppliers = [], codes = {}, def
       </details>
       <div className="glass overflow-x-auto p-3">
         <div className="mb-2 flex items-center gap-3 text-xs text-sub"><span>{lines.length} hạng mục · Nhập hoặc dán (Ctrl+V) cả cột / cả vùng từ Excel vào ô bất kỳ. Chép: kéo chuột chọn vùng hoặc bấm tiêu đề cột → Ctrl+C. Công thức: =BUY*1.2, =AP*1.25, =RMB*RATE.</span>
-          <label className="ml-auto flex items-center gap-1 whitespace-nowrap"><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />Đủ cột</label></div>
+          <label className="ml-auto flex items-center gap-1 whitespace-nowrap"><input type="checkbox" role="switch" checked={showReplacement} onChange={(e) => setShowReplacement(e.target.checked)} />Tên quy đổi</label>
+          <label className="flex items-center gap-1 whitespace-nowrap"><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />Đủ cột</label></div>
         <datalist id="sups">{suppliers.map((v) => <option key={v} value={v} />)}</datalist>
         <table ref={tbl} className={`text-sm ${multi ? "select-none" : ""}`}>
           <thead className="text-left text-sub"><tr><th className="px-1">No</th>{cols.map((x, ci) => <th key={x.k} onMouseDown={(e) => { e.preventDefault(); colSel(ci, e.shiftKey); }} title="Bấm để chọn cả cột (Shift = nhiều cột), Ctrl+C để chép"

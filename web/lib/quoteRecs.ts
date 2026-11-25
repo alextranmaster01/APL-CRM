@@ -48,7 +48,7 @@ export function planSave(quoteNo: string, customer: string, recs: Row[], logs: R
 
 /** full_data: tên cột như bảng Streamlit (mở lại được ở app cũ, giữ công thức ô trong __formulas). */
 export const fullData = (lines: Line[], p: Params, custCode = "") => lines.map((l, i) => { const c = calcLine(l, p); return { No: i + 1, "Mã khách hàng": custCode, SKU: "",
-    "Item code": l.code, "Item code 2": l.code2 ?? "", "Item name": l.name, Specs: l.specs, "ĐVT": l.unit, Supplier: l.supplier,
+    "Item code": l.code, "Item code 2": l.code2 ?? "", "Item name": l.name, Specs: l.specs, ...(l.replacement?.trim() ? { "Tên quy đổi": l.replacement.trim() } : {}), "ĐVT": l.unit, Supplier: l.supplier,
     Leadtime: l.leadtime, "Loại hàng": l.category, "Q'ty": c.qty, "Buying price(RMB)": c.rmb, "Exchange rate": c.rate, "Buying price(VND)": c.buy, "AP price(VND)": c.ap,
     "Unit price(VND)": c.unit, "Thuế NK %": c.rates.tax, "VAT %": c.rates.vat, "End user %": l.end, "Buyer %": l.buyer, "Quản lý %": l.mgmt, "Payback %": l.pay,
     "Total buying price(rmb)": c.rmb * c.qty, "Total buying price(VND)": c.btotal, "AP total price(VND)": c.aptotal, "Total price(VND)": c.total, GAP: c.gap,
