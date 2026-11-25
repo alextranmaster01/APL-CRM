@@ -187,7 +187,7 @@ def render(
                 with st.form(f"f_add_{key}", clear_on_submit=True):
                     a_short = st.text_input("Tên viết tắt *"); a_eng = st.text_input("Tên công ty (tiếng Anh)"); a_vn = st.text_input("Tên công ty (tiếng Việt)")
                     a_tax = st.text_input("Mã số thuế"); a_addr = st.text_input("Địa chỉ")
-                    a_code = st.text_input("Mã khách hàng" if kind == "KH" else "Mã nhà cung cấp")
+                    a_code = st.text_input("Mã kín khách hàng" if kind == "KH" else "Mã kín nhà cung cấp")
                     if st.form_submit_button("Thêm", type="primary"):
                         if not a_short.strip(): st.error("Cần tên viết tắt.")
                         elif a_short.strip().upper() in {safe_str(r.get("short_name")).upper() for r in rows}: st.error(f"'{a_short}' đã có.")
@@ -275,7 +275,7 @@ def render(
                                            "_sales": st.column_config.TextColumn("👤 Sales phụ trách", disabled=True,
                                                                                  help="Đổi ở ⋯ Công cụ › 👤 Gán Sales phụ trách (lưu lịch sử từng giai đoạn)"),
                                            "short_name": st.column_config.TextColumn("Tên viết tắt *", width="medium"),
-                                           code_col: st.column_config.TextColumn("Mã khách hàng" if kind == "KH" else "Mã nhà cung cấp"),
+                                           code_col: st.column_config.TextColumn("Mã kín khách hàng" if kind == "KH" else "Mã kín nhà cung cấp"),
                                            "misa_code": st.column_config.TextColumn("Mã MISA", help="Mã đối tượng bên kế toán (thường = MST)"),
                                            "is_epe": st.column_config.CheckboxColumn("Chế xuất", help="Doanh nghiệp chế xuất (VAT 0%): VAT đầu vào tính chi phí"),
                                            "province": st.column_config.TextColumn("Tỉnh/thành", help="Tự lấy từ địa chỉ công ty; sửa tay nếu sai"),
