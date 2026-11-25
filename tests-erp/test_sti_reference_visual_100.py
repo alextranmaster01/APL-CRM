@@ -225,20 +225,25 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
-STAGING_REFERENCE_SHA = "4490dceb9edee5b30047c1be724d5deb4f1b2945"
-STAGING_REFERENCE_NAMES = (
-    "estimate_after_tax", "put_document_number", "quote_cit_rate",
-    "quote_service_tax_addback", "quote_sync_editor", "quote_target_prices", "quote_target_stock_index",
-    "render_quote_target_prices", "resolve_partner_code", "save_repair_grid",
-)
-staging_reference = defs(ast.parse(subprocess.check_output(
-    ["git", "show", f"{STAGING_REFERENCE_SHA}:streamlit_app.py"],
-    cwd=ROOT, text=True, encoding="utf-8",
-)))
-for name in STAGING_REFERENCE_NAMES:
-    ORIGINAL_DEFS.pop(name, None)
-    if name in staging_reference:
-        ORIGINAL_DEFS[name] = staging_reference[name]
+STAGING_REFERENCES = {
+    "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
+        "estimate_after_tax", "put_document_number", "quote_cit_rate",
+        "quote_service_tax_addback", "quote_sync_editor", "quote_target_prices", "quote_target_stock_index",
+        "render_quote_target_prices", "resolve_partner_code", "save_repair_grid",
+    ),
+    # Released Tracking statuses and supplier PO replacement-part export.
+    "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
+    "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
+}
+for revision, names in STAGING_REFERENCES.items():
+    staging_reference = defs(ast.parse(subprocess.check_output(
+        ["git", "show", f"{revision}:streamlit_app.py"],
+        cwd=ROOT, text=True, encoding="utf-8",
+    )))
+    for name in names:
+        ORIGINAL_DEFS.pop(name, None)
+        if name in staging_reference:
+            ORIGINAL_DEFS[name] = staging_reference[name]
 
 @pytest.mark.parametrize("case", range(100))
 def test_100_role_safe_reference_ui_regressions(case):
