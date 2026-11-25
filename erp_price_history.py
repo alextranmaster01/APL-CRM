@@ -87,13 +87,13 @@ def build_rows(purchases, supplier_orders, quote_logs, *, kho_date, kho_vnd, par
     for i, k in enumerate(purchases):
         kn = s(k.get("note"))
         if kn.startswith("Giá NCC mới") and (kho_vnd(k) <= 0 or (base and f"BG {base}" in kn.upper())): continue
-        rows.append({"src": "Kho", "id": k.get("id"), "ref": s(k.get("po_no")), "date": kho_date(k), "order": i,
+        rows.append({"src": "Kho", "id": k.get("id"), "ref": s(k.get("po_no")), "note": kn, "date": kho_date(k), "order": i,
                      "texts": [k.get(c) for c in ("item_code", "item_name", "specs", "hev_code", "imv_code")],
                      "buy_rmb": num(k.get("buying_price_rmb")), "rate": num(k.get("exchange_rate")), "buy_vnd": kho_vnd(k),
                      "supplier": s(k.get("supplier_name")), "sell": 0.0, "customer": s(k.get("customer"))})
     for i, o in enumerate(supplier_orders):
         rmb, rate = num(o.get("buying_price_rmb")), num(o.get("exchange_rate"))
-        rows.append({"src": "PO NCC", "ref": s(o.get("po_number")), "cust_po": s(o.get("customer_po")),
+        rows.append({"src": "PO NCC", "id": o.get("id"), "ref": s(o.get("po_number")), "cust_po": s(o.get("customer_po")),
                      "date": parse_date(o.get("order_date")) or parse_date(o.get("created_at")), "order": i,
                      "texts": [o.get(c) for c in ("item_code", "item_name", "specs")], "buy_rmb": rmb, "rate": rate,
                      "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else num(o.get("buying_price_vnd")),
@@ -101,7 +101,7 @@ def build_rows(purchases, supplier_orders, quote_logs, *, kho_date, kho_vnd, par
     for i, h in enumerate(quote_logs):
         if base and re.sub(r"-R\d+$", "", s(h.get("quote_no")), flags=re.I).upper() == base: continue
         rmb, rate = num(h.get("buying_price_rmb")), num(h.get("exchange_rate"))
-        rows.append({"src": "BG", "ref": s(h.get("quote_no")), "date": parse_date(h.get("date")) or parse_date(h.get("created_at")), "order": i,
+        rows.append({"src": "BG", "id": h.get("id"), "ref": s(h.get("quote_no")), "date": parse_date(h.get("date")) or parse_date(h.get("created_at")), "order": i,
                      "texts": [h.get(c) for c in ("item_code", "item_name", "specs", "cust_item_code")], "buy_rmb": rmb, "rate": rate,
                      "buy_vnd": rmb * rate if rmb > 0 and rate > 0 else num(h.get("buying_price_vnd")),
                      "supplier": s(h.get("supplier_name")), "sell": num(h.get("unit_price")), "customer": s(h.get("customer"))})
@@ -111,3 +111,28 @@ def build_rows(purchases, supplier_orders, quote_logs, *, kho_date, kho_vnd, par
 def source_label(r):
     d = r.get("date")
     return f"{r.get('src')} {r.get('ref') or ''}".strip() + (f" {d:%d/%m/%Y}" if d else "")
+
+
+def reference_candidates(code, name, specs, rows, minimum=75, limit=8):
+    """Read-only price suggestions. Never establish item identity or mutate a quote."""
+    from difflib import SequenceMatcher
+    def norm(v):
+        t = unicodedata.normalize("NFKC", str(v or "")).casefold()
+        return re.sub(r"\s+", "", t) if t.strip() not in ("n/a", "na", "none", "null", "nan", "unknown", "-", "") else ""
+    def service(v):
+        t = unicodedata.normalize("NFD", str(v or "").casefold().replace("đ", "d"))
+        t = "".join(c for c in t if not unicodedata.combining(c))
+        return "warranty" if "warranty" in t or "bao hanh" in t else "repair" if "repair" in t or "sua chua" in t else "other"
+    target = norm(specs) or norm(code)
+    if not target: return []
+    out = []
+    for r in rows:
+        if not (r.get("buy_vnd", 0) > 0 or (r.get("buy_rmb", 0) > 0 and r.get("rate", 0) > 0)): continue
+        texts = list(r.get("texts") or []) + ["", "", ""]
+        if service(name) != service(texts[1]): continue
+        source = norm(texts[2]) or norm(texts[0])
+        if not source: continue
+        score = round(100 * SequenceMatcher(None, target, source, autojunk=False).ratio(), 1)
+        if score < minimum: continue
+        out.append(dict(r, similarity=score, source_code=texts[0], source_name=texts[1], source_specs=texts[2]))
+    return sorted(out, key=lambda r: (r["similarity"], _key_date(r)), reverse=True)[:limit]
