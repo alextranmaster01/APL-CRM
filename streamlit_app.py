@@ -10891,6 +10891,7 @@ def _gs_pick(kind, val):
     page, key = GS_TARGET[kind]
     st.session_state[key] = val
     if kind == "cust": st.session_state["_po_filters_reset_next"] = True
+    if kind == "serial": st.session_state["_repair_list_next"] = True
     st.session_state["_pending_nav"] = page
 
 def _gs_business_hits(q):
@@ -10920,6 +10921,8 @@ def _gs_open_record(hit):
     for k in (st.session_state.get("_page_search_keys") or {}).get(page, {}): st.session_state[k] = query
     if page == "Dự án":
         st.session_state.update(_prj_list_next=True, prj_q=query)
+    if page == "Giao nhận & sửa chữa":
+        st.session_state.update(_repair_list_next=True, repair_search=query)
     if page == "Quản lý PO":
         st.session_state["_po_kw_next"] = query
     if page == "Báo giá":
