@@ -1342,12 +1342,9 @@ def _render():
         """Điền giá mua mới nhất (dòng chưa có giá mua) + NCC; cùng khách đã báo -> giữ đơn giá đã báo. Trả ghi chú nguồn giá."""
         notes, b, s = [], ph["buy"], ph["sell"]
         if b:
-            if to_float(r.get("Buying price(VND)")) <= 0 and to_float(r.get("Buying price(RMB)")) <= 0:
-                ok_rmb = b["buy_rmb"] > 0 and b["rate"] > 0
-                r.update({"Buying price(RMB)": b["buy_rmb"] if ok_rmb else 0.0, "Exchange rate": b["rate"] if ok_rmb else 0.0, "Buying price(VND)": float(b["buy_vnd"])})
-                if not safe_str(r.get("Supplier")) and b["supplier"]: r["Supplier"] = b["supplier"]
+            # History is a suggestion; do not silently fill cost from a non-exact identity.
             _amt = f"{b['buy_rmb']:,.2f} RMB" if b["buy_rmb"] > 0 else f"{b['buy_vnd']:,.0f}"
-            notes.append(f"💡 Giá mua {_amt} – {PH.source_label(b)}")
+            notes.append(f"💡 Giá mua tham khảo {_amt} – {PH.source_label(b)} (chưa áp dụng)")
         if s:
             f0 = r.get("__formulas")
             try: forms = dict(f0) if isinstance(f0, dict) else (json.loads(safe_str(f0) or "{}") or {})
@@ -1395,6 +1392,19 @@ def _render():
                 warning = "✍️ Giá mua nhập tay"
             else: warning = note_similar(index, code, name, specs, warning)
             if match and _ph["sell"]: warning = (warning + " | " if warning else "") + quote_apply_price_history(r, {"buy": None, "sell": _ph["sell"]})
+            if to_float(r.get("Buying price(VND)")) <= 0 and to_float(r.get("Buying price(RMB)")) <= 0:
+                _lk = sim_line_key(code, r.get("Item name"), r.get("Specs"))
+                _refs = PH.reference_candidates(code, name, specs, _ph_rows)
+                if _refs:
+                    _opts = []
+                    for _ref in _refs:
+                        _o = quote_ph_options([_ref])
+                        if _o:
+                            _opts.append(dict(_o[0], _similarity=_ref["similarity"], _source_customer=_ref.get("customer"), _source_specs=_ref.get("source_specs"), _source_id=_ref.get("id"), _source_note=_ref.get("note"), _source_ref=_ref.get("ref")))
+                    if _opts:
+                        st.session_state.setdefault("_q_buyopt", {})[_lk] = _opts
+                        st.session_state.setdefault("_buyopt_decided", set()).discard(_lk)
+                        warning = (warning + " | " if warning else "") + "⚖️ Giá tham khảo – cần xác nhận"
             r["Cảnh báo"] = warning
             r["Mã khách hàng"] = customer_code
             matched_rows.append(r)
@@ -1946,10 +1956,11 @@ def _render():
                     for j, o in enumerate(opts):
                         d = kho_row_date(o)
                         tag = " · ".join(t for t in ("🆕 mới nhất" if j == 0 else "", "💰 thấp nhất" if round(kho_buy_vnd(o)) == low else "") if t)
-                        lines.append((i, lk, o, {"Chọn": j == 0,
+                        lines.append((i, lk, o, {"Chọn": False,
                                                  "No": safe_str(r.get("No")), "Hàng": safe_str(r.get("Item code")) or safe_str(r.get("Item name")),
                                                  **buy_option_cells(o, today),
                                                  "Nguồn": safe_str(o.get("_src")) or ("Kho " + safe_str(o.get("po_no"))).strip(),
+                                                 "Tương đồng (%)": o.get("_similarity"), "Khách nguồn": safe_str(o.get("_source_customer") or o.get("customer")), "SPECS nguồn": safe_str(o.get("_source_specs") or o.get("specs")), "ID nguồn": safe_str(o.get("_source_id") or o.get("id")), "Chứng từ nguồn": safe_str(o.get("_source_ref") or o.get("po_no")), "Ghi chú nguồn": safe_str(o.get("_source_note") or o.get("note")),
                                                  "Lịch sử khách hàng / PO":_ph_hist_text(r, o, lk),
                                                  "Leadtime": safe_str(o.get("leadtime")), "Ghi chú": tag}))
                 df_opt = pd.DataFrame([x[3] for x in lines])
@@ -1972,11 +1983,14 @@ def _render():
                             q.at[i, "Buying price(VND)"] = float(kho_buy_vnd(o))
                             if "__formulas" in q and isinstance(q.at[i,"__formulas"],dict):
                                 q.at[i,"__formulas"]={k:v for k,v in q.at[i,"__formulas"].items() if k not in ("Buying price(RMB)","Buying price(VND)","Exchange rate")}
-                            quote_set_stock(q, i, o)
+                            if "_similarity" not in o:
+                                quote_set_stock(q, i, o)
                             q.at[i, "Supplier"] = safe_str(o.get("supplier_name")); q.at[i, "Leadtime"] = safe_str(q.at[i, "Leadtime"]) or LEADTIME_DEFAULT
                             d = kho_row_date(o)
                             ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚖️", "ℹ️"))]
                             q.at[i, "Cảnh báo"] = " | ".join(ws + [f"✔️ Chọn giá {kho_buy_vnd(o):,.0f} – {safe_str(o.get('supplier_name')) or '?'}" + (f" {d:%d/%m/%Y}" if d else "")])
+                            if "_similarity" in o:
+                                q.at[i, "Cảnh báo"] += f" | Tham khảo {o.get(\'_similarity\')}% · {safe_str(o.get(\'_src\'))} · KH {safe_str(o.get(\'_source_customer\'))} · SPECS {safe_str(o.get(\'_source_specs\'))} · ID {safe_str(o.get(\'_source_id\'))} · xác nhận {CURRENT_USER[\'username\']}"
                             opt_done.add(lk)
                         st.session_state.quote_df = recalculate_quote_logic(q, params)
                         bump_editor(); st.toast(f"Đã áp giá cho {len(picks)} dòng", icon="⚖️"); st.rerun()
