@@ -1068,10 +1068,10 @@ def _render():
                      (_r3[3].container(key="q_z2_r3"), _r3[4])]   # Công thức AP / Giá bán / % lãi
         _cfg_left = st.container()
         with _cfg_left:
-            cols = list(_r1[:8]) + [_r2[0], _r2[1], _r2[2], _r3[1], _r2[3], _r3[2]]   # 0-7 ô số, 8 Làm tròn, 9 TNDN, 10 Loại hàng, 11 Áp mọi dòng, 12 Chi không HĐ, 13 Apply
+            cols = list(_r1[:8])
             keys = ["end", "buy", "pay", "mgmt", "tax", "vat", "trans"]
             labels = {"end": "End user %", "buy": "Buyer %", "tax": "Thuế NK %", "vat": "VAT %",
-                      "pay": "Payback %", "mgmt": "Quản lý %", "trans": "V.chuyển/dòng"}
+                      "pay": "Payback %", "mgmt": "Quản lý %", "trans": "Vận chuyển"}
             params = {}
             for i, k in enumerate(keys):
                 default_val = st.session_state.get(f"pct_{k}", "0")
@@ -1082,7 +1082,8 @@ def _render():
                                             help="Mặc định cho dòng mới. Từng dòng chọn lại 0/8/10% ở cột 'VAT %' trong bảng. Khách chế xuất thường 8% hoặc 10%; khách thường 0%.")
                 else:
                     st.session_state.setdefault(f"input_{k}", str(default_val))
-                    val = cols[i].text_input(labels[k], key=f"input_{k}")
+                    val = cols[i].text_input(labels[k], key=f"input_{k}",
+                                             help="Chi phí vận chuyển cho mỗi dòng hàng." if k == "trans" else None)
                 st.session_state[f"pct_{k}"] = val
                 params[k] = local_parse_money(val)
             # 17/11 anh Alex: M (lãi giả định khai HQ, mặc định 5%) + R (VAT NK được khấu trừ, mặc định 0%) -> Thuế NK/VAT theo giá khai
@@ -1093,38 +1094,41 @@ def _render():
                 val = _c.text_input(lab, key=f"input_{k}", help=hlp)
                 st.session_state[f"pct_{k}"] = val
                 params[k] = local_parse_money(val) if safe_str(val) else HQ_PCT_DEFAULT[k]
-            r1, r2 = cols[7], cols[8]
+            r1, r2 = cols[7], _r2[0]
             st.session_state.setdefault("input_rate", str(st.session_state.get("pct_rate", "")))
             rate_in = r1.text_input("Tỷ giá RMB", key="input_rate", help="Để trống = lấy tỷ giá theo kho")
             st.session_state["pct_rate"] = rate_in
             params["rate"] = local_parse_money(rate_in)
             ROUND_OPTS = {"Không làm tròn": 0, "Làm tròn lên 100": 100, "Làm tròn lên 1.000": 1000, "Làm tròn lên 10.000": 10000}
             round_step = ROUND_OPTS[r2.selectbox("Làm tròn giá", list(ROUND_OPTS), key="q_round", format_func=lambda o: o.replace("Làm tròn lên", "Lên").replace("Không làm tròn", "Không"))]
-            r3 = cols[9]
             st.session_state.setdefault("input_cit", str(st.session_state.get("pct_cit", "") or f"{CIT_DEFAULT:g}"))
-            cit_in = r3.text_input("TNDN %", key="input_cit",
+            cit_in = _r2[1].text_input("TNDN %", key="input_cit",
                                    help="Thuế TNDN được trừ vào Profit của báo giá sửa chữa & dịch vụ.")
             st.session_state["pct_cit"] = cit_in
             params["cit"] = local_parse_money(cit_in)
-            params["cit_on_sales"] = is_service and r3.selectbox(
-                "Hóa đơn đầu vào", [False, True], key="q_cit_on_sales",
-                format_func=lambda missing: "Không có hóa đơn đầu vào" if missing else "Có hóa đơn đầu vào",
-                help="Có hóa đơn đầu vào: tính trên doanh thu trừ chi phí được trừ, đều chưa VAT. End user, Buyer, GAP và vận chuyển không được trừ. Không có hóa đơn đầu vào: tính trên doanh thu chưa VAT.")
-            params["cit_on_profit"] = is_service and not params["cit_on_sales"]
             st.session_state.setdefault("q_nondeduct", list(NONDEDUCT_DEFAULT))
-            nondeduct = cols[12].multiselect("Chi KHÔNG hóa đơn", list(NONDEDUCT_OPTS), key="q_nondeduct",
-                                       disabled=is_service,
-                                       help="Áp dụng cho ước tính TNDN trên báo giá hàng mới.")
+            params["cit_on_sales"] = False
+            if is_service:
+                invoice_field = _r2[3].container(key="q_cfg_invoice")
+                params["cit_on_sales"] = invoice_field.selectbox(
+                    "Hóa đơn đầu vào", [False, True], key="q_cit_on_sales",
+                    format_func=lambda missing: "Không có hóa đơn" if missing else "Có hóa đơn",
+                    help="Có hóa đơn đầu vào: tính trên doanh thu trừ chi phí được trừ, đều chưa VAT. End user, Buyer, GAP và vận chuyển không được trừ. Không có hóa đơn đầu vào: tính trên doanh thu chưa VAT.")
+                nondeduct = list(st.session_state["q_nondeduct"])
+            else:
+                nondeduct = _r2[3].multiselect("Chi không hóa đơn", list(NONDEDUCT_OPTS), key="q_nondeduct",
+                                              help="Áp dụng cho ước tính TNDN trên báo giá hàng mới.")
+            params["cit_on_profit"] = is_service and not params["cit_on_sales"]
             qdf_ = st.session_state.quote_df
             # Loại hàng (Machine / Spare part / Service...): mặc định cho dòng chưa chọn + nút áp cho tất cả; sửa từng dòng ở cột 'Loại hàng'
-            lc1, lc2 = cols[10], cols[11]
+            lc1, lc2 = _r2[2], _r3[1]
             cat_default = lc1.selectbox("Loại hàng", PRODUCT_CATS, index=PRODUCT_CATS.index("Service" if is_service else "Spare part"),
                                         key=f"q_cat_default_{quote_mode}", help="Dùng cho dòng chưa chọn loại. Mặt hàng đã báo trước đây tự lấy loại cũ.")
             if not qdf_.empty and lc2.button("↻ Áp mọi dòng", key="btn_cat_all", help=f"Đặt loại hàng '{cat_default}' cho tất cả dòng", width="stretch"):
                 qdf_[CAT_COL] = cat_default
                 st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                 st.toast(f"Đã đặt loại hàng '{cat_default}' cho {len(qdf_)} dòng", icon="✅")
-            apply_all_costs = cols[13].button("✓ Apply chi phí", width="stretch", key="q_apply_costs", type="primary",
+            apply_all_costs = _r3[2].button("✓ Apply chi phí", width="stretch", key="q_apply_costs", type="primary",
                                         help="Tính lại tiền cho tất cả dòng trong bảng đang làm.")
             candidate_params = dict(params, round_step=round_step)
             profile_key = f"_quote_cost_profile_{quote_mode}"
