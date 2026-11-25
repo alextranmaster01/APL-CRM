@@ -1,3 +1,4 @@
+from crm_action_hub import route_focus, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -50,15 +51,50 @@ def render(
     vn_now,
 ):
     _focus_fin = st.session_state.get("_workflow_focus") or {}
-    sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
-        f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
-        help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.", page=True)
+    state = st.session_state
+    state.setdefault("docs_view_mode", "hub")
+    supplier_access = can("pay_supplier")
+    focus_target = ("supplier_pay" if _focus_fin.get("kind") == "supplier_payment" and supplier_access else
+                    "by_po" if _focus_fin.get("group") == "doc_review" else
+                    "payment_invoice" if _focus_fin.get("kind") == "payment" else None)
+    route_focus(st, "docs_view_mode", _focus_fin, focus_target)
+    if state.docs_view_mode == "supplier_pay" and not supplier_access:
+        state.docs_view_mode = "hub"
+    mode = state.docs_view_mode
+
     try:
         _docs = read_table_cached(DOC_TABLE); _docs_ok = True
     except Exception as e:
         _docs, _docs_ok = [], False
         st.warning(f"Chưa có bảng `{DOC_TABLE}` – chạy **CRM_DOCUMENTS.sql** (hoặc SUPABASE_MIGRATION.sql) trong Supabase SQL Editor rồi tải lại trang. "
                    f"Chi tiết: {str(e)[:150]}")
+    _live = [r for r in _docs if not is_true(r.get("deleted"))]
+    _pays = fetch_all_rows("crm_payments")
+    _inv_by_po = {po_key(p.get("po_no")): p for p in _pays if safe_str(p.get("po_no"))}
+    _by_po = docs_by_po(_docs)
+    _po_chk = []                       # PO đã giao (có phiếu thanh toán): đủ biên bản giao hàng + file hoá đơn chưa?
+    for p in _pays:
+        k = po_key(p.get("po_no")); ds = _by_po.get(k, [])
+        bb, hd, miss = po_doc_missing(p, ds); inv_no = safe_str(p.get("invoice_no")).strip()
+        _po_chk.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
+                        "Thanh toán": "⚡ Giao gấp – chờ hàng NK" if urgent_waiting(p) else safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
+                        "Chứng từ khác": len(ds) - bb - hd, "Còn thiếu": ", ".join(miss) or "✅ Đủ"})
+    _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
+    if mode == "hub":
+        cards = [
+            ("by_po", f"Theo PO · `{_n_miss} thiếu`", True),
+            ("payment_invoice", "Thanh toán & xuất HĐ", False),
+            ("documents", f"Chứng từ · `{len(_live)}`", False),
+        ]
+        if supplier_access:
+            cards.append(("supplier_pay", "Trả NCC", False))
+        show_hub(st, "docs_view_mode", cards)
+        return
+    st.button("← Quay lại", key="docs_back_to_hub", on_click=set_view,
+              args=(st, "docs_view_mode", "hub"))
+    sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
+        f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
+        help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.", page=True)
     if _drive_err:
         st.error("Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn.")
         with st.expander("Cách khắc phục Google Drive TEST", expanded=False):
@@ -66,9 +102,8 @@ def render(
             st.write("Đối chiếu `client_id` + `client_secret` cùng OAuth Web Client đã dùng cấp `refresh_token` từ OAuth Playground. Tài khoản Gmail phải là tài khoản TEST được cấp quyền.")
             st.caption(f"Thông tin chẩn đoán: {_drive_err}")
             if st.button("Kiểm tra lại kết nối Google Drive", key="docs_drive_recheck"):
-                drive_health.clear(); st.rerun()
+                drive_health.clear(); rerun_local(st)
     if st.session_state.get("_doc_msg"): st.success(st.session_state.pop("_doc_msg"))
-    _live = [r for r in _docs if not is_true(r.get("deleted"))]
     try:
         # chỉ để HIỂN THỊ thùng rác: chứng từ bị khoá chỉ đổi khi xoá/khôi phục (= đổi phiên bản dữ liệu) -> nhớ theo phiên bản.
         # Thao tác khôi phục/xoá hẳn vẫn kiểm lại thật qua protect_recovery_documents().
@@ -82,36 +117,15 @@ def render(
     if _recovery_locked_docs:
         note("Chứng từ thuộc bản chụp xoá PO/Reset được giữ riêng. Dùng Khôi phục từ backup để khôi phục toàn bộ; không khôi phục hay xoá hẳn riêng lẻ.")
     _docs_kept = [r for r in _docs if not is_true(r.get("purged"))]
-    _pays = fetch_all_rows("crm_payments")
-    _inv_by_po = {po_key(p.get("po_no")): p for p in _pays if safe_str(p.get("po_no"))}
-    _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_all_rows("db_customer_orders")} - {""})
-    _custs = load_data("crm_customers")
-    _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
-    _by_po = docs_by_po(_docs)
-    _po_chk = []                       # PO đã giao (có phiếu thanh toán): đủ biên bản giao hàng + file hoá đơn chưa?
-    for p in _pays:
-        k = po_key(p.get("po_no")); ds = _by_po.get(k, [])
-        bb, hd, miss = po_doc_missing(p, ds); inv_no = safe_str(p.get("invoice_no")).strip()
-        _po_chk.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
-                        "Thanh toán": "⚡ Giao gấp – chờ hàng NK" if urgent_waiting(p) else safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
-                        "Chứng từ khác": len(ds) - bb - hd, "Còn thiếu": ", ".join(miss) or "✅ Đủ"})
-    _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
-    _sp_tab = can("pay_supplier")
-    # 31/10 đơn giản hóa: 4 tab chính; mọi việc với file chứng từ gom vào 1 tab "📁 Chứng từ"
-    _doc_labels = [f"📋 Theo PO ({_n_miss} thiếu)", "💸 Thanh toán & xuất HĐ", f"📁 Chứng từ ({len(_live)})"] + (["🏦 Trả NCC"] if _sp_tab else [])
-    _doc_tab = (_doc_labels[3] if _focus_fin.get("kind") == "supplier_payment" and _sp_tab else
-                _doc_labels[0] if _focus_fin.get("group") == "doc_review" else
-                _doc_labels[1] if _focus_fin.get("kind") == "payment" else None)
-    d_po, d_pay, d_doc, *d_sup = st.tabs(_doc_labels, default=_doc_tab)
-    d_add, d_find, d_bin = d_doc.tabs(["📤 Thêm", "🔎 Tra cứu & tải về", f"🗑 Thùng rác ({len(_bin)}) & sao lưu"])   # 15/11: 🚚 Tạo biên bản giao → Tracking › Đếm ngược
-    d_bak = d_bin
-
-    with d_pay: render_payments()
-    if d_sup:
-        with d_sup[0]:
-            render_supplier_payments()
-            if st.toggle("💱 Quỹ ngoại tệ (tỷ giá xuất quỹ bình quân)", key="fx_show"): render_fx_fund()
-    with d_po:
+    if mode == "payment_invoice":
+        render_payments()
+        return
+    if mode == "supplier_pay":
+        render_supplier_payments()
+        if st.toggle("💱 Quỹ ngoại tệ (tỷ giá xuất quỹ bình quân)", key="fx_show"):
+            render_fx_fund()
+        return
+    if mode == "by_po":
         note("Luồng PO: hàng về → GIAO (file bằng chứng tự lưu thành 🚚 Biên bản giao hàng) → XUẤT HOÁ ĐƠN ở Hóa đơn & Chứng từ › Thanh toán "
                    "(bắt buộc file HĐ, tự lưu 🧾) → thu tiền. Bảng dưới kiểm từng PO đã đủ chứng từ chưa; thiếu thì thêm ở 📁 Chứng từ › 📤 Thêm.")
         if not _po_chk: st.caption("Chưa có PO nào giao xong.")
@@ -154,7 +168,7 @@ def render(
                     st.warning("Chưa có phiếu thanh toán/biên bản giao liên kết để kiểm tra PO này; đừng đánh dấu đã đủ.")
                 if st.button("← Xem toàn bộ PO cần chứng từ", key="doc_focus_clear"):
                     st.session_state.pop("_workflow_focus", None); st.session_state.pop("_doc_po_focus", None)
-                    st.rerun()
+                    rerun_local(st)
             _po_display = ([r for r in _po_chk if po_key(r.get("PO")) == _focus_po] if _focus_po else    # đang xử lý 1 PO: luôn hiện PO đó, kể cả đã đủ
                            [r for r in _po_chk if not _only or r["Còn thiếu"] != "✅ Đủ"])
             if _po_display:
@@ -173,6 +187,13 @@ def render(
             else:
                 st.info("Không có chứng từ liên kết phù hợp bộ lọc. Mở Chứng từ → Thêm để bổ sung file thực tế.")
 
+        return
+
+    _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_all_rows("db_customer_orders")} - {""})
+    _custs = load_data("crm_customers")
+    _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
+    d_add, d_find, d_bin = st.tabs(["📤 Thêm", "🔎 Tra cứu & tải về", f"🗑 Thùng rác ({len(_bin)}) & sao lưu"])
+    d_bak = d_bin
     with d_add:
         with st.form("f_doc_add", clear_on_submit=True):
             a1, a2, a3 = grid_row(n=3)
@@ -202,7 +223,7 @@ def render(
                     if errs: st.error(f"Không tải lên Drive được: {', '.join(errs)} – chưa lưu các file này, thử lại.")
                     if saved:
                         st.session_state["_doc_msg"] = f"Đã lưu {len(saved)} file vào {'/'.join(doc_folder(n_ent, cus, n_po, meta['doc_date']))}."
-                        if not dups and not errs: st.rerun()
+                        if not dups and not errs: rerun_local(st)
                         st.success(st.session_state.pop("_doc_msg"))
 
     with d_find:
