@@ -8,7 +8,7 @@ import erp_customs_profit as HQ
 from erp_grid import grid_row
 from crm_tab_fragment import rerun_local
 
-CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Khác']
+CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Mua hàng của nhà cung cấp', 'Khác']
 ADDITIONAL = 'Chi bổ sung'
 INCLUDED = 'Đã trong giá vốn PO'
 PENDING = 'Chờ đối soát'
@@ -74,7 +74,7 @@ def parse_day(v, today):
 
 def default_scope(category, po):
     """Mặc định hợp lý: khoản chi thêm = Chi bổ sung; vận chuyển gắn PO chờ đối soát (đã có cước tạm tính trong PO)."""
-    return PENDING if category == 'Vận chuyển' and str(po or '').strip() else ADDITIONAL
+    return PENDING if category == 'Mua hàng của nhà cung cấp' or (category == 'Vận chuyển' and str(po or '').strip()) else ADDITIONAL
 
 def money(v):
     """Số tiền đủ dấu phân cách: 1,234,567,890 — đọc ra ngay tỉ/triệu/nghìn."""
