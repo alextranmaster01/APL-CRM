@@ -82,9 +82,20 @@ class T(unittest.TestCase):
         ws = fill(b.getvalue(), {"remark": True}, lines); hdr = [c.value for c in ws[1]]
         self.assertEqual(hdr[-1], "Remark"); self.assertEqual(ws.cell(2, len(hdr)).value, "Hàng có sẵn")   # không có -> thêm cột Remark cuối
         ws = fill(b.getvalue(), {}, [dict(lines[0], note="")]); self.assertNotIn("Remark", [c.value for c in ws[1]])   # tắt: không thêm
-    def test_ui_3_khu_mac_dinh_tat(self):
-        for t in ("① Cấu hình chi phí", "② Công thức giá", "③ VAT & Nego", 'key="q_vat_on"', 'key="q_nego_on"', 'key="q_remark_on"'): self.assertIn(t, SRC)
-        self.assertNotIn('key="q_vat_on", value=True', SRC)
+    def test_ui_chi_phi_va_cac_tuy_chon_mac_dinh_tat(self):
+        self.assertIn('st.expander(f"⚙️ Cấu hình chi phí & Công thức giá · {_cost_summary}", expanded=False)', SRC)
+        for label, key in (("VAT", "q_vat_on"), ("Nego", "q_nego_on"), ("Remark", "q_remark_on")):
+            toggles = [node for node in ast.walk(ast.parse(SRC)) if isinstance(node, ast.Call)
+                       and isinstance(node.func, ast.Attribute) and node.func.attr == "toggle"
+                       and any(kw.arg == "key" and isinstance(kw.value, ast.Constant) and kw.value.value == key
+                               for kw in node.keywords)]
+            self.assertEqual(len(toggles), 1)
+            self.assertEqual(toggles[0].args[0].value, label)
+            value = toggles[0].args[1] if len(toggles[0].args) > 1 else next(
+                (kw.value for kw in toggles[0].keywords if kw.arg == "value"), None)
+            if value is not None:
+                self.assertIsInstance(value, ast.Constant)
+                self.assertIs(value.value, False)
     def test_luu_lon_full_data_1_dong(self):
         """17/11: >200 item timeout – full_data chỉ ghi dòng đầu; chữ ký bản cũ (mọi dòng có full_data) = bản mới."""
         import json
