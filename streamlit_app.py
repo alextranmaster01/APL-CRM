@@ -10918,6 +10918,8 @@ def _gs_open_record(hit):
     st.session_state["_gsearch_page"] = page
     st.session_state["_gsearch_revision"] = st.session_state.get("_gsearch_revision", 0) + 1
     for k in (st.session_state.get("_page_search_keys") or {}).get(page, {}): st.session_state[k] = query
+    if page == "Dự án":
+        st.session_state.update(_prj_list_next=True, prj_q=query)
     if page == "Quản lý PO":
         st.session_state["_po_kw_next"] = query
     if page == "Báo giá":

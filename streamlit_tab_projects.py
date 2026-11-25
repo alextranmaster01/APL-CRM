@@ -1,3 +1,4 @@
+from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -57,6 +58,25 @@ def render(
 ):
     _prj_all = fetch_all_rows("crm_projects")
     _today = vn_now().date()
+    state = st.session_state
+    state.setdefault("projects_view_mode", "hub")
+    if state.get("_prj_list_next"):
+        state.pop("_prj_list_next")
+        state.projects_view_mode = "list"
+    if state.projects_view_mode == "hub":
+        opened = [p for p in _prj_all if prj_is_open(p)]
+        overdue = sum(bool(day and day < _today) for day in (parse_date(p.get("next_due")) for p in opened))
+        show_hub(st, "projects_view_mode", [
+            ("create", "＋ Tạo dự án", True),
+            ("list", f"Danh sách dự án đang mở · `{len(opened)} mở · {overdue} quá hạn`", False),
+        ])
+        return
+    def back_to_hub():
+        state.pop("_prj_create_name", None)
+        set_view(st, "projects_view_mode", "hub")
+
+    st.button("← Quay lại", key="projects_back_to_hub", on_click=back_to_hub)
+
     _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users_cached() or [])} - {""})
     _cdb = load_data("crm_customers")
     _cust_opts = [""] + (sorted(_cdb["short_name"].dropna().astype(str).unique().tolist()) if not _cdb.empty and "short_name" in _cdb.columns else [])
@@ -106,6 +126,7 @@ def render(
                     st.session_state["_prj_msg"] = f"Đã tạo dự án {code}."; st.session_state["prj_pick__pick"] = code; st.session_state["_prj_q_clear"] = True
                     st.session_state.pop("_prj_create_name", None)
                     st.session_state.pop("_prj_detail_tab", None)
+                    state.projects_view_mode = "list"
                     st.rerun()
 
     def _back_to_list():
@@ -124,11 +145,15 @@ def render(
     selected_code = st.session_state.get("prj_pick__pick")
     P = next((p for p in _prj_all if safe_str(p.get("project_code")) == selected_code), None)
     create_name = st.session_state.get("_prj_create_name")
-    if create_name is not None:
-        _prj_actions.button("← Quay lại danh sách", key="prj_create_back", on_click=_back_to_list)
+    if state.projects_view_mode == "create":
+        def back_from_create():
+            _back_to_list()
+            state.projects_view_mode = "list"
+
+        _prj_actions.button("← Quay lại danh sách", key="prj_create_back", on_click=back_from_create)
         st.html(PRJ_CSS)
         _prj_bar.markdown("<div class='prj-title'>Dự án mới</div>", unsafe_allow_html=True)
-        _new_prj_form(create_name)
+        _new_prj_form(create_name or "")
         return
 
     if P is None:
@@ -148,7 +173,7 @@ def render(
         _view.sort(key=lambda p: (parse_date(p.get("next_due")) or datetime(2100, 1, 1).date(), safe_str(p.get("project_code"))))
         more = _prj_actions.popover("Thao tác khác") if _view else None
         _prj_actions.button("＋ Tạo dự án", key="prj_create_open", type="primary",
-                            on_click=st.session_state.update, kwargs={"_prj_create_name": name})
+                            on_click=st.session_state.update, kwargs={"_prj_create_name": name, "projects_view_mode": "create"})
         opened = [p for p in _view if prj_is_open(p)]
         late = sum(bool(day and day < _today) for day in (parse_date(p.get("next_due")) for p in opened))
         stages = [f"{stage.split('. ', 1)[-1]}: {count}" for stage in PRJ_STAGES[:7]
@@ -269,7 +294,7 @@ def render(
                         if notes:
                             tg_event(f"prj:upd:{sel}", f"🛠 <b>{tg_esc(e_name.strip())}</b>: " + tg_esc(" · ".join(notes)), "project")
                         st.session_state["_prj_msg"] = "Đã lưu dự án."
-                    st.rerun()
+                    rerun_local(st)
             if can("danger"):
                 with _prj_actions.popover("Thao tác khác"):
                     st.markdown("**🗑 Xoá dự án**")
@@ -282,7 +307,7 @@ def render(
                                 try: supabase.table(t).delete().eq("project_code", sel).execute()
                                 except Exception: pass
                             audit("xoá dự án", "crm_projects", sel)
-                            st.session_state["_prj_msg"] = f"Đã xoá dự án {sel}."; st.session_state.pop("prj_pick__pick", None); st.rerun()
+                            st.session_state["_prj_msg"] = f"Đã xoá dự án {sel}."; st.session_state.pop("prj_pick__pick", None); rerun_local(st)
 
         # ---------- NHẬT KÝ ----------
         if active == labels[1]:
@@ -303,7 +328,7 @@ def render(
                         db_update("crm_projects", pay, "project_code", sel)
                         tg_event(f"prj:log:{sel}:{_now_s()}", f"📝 <b>{tg_esc(P.get('project_name'))}</b>: {tg_esc(lg_note.strip()[:200])}"
                                  + (f" · ➡️ {tg_esc(lg_next.strip())}" if lg_next.strip() else "") + (f" (hạn {lg_due:%d/%m})" if lg_due else ""), "project")
-                        st.session_state["_prj_msg"] = "Đã ghi nhật ký."; st.rerun()
+                        st.session_state["_prj_msg"] = "Đã ghi nhật ký."; rerun_local(st)
             _logs = sorted([x for x in fetch_all_rows("crm_project_logs") if safe_str(x.get("project_code")) == sel],
                            key=lambda x: (safe_str(x.get("ts")), x.get("id") or 0), reverse=True)
             if not _logs: st.caption("Chưa có nhật ký.")
