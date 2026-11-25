@@ -156,7 +156,7 @@ def render(
             if st.button("Đã xem, ẩn", key="hide_inv_bad"): st.session_state.pop("_inv_bad", None); st.rerun()
 
     if not _inv_panel:
-        _, actions = action_bar("kho")
+        nav, actions = action_bar("kho")
         if state.inventory_view_mode == "audit":
             render_inventory_audit(actions)
             return
