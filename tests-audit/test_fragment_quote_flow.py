@@ -39,6 +39,7 @@ with patch.object(LocalScriptRunner,"run",run):
     at.secrets["google_oauth"]={}
     at.query_params["s"]="tok-audit_gd"
     at.session_state["main_nav"]="Báo giá"
+    at.session_state["quote_view_mode"]="editor"
     at.run()
     assert not at.exception
     at.selectbox(key="q_cust").select("TEST-UI").run()
