@@ -9146,7 +9146,7 @@ def bill_candidates(pns, sender, trk, suppliers=()):
     """PO NCC khớp bill: số PO kín tìm thấy (đúng tuyệt đối) -> nếu không có: PO NCC còn chờ hàng của NCC trùng tên người gửi."""
     ncc = [r for r in trk if safe_str(r.get("order_type")) == "NCC"]
     hit = [safe_str(r.get("po_no")) for r in ncc if safe_str(r.get("po_no")).upper() in pns]
-    if hit or not safe_str(sender): return hit
+    if hit or not safe_str(sender) or any(parse_supplier_po_ref(ref) for ref in pns): return hit
     s = norm_key(sender)
     names = {norm_key(r.get("short_name")): {norm_key(r.get("short_name")), norm_key(r.get("eng_name"))} for r in suppliers}
     def same(partner):
@@ -14030,12 +14030,17 @@ def po_register_groups(orders, suppliers=(), tracking=(), follows=(), payments=(
 def ncc_parent_po(supplier_po):
     """(khách, PO khách) gốc của 1 PO NCC – dò db_supplier_orders → lịch trả NCC → tên PO dạng '<PO khách>-<NCC>'."""
     k = po_key(supplier_po)
+    requires_owner = bool(parse_supplier_po_ref(k))
     for tb in ("db_supplier_orders", "crm_supplier_payments"):
         try: r = next((r for r in fetch_all_rows(tb) if po_key(r.get("po_number") or r.get("supplier_po")) == k and safe_str(r.get("customer_po"))), None)
         except Exception: r = None
         if r:
-            g = next((g for g in cached_po_groups() if po_key(g["number"]) == po_key(r.get("customer_po"))), None)
+            owner = safe_str(r.get("customer")).strip().casefold()
+            g = next((g for g in cached_po_groups() if po_key(g["number"]) == po_key(r.get("customer_po"))
+                      and (not requires_owner or (owner and safe_str(g["customer"]).strip().casefold() == owner))), None)
             if g: return (g["customer"], g["number"])
+    if requires_owner:
+        return None
     return next(((g["customer"], g["number"]) for g in cached_po_groups()
                  if g["number"] and k.startswith(po_key(g["number"]) + "-")), None)
 
