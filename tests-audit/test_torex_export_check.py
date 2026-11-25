@@ -48,7 +48,7 @@ def flow():
     selected = {'safe_str','parse_number','to_float','norm_key','safe_fname','quote_line_junk',
         'quote_ap_missing','line_param','local_parse_money','clean_number_for_db','is_true',
         'quote_base','quote_rev_num','quote_content_sig','plan_quote_save','filter_quote_hist',
-        '_QuoteUnchanged','_QuoteNoTaken','quote_nego_save'}
+        '_QuoteUnchanged','_QuoteNoTaken','quote_nego_save','quote_has_input_errors'}
     for node in ast.walk(TREE):
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in selected:
             node = copy.deepcopy(node)
@@ -81,18 +81,33 @@ def flow():
 
 SAVE = node_with('LƯU LỊCH SỬ (QUAN TRỌNG)')
 EXPORT = node_with('XUẤT BÁO GIÁ (Excel)')
+INPUT_ERRORS = node_with('quote_input_errors = quote_has_input_errors(', ast.Assign)
+
+def run_quote_action(node, ns):
+    run(INPUT_ERRORS, ns)
+    run(node, ns)
 
 def save(ns):
-    try: run(SAVE, ns)
+    try: run_quote_action(SAVE, ns)
     except Rerun: pass
 
 def test_export_button_requests_save_before_export(flow):
     ns, db, events = flow
     ns['c_exp'].button.return_value = True
-    run(EXPORT, ns)
+    run_quote_action(EXPORT, ns)
     state = ns['st'].session_state
     assert state['_q_autosave'] and state['_q_export_next']
     assert not state.get('_q_export_go') and not db and not events
+
+def test_latest_invalid_grid_value_blocks_save_and_export(flow):
+    ns, db, events = flow
+    ns['st'].session_state.quote_df.loc[0, "Q'ty"] = 0
+    ns['c_exp'].button.return_value = True
+    run_quote_action(EXPORT, ns)
+    save(ns)
+    assert not ns['st'].session_state.get('_q_autosave')
+    assert not ns['st'].session_state.get('_q_export_go')
+    assert not db and not events
 
 def test_first_export_saves_and_is_visible_in_history(flow):
     ns, db, events = flow
