@@ -2573,7 +2573,7 @@ def _render():
         def _q_save_stock(rows, qno):
             """16/11 anh Alex: LƯU báo giá = lưu luôn giá mua vào Kho (hàng mới / NCC mới / giá mới -> thêm dòng, giá cũ giữ lịch sử). -> (số dòng, No thiếu NCC)"""
             fresh = _read_table("crm_purchases")
-                new, no_ncc = [], []
+            new, no_ncc = [], []
             customer_stock = [p for p in fresh if customer_match(cust_name, p.get("customer"))]
             for row in rows:
                 referenced = "Giá tham khảo đã chọn " in safe_str(row.get("Cảnh báo"))
