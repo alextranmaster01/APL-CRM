@@ -113,7 +113,7 @@ def _render():
                 for i, r in enumerate(df.to_dict("records"))
                 if safe_str(r.get("Supplier")).strip().upper() in ("", "UNKNOWN", "NAN", "NONE")]
 
-    def kho_latest_buy(rows, code, name, specs, codes=()):
+    def kho_latest_buy(rows, code, name, specs, codes=(), conflicts=None):
         """Only positive prices with compatible identity; placeholder codes never identify an item."""
         invalid = {"", "na", "none", "null", "nan", "unknown", "notavailable", "0"}
         def key(v):
@@ -133,7 +133,28 @@ def _render():
             if ns != rs: continue
             rk = {key(r.get(f)) for f in ("item_code", "hev_code", "imv_code")} - {""}
             if (keys & rk) or (nn and ns and nn == rn and ns == rs): cand.append(r)
+        def price(r):
+            rmb, rate, vnd = (to_float(r.get(k)) for k in ("buying_price_rmb", "exchange_rate", "buying_price_vnd"))
+            return (rmb, rate, rmb * rate) if rmb > 0 and rate > 0 else (0, 0, vnd)
+
+        cand = [r for r in cand if price(r)[2] > 0]
+        if len({price(r) for r in cand}) > 1:
+            if conflicts is not None:
+                conflicts.extend(sorted(cand, key=buy_order, reverse=True))
+            return None
         return max(cand, key=buy_order) if cand else None
+
+    def buy_source_label(row):
+        source = safe_str(row.get("_src")) or "Kho"
+        return " · ".join(filter(None, (source, "ID " + safe_str(row.get("id")) if row.get("id") else "",
+            safe_str(row.get("specs")), safe_str(row.get("supplier_name")),
+            safe_str(row.get("po_date")) or safe_str(row.get("created_at"))[:10])))
+
+    def buy_candidate_label(row):
+        cost = to_float(row.get("buying_price_rmb"))
+        rate = to_float(row.get("exchange_rate"))
+        amount = f"{fmt_num(cost)} RMB × {fmt_num(rate)}" if cost > 0 and rate > 0 else f"{fmt_num(to_float(row.get('buying_price_vnd')))} VND"
+        return amount + " – " + buy_source_label(row)
 
     def buy_date(r):
         """Ngày giá mua: po_date (dd/mm/yyyy, yyyy-mm-dd, 'PO HY 04-Jan-2025') rồi ngày tạo. So chuỗi thô làm dòng import cũ thắng giá mới (20/11)."""
@@ -154,10 +175,6 @@ def _render():
                  "supplier_name": r.get("supplier"), "leadtime": r.get("leadtime"), "po_date": r.get("order_date"), "created_at": r.get("created_at"),
                  "id": to_float(r.get("id")), "_src": "PO NCC " + safe_str(r.get("po_number"))}
                 for r in _read_table("db_supplier_orders") if to_float(r.get("buying_price_vnd")) > 0 or to_float(r.get("buying_price_rmb")) > 0]
-
-    def latest_buy(rows, code, name, specs, codes, aliases, customer):
-        """Giá mua mới nhất (Kho + PO NCC) cho 1 item: khớp chính xác có giá trước, rồi khớp chặt po_stock_match."""
-        return kho_latest_buy(rows, code, name, specs, codes)
 
     def bg_total(h):   # Total selling price của dòng báo giá (Total price(VND) lúc lưu)
         return to_float(h.get("total_price_vnd")) or to_float(h.get("total_price"))
@@ -561,7 +578,12 @@ def _render():
                                 candidates = [h for h in alias_hits if h.get("history_id") == alias_hits[0].get("history_id")]
                                 if len(candidates) == 1: match_hist = alias_hits[0]
                                 else: match_status = "ambiguous"
-                        match_master = None if match_hist or match_status == "ambiguous" or _source_quote_no else latest_buy(master_recs,p_code,p_name,p_specs,list((r.get("codes") or {}).values()),alias_idx,eff_cust)
+                        price_conflicts = []
+                        stock_price = None
+                        if not reopening_saved and match_status != "ambiguous" and (not _source_quote_no or match_hist):
+                            stock_price = kho_latest_buy(master_recs, p_code, p_name, p_specs,
+                                                        list((r.get("codes") or {}).values()), price_conflicts)
+                        match_master = stock_price if not match_hist else None
 
                         buy_rmb = ex_rate = buy_vnd = ap_vnd = unit_price = 0.0
                         m_tax = m_end = m_buy = m_vat = m_mgmt = m_trans = m_pay = 0.0
@@ -593,36 +615,29 @@ def _render():
                             p_tax_ = to_float(hidden_cfg.get('tax', g_tax)) / 100.0; p_end_ = to_float(hidden_cfg.get('end', g_end)) / 100.0
                             p_buy_ = to_float(hidden_cfg.get('buy', g_buy)) / 100.0; p_vat_ = to_float(hidden_cfg.get('vat', g_vat)) / 100.0
                             p_mgmt_ = to_float(hidden_cfg.get('mgmt', g_mgmt)) / 100.0; p_pay_ = to_float(hidden_cfg.get('pay', g_pay)) / 100.0
-                        elif not match_master and match_status != "ambiguous" and not _source_quote_no and (_ph := PH.price_history(
-                                p_code, p_name, p_specs, _po_ph_rows, eff_cust)) and (_ph["buy"] or _ph["sell"]):
-                            # 21/11 anh Alex: PO NEXGA mã khách 000200118 "Nozzle 2.0/4.5 Vòi phun 3510" – tên khác Kho/BG -> tra theo quy cách/mã (Kho + PO NCC + Lịch sử BG)
-                            b, s_ = _ph["buy"], _ph["sell"]
-                            notes = []
-                            if b:
-                                ok = b["buy_rmb"] > 0 and b["rate"] > 0
-                                buy_rmb, ex_rate, buy_vnd = (b["buy_rmb"] if ok else 0.0), (b["rate"] if ok else 0.0), float(b["buy_vnd"])
-                                supplier = b["supplier"]
-                                notes.append(f"💡 Giá mua {(str(round(b['buy_rmb'], 2)) + ' RMB') if b['buy_rmb'] > 0 else fmt_num(b['buy_vnd'])} – {PH.source_label(b)}")
-                            if s_:
-                                unit_price = s_["sell"]; notes.append(f"💬 Đã báo {fmt_num(s_['sell'])} – {PH.source_label(s_)}")
-                            warning = " | ".join(notes)
+                        elif not reopening_saved and not match_master and match_status != "ambiguous" and not _source_quote_no:
+                            history = PH.price_history(p_code, p_name, p_specs, _po_ph_rows, eff_cust)
+                            if history and history["sell"]:
+                                sale = history["sell"]
+                                unit_price = sale["sell"]
+                                warning = f"💬 Đã báo {fmt_num(unit_price)} – {PH.source_label(sale)}"
                         elif match_master:
-                            warning = "ℹ️ Chưa báo giá – giá mua lấy từ " + (safe_str(match_master.get("_src")) or "Kho")
+                            warning = "ℹ️ Chưa báo giá – giá mua lấy từ " + buy_source_label(match_master)
                             supplier = safe_str(match_master.get('supplier_name')); leadtime = leadtime or safe_str(match_master.get('leadtime'))
                             buy_rmb = to_float(match_master.get('buying_price_rmb')); ex_rate = to_float(match_master.get('exchange_rate'))
                             buy_vnd = to_float(match_master.get('buying_price_vnd'))
                             if buy_rmb > 0 and ex_rate > 0: buy_vnd = buy_rmb * ex_rate
                         if match_hist and not _fq and buy_rmb <= 0 and buy_vnd <= 0:
                             # BG cũ (vd import "GIÁ CŨ") không lưu giá mua -> lấy giá mua mới nhất của đúng item trong Kho (20/11)
-                            lb = latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values()), alias_idx, eff_cust)
+                            lb = stock_price
                             if lb:
                                 buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
                                 buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
                                 supplier = supplier or safe_str(lb.get("supplier_name"))
                                 leadtime = leadtime or safe_str(lb.get("leadtime"))
-                                warning = warning.replace(" | ⚠️ Báo giá chưa có giá mua", "") + " | 💰 Báo giá cũ chưa có giá mua – lấy từ " + (safe_str(lb.get("_src")) or "Kho")
-                        if _fq:      # từ báo giá: chỉ lấy Kho để điền các ô còn THIẾU, không ghi đè số đã lưu
-                            lb = (kho_latest_buy(master_recs, p_code, p_name, p_specs, list((r.get("codes") or {}).values())) or match_master) if not _source_quote_no or match_hist else None
+                                warning = warning.replace(" | ⚠️ Báo giá chưa có giá mua", "") + " | 💰 Báo giá cũ chưa có giá mua – lấy từ " + buy_source_label(lb)
+                        if _fq and not reopening_saved:
+                            lb = stock_price
                             if lb and match_status != "ambiguous":
                                 # Opening a saved quotation is NOT a request to replace its
                                 # historic buying cost/supplier with today's warehouse price.
@@ -631,7 +646,7 @@ def _render():
                                 if buy_rmb <= 0 and buy_vnd <= 0:
                                     buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
                                     buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
-                                    warning = (warning + " | " if warning else "") + "💰 Báo giá thiếu giá mua – lấy từ " + (safe_str(lb.get("_src")) or "Kho") + " · ID " + safe_str(lb.get("id")) + " · " + safe_str(lb.get("specs"))
+                                    warning = (warning + " | " if warning else "") + "💰 Báo giá thiếu giá mua – lấy từ " + buy_source_label(lb)
                                 if not supplier:
                                     supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
                                 leadtime = leadtime or safe_str(lb.get("leadtime"))
@@ -650,6 +665,13 @@ def _render():
                             buy_rmb = to_float(saved_supplier.get("buying_price_rmb"))
                             ex_rate = to_float(saved_supplier.get("exchange_rate"))
                             buy_vnd = to_float(saved_supplier.get("buying_price_vnd"))
+                        if buy_rmb <= 0 and buy_vnd <= 0:
+                            if price_conflicts:
+                                choices = " | ".join(buy_candidate_label(candidate) for candidate in price_conflicts[:5])
+                                warning += " | ⚠️ Có nhiều giá vốn, xác nhận và nhập giá thủ công: " + choices
+                            else:
+                                warning += " | ⚠️ Chưa có giá vốn phù hợp"
+                            warning += " · Profit tạm tính"
                         if not supplier:
                             warning = (warning + " | " if warning else "") + "⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"
                         if not hidden_cfg: hidden_cfg = {'tax': g_tax, 'end': g_end, 'buy': g_buy, 'vat': g_vat, 'mgmt': g_mgmt, 'pay': g_pay}
