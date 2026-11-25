@@ -758,8 +758,7 @@ def _render():
                             for key, group in visible_quotes.groupby(quote_ids, sort=False)
                         }
                         labels = [metadata[key] for key in _sum[quote_ids].itertuples(index=False, name=None)]
-                        _sum.insert(4, "Loại báo giá", [kind for kind, _ in labels])
-                        _sum.insert(5, "Chủng loại mặt hàng", [categories for _, categories in labels])
+                        _sum.insert(4, "Chủng loại mặt hàng", [categories for _, categories in labels])
                         _sum = _sum.reset_index(drop=True)
                         _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
 
