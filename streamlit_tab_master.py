@@ -370,8 +370,7 @@ def render(
             rec = {k: v for k, v in r.items() if not k.startswith("_")}
             me, c, old = norm_key(rec["short_name"]), rec.get(code_col, ""), existing.get(norm_key(rec["short_name"]))
             if c:
-                if not PARTNER_CODE_RE[kind].fullmatch(c): errs.append(f"Dòng {r['_row']} {rec['short_name']}: mã '{c}' sai định dạng")
-                elif owners.get(c, me) != me or regk.get(c, me) != me or in_file.get(c, me) != me:
+                if owners.get(c, me) != me or regk.get(c, me) != me or in_file.get(c, me) != me:
                     errs.append(f"Dòng {r['_row']} {rec['short_name']}: mã '{c}' đã dùng cho {owners.get(c) or reg.get(c) or in_file.get(c)}")
                 else:
                     in_file[c] = me
