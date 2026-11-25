@@ -418,9 +418,29 @@ def _money_cfg(st, cols):
     return {c: st.column_config.NumberColumn(c, format='accounting', step=1) for c in cols}
 
 def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None, match=None, hq_rates=None, settle=None):
-    """Một màn: lọc (năm, khách ẩn/hiện) → tổng chi phí phải trả + Net Profit → 3 thẻ: Theo PO · Theo khách hàng · Nhập chi phí."""
     import io
     import base64
+    from crm_action_hub import set_view, show_hub
+
+    state = st.session_state
+    cards = []
+    if can_profit:
+        cards.append(("by_customer", "Chi phí theo khách hàng", True))
+        if settle:
+            cards.append(("pay_supplier", "Trả NCC thực tế", False))
+        if match:
+            cards.append(("monthly_actual", "Thực chi & ghi nhận tháng", False))
+    cards.extend([("incurred", "Sổ chi phí phát sinh", False), ("input", "Nhập chi phí", False)])
+    mode = state.setdefault("expenses_view_mode", "hub")
+    if state.pop("_cm_stay", False) or (match and match.get("focus")):
+        mode = "monthly_actual"
+    if state.pop("_exp_sup_stay", False):
+        mode = "pay_supplier"
+    allowed = {card[0] for card in cards}
+    mode = state.expenses_view_mode = mode if mode in allowed else "hub"
+    if mode != "hub":
+        st.button("← Quay lại", key="expenses_back_to_hub", on_click=set_view,
+                  args=(st, "expenses_view_mode", "hub"))
     # Quy tắc bố cục (docs/QUY_TAC_BO_CUC.md): tiêu đề 1 hàng (chữ giải thích vào ⓘ) → 1 thanh hành động: TRÁI = Năm · Lọc khách
     st.markdown('<div class="crm-sec crm-page"><span class="crm-eyebrow">TÀI CHÍNH · CHI PHÍ</span><h2>Chi phí <span class="crm-help" title="'
                 'Tổng chi phí phải trả = chi phí chuẩn từng PO (mua NCC, GAP, End user, Buyer, quản lý…) + chi phí phát sinh trong sổ. '
@@ -436,21 +456,24 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     years = sorted({str(r.get('expense_date') or '')[:4] for r in saved} | {str(h.get('date') or '')[:4] for h in hist}
                    - {''}, reverse=True)
     # 22/11 anh Alex: đang xem chi tiết 1 khách / PO / NCC thì ẩn hết mục khác (bộ lọc, thẻ số, cảnh báo, hàng thẻ). Widget vẫn vẽ -> giữ key/state.
-    _focus = any(v is not None for k, v in st.session_state.items() if isinstance(k, str) and k.endswith('__pick') and k.startswith(('expense_', 'exp_sup_tbl', 'cm_')))
+    _focus = mode != 'hub' and any(v is not None for k, v in st.session_state.items() if isinstance(k, str) and k.endswith('__pick') and k.startswith(('expense_', 'exp_sup_tbl', 'cm_')))
     if _focus: st.markdown('<style>.st-key-crm_bar_chi_phi,.st-key-exp_kpis,.st-key-exp_tabs [data-baseweb="tab-list"],.st-key-exp_tabs [data-baseweb="tab-border"],'
                            '.st-key-expense_show_table{display:none!important}</style>', unsafe_allow_html=True)
+    for widget in ("expense_cus_on", "expense_cus", "expense_mode"):
+        if widget in state:
+            state[widget] = state[widget]
     with st.container(key='crm_bar_chi_phi', horizontal=True, vertical_alignment='center', gap='small'):
         with st.container(key='crm_barl_chi_phi', horizontal=True, vertical_alignment='center', gap='small', width='content'):
             year = st.selectbox('Năm', ['Tất cả'] + [y for y in years if y.isdigit()], key='expense_year', label_visibility='collapsed',
                                 format_func=lambda y: f'Năm: {y}', width=150)
-            show = st.toggle('Lọc khách hàng', key='expense_cus_on', help='Bật để chọn khách; tắt = toàn công ty', width='content')
+            show = mode != 'hub' and st.toggle('Lọc khách hàng', key='expense_cus_on', help='Bật để chọn khách; tắt = toàn công ty', width='content')
             customers_pick = st.multiselect('Khách hàng', names, key='expense_cus', placeholder='Chọn hoặc gõ tên khách…',
                                             label_visibility='collapsed', width=360) if show else []
     year = None if year == 'Tất cả' else year
     key = lambda v: str(v or '').strip().casefold()
     filtered = [r for r in saved if (not customers_pick or key(r['customer']) in {key(c) for c in customers_pick})
                 and (not year or str(r['expense_date'])[:4] == year)]
-    if can_profit:
+    if can_profit and mode in ("hub", "by_customer"):
         rep = cost_report(hist, saved, customers_pick or None, year, hq_rates)
         t = rep['total']
         with st.container(key='exp_kpis'):
@@ -466,48 +489,38 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
             if rep['ship_error']: st.warning(rep['ship_error'])
             if rep['scopes'][PENDING]:
                 st.info(f"Còn {_vnd(rep['scopes'][PENDING])} VND chờ đối soát: Net Profit chưa chốt.")
-            lines = [(l + (' (theo giá khai HQ)' if l in ('Thuế NK', 'VAT NK') else ''), t[l], 'Duty = D×T, VAT = (D+Duty)×V×(1−R), D = P(1−M)/(1+T)' if l in ('Thuế NK', 'VAT NK')
-                      else 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
-            lines += [('Điều chỉnh vận chuyển thực tế', -(rep['ship_delta'] - rep['comm_back']), 'Bill thực thay số tạm tính'),
-                      ('Comm thực tế thay số báo giá', -rep['comm_back'], 'Comm ghi ở sổ gắn PO thay End user + Buyer của báo giá'),
-                      ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
-                      ('Chi phí phát sinh · đơn hàng', rep['extra'][FOR_PO], 'Chia xuống item theo trị giá, trừ lãi PO'),
-                      ('Chi phí phát sinh · riêng khách', rep['extra'][FOR_CUS], 'Không gắn PO, trừ lãi khách'),
-                      ('Chi phí chung công ty', rep['extra'][FOR_CO], 'Trừ Net Profit tháng'),
-                      ('TỔNG CHI PHÍ PHẢI TRẢ', rep['cost'], ''), ('NET PROFIT (giá khai HQ)', rep['net'], 'Doanh thu − Tổng chi phí'),
-                      ('Net Profit lý thuyết', rep['net_theory'], 'Giá mua + thuế NK theo bảng chi phí PO')]
-            with st.expander('Cách tính tổng chi phí → Net Profit', expanded=False):
-                st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT (giá khai HQ)', 'Net Profit lý thuyết')]),
-                             hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
-        # 15/11: thẻ Thực chi & ghi nhận tháng (erp_cost_match). Mở từ Việc của tôi -> thẻ này đứng đầu (mở đúng chỗ xử lý).
-        names_ = ['Chi phí theo khách hàng', '💸 Thực chi & ghi nhận tháng', 'Sổ chi phí phát sinh', 'Nhập chi phí'] if match else \
-                 ['Chi phí theo khách hàng', 'Sổ chi phí phát sinh', 'Nhập chi phí']
-        if match and match.get('focus'): names_ = [names_[1], names_[0]] + names_[2:]
-        if settle and settle.get('pos'): names_.insert(1, SUP_TAB)   # 21/11 anh Alex: trả NCC thực tế từng nhà, 1 chỗ dễ tìm
-        _stay = st.session_state.pop('_cm_stay', False) and match   # vừa xử lý 1 việc đối soát -> ở lại đúng thẻ (thông báo phía trên đổi làm Streamlit về thẻ đầu)
-        _sup_stay = st.session_state.pop('_exp_sup_stay', False) and SUP_TAB in names_
-        with st.container(key='exp_tabs'):
-            tabs_ = dict(zip(names_, st.tabs(names_, default=SUP_TAB if _sup_stay else '💸 Thực chi & ghi nhận tháng' if _stay else None)))
-        tab_po, tab_exp, tab_new = tabs_['Chi phí theo khách hàng'], tabs_['Sổ chi phí phát sinh'], tabs_['Nhập chi phí']
-        if SUP_TAB in tabs_:
-            with tabs_[SUP_TAB]: _settle_tab(st, pd, settle, today, customers_pick)
-        if match:
-            with tabs_['💸 Thực chi & ghi nhận tháng']:
-                try: data = match['data']()
-                except Exception as exc: st.error(f'Chưa tính được đối soát thực chi: {str(exc)[:200]}'); data = None
-                if data is not None:
-                    import erp_cost_match as _cm
-                    _cm.render(st, pd, data, year, customers_pick or None,
-                               dict(match, money=money, money_short=money_short, today=today, user=user, picked=_picked, money_cfg=lambda c: _money_cfg(st, c)))
-        with tab_po:
-            ctx = {'args': (client, insert, refresh, user, today, io, base64), 'customers': all_names, 'pos': po_map, 'settle': settle}
-            if st.session_state.get('_exp_sup_msg'): st.success(st.session_state.pop('_exp_sup_msg'))
-            _cost_drill(st, pd, rep['po_rows'], [r for r in saved if not customers_pick or key(r['customer']) in {key(c) for c in customers_pick}],
-                        year, ctx, rep['ship_delta'], show_company=not customers_pick, comm=rep['comm_po'])
-    else:
-        st.caption('Vai trò này xem và nhập sổ chi phí; tổng chi phí PO và Net Profit chỉ hiện cho người có quyền xem giá vốn + giá bán.')
-        tab_exp, tab_new = st.tabs(['Sổ chi phí phát sinh', 'Nhập chi phí'])
-    with tab_exp:
+            if mode == "by_customer":
+                lines = [(l + (' (theo giá khai HQ)' if l in ('Thuế NK', 'VAT NK') else ''), t[l], 'Duty = D×T, VAT = (D+Duty)×V×(1−R), D = P(1−M)/(1+T)' if l in ('Thuế NK', 'VAT NK')
+                          else 'Chuẩn, lấy từ từng PO' if l in STANDARD else 'Từ bảng chi phí PO') for l, _ in PO_PARTS]
+                lines += [('Điều chỉnh vận chuyển thực tế', -(rep['ship_delta'] - rep['comm_back']), 'Bill thực thay số tạm tính'),
+                          ('Comm thực tế thay số báo giá', -rep['comm_back'], 'Comm ghi ở sổ gắn PO thay End user + Buyer của báo giá'),
+                          ('Hoàn lại (payback)', -t['Hoàn lại (payback)'], 'Giảm chi phí'),
+                          ('Chi phí phát sinh · đơn hàng', rep['extra'][FOR_PO], 'Chia xuống item theo trị giá, trừ lãi PO'),
+                          ('Chi phí phát sinh · riêng khách', rep['extra'][FOR_CUS], 'Không gắn PO, trừ lãi khách'),
+                          ('Chi phí chung công ty', rep['extra'][FOR_CO], 'Trừ Net Profit tháng'),
+                          ('TỔNG CHI PHÍ PHẢI TRẢ', rep['cost'], ''), ('NET PROFIT (giá khai HQ)', rep['net'], 'Doanh thu − Tổng chi phí'),
+                          ('Net Profit lý thuyết', rep['net_theory'], 'Giá mua + thuế NK theo bảng chi phí PO')]
+                with st.expander('Cách tính tổng chi phí → Net Profit', expanded=False):
+                    st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT (giá khai HQ)', 'Net Profit lý thuyết')]),
+                                 hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
+    if mode == "hub":
+        show_hub(st, "expenses_view_mode", cards)
+        return
+    if mode == "pay_supplier":
+        _settle_tab(st, pd, settle, today, customers_pick)
+    elif mode == "monthly_actual":
+        try: data = match['data']()
+        except Exception as exc: st.error(f'Chưa tính được đối soát thực chi: {str(exc)[:200]}'); data = None
+        if data is not None:
+            import erp_cost_match as _cm
+            _cm.render(st, pd, data, year, customers_pick or None,
+                       dict(match, money=money, money_short=money_short, today=today, user=user, picked=_picked, money_cfg=lambda c: _money_cfg(st, c)))
+    elif mode == "by_customer":
+        ctx = {'args': (client, insert, refresh, user, today, io, base64), 'customers': all_names, 'pos': po_map, 'settle': settle}
+        if state.get('_exp_sup_msg'): st.success(state.pop('_exp_sup_msg'))
+        _cost_drill(st, pd, rep['po_rows'], [r for r in saved if not customers_pick or key(r['customer']) in {key(c) for c in customers_pick}],
+                    year, ctx, rep['ship_delta'], show_company=not customers_pick, comm=rep['comm_po'])
+    elif mode == "incurred":
         totals, _ = summarize(filtered)
         st.caption(f"Trong sổ: {_vnd(sum(totals.values()))} VND · Chi bổ sung {_vnd(totals[ADDITIONAL])} · Chờ đối soát {_vnd(totals[PENDING])} · "
                    f"Đã trong giá vốn PO {_vnd(totals[INCLUDED])} · Vận chuyển thực tế {_vnd(totals[ACTUAL_SHIP])}")
@@ -515,7 +528,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
             _ledger_by_customer(st, pd, filtered)
             _saved_panel(st, pd, client, refresh, user, filtered, base64)
         else: st.caption('Chưa có khoản chi trong bộ lọc này. Bấm thẻ "Nhập chi phí" để thêm.')
-    with tab_new:
+    elif mode == "input":
         if can_profit and settle and settle.get('pos'): st.caption(f'Trả tiền thực tế cho NCC (từng nhà, kèm bill): thẻ **{SUP_TAB}** – ghi thẳng sổ Trả NCC, không nhập ở đây.')
         _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, all_names, po_map)
 
