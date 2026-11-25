@@ -10918,6 +10918,8 @@ def _gs_open_record(hit):
     st.session_state["_gsearch_page"] = page
     st.session_state["_gsearch_revision"] = st.session_state.get("_gsearch_revision", 0) + 1
     for k in (st.session_state.get("_page_search_keys") or {}).get(page, {}): st.session_state[k] = query
+    if page == "Quản lý PO":
+        st.session_state["_po_kw_next"] = query
     if page == "Báo giá":
         st.session_state["_panel_q"] = "history"
         for k in ("qh_cust", "qh_year", "qh_month"): st.session_state[k] = "(Tất cả)"
@@ -14128,7 +14130,11 @@ def subtabs(label, options, key, **kw):
 PO_DONE, PO_DELETED = "✅ Hoàn tất", "🗑 Đã xoá"
 PO_REG_MODES = ["PO khách", "PO NCC", PO_DONE, PO_DELETED]
 
-def render_po_register(bar=None):
+def po_register_is_done(group, flow):
+    return group["stage"] == "Closed" or bool(PF.closed_info(flow, group["customer"], group["number"]))
+
+
+def render_po_register(bar=None, workspace=None):
     """bar = nhóm TRÁI của thanh hành động tab (action_bar): tab con · Lọc nằm cùng hàng với nút (docs/QUY_TAC_BO_CUC.md)."""
     orders = fetch_all_rows("db_customer_orders")
     suppliers = fetch_all_rows("db_supplier_orders")
@@ -14142,11 +14148,17 @@ def render_po_register(bar=None):
         st.session_state.update(po_reg_sources=[], po_reg_sales=[], po_reg_stages=[], po_reg_alerts=[], po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
     # 1 hàng duy nhất: tab con · ô tìm · Lọc (anh Alex 14/11: trước có 2 ô tìm + 2 nút lọc + radio to)
     with (bar or st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_bar")):
-        if st.session_state.get("po_register_mode") not in (None, *PO_REG_MODES): st.session_state["po_register_mode"] = PO_REG_MODES[0]   # tên cũ "Lưu trữ"
         _flow = po_flow_data()
-        _is_done = lambda g: g["stage"] == "Closed" or bool(PF.closed_info(_flow, g["customer"], g["number"]))
-        _n_done = sum(_is_done(g) for g in groups)
-        mode = subtabs("Danh sách PO", PO_REG_MODES, "po_register_mode", format_func=lambda m: f"{m} ({_n_done})" if m == PO_DONE else m)
+        _is_done = lambda g: po_register_is_done(g, _flow)
+        if workspace in ("list_customer", "list_supplier"):
+            mode = "PO khách" if workspace == "list_customer" else "PO NCC"
+        else:
+            modes = [PO_DONE, PO_DELETED] if workspace == "archive" else PO_REG_MODES
+            if st.session_state.get("po_register_mode") not in modes:
+                st.session_state["po_register_mode"] = modes[0]
+            _n_done = sum(_is_done(g) for g in groups)
+            mode = subtabs("Danh sách PO", modes, "po_register_mode",
+                           format_func=lambda m: f"{m} ({_n_done})" if m == PO_DONE else m)
         done_mode = mode == PO_DONE   # 15/11 lịch sử thống nhất: PO giao đủ + thu đủ tự vào đây, dùng chung bảng/hồ sơ của PO khách
         if done_mode: mode = "PO khách"
         keyword = search_box("po_search_kw", "Tìm số PO, khách, NCC, mã hàng, specs, HEV code…", width="stretch")
@@ -14207,10 +14219,10 @@ def render_po_register(bar=None):
         visible = po_register_filter(groups, _kwpo, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
         if done_mode: visible = [g for g in visible if _is_done(g)]
     _orphan = None
-    if not visible and _kwpo and (_par := ncc_parent_po(_kwpo)):   # tìm theo số PO NCC → ra PO khách gốc
+    if not done_mode and not visible and _kwpo and (_par := ncc_parent_po(_kwpo)):   # tìm theo số PO NCC → ra PO khách gốc
         visible = [g for g in groups if po_register_key(g["customer"], g["number"]) == po_register_key(*_par)]
         st.caption(f"🔎 PO NCC **{_esc(_kwpo)}** thuộc PO khách **{_esc(_par[1])}** · {_esc(_par[0])}")
-    elif not visible and _kwpo:   # PO NCC chỉ có ở Tracking (chưa gắn PO khách): vẫn tìm ra + chỉ cách xử lý
+    elif not done_mode and not visible and _kwpo:   # PO NCC chỉ có ở Tracking (chưa gắn PO khách): vẫn tìm ra + chỉ cách xử lý
         _orphan = next((r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and po_key(r.get("po_no")) == po_key(_kwpo)), None)
     table, identities = [], []
     # 20/11 UI (Gate 1 duyệt): thang màu + dòng đếm là "khung danh sách" → giữ chỗ ở đây, chỉ vẽ khi CHƯA mở 1 PO (DETAIL ẩn LIST)
