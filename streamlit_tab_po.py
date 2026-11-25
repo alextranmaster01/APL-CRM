@@ -114,14 +114,25 @@ def _render():
                 if safe_str(r.get("Supplier")).strip().upper() in ("", "UNKNOWN", "NAN", "NONE")]
 
     def kho_latest_buy(rows, code, name, specs, codes=()):
-        """Dòng kho có giá mua GẦN NHẤT (theo PO date, rồi ngày tạo) cho mặt hàng: khớp mã (P/N / HEV / IMV) hoặc tên + quy cách."""
-        keys = {normalize_match_str(c) for c in [code, *codes] if normalize_match_str(c)}
-        nn, ns = normalize_match_str(name), normalize_match_str(specs)
+        """Only positive prices with compatible identity; placeholder codes never identify an item."""
+        invalid = {"", "na", "none", "null", "nan", "unknown", "notavailable", "0"}
+        def key(v):
+            k = normalize_match_str(v)
+            return "" if k in invalid else k
+        def service(v):
+            k = normalize_match_str(v)
+            return ("warranty" if any(t in k for t in ("warranty", "baohanh")) else
+                    "repair" if any(t in k for t in ("repair", "suachua")) else "other")
+        keys = {key(c) for c in [code, *codes]} - {""}
+        nn, ns = key(name), key(specs)
         cand = []
         for r in rows:
             if not (to_float(r.get("buying_price_rmb")) > 0 or to_float(r.get("buying_price_vnd")) > 0): continue
-            rk = {normalize_match_str(r.get(f)) for f in ("item_code", "hev_code", "imv_code")} - {""}
-            if (keys & rk) or (nn and normalize_match_str(r.get("item_name")) == nn and normalize_match_str(r.get("specs")) == ns): cand.append(r)
+            rn, rs = key(r.get("item_name")), key(r.get("specs"))
+            if service(name) != service(r.get("item_name")): continue
+            if ns != rs: continue
+            rk = {key(r.get(f)) for f in ("item_code", "hev_code", "imv_code")} - {""}
+            if (keys & rk) or (nn and ns and nn == rn and ns == rs): cand.append(r)
         return max(cand, key=buy_order) if cand else None
 
     def buy_date(r):
@@ -146,10 +157,7 @@ def _render():
 
     def latest_buy(rows, code, name, specs, codes, aliases, customer):
         """Giá mua mới nhất (Kho + PO NCC) cho 1 item: khớp chính xác có giá trước, rồi khớp chặt po_stock_match."""
-        hit = kho_latest_buy(rows, code, name, specs, codes)
-        if hit: return hit
-        hit = po_stock_match(sorted(rows, key=buy_order, reverse=True), code, name, specs, aliases, customer)
-        return hit if hit and (to_float(hit.get("buying_price_rmb")) > 0 or to_float(hit.get("buying_price_vnd")) > 0) else None
+        return kho_latest_buy(rows, code, name, specs, codes)
 
     def bg_total(h):   # Total selling price của dòng báo giá (Total price(VND) lúc lưu)
         return to_float(h.get("total_price_vnd")) or to_float(h.get("total_price"))
@@ -623,7 +631,7 @@ def _render():
                                 if buy_rmb <= 0 and buy_vnd <= 0:
                                     buy_rmb, ex_rate = to_float(lb.get("buying_price_rmb")), to_float(lb.get("exchange_rate"))
                                     buy_vnd = buy_rmb * ex_rate if buy_rmb > 0 and ex_rate > 0 else to_float(lb.get("buying_price_vnd"))
-                                    warning = (warning + " | " if warning else "") + "💰 Báo giá thiếu giá mua – lấy từ Kho"
+                                    warning = (warning + " | " if warning else "") + "💰 Báo giá thiếu giá mua – lấy từ " + (safe_str(lb.get("_src")) or "Kho") + " · ID " + safe_str(lb.get("id")) + " · " + safe_str(lb.get("specs"))
                                 if not supplier:
                                     supplier = safe_str(lb.get("supplier_name")) or po_history_stock_supplier(lb, master_recs, p_code, p_name, p_specs, alias_idx, eff_cust)
                                 leadtime = leadtime or safe_str(lb.get("leadtime"))
