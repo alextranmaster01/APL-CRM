@@ -1990,7 +1990,7 @@ def _render():
                             ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚖️", "ℹ️"))]
                             q.at[i, "Cảnh báo"] = " | ".join(ws + [f"✔️ Chọn giá {kho_buy_vnd(o):,.0f} – {safe_str(o.get('supplier_name')) or '?'}" + (f" {d:%d/%m/%Y}" if d else "")])
                             if "_similarity" in o:
-                                q.at[i, "Cảnh báo"] += f" | Tham khảo {o.get(\'_similarity\')}% · {safe_str(o.get(\'_src\'))} · KH {safe_str(o.get(\'_source_customer\'))} · SPECS {safe_str(o.get(\'_source_specs\'))} · ID {safe_str(o.get(\'_source_id\'))} · xác nhận {CURRENT_USER[\'username\']}"
+                                q.at[i, "Cảnh báo"] += f" | Tham khảo {o.get('_similarity')}% · {safe_str(o.get('_src'))} · KH {safe_str(o.get('_source_customer'))} · SPECS {safe_str(o.get('_source_specs'))} · ID {safe_str(o.get('_source_id'))} · xác nhận {CURRENT_USER['username']}"
                             opt_done.add(lk)
                         st.session_state.quote_df = recalculate_quote_logic(q, params)
                         bump_editor(); st.toast(f"Đã áp giá cho {len(picks)} dòng", icon="⚖️"); st.rerun()
