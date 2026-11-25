@@ -1,3 +1,4 @@
+from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -73,6 +74,7 @@ def render(
     rename_err,
     render_auto_images,
     render_unified_po_hub,
+    render_inventory_audit,
     safe_str,
     search_box,
     sec,
@@ -92,21 +94,44 @@ def render(
 ):
     _inv_rows = fetch_all_rows("crm_purchases")
     state = st.session_state
+    state.setdefault("inventory_view_mode", "hub")
+    if state.pop("_inventory_stock_next", False):
+        state.inventory_view_mode = "stock"
     _kho_pending = state.get("_kho_quote_replace_pending")
     _inv_panel = state.get("_panel_inv") or ("import" if state.get("import_step") else None)
     if state.get("_pending_unified_po") or state.get("_pending_hub_search_po"):
-        state["_inv_workflow"] = "Nhập/Xuất"
+        state.inventory_view_mode = "in_out"
     elif not _inv_panel and state.get("_gsearch_page") == "Kho hàng":
         if state.get("_gsearch_applied", {}).get("search_pur", 0) < state.get("_gsearch_revision", 0):
-            state["_inv_workflow"] = "Tồn kho"
+            state.inventory_view_mode = "stock"
 
-    if _kho_pending or _inv_panel or state.get("_inv_workflow") in ("Nhập/Xuất", "Kiểm kê"):
+    if (_kho_pending or _inv_panel) and state.inventory_view_mode == "hub":
+        state.inventory_view_mode = "stock"
+    if state.inventory_view_mode != "stock" and "search_pur" in state:
+        state["search_pur"] = state["search_pur"]
+    if state.inventory_view_mode == "hub":
+        for key in ("inv_full_hist", "inv_fit", "inv_full", "inv_wrap", "inv_show_zero"):
+            if key in state:
+                state[key] = state[key]
+        show_hub(st, "inventory_view_mode", [
+            ("stock", f"Tồn kho · `{len(_inv_rows):,} mặt hàng`", True),
+            ("in_out", "Nhập / Xuất", False),
+            ("audit", "Kiểm kê", False),
+        ])
+        return
+
+    def back_to_hub():
+        state.pop("_panel_inv", None)
+        state.pop("import_step", None)
+        state.pop("_kho_quote_replace_pending", None)
+        set_view(st, "inventory_view_mode", "hub")
+
+    st.button("← Quay lại", key="inventory_back_to_hub", on_click=back_to_hub)
+    if _kho_pending or _inv_panel or state.inventory_view_mode != "stock":
         # Streamlit dọn widget ẩn sau rerun. Giữ các tùy chọn của bảng khi đổi màn hình.
         for key in ("inv_full_hist", "inv_fit", "inv_full", "inv_wrap", "inv_show_zero"):
             if key in state:
                 state[key] = state[key]
-    if (_kho_pending or _inv_panel) and "_inv_workflow" in state:
-        state["_inv_workflow"] = state["_inv_workflow"]
     if _kho_pending:
         st.warning(f"⚠️ Báo giá đang làm chưa lưu. Chuẩn bị thay bằng {_kho_pending['po']} · {_kho_pending['customer']} · {len(_kho_pending['stock_ids'])} item; dữ liệu đang làm sẽ bị thay thế.")
         _kcp1, _kcp2 = st.columns([2, 1])
@@ -131,15 +156,9 @@ def render(
             if st.button("Đã xem, ẩn", key="hide_inv_bad"): st.session_state.pop("_inv_bad", None); st.rerun()
 
     if not _inv_panel:
-        nav, actions = action_bar("kho")
-        workflow = nav.radio(
-            "Luồng kho", ("Tồn kho", "Nhập/Xuất", "Kiểm kê"), horizontal=True,
-            key="_inv_workflow", label_visibility="collapsed",
-        )
-        if workflow == "Kiểm kê":
-            actions.button("Mở Master data", key="inv_open_stock_count",
-                           on_click=panel_cb("_pending_nav", "Master data"))
-            st.caption("Mở Master data › 📥 IMPORT › Tồn kho MISA để lập phiếu, xem tồn âm hoặc duyệt kiểm kê.")
+        _, actions = action_bar("kho")
+        if state.inventory_view_mode == "audit":
+            render_inventory_audit(actions)
             return
         with actions:
             with st.popover("Thao tác khác", help="Excel, hồ sơ PO và công cụ quản trị kho"):
@@ -179,7 +198,7 @@ def render(
                     st.button("⚠️ Xóa sạch kho…", key="tool_inv_reset", width="stretch",
                               on_click=panel_cb("_panel_inv", "reset"))
 
-        if workflow == "Nhập/Xuất":
+        if state.inventory_view_mode == "in_out":
             render_unified_po_hub(_inv_rows, expanded=True)   # 20/11 (duyệt): luồng Nhập/Xuất -> hồ sơ PO mở sẵn
             return
 
