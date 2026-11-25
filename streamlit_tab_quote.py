@@ -87,7 +87,7 @@ def _render():
     _q_panel = st.session_state.get("_panel_q")
     _q_shadow = st.session_state.setdefault("_q_widget_keep", {})
     for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct",
-               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales", "q_target_on",
+               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales", "q_target_on", "q_show_replacement",
                "f_ap", "f_unit", "target_pct", "rfq_append", "nk_short", "nk_name", "nk_term",
                "qh_cust", "qh_year", "qh_month",
                *(f"q_cat_default_{mode}" for mode in ("🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ")),
@@ -1148,6 +1148,8 @@ def _render():
         if "TARGET_TYPE_COL" in globals():
             target_on = _z3[2].toggle("Giá target", key="q_target_on",
                                       help="Bật để nhập giá target nội bộ và lưu để tra trong Kho hàng. Tắt để ẩn cột, giá đã nhập vẫn được giữ.")
+        _z3[2].toggle(PO_REPLACEMENT_COL, key="q_show_replacement",
+                      help="Hiện cột mã thay thế dùng khi tạo PO nhà cung cấp. Tắt để ẩn cột và giữ mã đã nhập.")
         params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on), image=bool(image_on), target_on=target_on)
         if image_on and not st.session_state.quote_df.empty:   # Image bật: dòng MỚI (chưa thử) tự lấy ảnh Kho 1 lần; ảnh đã gắn/đã bỏ giữ nguyên
             _qd = st.session_state.quote_df
@@ -1982,8 +1984,7 @@ def _render():
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         if _show_line_costs:
             visible += [c for c in _line_cost_inputs.values() if c not in visible]
-        if view.toggle(PO_REPLACEMENT_COL, key="q_show_replacement",
-                       help="Mã thay thế từng dòng dùng khi tạo PO nhà cung cấp."):
+        if st.session_state.get("q_show_replacement"):
             visible.append(PO_REPLACEMENT_COL)
         quote_first = [c for c in ("Select", "No", "Item code", PO_REPLACEMENT_COL, "Item name", "Specs") if c in visible]
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
