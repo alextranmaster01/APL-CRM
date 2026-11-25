@@ -6668,13 +6668,13 @@ def build_po_standard_wb(customer, po_no, po_date, lines):
 # ============================== DANH SÁCH KHÁCH HÀNG / NCC: FORM MỚI (23/10) ==============================
 # Khách: No | cust_code | short_name | eng_name | vn_name | Address | contact_person | director | phone | fax | tax_code | Province |
 # payment_term | misa_code | is_epe. NCC: như trên với supp_code, không Province / is_epe. Ghép THEO TÊN CỘT (không theo số cột).
-PARTNER_FORM_KH = [("no", "No"), ("cust_code", "cust_code"), ("short_name", "short_name"), ("eng_name", "eng_name"), ("vn_name", "vn_name"),
+PARTNER_FORM_KH = [("no", "No"), ("cust_code", "Mã kín khách hàng"), ("short_name", "short_name"), ("eng_name", "eng_name"), ("vn_name", "vn_name"),
                    ("address_1", "Address"), ("contact_person", "contact_person"), ("director", "director"), ("phone", "phone"), ("fax", "fax"),
                    ("tax_code", "tax_code"), ("province", "Province"), ("payment_term", "payment_term"), ("misa_code", "misa_code"), ("is_epe", "is_epe")]
-PARTNER_FORM_NCC = [(("supp_code" if f == "cust_code" else f), (("supp_code" if f == "cust_code" else h))) for f, h in PARTNER_FORM_KH
+PARTNER_FORM_NCC = [(("supp_code" if f == "cust_code" else f), (("Mã kín nhà cung cấp" if f == "cust_code" else h))) for f, h in PARTNER_FORM_KH
                     if f not in ("province", "is_epe")]
-PARTNER_HEAD = {"no": ["no", "stt"], "cust_code": ["custcode", "customercode", "makin", "makinkhachhang"],
-                "supp_code": ["suppcode", "suppliercode", "makin", "makinncc"], "short_name": ["shortname", "tenviettat", "tenvt", "viettat", "abbreviation"],
+PARTNER_HEAD = {"no": ["no", "stt"], "cust_code": ["custcode", "customercode", "makinkhachhang", "makhachhangmakin", "makhachhang", "makin"],
+                "supp_code": ["suppcode", "suppliercode", "makinnhacungcap", "manhacungcapmakin", "makinncc", "manhacungcap", "mancc", "makin"], "short_name": ["shortname", "tenviettat", "tenvt", "viettat", "abbreviation"],
                 "eng_name": ["engname", "tentienganh", "englishname", "companyname", "tencongtytienganh", "tenvietthuong", "suppliername", "customername", "company"],
                 "vn_name": ["vnname", "tentiengviet", "tencongtytiengviet", "tencongty", "tennhacungcap", "tenncc", "tenkhachhang", "tendoituong"],
                 "address_1": ["address", "address1", "diachi", "diachi1"],
@@ -6683,10 +6683,10 @@ PARTNER_HEAD = {"no": ["no", "stt"], "cust_code": ["custcode", "customercode", "
                 "phone": ["phone", "dienthoai", "sdt", "tel", "sodienthoai", "mobile"], "fax": ["fax"],
                 "tax_code": ["taxcode", "mst", "masothue", "masothuecccdchuho"],
                 "province": ["province", "tinhthanh", "tinhthanhpho", "tinh"], "payment_term": ["paymentterm", "thanhtoan", "dieukhoanthanhtoan"],
-                "misa_code": ["misacode", "mamisa", "manhacungcap", "makhachhang", "madoituong"], "is_epe": ["isepe", "chexuat", "dnchexuat"],
+                "misa_code": ["misacode", "mamisa", "madoituong"], "is_epe": ["isepe", "chexuat", "dnchexuat"],
                 "destination": ["destination", "noigiao"]}
 # Cột chỉ có TÊN (không có cột tên viết tắt, vd file MISA / file NCC 'Supplier'): lấy tên làm gốc rồi tự gợi ý tên viết tắt.
-PARTNER_LABEL = {"no": "No", "cust_code": "Mã kín", "supp_code": "Mã kín", "short_name": "Tên viết tắt", "eng_name": "Tên tiếng Anh",
+PARTNER_LABEL = {"no": "No", "cust_code": "Mã kín khách hàng", "supp_code": "Mã kín nhà cung cấp", "short_name": "Tên viết tắt", "eng_name": "Tên tiếng Anh",
                  "vn_name": "Tên tiếng Việt", "address_1": "Địa chỉ", "address_2": "Địa chỉ 2", "contact_person": "Người liên hệ", "director": "Giám đốc",
                  "phone": "Điện thoại", "fax": "Fax", "tax_code": "MST", "province": "Tỉnh/thành", "payment_term": "Thanh toán", "misa_code": "Mã MISA",
                  "is_epe": "Chế xuất", "destination": "Nơi giao", "_name": "Tên NCC/khách (dùng làm tên viết tắt khi trống)"}
