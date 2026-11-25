@@ -43,7 +43,7 @@ jobs:
       - name: Install Streamlit runtime dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: Check ERP and financial-invariant tests
-        run: python -m pytest tests-erp tests tests-audit -q
+        run: python -m pytest tests-erp tests tests-audit -q --tb=line
 
       - name: Check tests that need pandas (Excel export)
         run: python -m pytest tests-audit/test_period_report_xlsx.py -q -p no:cacheprovider
