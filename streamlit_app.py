@@ -6882,16 +6882,19 @@ def quote_content_sig(recs):
             targets = [(i, safe_str(x.get(TARGET_TYPE_COL)), parse_number(x.get(TARGET_PRICE_COL), 0))
                        for i, x in enumerate(fd)
                        if safe_str(x.get(TARGET_TYPE_COL)) or parse_number(x.get(TARGET_PRICE_COL), 0)]
-            grp.setdefault(safe_str(r.get("history_id")), (forms, targets))
+            replacements = [(i, safe_str(x.get(PO_REPLACEMENT_COL))) for i, x in enumerate(fd)
+                            if safe_str(x.get(PO_REPLACEMENT_COL))]
+            grp.setdefault(safe_str(r.get("history_id")), (forms, targets, replacements))
     def costs(record):
         raw, cfg = cfg_of(record)
         key = (raw, safe_str(record.get("history_id")))
         if key not in cache:
             p = cfg.get("params") or {}
-            forms, targets = grp.get(key[1], ([], []))
+            forms, targets, replacements = grp.get(key[1], ([], [], []))
             cache[key] = (p, json.dumps({"params": {k: parse_number(p.get(k), CIT_DEFAULT if k == "cit" else 0)
                               for k in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "round_step", "vat_out", "nego", "remark", "image", "cit_on_sales", "cit_on_profit")},
-                              "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms, "targets": targets}, sort_keys=True))
+                              "nondeduct": sorted(cfg.get("nondeduct", NONDEDUCT_DEFAULT)), "formulas": forms, "targets": targets,
+                              "replacements": replacements}, sort_keys=True))
         p, signature = cache[key]
         rates = tuple(parse_number(record.get(field), p.get(key, 0)) for field, key in
                       [("end_user_pct", "end"), ("buyer_pct", "buy"), ("import_tax_pct", "tax"),
