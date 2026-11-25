@@ -1900,6 +1900,9 @@ def _render():
                                         "Hàng trong kho": _desc(c["row"], "item_code", "item_name", "specs"), "Giống": f"{c['score'] * 100:.1f}%",
                                         "Ngày giá kho": fmt_dmy(c["date"].isoformat()) if c["date"] else "", "Cách đây": _age(c),
                                         "NCC": safe_str(c["row"].get("supplier_name")),
+                                        "Khách nguồn": safe_str(c["row"].get("customer")),
+                                        "Chứng từ nguồn": safe_str(c["row"].get("po_no")),
+                                        "ID kho": safe_str(c["row"].get("id")),
                                         "Lịch sử khách hàng / PO":quote_sales_history_text(dict(r,__stock_ref=quote_stock_reference(r,c["row"])),history_orders,history_aliases),
                                         "Giá mua (VND)": local_fmt_vnd(_buy(c["row"])) if _buy(c["row"]) > 0 else "chưa có giá"} for i, _, c, r in sim_offers])
                 ed_sim = st.data_editor(df_sim, hide_index=True, width="stretch", disabled=[c for c in df_sim.columns if c != "Đúng item này"],
@@ -1920,8 +1923,9 @@ def _render():
                             if not safe_str(q.at[i, "SKU"]) and safe_str(k.get("sku")): q.at[i, "SKU"] = safe_str(k.get("sku")).upper()
                             old_w = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚠️ Không tìm thấy", "🔎 Giống kho"))]
                             age = (today - c["date"]).days if c["date"] else None
-                            q.at[i, "Cảnh báo"] = " | ".join(old_w + [f"✔️ Data kho ({c['score'] * 100:.0f}%) ngày {fmt_dmy(c['date'].isoformat()) if c['date'] else '?'}"
-                                                              + (f" 🕰️ {age} ngày" if age is not None and age > SIMILAR_KHO_STALE_DAYS else "")])
+                            q.at[i, "Cảnh báo"] = " | ".join(old_w + [
+                                f"Giá tham khảo đã chọn {c['score'] * 100:.1f}% · Kho · PO {safe_str(k.get('po_no'))} · KH {safe_str(k.get('customer'))} · SPECS {safe_str(k.get('specs'))} · ID {safe_str(k.get('id'))} · xác nhận {CURRENT_USER['username']}"
+                                + (f" · {age} ngày" if age is not None and age > SIMILAR_KHO_STALE_DAYS else "")])
                         sim_done.update(dk for i, dk, _, _ in sim_offers if i in picked)
                         st.session_state.quote_df = recalculate_quote_logic(st.session_state.quote_df, params)
                         bump_editor(); st.toast(f"Đã lấy data kho cho {len(picked)} dòng", icon="✔️"); st.rerun()
@@ -1942,8 +1946,8 @@ def _render():
         if opt_rows:
             today = datetime.now().date()
             with st.container(key="card_buyopt"):
-                st.markdown(f"⚖️ **Xác nhận giá mua từ kho cho {len(opt_rows)} mặt hàng**. "
-                            "Giá mới nhất được đề xuất bên dưới; chỉ áp dụng sau khi bạn đồng ý. Có thể bỏ qua để giữ giá đang nhập.")
+                st.markdown(f"⚖️ **Chọn giá mua tham khảo cho {len(opt_rows)} mặt hàng**. "
+                            "Đối chiếu độ tương đồng, SPECS, khách và chứng từ nguồn. Tick một giá cho mỗi dòng cần áp dụng, hoặc bỏ qua để giữ giá đang nhập.")
                 history_orders = fetch_all_rows("db_customer_orders") + load_data("crm_purchases").to_dict("records")
                 history_aliases = fetch_all_rows("crm_item_aliases")
                 def _ph_hist_text(r, o, lk):   # PO khách theo mã; không có -> lịch sử PO/BG tìm theo số nhận dạng (tên khác nhau)
@@ -1990,7 +1994,7 @@ def _render():
                             ws = [w for w in safe_str(q.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚖️", "ℹ️"))]
                             q.at[i, "Cảnh báo"] = " | ".join(ws + [f"✔️ Chọn giá {kho_buy_vnd(o):,.0f} – {safe_str(o.get('supplier_name')) or '?'}" + (f" {d:%d/%m/%Y}" if d else "")])
                             if "_similarity" in o:
-                                q.at[i, "Cảnh báo"] += f" | Tham khảo {o.get('_similarity')}% · {safe_str(o.get('_src'))} · KH {safe_str(o.get('_source_customer'))} · SPECS {safe_str(o.get('_source_specs'))} · ID {safe_str(o.get('_source_id'))} · xác nhận {CURRENT_USER['username']}"
+                                q.at[i, "Cảnh báo"] += f" | Giá tham khảo đã chọn {o.get('_similarity')}% · {safe_str(o.get('_src'))} · Chứng từ {safe_str(o.get('_source_ref'))} · KH {safe_str(o.get('_source_customer'))} · SPECS {safe_str(o.get('_source_specs'))} · ID {safe_str(o.get('_source_id'))} · xác nhận {CURRENT_USER['username']}"
                             opt_done.add(lk)
                         st.session_state.quote_df = recalculate_quote_logic(q, params)
                         bump_editor(); st.toast(f"Đã áp giá cho {len(picks)} dòng", icon="⚖️"); st.rerun()
@@ -2569,7 +2573,18 @@ def _render():
         def _q_save_stock(rows, qno):
             """16/11 anh Alex: LƯU báo giá = lưu luôn giá mua vào Kho (hàng mới / NCC mới / giá mới -> thêm dòng, giá cũ giữ lịch sử). -> (số dòng, No thiếu NCC)"""
             fresh = _read_table("crm_purchases")
-            new, no_ncc, _ = quote_stock_plan(rows, fresh, params.get("rate", 0))
+                new, no_ncc = [], []
+            customer_stock = [p for p in fresh if customer_match(cust_name, p.get("customer"))]
+            for row in rows:
+                referenced = "Giá tham khảo đã chọn " in safe_str(row.get("Cảnh báo"))
+                stock = fresh
+                if referenced:
+                    specs = norm_key(row.get("Specs"))
+                    name = norm_key(row.get("Item name"))
+                    stock = [p for p in customer_stock if norm_key(p.get("specs")) == specs and norm_key(p.get("item_name")) == name]
+                additions, missing, _ = quote_stock_plan([row], stock, params.get("rate", 0))
+                new.extend(additions)
+                no_ncc.extend(missing)
             if not new: return 0, no_ncc
             orders = fetch_all_rows("db_customer_orders") + [p for p in fresh if safe_str(p.get("po_no")) and not safe_str(p.get("note")).startswith("Giá NCC mới")]
             aliases = fetch_all_rows("crm_item_aliases")
@@ -2581,6 +2596,8 @@ def _render():
                        "buying_price_rmb": rmb if rmb > 0 and rate_ > 0 else 0.0, "exchange_rate": rate_ if rmb > 0 and rate_ > 0 else 0.0,
                        "buying_price_vnd": float(buy), "leadtime": safe_str(r.get("Leadtime")), "supplier_name": safe_str(r.get("Supplier")), "note": note,
                        **quote_purchase_context(r, cust_name, orders, aliases)}
+                reference = next((w for w in safe_str(r.get("Cảnh báo")).split(" | ") if w.startswith("Giá tham khảo đã chọn ")), "")
+                if reference: rec["note"] += " · " + reference
                 payloads[kho_sig(rec)] = rec
             db_insert("crm_purchases", list(payloads.values())); _bump("crm_purchases"); clear_data_cache()
             audit("lưu giá mua từ báo giá", "crm_purchases", f"{cust_name} · {qno} · {len(payloads)} dòng")
