@@ -141,10 +141,12 @@ def load(d):
         if ap_vnd == 0: ap_vnd = unit_price
         if is_true(r.get("ocr")): warning = "🔎 OCR – kiểm tra lại" + (" | " + warning if warning else "")
         vpct, tpct, p_cat, q_forms, step = None, None, safe_str((match_hist or {}).get("category")), {}, 0.0
+        replacement = ""
         LP = {"end": "End user %", "buy": "Buyer %", "mgmt": "Quản lý %", "pay": "Payback %"}
         if match_hist:
             try:
                 cfg_h = get_history_payload(match_hist); it = get_history_line(match_hist, match_hist.get("item_code"))
+                replacement = safe_str(it.get("Tên quy đổi"))
                 if cfg_h.get("vat_mode") == "buy" and safe_str(it.get("VAT %")) != "": vpct = to_float(it.get("VAT %"))
                 if safe_str(it.get(TAX_PCT_COL)) != "": tpct = to_float(it.get(TAX_PCT_COL))
                 p_cat = p_cat or safe_str(it.get(CAT_COL))
@@ -165,6 +167,7 @@ def load(d):
             trans = round(to_float(match_hist["transportation"]) / (to_float(match_hist.get('qty', 1)) or 1) * p_qty, 0)
         res_po.append({"warn": warning, "code": safe_str(p_code), "name": safe_str(p_name), "specs": safe_str(p_specs), "qty": float(p_qty),
             "sku": lookup_sku(alias_idx, [p_code] + list((r.get("codes") or {}).values()), eff_cust) or safe_str((match_hist or match_master or {}).get("sku")).upper(),
+            "replacement": replacement,
             "quote_no": safe_str((match_hist or {}).get("quote_no")), "quote_price": (to_float(match_hist.get("unit_price")) if to_float(match_hist.get("unit_price")) > 0 and not (q_unit(match_hist) > 0 and po_px > 0 and abs(to_float(match_hist.get("unit_price")) - po_px) > 0.5 and abs(q_unit(match_hist) - po_px) <= 0.5) else q_unit(match_hist)) if match_hist else None,
             "quote_total": to_float(match_hist.get("total_price_vnd")) if match_hist and safe_str(match_hist.get("total_price_vnd")) != "" else None,
             "category": p_cat if p_cat in PRODUCT_CATS else guess_category({"SKU": safe_str((match_hist or match_master or {}).get("sku"))}),

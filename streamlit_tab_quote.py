@@ -833,6 +833,7 @@ def _render():
                             for i in _sel_lines:
                                 it = full_data[i] if i < len(full_data) else {}
                                 _lines.append({"code": safe_str(it.get("Item code")), "name": safe_str(it.get("Item name")), "specs": safe_str(it.get("Specs")),
+                                               "replacement": safe_str(it.get(PO_REPLACEMENT_COL)),
                                                "qty": local_parse_money(_pick_ed.iloc[i]["Q'ty"]) or local_parse_money(it.get("Q'ty")) or 1.0,
                                                "unit_price": local_parse_money(it.get("Unit price(VND)")),
                                                "codes": ({"code2": safe_str(it.get("Item code 2"))} if safe_str(it.get("Item code 2")) else {}),
@@ -1638,7 +1639,8 @@ def _render():
                 learned = next((x["cat"] for x in find_old_price(_cidx, r)[1] if x.get("cat") in PRODUCT_CATS), "")
                 _qd.at[i, CAT_COL] = learned or guess_category(r, is_service) or cat_default
 
-        ordered_cols = ["Select", *QUOTE_SHEET_LABELS, "Cảnh báo", "__row_id"]
+        ordered_cols = ["Select", *QUOTE_SHEET_LABELS, PO_REPLACEMENT_COL, "Cảnh báo", "__row_id"]
+        if PO_REPLACEMENT_COL not in _qd.columns: _qd[PO_REPLACEMENT_COL] = ""
         if is_service: ordered_cols.append("TNDN(VND)")
         import uuid
         if "__row_id" not in _qd.columns: _qd["__row_id"] = [uuid.uuid4().hex for _ in range(len(_qd))]
@@ -1980,7 +1982,10 @@ def _render():
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         if _show_line_costs:
             visible += [c for c in _line_cost_inputs.values() if c not in visible]
-        quote_first = [c for c in ("Select", "No", "Item code", "Item name", "Specs") if c in visible]
+        if view.toggle(PO_REPLACEMENT_COL, key="q_show_replacement",
+                       help="Mã thay thế từng dòng dùng khi tạo PO nhà cung cấp."):
+            visible.append(PO_REPLACEMENT_COL)
+        quote_first = [c for c in ("Select", "No", "Item code", PO_REPLACEMENT_COL, "Item name", "Specs") if c in visible]
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
         hand = [c for c in (IMAGE_COL, "Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)", *target_columns,
                             "AP price(VND)", "Unit price(VND)", NEGO_COL, "Leadtime", REMARK_COL, CAT_COL) if c in visible]

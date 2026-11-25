@@ -639,11 +639,13 @@ def _render():
                         m_end = round(curr_ap_total * p_end_, 0); m_buy = round(curr_sell_total * p_buy_, 0)
                         m_mgmt = round(curr_sell_total * p_mgmt_, 0)
                         vpct, tpct, q_forms = None, None, {}
+                        replacement = safe_str(r.get("replacement"))
                         p_cat = safe_str((match_hist or {}).get("category"))
                         if match_hist:   # lấy % VAT / % thuế NK / loại hàng của đúng dòng đó trong báo giá (sửa tay từng dòng)
                             try:
                                 cfg_h = get_history_payload(match_hist)
                                 it = get_history_line(match_hist, match_hist.get("item_code"))
+                                if "replacement" not in r: replacement = safe_str(it.get(PO_REPLACEMENT_COL))
                                 if cfg_h.get("vat_mode") == "buy" and safe_str(it.get("VAT %")) != "": vpct = to_float(it.get("VAT %"))
                                 if safe_str(it.get(TAX_PCT_COL)) != "": tpct = to_float(it.get(TAX_PCT_COL))
                                 p_cat = p_cat or safe_str(it.get(CAT_COL))
@@ -670,6 +672,7 @@ def _render():
                             "SKU": lookup_sku(alias_idx, [p_code] + list((r.get("codes") or {}).values()), eff_cust)
                                    or (safe_str((match_hist or match_master or {}).get("sku")).upper()),
                             "Item code": p_code, "Item name": p_name, "SPECS": p_specs, "Q'ty": float(p_qty),
+                            PO_REPLACEMENT_COL: replacement,
                             "Báo giá nguồn": safe_str((match_hist or {}).get("quote_no")),
                             "Giá báo giá(VND)": bg_price,
                             "Total báo giá(VND)": bg_total(match_hist) if match_hist else None,

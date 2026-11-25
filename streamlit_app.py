@@ -9448,7 +9448,8 @@ def quote_vat_out(params):
     return parse_number((params or {}).get("vat_out"), 0)
 REMARK_COL = "Remark"   # 17/11: ghi chú từng dòng gửi khách (nút gạt Remark)
 IMAGE_COL = "Image"     # 18/11: link ảnh SP từng dòng (nút gạt Image) – tự lấy từ Kho hoặc upload tay; bảng + Review + file BG
-QUOTE_EDIT_FIELDS = ["Item code", "Item name", "Specs", "English name for customs", "Tên VAT", "Loại hàng", "ĐVT", "Supplier", "Leadtime",
+PO_REPLACEMENT_COL = "Tên quy đổi"
+QUOTE_EDIT_FIELDS = ["Item code", PO_REPLACEMENT_COL, "Item name", "Specs", "English name for customs", "Tên VAT", "Loại hàng", "ĐVT", "Supplier", "Leadtime",
                      REMARK_COL, TARGET_TYPE_COL, TARGET_PRICE_COL, *QUOTE_PRICE_VARS]
 
 def quote_row_active(row):
@@ -9932,7 +9933,7 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
                     "Mã khách hàng": customer_code, "SKU": safe_str(previous.get("SKU") or incoming.get("SKU")), "Select": is_true(incoming.get("Select"))})
         formulas = dict(previous.get("__formulas")) if isinstance(previous.get("__formulas"), dict) else {}
         for col in QUOTE_EDIT_FIELDS:
-            if col in (TARGET_TYPE_COL, TARGET_PRICE_COL) and col not in incoming:
+            if col in (TARGET_TYPE_COL, TARGET_PRICE_COL, PO_REPLACEMENT_COL) and col not in incoming:
                 continue
             value = incoming.get(col)
             if col == TARGET_PRICE_COL:
@@ -11848,9 +11849,6 @@ def reset_po_workspace():
             st.session_state.pop(key, None)
     st.session_state["po_main_df"] = pd.DataFrame()
     st.session_state["po_upload_ver"] = st.session_state.get("po_upload_ver", 0) + 1
-
-PO_REPLACEMENT_COL = "Tên quy đổi"
-
 
 def supplier_po_export_row(row):
     code = safe_str(row.get(PO_REPLACEMENT_COL))

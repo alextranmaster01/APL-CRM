@@ -61,7 +61,7 @@ export async function loadQuote(no: string, customer: string) {
   let cfg: any = {}; try { cfg = JSON.parse(s(mine[0].config_data) || "{}"); } catch {}
   const st = (v: any) => (v == null || v === 0 || v === "0" ? "" : String(v));
   const full: Row[] = Array.isArray(cfg.full_data) && cfg.full_data.length ? cfg.full_data : [];
-  const lines: Line[] = full.length ? full.map((r) => ({ code: s(r["Item code"]), code2: s(r["Item code 2"]), name: s(r["Item name"]), specs: s(r.Specs), unit: s(r["ĐVT"]), supplier: s(r.Supplier), leadtime: s(r.Leadtime),
+  const lines: Line[] = full.length ? full.map((r) => ({ code: s(r["Item code"]), code2: s(r["Item code 2"]), name: s(r["Item name"]), specs: s(r.Specs), replacement: s(r["Tên quy đổi"]), unit: s(r["ĐVT"]), supplier: s(r.Supplier), leadtime: s(r.Leadtime),
       category: s(r["Loại hàng"]), qty: String(r["Q'ty"] ?? 1), rmb: st(r["Buying price(RMB)"]), rate: st(r["Exchange rate"]), buyVnd: toFloat(r["Buying price(RMB)"]) ? "" : st(r["Buying price(VND)"]),
       ap: st(r["AP price(VND)"]), price: st(r["Unit price(VND)"]), tax: s(r["Thuế NK %"]), vatPct: s(r["VAT %"]), end: s(r["End user %"]), buyer: s(r["Buyer %"]), mgmt: s(r["Quản lý %"]), pay: s(r["Payback %"]),
       ...(s(r["Ship/dòng"]) ? { ship: s(r["Ship/dòng"]) } : {}), ...withFormulas(r) }))

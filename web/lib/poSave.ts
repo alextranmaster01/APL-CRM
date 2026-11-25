@@ -29,7 +29,7 @@ const eta = (lt: any) => ddmmyyyy(addDays(vnNow(), leadtimeDays(lt)));
 const maxEta = (lts: any[]) => ddmmyyyy(addDays(vnNow(), Math.max(0, ...lts.map(leadtimeDays))));
 const followKey = (r: Row, n: number) => createHash("sha1").update([normKey(r.po_no), normKey(r.customer), s(r.po_date), normKey(r.item_code), normKey(r.item_name), String(n)].join("|")).digest("hex").slice(0, 20);
 
-export type PoLine = Line & { replacement?: string };
+export type PoLine = Line;
 export type PoIn = { poNo: string; customer: string; quoteNo: string; params: Params; lines: PoLine[]; salesOnly?: boolean; nccOnly?: boolean; poDate?: string; overwrite?: boolean; srcQuotes?: string[] };
 
 async function upsertTracking(po: string, partner: string, type: "KH" | "NCC", status: string, e: string) {

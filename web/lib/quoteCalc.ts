@@ -4,7 +4,7 @@ import { toFloat } from "./num";
 
 export type Params = { end: number; buy: number; tax: number; vat: number; pay: number; mgmt: number; trans: number; rate: number; cit: number; round_step: number };
 export const DEFAULT_PARAMS: Params = { end: 0, buy: 0, tax: 0, vat: 0, pay: 0, mgmt: 0, trans: 0, rate: 0, cit: 20, round_step: 0 };
-export type Line = { code: string; code2?: string; note?: string; name: string; specs: string; unit: string; supplier: string; leadtime: string; category: string;
+export type Line = { code: string; code2?: string; note?: string; replacement?: string; name: string; specs: string; unit: string; supplier: string; leadtime: string; category: string;
   qty: string; rmb: string; rate: string; buyVnd: string; ap: string; price: string; tax: string; vatPct: string; end: string; buyer: string; mgmt: string; pay: string; ship?: string;
   logo?: string; customs?: string };   // logo / customs: PO khách – Có logo? + phương án khai báo HQ (poLogo.ts)   // ship: tiền vận chuyển riêng dòng (Quản lý PO), trống = ô chung
 export const emptyLine = (): Line => ({ code: "", name: "", specs: "", unit: "", supplier: "", leadtime: "2-4WKS", category: "", qty: "1", rmb: "", rate: "", buyVnd: "", ap: "", price: "", tax: "", vatPct: "", end: "", buyer: "", mgmt: "", pay: "" });
