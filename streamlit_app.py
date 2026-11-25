@@ -10892,7 +10892,6 @@ def _gs_pick(kind, val):
     st.session_state[key] = val
     if kind == "cust": st.session_state["_po_filters_reset_next"] = True
     if kind == "serial": st.session_state["_repair_list_next"] = True
-    if kind == "item": st.session_state["_inventory_stock_next"] = True
     st.session_state["_pending_nav"] = page
 
 def _gs_business_hits(q):
@@ -10922,8 +10921,6 @@ def _gs_open_record(hit):
     for k in (st.session_state.get("_page_search_keys") or {}).get(page, {}): st.session_state[k] = query
     if page == "Dự án":
         st.session_state.update(_prj_list_next=True, prj_q=query)
-    if page == "Kho hàng":
-        st.session_state.update(_inventory_stock_next=True, search_pur=query)
     if page == "Giao nhận & sửa chữa":
         st.session_state.update(_repair_list_next=True, repair_search=query)
     if page == "Quản lý PO":
@@ -14988,14 +14985,6 @@ if t1:
     )
 
 # --- TAB 2: KHO HÀNG (FINAL FIX: FORCE TYPE CASTING) ---
-def render_inventory_audit(actions):
-    if "Master data" in NAV_PAGES:
-        render_stock_count()
-    else:
-        actions.button("Mở Master data", key="inv_open_stock_count", disabled=True)
-        st.info("Kiểm kê kho cần quyền truy cập Master data.")
-
-
 if t2:
     from streamlit_tab_inventory import render as _render_inventory_tab
     _render_inventory_tab(
@@ -15070,7 +15059,6 @@ if t2:
         rename_err=rename_err,
         render_auto_images=render_auto_images,
         render_unified_po_hub=render_unified_po_hub,
-        render_inventory_audit=render_inventory_audit,
         safe_str=safe_str,
         search_box=search_box,
         sec=sec,
