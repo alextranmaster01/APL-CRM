@@ -553,7 +553,7 @@ def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False)
     st.caption(hint)
     view = (df.iloc[[cur]] if cur is not None else df).copy()
     view.insert(0, 'Chọn', cur is not None)
-    ed = st.data_editor(style(view) if style else view, hide_index=True, width='stretch', key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
+    ed = st.data_editor(style(view) if style else view, hide_index=True, width='stretch', height=min(520, 42 * (len(view) + 1) + 24), key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
                         column_config={'Chọn': st.column_config.CheckboxColumn('Chọn', width=44), **_money_cfg(st, [c for c in money_cols if c in df]), **(cfg or {})})
     ticked = [int(i) for i, v in zip(view.index, ed['Chọn']) if v]
     new = (cur if cur in ticked else None) if cur is not None else (ticked[0] if ticked else None)
