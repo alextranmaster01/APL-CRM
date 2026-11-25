@@ -1,3 +1,4 @@
+from crm_action_hub import route_focus, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -53,6 +54,7 @@ def render(
     pn_parse,
     po_delete_btn,
     po_follow_rows,
+    po_follow_groups,
     po_key,
     po_pick_one,
     po_register_key,
@@ -63,6 +65,7 @@ def render(
     render_bbgh,
     render_customs_decl,
     render_po_follow,
+    render_po_follow_sync,
     render_qc,
     render_shipments,
     safe_str,
@@ -88,7 +91,41 @@ def render(
     vn_now,
     workflow_focus_selection,
 ):
-    if st.session_state.get("_po_tracking_number"):
+    state = st.session_state
+    state.setdefault("tracking_view_mode", "hub")
+    focus = state.get("_workflow_focus") or one_job()
+    target = {"follow": "countdown", "bbgh": "countdown", "tracking": "active",
+              "customs": "customs", "qc": "customs"}.get(focus.get("kind"))
+    route_focus(st, "tracking_view_mode", focus, target)
+    number = state.get("_po_tracking_number")
+    if number and state.get("_tracking_lookup_seen") != number:
+        state._tracking_lookup_seen = number
+        state.tracking_view_mode = "active"
+    if not number:
+        state.pop("_tracking_lookup_seen", None)
+    mode = state.tracking_view_mode
+    left, right = st.columns([3, 1])
+    if mode != "hub":
+        left.button("← Quay lại", key="tracking_back_to_hub", on_click=set_view,
+                    args=(st, "tracking_view_mode", "hub"))
+    with right:
+        render_po_follow_sync()
+    if mode == "hub":
+        rows, error = po_follow_rows()
+        if error:
+            badge = ""
+        else:
+            pending = [group for group in po_follow_groups(rows) if group["pending"]]
+            overdue = sum(group["level"] == "overdue" for group in pending)
+            badge = f" · `{len(pending)} PO cần giao · {overdue} quá hạn`"
+        show_hub(st, "tracking_view_mode", [
+            ("countdown", "Đếm ngược giao hàng" + badge, True),
+            ("active", "Theo dõi (Active)", False),
+            ("customs", "Kiện hàng & HQ", False),
+        ])
+        return
+
+    if mode == "active" and number:
         _pc = st.session_state["_po_tracking_customer"]
         _pn = st.session_state["_po_tracking_number"]
         st.info(f"Đang tra cứu PO {_pn} · {_pc}. Các bảng Tracking bên dưới vẫn có bộ lọc riêng.")
@@ -98,26 +135,13 @@ def render(
         if _related: st.dataframe(po_stage_style(pd.DataFrame(_related), ("po_no",), legend="trk"), hide_index=True, width="stretch")
         else: st.caption("PO này chưa có bản Tracking.")
         if st.button("Đóng tra cứu PO", key="po_tracking_close"):
-            st.session_state.pop("_po_tracking_number", None); st.session_state.pop("_po_tracking_customer", None); st.rerun()
+            st.session_state.pop("_po_tracking_number", None); st.session_state.pop("_po_tracking_customer", None); rerun_local(st)
     with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
         sec("TRACKING · GIAO HÀNG", "Theo dõi đơn hàng", page=True,
             help="Đang theo dõi: cập nhật trạng thái giao, ETA, ảnh bằng chứng (bắt buộc khi Delivered). Thanh toán & xuất HĐ: trang Hóa đơn & Chứng từ "
                  "(hạn TT tự tính theo payment term). Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự rời Tracking; xem lại ở Quản lý PO › ✅ Hoàn tất.")
     _focus = st.session_state.get("_workflow_focus") or {}
-    # UX B (06/11): bỏ khối cảnh báo lặp ở đầu Tracking – mọi cảnh báo nằm ở "Việc của tôi" (1 nơi duy nhất)
-    _tk_labels = ["⏱️ ĐẾM NGƯỢC GIAO HÀNG", "📦 THEO DÕI (ACTIVE)", "🚛 KIỆN HÀNG & HQ"]   # 15/11: bỏ Lịch sử → Quản lý PO › ✅ Hoàn tất; tiền đã thu → Hóa đơn › Thanh toán
-    _tk_default = (_tk_labels[0] if _focus.get("kind") in ("follow", "bbgh") else
-                   _tk_labels[2] if _focus.get("kind") in ("customs", "qc") else
-                   _tk_labels[1] if _focus.get("kind") == "tracking" else None)
-    _oj_t = one_job() if one_job().get("kind") in ("tracking", "follow", "customs", "qc") else {}
-    if _oj_t:   # CHẾ ĐỘ 1 VIỆC: chỉ hiện đúng 1 khung xử lý, các tab khác ẩn hẳn
-        _want = {"follow": 0, "tracking": 1, "customs": 2, "qc": 2}[_oj_t["kind"]]
-        st.markdown('<style>[class*="st-key-onejob_hide_"]{display:none!important}</style>', unsafe_allow_html=True)
-        _tk_boxes = [st.container(key=f"onejob_hide_{i}") if i != _want else st.container(border=True) for i in range(3)]
-        t5_0, t5_1, t5_ship = _tk_boxes
-    else:
-        t5_0, t5_1, t5_ship = st.tabs(_tk_labels, default=_tk_default)
-    with t5_ship:   # 16/11 anh Alex: 5 thanh full chiều ngang → 1 hàng nút gọn ▾/▴ (fold_row); mỗi mục vẫn tự ẩn/hiện, không expander lồng.
+    if mode == "customs":
         _customs_focus = _focus.get("kind") == "customs"
         _hq = "Invoice(HQ)" in _role_pages
         _fr = fold_row("tracking_ship")
@@ -149,12 +173,14 @@ def render(
             except Exception as _hs_err:
                 st.error("Không mở được Gợi ý mã HS: " + str(_hs_err)[:200])
         if _o_qc: render_qc()
-    with t5_0:   # 16/11: danh sách PO đến hạn mở sẵn (rule 16/11: danh sách mặc định hiện đủ), biên bản giao là nút cùng hàng
+        return
+    if mode == "countdown":
         _fr0 = fold_row("tracking_follow")
         _o_fol = _erp_section_fold("⏱️ Danh sách PO đến hạn / đếm ngược", "tracking_follow", expanded=True, box=_fr0, short="⏱️ PO đến hạn")
         _o_bb = _erp_section_fold("🚚 Tạo biên bản giao (in cho khách ký)", "tracking_bbgh", expanded=_focus.get("kind") == "bbgh", box=_fr0, short="🚚 Biên bản giao")
         if _o_fol: render_po_follow()
         if _o_bb: render_bbgh()
+        return
 
     def sv_fetch_data(table_name):
         try: return pd.DataFrame(fetch_all_rows(table_name))
@@ -256,7 +282,7 @@ def render(
                     if safe_str(_r.get(_k)) in pos: out.setdefault(safe_str(_r.get(_k)), []).append(po_row_text(_r))
         return {k: " ".join(v) for k, v in out.items()}
 
-    with t5_1:   # 16/11 anh Alex: 2 ô tìm → 1 ô 🔍 chung; bảng full khung có ▴/▾ ẩn hiện; tick 1 dòng → form cập nhật (PO NCC kèm nhận hàng) ngay dưới bảng
+    with st.container():
         _fr1 = fold_row("tracking_active")
         with _fr1: _trk_q = search_box("trk_q", "PO khách / PO NCC / part no / name / specs / mã đơn / bill")   # 16/11 anh Alex: chỉ dùng 🔍 chung góc trên phải, không ô tìm riêng; chip 🔍 chữ ✕ cùng hàng nút
         _o_tbl = _erp_section_fold(("Ẩn" if st.session_state.get("_erp_section_tracking_table", True) else "Hiện") + f" bảng PO · {len(df_track_active)}", "tracking_table", expanded=True, box=_fr1)
@@ -328,7 +354,7 @@ def render(
                             ". Kiểm tra Trạng thái, ETA và bằng chứng bên dưới; chỉ bấm **💾 LƯU TRẠNG THÁI** sau khi đã xác minh.")
                 st.markdown(f'<span class="crm-eyebrow">CẬP NHẬT · {_esc(sel_po)}</span>', unsafe_allow_html=True)
                 if not _o_tbl and st.button("✖ Bỏ chọn", key="trk_unpick_hidden", help="Bảng đang ẩn: bỏ PO đang chọn"):
-                    _trk_unpick(); st.rerun()
+                    _trk_unpick(); rerun_local(st)
                 curr = df_track_active[df_track_active['po_no'] == sel_po].iloc[0]
                 otype = safe_str(curr.get("order_type"))
                 st.caption(f"Loại **{otype}** · Hạn giao **{curr.get('HẠN GIAO')}** · Tiền {curr.get('TRANG_THAI_TIEN')}")

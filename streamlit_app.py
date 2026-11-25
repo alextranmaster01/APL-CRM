@@ -15722,6 +15722,30 @@ def render_delivery_batch_preview(rows):
             except Exception as e:
                 st.error(f"Chưa xác nhận giao hàng: {str(e)[:300]}")
 
+def render_po_follow_sync():
+    if st.session_state.get("_pf_msg"): st.toast(st.session_state.pop("_pf_msg"), icon="✅")
+    with st.popover("⟳ Đồng bộ PO", help="Lấy PO mới từ file theo dõi PO (Google Sheet / Excel)"):
+        link = st.text_input("Link Google Sheet / Drive", value=safe_str(st.secrets.get("po_follow_sheet", "")) if hasattr(st, "secrets") else "",
+                             placeholder=PO_FOLLOW_SHEET, key="pf_link") or PO_FOLLOW_SHEET
+        c1, c2 = st.columns(2)
+        win = c1.number_input("Lấy PO trong (ngày gần nhất)", 1, 365, FOLLOW_WINDOW_DAYS, key="pf_win")
+        lead = c2.number_input("Hạn giao = ngày PO +", 1, 365, FOLLOW_LEAD_DAYS, key="pf_lead")
+        up = st.file_uploader("Hoặc file Excel", type=["xlsx", "xlsm"], key="pf_up")
+        if st.button("⟳ Đồng bộ ngay", key="btn_pf_sync", type="primary", width="stretch"):
+            data, e = (up.getvalue(), "") if up else fetch_google_sheet_xlsx(link)
+            if not data: st.error(e)
+            else:
+                try:
+                    with st.spinner("Đang đọc file PO…"):
+                        lines, info = read_po_follow(data, int(win), int(lead))
+                        n_ins, n_upd = follow_save_lines(lines, po_follow_rows()[0])
+                    st.session_state["_pf_msg"] = (f"Đồng bộ xong: {len(lines)} dòng PO trong {int(win)} ngày gần nhất "
+                                                   f"({', '.join(f'{s}: {n}' for s, n in info['sheets']) or 'không có sheet tháng phù hợp'}) · "
+                                                   f"thêm mới {n_ins} · cập nhật {n_upd}" + (f" · {info['no_date']} dòng thiếu ngày PO" if info["no_date"] else ""))
+                    rerun_local(st)
+                except Exception as ex: st.error(f"Không đọc được file PO: {str(ex)[:300]}")
+
+
 def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
@@ -15734,27 +15758,6 @@ def render_po_follow():
                  f"Chọn số PO để xem item và cập nhật giao hàng; giao sau hạn app ghi rõ trễ bao nhiêu ngày.")
     with sync:
         q = search_box("pf_q", "Tìm PO, khách, mã, tên hàng…", width=260)
-        with st.popover("⟳ Đồng bộ PO", help="Lấy PO mới từ file theo dõi PO (Google Sheet / Excel)"):
-            link = st.text_input("Link Google Sheet / Drive", value=safe_str(st.secrets.get("po_follow_sheet", "")) if hasattr(st, "secrets") else "",
-                                 placeholder=PO_FOLLOW_SHEET, key="pf_link") or PO_FOLLOW_SHEET
-            c1, c2 = st.columns(2)
-            win = c1.number_input("Lấy PO trong (ngày gần nhất)", 1, 365, FOLLOW_WINDOW_DAYS, key="pf_win")
-            lead = c2.number_input("Hạn giao = ngày PO +", 1, 365, FOLLOW_LEAD_DAYS, key="pf_lead")
-            up = st.file_uploader("Hoặc file Excel", type=["xlsx", "xlsm"], key="pf_up")
-            if st.button("⟳ Đồng bộ ngay", key="btn_pf_sync", type="primary", width="stretch"):
-                data, e = (up.getvalue(), "") if up else fetch_google_sheet_xlsx(link)
-                if not data: st.error(e)
-                else:
-                    try:
-                        with st.spinner("Đang đọc file PO…"):
-                            lines, info = read_po_follow(data, int(win), int(lead))
-                            n_ins, n_upd = follow_save_lines(lines, rows)
-                        st.session_state["_pf_msg"] = (f"Đồng bộ xong: {len(lines)} dòng PO trong {int(win)} ngày gần nhất "
-                                                       f"({', '.join(f'{s}: {n}' for s, n in info['sheets']) or 'không có sheet tháng phù hợp'}) · "
-                                                       f"thêm mới {n_ins} · cập nhật {n_upd}" + (f" · {info['no_date']} dòng thiếu ngày PO" if info["no_date"] else ""))
-                        st.rerun()
-                    except Exception as ex: st.error(f"Không đọc được file PO: {str(ex)[:300]}")
-    if st.session_state.get("_pf_msg"): st.toast(st.session_state.pop("_pf_msg"), icon="✅")
     if st.session_state.get("_follow_err"):
         st.caption(f"⚠️ PO vừa xác nhận chưa vào được bảng đếm ngược: {st.session_state.pop('_follow_err')}")
     if err:
@@ -16037,6 +16040,8 @@ if t5:
         render_bbgh=render_bbgh,
         render_customs_decl=render_customs_decl,
         render_po_follow=render_po_follow,
+        render_po_follow_sync=render_po_follow_sync,
+        po_follow_groups=po_follow_groups,
         render_qc=render_qc,
         render_shipments=render_shipments,
         safe_str=safe_str,
