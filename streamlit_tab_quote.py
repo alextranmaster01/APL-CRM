@@ -82,23 +82,109 @@ def _render():
     global valid_cols, vals, vat_on, vat_out, vat_rate, view, visible, w
     global warning, warranty, wb, why, widths, workspace, ws, x
     global xlsx_buffer
-    # 16/11 anh Alex: sang tab khác rồi quay lại KHÔNG mất lựa chọn đang làm (Streamlit xoá state của ô không hiện ở trang khác
-    # -> trước đây 'Import Excel' tự về 'Nhập tay' và bảng đang điền biến mất). Giữ bản sao, quay lại thì trả về.
-    _q_panel = st.session_state.get("_panel_q")
-    _q_shadow = st.session_state.setdefault("_q_widget_keep", {})
-    for _k in ("q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_round", "q_full_cols", "input_vat", "q_nondeduct",
-               "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales", "q_target_on", "q_show_replacement",
-               "f_ap", "f_unit", "target_pct", "rfq_append", "nk_short", "nk_name", "nk_term",
-               "qh_cust", "qh_year", "qh_month",
-               *(f"q_cat_default_{mode}" for mode in ("🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ")),
-               *(f"input_{field}" for field in ("end", "buy", "tax", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr"))):
-        if _k in st.session_state:
-            _q_shadow[_k] = st.session_state[_k]
-            _is_filter = _k in ("qh_cust", "qh_year", "qh_month")
-            _hidden = (not _q_panel or bool(st.session_state.get("qh_sel"))) if _is_filter else bool(_q_panel)
-            if _hidden: st.session_state[_k] = st.session_state[_k]
+    state = st.session_state
+    QUOTE_MODES = ["🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ"]
+    manual = "✍️ Nhập tay"
+    sources = (manual, "📥 Import Excel/CSV")
+    draft_owner = CURRENT_USER.get("username", "")
+    filters = ("qh_cust", "qh_year", "qh_month")
+    cost_fields = ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr")
+    _draft_inputs = ("f_ap", "f_unit", "target_pct", "q_round", "q_nondeduct",
+                     *(f"input_{key}" for key in cost_fields))
+    editor_widgets = (
+        "q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_full_cols", "input_vat",
+        "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales",
+        "q_target_on", "q_show_replacement", "rfq_append", "nk_short", "nk_name", "nk_term",
+        *(f"q_cat_default_{mode}" for mode in QUOTE_MODES), *_draft_inputs,
+    )
+    _q_shadow = state.setdefault("_q_widget_keep", {})
+
+    def go(view, editor_back=None):
+        state.quote_view_mode = view
+        if editor_back is not None:
+            state.quote_editor_back = editor_back
+
+    def record_mode(value):
+        return QUOTE_MODES[1] if norm_key(value) in ("service", "suachua", norm_key(QUOTE_MODES[1])) else QUOTE_MODES[0]
+
+    def history_metadata(rows):
+        kind = ""
+        categories = set()
+        for row in rows:
+            category = safe_str(row.get("category"))
+            if category:
+                categories.add(category)
+            raw_config = row.get("config_data")
+            try:
+                config = json.loads(raw_config) if isinstance(raw_config, str) else raw_config
+            except ValueError:
+                config = None
+            config = config if isinstance(config, dict) else {}
+            kind = kind or safe_str(config.get("quote_type") or row.get("quote_type"))
+            for item in config.get("full_data") or []:
+                if isinstance(item, dict) and (category := safe_str(item.get(CAT_COL))):
+                    categories.add(category)
+        kind_label = {
+            "new": "Hàng mới", "hangmoi": "Hàng mới",
+            "service": "Sửa chữa & Dịch vụ", "suachuadichvu": "Sửa chữa & Dịch vụ",
+            "suachua": "Sửa chữa & Dịch vụ",
+        }.get(norm_key(kind), "Chưa rõ")
+        return kind_label, ", ".join(sorted(categories, key=str.casefold)) or "Chưa phân loại"
+
+    def reset_editor(mode):
+        # Detach the previous editor from its saved drafts. The queue and database
+        # retain their draft keys so a new quotation cannot overwrite them.
+        reset_keys = (*editor_widgets, *(f"pct_{field}" for field in cost_fields),
+                      "_pending_q_cust", "_pending_q_no", "_pending_q_entity", "_pending_q_warranty",
+                      "_q_cfg_cust", "_q_costs_active", "_q_tax_seen", "_q_restore_costs", "_q_reset_source",
+                      "_q_entry_context", "_draft_saved_hash", "_skip_draft_once", "_quote_browser_recovery",
+                      "_quote_project", "_quote_kho_origin", "quote_code_labels", "loaded_quote_id",
+                      "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg")
+        for key in reset_keys:
+            state.pop(key, None)
+            _q_shadow.pop(key, None)
+        _q_shadow.pop("rfq_upload", None)
+        for key in (f"_quote_cost_profile_{mode}", f"_manual_input_{mode}", f"_quote_store_{mode}"):
+            state.pop(key, None)
+        for source in sources:
+            state.pop(f"_draft_key_{mode}_{source}", None)
+            state.pop(f"_q_workspace_{mode}_{source}", None)
+        for key in ("editor_ver", "rfq_upload_ver", f"q_man_ver_{mode}"):
+            state[key] = state.get(key, 0) + 1
+        state.update(quote_mode=mode, _active_quote_mode=mode, quote_df=pd.DataFrame(),
+                     q_input_source=manual, show_review=False, _q_loaded_workspace=True)
+
+    def start_new(mode):
+        reset_editor(mode)
+        clear_quote_history_selection()
+        go("editor", "select_type")
+
+    state.setdefault("quote_view_mode", "hub")
+    if state.pop("_panel_q", None):   # Links from other tabs and the save workflow.
+        go("history")
+    inbound = state.get("_kho_to_quote") or state.get("_prj_to_quote")
+    if inbound and state.get("_q_inbound_opened") != inbound:
+        reset_editor(QUOTE_MODES[0])
+        state["_pending_q_cust"] = inbound.get("customer", "")
+        state["_q_inbound_opened"] = inbound
+        go("editor", "hub")
+    elif not inbound:
+        state.pop("_q_inbound_opened", None)
+    view_mode = state.quote_view_mode
+    _q_panel = view_mode == "history"
+    quote_mode = record_mode(state.get("quote_mode", QUOTE_MODES[0]))
+    is_service = quote_mode == QUOTE_MODES[1]
+    state.setdefault("quote_df", pd.DataFrame())
+
+    # Preserve widgets while their view is hidden or another CRM tab is open.
+    for _k in (*editor_widgets, *filters):
+        if _k in state:
+            _q_shadow[_k] = state[_k]
         elif _k in _q_shadow:
-            st.session_state[_k] = _q_shadow[_k]
+            state[_k] = _q_shadow[_k]
+        if _k in state:
+            state[_k] = state[_k]
+
     # --- A. CÁC HÀM HỖ TRỢ NỘI BỘ ---
     def local_parse_money(val):
         # Hiểu cả cách gõ VN: 500.000 / 1.234.567,5 / 12,5 / 500k / 1,5tr
@@ -169,70 +255,34 @@ def _render():
     def recalculate_quote_logic(df, params):
         return quote_calculate(df, params)
 
-    if 'quote_df' not in st.session_state: st.session_state.quote_df = pd.DataFrame()
+    def browser_scope(mode):
+        return sha256(f"{draft_owner}\0{mode}".encode()).hexdigest()
 
-    # --- 2 MẢNG BÁO GIÁ (theo workflow): Hàng mới / Sửa chữa & Dịch vụ. Mỗi mảng giữ bảng tính riêng ---
-    QUOTE_MODES = ["🆕 HÀNG MỚI", "🔧 SỬA CHỮA & DỊCH VỤ"]
-    _q_title = st.container()
-    url_restore("quote_mode", QUOTE_MODES)
-    if _q_panel:
-        quote_mode = st.session_state.get("quote_mode", QUOTE_MODES[0])
-        if "quote_mode" in st.session_state:
-            st.session_state["quote_mode"] = quote_mode
-    else:
-        qh_l, qh_r = action_bar("quote")
-        quote_mode = qh_l.radio("Loại báo giá", QUOTE_MODES, horizontal=True, key="quote_mode", label_visibility="collapsed")
-        with qh_r:
-            st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=panel_cb("_panel_q", "history"), help="Tìm, mở lại, sửa báo giá đã lưu")
-            _slot_drafts = st.container(horizontal=True, width="content")
-            _q_more = st.popover("⋯ Thao tác khác")
-    is_service = quote_mode == QUOTE_MODES[1]
-    with _q_title:
-        sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Lịch sử báo giá" if _q_panel else "Soạn thảo báo giá", page=True,
-            help=("Sửa chữa & Dịch vụ: thêm từng hạng mục (nhân công, vật tư, dịch vụ…) và tự nhập giá vốn (VND)." if is_service else
-                  "Chọn khách → import RFQ hoặc thêm hạng mục → đặt giá bằng công thức / % lãi mục tiêu → Lưu lịch sử / Xuất báo giá. "
-                  "Bảng tự lưu nháp; bấm 🗂 Lịch sử báo giá để tìm báo giá đã lưu."))
-    prev_mode = st.session_state.get("_active_quote_mode", QUOTE_MODES[0])
-    if prev_mode != quote_mode:
-        old_source = st.session_state.get("q_input_source", "✍️ Nhập tay")
-        st.session_state[f"_q_workspace_{prev_mode}_{old_source}"] = st.session_state.quote_df.copy()
-        st.session_state[f"_q_entry_source_{prev_mode}"] = old_source
-        new_source = st.session_state.get(f"_q_entry_source_{quote_mode}", "✍️ Nhập tay")
-        st.session_state["q_input_source"] = new_source
-        st.session_state[f"_quote_store_{prev_mode}"] = st.session_state.quote_df
-        st.session_state.quote_df = st.session_state.get(f"_q_workspace_{quote_mode}_{new_source}", st.session_state.get(f"_quote_store_{quote_mode}", pd.DataFrame())).copy()
-        st.session_state.show_review = False
-        profile = st.session_state.get(f"_quote_cost_profile_{quote_mode}")
-        if profile:
-            quote_restore_costs(profile)
-    st.session_state._active_quote_mode = quote_mode
-
-    # --- BẢN NHÁP (tự động lưu) ---
-    _draft_inputs = ("f_ap", "f_unit", "target_pct", "q_round", "q_nondeduct",
-                     *(f"input_{key}" for key in ("end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit", "hqm", "vatr")))
-    draft_owner = CURRENT_USER.get("username", "")
-    draft_scope = sha256(f"{draft_owner}\0{quote_mode}".encode()).hexdigest()
-    if "_quote_draft_queue" not in st.session_state:
-        st.session_state["_quote_draft_queue"] = DraftQueue()
-    draft_queue = st.session_state["_quote_draft_queue"]
-    draft_writer = st.session_state.setdefault("_quote_draft_writer", uuid4().hex)
+    draft_scope = browser_scope(quote_mode)
+    if "_quote_draft_queue" not in state:
+        state["_quote_draft_queue"] = DraftQueue()
+    draft_queue = state["_quote_draft_queue"]
+    draft_writer = state.setdefault("_quote_draft_writer", uuid4().hex)
     recovery_key = "_quote_browser_recovery"
-    browser_result = None
-    if not _q_panel or st.session_state.get(f"_quote_browser_remove_{draft_scope}"):
-        browser_result = browser(
-            scope=draft_scope, remove=st.session_state.get(f"_quote_browser_remove_{draft_scope}"),
-            key=f"quote_browser_restore_{draft_scope}", default=None,
-        ) if st.__version__ == "1.52.1" else {"unavailable": True}
+
+    def draft_browser(mode):
+        scope = browser_scope(mode)
+        return browser(scope=scope, remove=state.get(f"_quote_browser_remove_{scope}"),
+                       key=f"quote_browser_restore_{scope}", default=None
+                       ) if st.__version__ == "1.52.1" else {"unavailable": True}
+
+    browser_result = draft_browser(quote_mode) if view_mode == "editor" else None
+    draft_slot = quote_draft_slot(quote_mode)
 
     def draft_key():
         return st.session_state.setdefault(quote_draft_slot(quote_mode), uuid4().hex[:12])
 
-    def remove_quote_draft(k):
+    def remove_quote_draft(k, mode=quote_mode):
         draft_queue.forget(k)
         st.session_state.pop(f"_quote_draft_ack_{k}", None)
         supabase.table("crm_quote_drafts").delete().eq("draft_key", k).execute()
         _bump("crm_quote_drafts")
-        st.session_state[f"_quote_browser_remove_{draft_scope}"] = k
+        st.session_state[f"_quote_browser_remove_{browser_scope(mode)}"] = k
 
     def delete_draft():
         k = st.session_state.pop(quote_draft_slot(quote_mode), None)
@@ -242,81 +292,188 @@ def _render():
             except Exception:
                 st.session_state["_quote_draft_delete_failed"] = True
 
-    def _open_draft(d, toast="", recovery=None):
-        data = json.loads(d.get("data") or "{}")
-        draft_queue.forget(d["draft_key"])
-        if "updated_at" in d:
-            draft_queue.revisions[d["draft_key"]] = d["updated_at"]
-        st.session_state[recovery_key] = recovery
-        st.session_state.quote_df = pd.DataFrame(data.get("rows", []))
+    def _open_draft(d, recovery=None):
+        try:
+            data = json.loads(d.get("data") or "{}")
+        except (ValueError, TypeError):
+            st.error("Không đọc được nội dung bản nháp.")
+            return
+        mode = record_mode(d.get("quote_mode") or data.get("mode"))
+        reset_editor(mode)
+        key = d["draft_key"]
+        pending = key in draft_queue.pending
+        if not pending:
+            draft_queue.forget(key)
+            if "updated_at" in d:
+                draft_queue.revisions[key] = d["updated_at"]
+        state[recovery_key] = recovery
+        state.quote_df = pd.DataFrame(data.get("rows", []))
         quote_restore_costs(data)
-        st.session_state["_pending_q_no"] = data.get("quote_no", "")
-        for _k in ("entity", "warranty"):
-            if _k in data: st.session_state[f"_pending_q_{_k}"] = data[_k]
-        st.session_state["_pending_q_cust"] = data.get("customer", "")
-        st.session_state["_q_cfg_cust"] = data.get("customer", "")
-        for key, value in (data.get("inputs") or {}).items():
-            if key in _draft_inputs:
-                st.session_state[key] = value
-        if data.get("input_source") and data["input_source"] != st.session_state.get("q_input_source"):
-            st.session_state["_q_reset_source"] = data["input_source"]; st.session_state["_q_loaded_workspace"] = True
-        st.session_state[f"_draft_key_{quote_mode}_{data.get('input_source') or st.session_state.get('q_input_source', '✍️ Nhập tay')}"] = d["draft_key"]
-        st.session_state["_skip_draft_once"] = recovery is None
-        st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-        if toast: st.session_state["_q_match_msg"] = toast
+        state["_pending_q_no"] = data.get("quote_no", "")
+        for field in ("entity", "warranty"):
+            if field in data:
+                state[f"_pending_q_{field}"] = data[field]
+        state["_pending_q_cust"] = data.get("customer", "")
+        state["_q_cfg_cust"] = data.get("customer", "")
+        for field, value in (data.get("inputs") or {}).items():
+            if field in _draft_inputs:
+                state[field] = value
+        state[quote_draft_slot(mode)] = key
+        state["_skip_draft_once"] = recovery is None and not pending
+        go("editor", "drafts")
         st.rerun()
 
-    _all_drafts = fetch_all_rows("crm_quote_drafts") if not _q_panel else []
-    if not _q_panel and browser_result and browser_result.get("unavailable"):
-        st.warning("Lưu nháp trên trình duyệt chưa khả dụng. Hãy đợi đồng bộ trước khi tải lại trang.")
-    # Mở lại bản nháp gần nhất của người dùng khi bắt đầu phiên mới.
-    if not _q_panel and browser_result is not None and not st.session_state.get(f"_q_auto_restored_{quote_mode}"):
-        st.session_state[f"_q_auto_restored_{quote_mode}"] = True
-        if st.session_state.quote_df.empty:
-            for entry in browser_result.get("entries", []):
+    def saved_drafts():
+        records = {}
+        for row in fetch_all_rows("crm_quote_drafts"):
+            try:
+                data = json.loads(row.get("data") or "{}")
+            except (ValueError, TypeError):
+                continue
+            if isinstance(data, dict) and data.get("owner") == draft_owner:
+                records[row["draft_key"]] = row
+        for key, (_, encoded) in draft_queue.pending.items():
+            data = json.loads(encoded)
+            if data.get("owner") == draft_owner:
+                records[key] = {**records.get(key, {}), "draft_key": key, "data": encoded,
+                                "customer": data["customer"], "quote_no": data["quote_no"],
+                                "quote_mode": data["mode"]}
+        return sorted(records.values(), key=lambda d: safe_str(d.get("updated_at")), reverse=True)
+
+    def sync_quote_drafts():
+        timer_key = "quote_draft_sync_timer"
+        acks = []
+        due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
+        if due <= time.monotonic() and st.session_state.get(timer_key) == str(due):
+            if time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60:
+                st.rerun()
+            pending = set(draft_queue.pending)
+            draft_queue.flush(supabase, _bump)
+            for saved_key in pending.difference(draft_queue.pending):
+                ack = st.session_state.pop(f"_quote_draft_ack_{saved_key}", None)
+                if ack:
+                    acks.append(ack)
+            due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
+        timer = None
+        if due != float("inf"):
+            timer = {"token": str(due), "delay": max(30, int((due - time.monotonic()) * 1000) + 30)}
+        browser(timer=timer, acks=acks, scope=draft_scope, key=timer_key)
+        if view_mode != "editor":
+            return
+        key = st.session_state.get(draft_slot)
+        if key in draft_queue.errors:
+            st.caption(draft_queue.errors[key])
+        elif key in draft_queue.pending:
+            st.caption("Đang chờ đồng bộ bản nháp…")
+        elif key in draft_queue.saved:
+            st.caption("💾 Đã đồng bộ bản nháp")
+
+    if view_mode != "editor" and draft_queue.pending:
+        st.fragment(sync_quote_drafts)()
+
+    if view_mode in ("hub", "select_type"):
+        st.markdown("""
+        <style>
+        .st-key-quote_hub, .st-key-quote_type_picker { max-width: 880px; margin-inline: auto; }
+        .st-key-quote_hub_create button, .st-key-quote_hub_drafts button,
+        .st-key-quote_hub_history button, .st-key-quote_new_type button,
+        .st-key-quote_service_type button {
+            min-height: 96px; border-radius: 16px; font-weight: 650;
+            background: var(--crm-glass); border: 1px solid var(--crm-edge);
+            backdrop-filter: blur(18px) saturate(160%);
+        }
+        .st-key-quote_hub_create button {
+            min-height: 70px; padding-inline: 3rem;
+            background: linear-gradient(150deg, #306cec, #2056d6) !important;
+            color: white !important; box-shadow: 0 12px 32px #2056d655;
+        }
+        .st-key-quote_hub_drafts code {
+            color: #7ab4ff; background: #3876d22e; border-radius: 8px; padding: 4px 12px;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+        if view_mode == "hub":
+            with st.container(key="quote_hub", gap="large"):
+                with st.container(horizontal=True, horizontal_alignment="center"):
+                    st.button("+ Tạo mới báo giá", key="quote_hub_create", type="primary",
+                              on_click=go, args=("select_type",))
+                left, right = st.columns(2)
+                left.button(f"📝 Nháp đang lưu   `{len(saved_drafts())}`", key="quote_hub_drafts",
+                            on_click=go, args=("drafts",), width="stretch")
+                right.button("📁 Lịch sử báo giá   →", key="quote_hub_history",
+                             on_click=go, args=("history",), width="stretch")
+        else:
+            with st.container(key="quote_type_picker"):
+                st.button("← Quay lại", key="quote_type_back", on_click=go, args=("hub",))
+                st.subheader("Chọn loại báo giá muốn tạo")
+                left, right = st.columns(2)
+                left.button("🆕 Báo giá hàng mới", key="quote_new_type", on_click=start_new,
+                            args=(QUOTE_MODES[0],), width="stretch")
+                right.button("🔧 Báo giá sửa chữa & dịch vụ", key="quote_service_type", on_click=start_new,
+                             args=(QUOTE_MODES[1],), width="stretch")
+        return
+
+    if view_mode == "drafts":
+        st.button("← Quay lại", key="quote_drafts_back", on_click=go, args=("hub",))
+        st.subheader("Nháp đang lưu")
+        drafts = saved_drafts()
+        if drafts:
+            records = {d["draft_key"]: d for d in drafts}
+
+            def label_draft(key):
+                row = records[key]
+                data = json.loads(row["data"])
+                return " · ".join((record_mode(row.get("quote_mode") or data.get("mode")),
+                                   safe_str(row.get("customer")) or "Chưa chọn khách",
+                                   safe_str(row.get("quote_no")) or "Chưa có số BG",
+                                   f"{len(data.get('rows', []))} dòng",
+                                   safe_str(row.get("updated_at")) or "Đang đồng bộ"))
+
+            selected = st.selectbox("Chọn bản nháp", records, format_func=label_draft, key="draft_pick")
+            dc1, dc2 = st.columns(2)
+            if dc1.button("📂 Mở bản nháp", key="btn_open_draft"):
+                _open_draft(records[selected])
+            if pw_button("🗑️ Xóa bản nháp này", "btn_del_draft", dc2):
+                remove_quote_draft(selected, record_mode(records[selected].get("quote_mode")))
+                rerun_local(st)
+        else:
+            st.caption("Chưa có bản nháp.")
+        for mode in QUOTE_MODES:
+            result = draft_browser(mode) or {}
+            for entry in result.get("entries", []):
                 if not (isinstance(entry, dict) and isinstance(entry.get("payload"), dict)
                         and entry["payload"].get("owner") == draft_owner
-                        and entry["payload"].get("mode") == quote_mode
+                        and entry["payload"].get("mode") == mode
                         and all(isinstance(entry.get(k), str) for k in ("draft", "writer", "widget"))
                         and all(isinstance(entry.get(k), dict) for k in ("grid", "delta"))):
                     continue
-                database = next((d for d in _all_drafts if d.get("draft_key") == entry["draft"]), None)
-                status = recovery_status(entry, database)
-                if status == "restore":
-                    _open_draft({**(database or {}), "draft_key": entry["draft"], "data": json.dumps(entry["payload"])},
-                                "↩️ Đã khôi phục nháp trên trình duyệt.", entry)
-                if status == "conflict":
-                    st.session_state.setdefault(f"_quote_browser_conflict_{draft_scope}", entry)
-            for d in sorted(_all_drafts, key=lambda d: safe_str(d.get("updated_at")), reverse=True):
-                if d.get("quote_mode") != quote_mode: continue
-                try: _dd = json.loads(d.get("data") or "{}")
-                except Exception: continue
-                if _dd.get("owner") == draft_owner:
-                    _open_draft(d, f"↩️ Đã mở lại báo giá đang làm dở ({len(_dd.get('rows', []))} dòng, lưu lúc {safe_str(d.get('updated_at'))[11:16]}) – không mất dữ liệu đã điền.")
-    if not _q_panel and (conflict := st.session_state.get(f"_quote_browser_conflict_{draft_scope}")):
-        with _slot_drafts:
-            st.warning("Có bản nháp trên trình duyệt khác với bản trên máy chủ.")
-            if st.button("Mở bản trên trình duyệt thành nháp mới", key=f"quote_recover_{draft_scope}"):
-                st.session_state.pop(f"_quote_browser_conflict_{draft_scope}")
-                _open_draft({"draft_key": uuid4().hex[:12], "data": json.dumps(conflict["payload"])},
-                            "↩️ Đã mở bản nháp trên trình duyệt.", conflict)
-    if st.session_state.pop("_quote_draft_delete_failed", False):
-        st.warning("Báo giá đã lưu nhưng chưa xóa được bản nháp trên máy chủ.")
-    drafts = sorted([d for d in _all_drafts if d.get("quote_mode") == quote_mode and d.get("draft_key") != st.session_state.get(quote_draft_slot(quote_mode))],
-                    key=lambda d: safe_str(d.get("updated_at")), reverse=True)[:30]
-    if drafts and not _q_panel:
-        with _slot_drafts, st.popover(f"📝 Nháp ({len(drafts)})", help="Báo giá đang làm dở (tự lưu) – mở lại khi lỡ tải lại trang"):
-            def _lbl(d):
-                try: n = len(json.loads(d.get("data") or "{}").get("rows", []))
-                except Exception: n = 0
-                return f"{safe_str(d.get('updated_at'))} | {safe_str(d.get('customer')) or '(chưa chọn khách)'} | {safe_str(d.get('quote_no')) or '(chưa có số BG)'} | {n} dòng"
-            labels_d = {_lbl(d): d for d in drafts}
-            pick = st.selectbox("Chọn bản nháp", list(labels_d), key="draft_pick")
-            dc1, dc2 = st.columns(2)
-            if dc1.button("📂 Mở bản nháp", key="btn_open_draft"): _open_draft(labels_d[pick])
-            if pw_button("🗑️ Xóa bản nháp này", "btn_del_draft", dc2):
-                remove_quote_draft(labels_d[pick]["draft_key"])
-                st.rerun()
+                stored = next((d for d in drafts if d["draft_key"] == entry["draft"]), None)
+                status = recovery_status(entry, stored)
+                if status == "saved":
+                    continue
+                label = "Mở bản trên trình duyệt thành nháp mới" if status == "conflict" else "Khôi phục nháp trên trình duyệt"
+                if st.button(f"{label} · {mode}", key=f"quote_recover_{browser_scope(mode)}_{entry['draft']}"):
+                    key = uuid4().hex[:12] if status == "conflict" else entry["draft"]
+                    _open_draft({**(stored if status == "restore" and stored else {}), "draft_key": key,
+                                 "data": json.dumps(entry["payload"])}, recovery=entry)
+        return
+
+    if view_mode == "editor":
+        st.button("← Quay lại", key="quote_editor_back_button", on_click=go,
+                  args=(state.get("quote_editor_back", "hub"),))
+        sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Soạn thảo báo giá", page=True,
+            help=("Thêm hạng mục sửa chữa, vật tư hoặc dịch vụ và tự nhập giá vốn (VND)." if is_service else
+                  "Chọn khách, nhập hạng mục, đặt giá rồi lưu hoặc xuất báo giá."))
+        qh_l, qh_r = action_bar("quote")
+        with qh_r:
+            st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
+                      help="Tìm, mở lại, sửa báo giá đã lưu")
+            st.button("📝 Nháp", key="tool_q_drafts", on_click=go, args=("drafts",))
+            _q_more = st.popover("⋯ Thao tác khác")
+        if browser_result and browser_result.get("unavailable"):
+            st.warning("Lưu nháp trên trình duyệt chưa khả dụng. Hãy đợi đồng bộ trước khi tải lại trang.")
+        if state.pop("_quote_draft_delete_failed", False):
+            st.warning("Báo giá đã lưu nhưng chưa xóa được bản nháp trên máy chủ.")
 
     # Danh sách cột đầy đủ của 1 dòng báo giá
     def make_quote_row(no, code, name, specs, qty, match=None, warning="", buying_vnd_manual=0.0, sku="", code2="", vat=None):
@@ -464,12 +621,12 @@ def _render():
 
     def _close_quote_history():
         _back_to_quote_history()
-        st.session_state.pop("_panel_q", None)
+        go("hub")
 
     if _q_panel:
         with st.container(key="card_panel_q"):
             _history_nav = st.container(horizontal=True, vertical_alignment="center", gap="small")
-            _history_nav.button("✕ Đóng lịch sử", key="toggle_panel_q", on_click=_close_quote_history)
+            _history_nav.button("← Quay lại", key="toggle_panel_q", on_click=_close_quote_history)
             _history_view = st.container()
             if not st.session_state.get("qh_sel"):
                 h_view, h_search = _history_view.tabs(["📂 Danh sách báo giá", "🔎 Tra cứu & trạng thái"])
@@ -594,6 +751,15 @@ def _render():
                         for _h in _dfh.to_dict("records"):
                             _keys.setdefault((_h.get("date"), _h.get("customer"), _h.get("quote_no")), []).append(quote_item_key(_h.get("item_code"), _h.get("item_name"), _h.get("specs")))
                         _sum["Kết quả"] = [quote_result(_keys.get((d, c, q), []), _oc_all, c, q, d) for d, c, q in zip(_sum["date"], _sum["customer"], _sum["quote_no"])]
+                        quote_ids = ["date", "customer", "quote_no"]
+                        visible_quotes = df_hist_idx.merge(_sum[quote_ids], on=quote_ids)
+                        metadata = {
+                            key: history_metadata(group.to_dict("records"))
+                            for key, group in visible_quotes.groupby(quote_ids, sort=False)
+                        }
+                        labels = [metadata[key] for key in _sum[quote_ids].itertuples(index=False, name=None)]
+                        _sum.insert(4, "Loại báo giá", [kind for kind, _ in labels])
+                        _sum.insert(5, "Chủng loại mặt hàng", [categories for _, categories in labels])
                         _sum = _sum.reset_index(drop=True)
                         _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
 
@@ -638,8 +804,7 @@ def _render():
                     _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
                     hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
                     _history_nav.button("← Quay lại danh sách", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc")
-                    # 22/11 anh Alex: đang mở 1 báo giá thì ẩn mục thừa: nút Đóng lịch sử (đã có ← Quay lại) + bảng 1 dòng lặp lại tiêu đề (vẫn vẽ -> giữ key)
-                    st.markdown("<style>.st-key-toggle_panel_q,.st-key-qh_sum_one{display:none!important}</style>", unsafe_allow_html=True)
+                    st.markdown("<style>.st-key-qh_sum_one{display:none!important}</style>", unsafe_allow_html=True)
                     st.dataframe(hist_rows[["date", "customer", "quote_no"]].head(1).rename(
                         columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}),
                         hide_index=True, width="stretch", height=75, key="qh_sum_one", on_select=_back_to_quote_history,
@@ -649,10 +814,12 @@ def _render():
                         try: config_loaded = json.loads(hist_row['config_data'])
                         except Exception: pass
                     # cấu hình mới: {"params": {...}}; rất cũ: phẳng {"end":..}; giá cũ nhập từ Sheet: {"source": "import"} -> KHÔNG có cấu hình phí
-                    if not isinstance(config_loaded, dict): clean_config_for_ui = {}
-                    elif "params" in config_loaded: clean_config_for_ui = config_loaded["params"] or {}
+                    if not isinstance(config_loaded, dict): config_loaded = {}
+                    if "params" in config_loaded: clean_config_for_ui = config_loaded["params"] or {}
                     else: clean_config_for_ui = config_loaded if any(k in config_loaded for k in ("end", "buy", "tax", "pay", "mgmt")) else {}
-                    full_data = config_loaded.get("full_data", []) if isinstance(config_loaded, dict) else []
+                    full_data = config_loaded.get("full_data", [])
+                    history_kind, history_categories = history_metadata(hist_rows.to_dict("records"))
+                    st.caption(f"{history_kind} · {history_categories}")
 
                     if clean_config_for_ui:
                         _saved_cost_summary = " · ".join(f"{label} {clean_config_for_ui.get(key, 0)}"
@@ -693,6 +860,7 @@ def _render():
                     if full_data:
                         _history_actions = st.container(horizontal=True, vertical_alignment="center", gap="small")
                         _reload_history = _history_actions.button("↻ Nạp lại", key="btn_load_old_quote", help="Mở báo giá đã lưu trong bảng soạn thảo")
+                        clone_history = _history_actions.button("📋 Nhân bản", key="btn_clone_old_quote")
                         _quick_edit = st.session_state.get("_q_history_quick_edit") == sel_quote_hist
                         if _history_actions.button("Đóng sửa nhanh" if _quick_edit else "✏️ Sửa nhanh", key="qh_quick_edit"):
                             if _quick_edit:
@@ -703,7 +871,7 @@ def _render():
                                 st.session_state["_q_history_quick_edit"] = sel_quote_hist
                             rerun_local(st)
                         df_full = pd.DataFrame(full_data)
-                        show_cols = [c for c in ["No", "Item code", "Item name", "Specs", "Q'ty", "Buying price(VND)", "AP price(VND)",
+                        show_cols = [c for c in ["No", "Item code", "Item name", "Specs", CAT_COL, "Q'ty", "Buying price(VND)", "AP price(VND)",
                                                  LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
                         # Chọn item TRÚNG PO -> Quản lý PO: giữ cấu hình và giá của đúng phiên bản báo giá này
                         try: _oc_idx = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
@@ -873,7 +1041,8 @@ def _render():
                                                                   "po_no": _po_no_q.strip(), "lines": _lines, "open_parts": bool(_go_ncc)}
                             st.session_state["_pending_nav"] = "Quản lý PO"
                             st.rerun()
-                        if _reload_history or _preview_apply:
+                        if _reload_history or _preview_apply or clone_history:
+                            reset_editor(record_mode(config_loaded.get("quote_type") or hist_row.get("quote_type")))
                             if clean_config_for_ui:
                                 if sel_quote_hist != st.session_state.get('loaded_quote_id') or 'params' not in config_loaded:
                                     for k in ["end", "buy", "tax", "vat", "pay", "mgmt", "trans", "rate", "cit"]:
@@ -888,25 +1057,30 @@ def _render():
                             df_load = df_full.drop(columns=[c for c in ["Profit_Pct_Raw"] if c in df_full.columns])
                             if "Select" not in df_load.columns: df_load.insert(0, "Select", False)
                             df_load["Select"] = False
-                            if not st.session_state.quote_df.empty: st.session_state.pop(quote_draft_slot(quote_mode), None)   # bảng đang làm dở giữ ở 📝 Nháp
                             st.session_state.quote_df = quote_nego_load(df_load.reset_index(drop=True))
                             quote_restore_costs(config_loaded)
                             # Số BG + khách + pháp nhân + bảo hành của bản cũ -> lưu lại = bản sửa đổi của CHÍNH báo giá này (không thành báo giá mới)
                             _hc = safe_str(hist_row["customer"])
-                            st.session_state["_pending_q_no"] = safe_str(hist_row["quote_no"])
+                            st.session_state["_pending_q_no"] = "" if clone_history else safe_str(hist_row["quote_no"])
                             st.session_state["_pending_q_cust"] = _hc; st.session_state["_q_cfg_cust"] = _hc   # giữ cấu hình phí của bản này
                             st.session_state["_pending_q_entity"] = config_loaded.get("entity") if config_loaded.get("entity") in ENTITIES else ""
                             st.session_state["_pending_q_warranty"] = config_loaded.get("warranty") or WARRANTY_DEFAULT
                             if config_loaded.get("code_labels"): st.session_state["quote_code_labels"] = config_loaded["code_labels"]
                             st.session_state.show_review = False
                             st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
-                            _close_quote_history()
-                            st.toast(f"Đã mở {hist_row['quote_no']} để sửa – đổi giá rồi bấm 💾 LƯU (tự thành bản -R mới)", icon="📝")
+                            _back_to_quote_history()
+                            go("editor", "history")
+                            if clone_history:
+                                st.toast(f"Đã nhân bản {hist_row['quote_no']} thành báo giá mới.", icon="📋")
+                            else:
+                                st.toast(f"Đã mở {hist_row['quote_no']} để sửa – đổi giá rồi bấm 💾 LƯU (tự thành bản -R mới)", icon="📝")
                             st.rerun()
                     else:
                         # Báo giá rất cũ không có full_data: hiển thị các dòng log trong DB
                         cols_log = [c for c in ["item_code", "item_name", "specs", "qty", "unit_price", "total_price_vnd", "profit_vnd"] if c in hist_rows.columns]
-                        st.dataframe(hist_rows[cols_log], width="stretch", hide_index=True)
+                        if "category" in hist_rows.columns:
+                            cols_log.insert(3, "category")
+                        st.dataframe(hist_rows[cols_log].rename(columns={"category": CAT_COL}), width="stretch", hide_index=True)
                         q_no, cust = safe_str(hist_row['quote_no']), safe_str(hist_row['customer'])
                         fid, fname, pid = search_file_in_drive_by_name(f"HIST_{q_no}_{cust}")
                         if fid and st.button(f"📥 Tải file chi tiết trên Drive: {fname}"):
@@ -989,19 +1163,17 @@ def _render():
                 db_insert("crm_customers", [{"short_name": short, "eng_name": nk_name.strip(), "vn_name": nk_name.strip(), "payment_term": nk_term.strip()}])
                 st.session_state["_pending_q_cust"] = short
                 st.rerun()
-    if _q_more.button("🗑 Xoá bảng đang làm", help="Xóa bảng đang làm để bắt đầu báo giá mới"):
-        st.session_state["_q_reset_source"] = st.session_state.get("q_input_source", "✍️ Nhập tay")
-        st.session_state["rfq_upload_ver"] = st.session_state.get("rfq_upload_ver",0)+1
-        _q_shadow.pop("rfq_upload", None)
+    def clear_working_quote():
+        source = state.get("q_input_source", manual)
         delete_draft()
+        reset_editor(quote_mode)
+        state.q_input_source = source
+        state.q_no = ""
         clear_quote_history_selection()
-        st.session_state["_pending_q_no"] = ""; st.session_state.pop("_draft_saved_hash", None)   # số BG cũ không theo sang báo giá mới
-        st.session_state.quote_df = pd.DataFrame(); st.session_state.pop("_quote_project", None)
-        st.session_state.show_review = False
-        st.session_state.pop(f"_manual_input_{quote_mode}", None)
-        mv_key = f"q_man_ver_{quote_mode}"
-        st.session_state[mv_key] = st.session_state.get(mv_key, 0) + 1
-        st.rerun()
+
+    _q_more.button("🗑 Xoá bảng đang làm",
+                   help="Xóa các dòng, pháp nhân, khách hàng và số báo giá để bắt đầu lại",
+                   on_click=clear_working_quote)
 
     def link_quote_df(df, kho=None):
         """Điền mã nội bộ của khách / SKU / NCC cho các dòng (từ Kho + mã đã học) – xem link_cust_info."""
@@ -1633,32 +1805,6 @@ def _render():
             key = key or draft_key()
             marker = st.session_state.get(f"_quote_draft_grid_{key}", {"writer": draft_writer, "edit": None})
             draft_queue.queue(key, payload, marker)
-
-    def sync_quote_drafts():
-        timer_key = "quote_draft_sync_timer"
-        acks = []
-        due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
-        if due <= time.monotonic() and st.session_state.get(timer_key) == str(due):
-            if time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60:
-                st.rerun()
-            pending = set(draft_queue.pending)
-            draft_queue.flush(supabase, _bump)
-            for saved_key in pending.difference(draft_queue.pending):
-                ack = st.session_state.pop(f"_quote_draft_ack_{saved_key}", None)
-                if ack and ack["scope"] == draft_scope:
-                    acks.append(ack)
-            due = min((next_write for next_write, _ in draft_queue.pending.values()), default=float("inf"))
-        timer = None
-        if due != float("inf"):
-            timer = {"token": str(due), "delay": max(30, int((due - time.monotonic()) * 1000) + 30)}
-        browser(timer=timer, acks=acks, scope=draft_scope, key=timer_key)
-        key = st.session_state.get(draft_slot)
-        if key in draft_queue.errors:
-            st.caption(draft_queue.errors[key])
-        elif key in draft_queue.pending:
-            st.caption("Đang chờ đồng bộ bản nháp…")
-        elif key in draft_queue.saved:
-            st.caption("💾 Đã đồng bộ bản nháp")
 
     # 5. ONE QUOTATION WORKSHEET
     # A Streamlit fragment can briefly run newer code with the previous app globals.
@@ -2735,9 +2881,11 @@ def _render():
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
                     if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
-                    st.session_state["_panel_q"] = True
-                    st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
-                    st.session_state.pop("_q_history_quick_edit", None)
+                    if not _q_then_export:
+                        st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
+                        st.session_state.pop("_q_history_quick_edit", None)
+                        go("history")
+                        st.rerun()
                     rerun_local(st)
                 except _QuoteUnchanged as e:
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))
