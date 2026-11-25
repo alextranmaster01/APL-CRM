@@ -152,7 +152,8 @@ def _render():
         for key in ("editor_ver", "rfq_upload_ver", f"q_man_ver_{mode}"):
             state[key] = state.get(key, 0) + 1
         state.update(quote_mode=mode, _active_quote_mode=mode, quote_df=pd.DataFrame(),
-                     q_input_source=manual, show_review=False, _q_loaded_workspace=True)
+                     q_entity="", q_cust="", q_no="", q_input_source=manual,
+                     show_review=False, _q_loaded_workspace=True)
 
     def start_new(mode):
         reset_editor(mode)
@@ -1110,13 +1111,12 @@ def _render():
     for _k in ("q_entity", "q_warranty"):        # nạp báo giá cũ / bản nháp -> pháp nhân + bảo hành của bản đó
         if f"_pending_{_k}" in st.session_state: st.session_state[_k] = st.session_state.pop(f"_pending_{_k}")
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
-    # 20/11 UI (duyệt): chưa chọn khách -> hàng trên chỉ 3 ô thao tác (Pháp nhân · Khách · Bảo hành);
-    # chọn khách xong mới hiện Mã KH (nhãn chữ, không ô khoá xám) + ô Số Báo Giá. q_no giữ qua _q_widget_keep khi tạm ẩn.
-    _q_has_cust = bool(safe_str(st.session_state.get("q_cust")))
+    _q_has_cust = bool(safe_str(state.get("q_cust")))
     if _q_has_cust:
         c0, c1, c_id, c2, c_w = st.columns([.8, 2, .7, 2, .8], vertical_alignment="bottom")
     else:
-        (c0, c1, c_w), c_id, c2 = st.columns([.8, 2, .8], vertical_alignment="bottom"), None, None
+        c0, c1, c2, c_w = st.columns([.8, 2, 2, .8], vertical_alignment="bottom")
+        c_id = None
     # Pháp nhân: chọn NGAY TỪ ĐẦU (user 24/10) – quyết định form báo giá + tiền tố số BG; khách nào cũng báo được bằng PN nào
     # Pháp nhân KHÔNG bắt buộc khi làm báo giá (user 26/10): chọn khách là đủ để khớp mã / SKU / NCC; pháp nhân chỉ quyết định form + tiền tố số BG khi xuất
     entity = c0.selectbox("Pháp nhân", [""] + ENTITIES, key="q_entity", help="Không bắt buộc khi làm báo giá. Chọn khi xuất: dùng mẫu báo giá của pháp nhân này")
@@ -1133,10 +1133,8 @@ def _render():
                       unsafe_allow_html=True)
     if not st.session_state.quote_df.empty:
         st.session_state.quote_df["Mã khách hàng"] = customer_code
-    if c2 is not None:
-        quote_no = c2.text_input("Số Báo Giá", key="q_no", help="Nhập đúng số cần lưu và xuất. Bấm Số tự động khi muốn app đề xuất số.")
-    else:
-        quote_no = st.session_state.get("q_no", "")
+    quote_no = c2.text_input("Số Báo Giá", key="q_no",
+                             help="Nhập đúng số cần lưu và xuất. Bấm Số tự động khi muốn app đề xuất số.")
     warranty = c_w.selectbox("🛡 Bảo hành", WARRANTY_OPTS, key="q_warranty", help="In trên báo giá gửi khách; lưu cùng lịch sử báo giá")
 
     def suggest_quote_no():
@@ -1167,7 +1165,6 @@ def _render():
         delete_draft()
         reset_editor(quote_mode)
         state.q_input_source = source
-        state.q_no = ""
         clear_quote_history_selection()
 
     _q_more.button("🗑 Xoá bảng đang làm",
