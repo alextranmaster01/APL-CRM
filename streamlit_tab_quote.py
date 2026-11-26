@@ -460,12 +460,13 @@ def _render():
         return
 
     if view_mode == "editor":
-        st.button("← Quay lại", key="quote_editor_back_button", on_click=go,
-                  args=(state.get("quote_editor_back", "hub"),))
-        sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Soạn thảo báo giá", page=True,
-            help=("Thêm hạng mục sửa chữa, vật tư hoặc dịch vụ và tự nhập giá vốn (VND)." if is_service else
-                  "Chọn khách, nhập hạng mục, đặt giá rồi lưu hoặc xuất báo giá."))
         qh_l, qh_r = action_bar("quote")
+        with qh_l:
+            st.button("←", key="quote_editor_back_button", on_click=go,
+                      args=(state.get("quote_editor_back", "hub"),))
+            sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Soạn thảo báo giá", page=True,
+                help=("Thêm hạng mục sửa chữa, vật tư hoặc dịch vụ và tự nhập giá vốn (VND)." if is_service else
+                      "Chọn khách, nhập hạng mục, đặt giá rồi lưu hoặc xuất báo giá."))
         with qh_r:
             st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
                       help="Tìm, mở lại, sửa báo giá đã lưu")
@@ -1207,11 +1208,14 @@ def _render():
     for _k in ("q_entity", "q_warranty"):        # nạp báo giá cũ / bản nháp -> pháp nhân + bảo hành của bản đó
         if f"_pending_{_k}" in st.session_state: st.session_state[_k] = st.session_state.pop(f"_pending_{_k}")
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
+    _editor_info = st.container(border=True, horizontal=True, vertical_alignment="center", gap="small")
+    _editor_summary = _editor_info.container(width="stretch")
+    _editor_settings = _editor_info.popover("✏️ Thông tin & Công thức", width="content")
     _q_has_cust = bool(safe_str(state.get("q_cust")))
     if _q_has_cust:
-        c0, c1, c_id, c2, c_w = st.columns([.8, 2, .7, 2, .8], vertical_alignment="bottom")
+        c0, c1, c_id, c2, c_w = _editor_settings.columns([.8, 2, .7, 2, .8], vertical_alignment="bottom")
     else:
-        c0, c1, c2, c_w = st.columns([.8, 2, 2, .8], vertical_alignment="bottom")
+        c0, c1, c2, c_w = _editor_settings.columns([.8, 2, 2, .8], vertical_alignment="bottom")
         c_id = None
     # Pháp nhân: chọn NGAY TỪ ĐẦU (user 24/10) – quyết định form báo giá + tiền tố số BG; khách nào cũng báo được bằng PN nào
     # Pháp nhân KHÔNG bắt buộc khi làm báo giá (user 26/10): chọn khách là đủ để khớp mã / SKU / NCC; pháp nhân chỉ quyết định form + tiền tố số BG khi xuất
@@ -1317,7 +1321,8 @@ def _render():
     _cost_summary = f"Thuế NK {_cost_value('tax'):g}% · VAT {_cost_value('vat'):g}%"
     _rate_summary = _cost_value("rate")
     _cost_summary += f" · RMB {_rate_summary:g}" if _rate_summary else " · Tỷ giá theo kho"
-    _cfg_bar = st.expander(f"⚙️ Cấu hình chi phí & Công thức giá · {_cost_summary}", expanded=False)
+    _editor_summary.caption(f"🏢 {entity or 'Chưa chọn pháp nhân'} · 👤 {cust_name or 'Chưa chọn khách'} ({customer_code or '—'}) · 📄 {quote_no or 'Chưa có số BG'} · 🛡 BH: {warranty} · ⚙️ {_cost_summary}")
+    _cfg_bar = _editor_settings.expander(f"⚙️ Cấu hình chi phí & Công thức giá · {_cost_summary}", expanded=False)
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
         # 16/11 V2 anh Alex: LƯỚI thẳng hàng – trái 8 ô đơn vị (chi phí), phải Công thức giá + nút Apply cùng hàng.
         # gap=None + padding cột (CSS .st-key-q_cfg_box) -> ô rộng 2 đơn vị = đúng 2 ô 1 đơn vị => mép trên/dưới thẳng nhau.
@@ -1475,10 +1480,11 @@ def _render():
     if "_q_reset_source" in st.session_state:
         st.session_state["q_input_source"] = st.session_state.pop("_q_reset_source")
     # 17/11 anh Alex (vừa 1 màn zoom 100%): Nhập tay|Import + "N hạng mục…" + Đủ cột chung 1 hàng (2 ô sau điền ở phần bảng bên dưới)
-    with st.container(key="q_src_row", horizontal=True, vertical_alignment="center", gap="medium"):
+    with st.container(key="q_src_row", horizontal=True, vertical_alignment="center", gap="small"):
         q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
                                   key="q_input_source", label_visibility="collapsed", width="content")
-        _q_src_cap = st.container(width="stretch")
+        _q_src_cap = st.container(horizontal=True, vertical_alignment="center", gap="small", width="stretch")
+        _q_margin_slot = st.container(width="content")
         _slot_q = sel_slot("q")
         # 20/11 (duyệt): tên riêng, không trùng "⋯ Thao tác khác" ở thanh trên – chỉ chứa việc với dòng hàng (Đủ cột, Dán cả cột, chọn dòng)
         _q_src_full = st.popover("☰ Thao tác dòng hàng")
@@ -1976,7 +1982,8 @@ def _render():
         bad_ap = ap_over_rows(st.session_state.quote_df)
         if bad_ap: st.error(f"🔴 Dòng {', '.join(bad_ap)}: AP price > Unit price (GAP âm) → lãi đang bị tính cao hơn thực tế. Kiểm tra lại AP.")
         low_margin=quote_low_margin_rows(st.session_state.quote_df,target_pct)
-        if low_margin:st.warning(f"⚠️ Dòng {', '.join(low_margin)}: lãi % thấp hơn mục tiêu {target_pct:g}% trong Công thức giá.")
+        if low_margin:
+            _q_margin_slot.caption(f"⚠️ Lãi thấp ({len(low_margin)} dòng)", help=f"Dòng {', '.join(low_margin)}: lãi % thấp hơn mục tiêu {target_pct:g}% trong Công thức giá.")
 
         # Mặt hàng ĐÃ TỪNG BÁO cho khách này (kể cả giá cũ nhập từ Google Sheet) -> hỏi có dùng lại giá cũ không
         decided = st.session_state.setdefault("_oldpx_decided", set())
