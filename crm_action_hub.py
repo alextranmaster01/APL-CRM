@@ -75,8 +75,8 @@ def data_hub(st, key, title, cards, search=None, count=None, shortcuts=()):
                 query = st.text_input("Tìm nhanh",key="ondemand_query_"+key,placeholder="Nhập từ khóa…")
                 submitted = st.form_submit_button("Tìm nhanh",type="primary",width="stretch")
             if submitted and query.strip():
-                callback(options[target],query.strip())
-                st.rerun()
+                if callback(options[target],query.strip()) is not False:
+                    st.rerun()
         for start in range(0,len(shortcuts),2):
             for col,(view,label) in zip(st.columns(2,gap="small"),shortcuts[start:start+2]):
                 col.button(label,key=f"ondemand_shortcut_{key}_{view}",width="stretch",on_click=set_view,args=(st,key,view))
