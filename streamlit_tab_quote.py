@@ -1216,6 +1216,56 @@ def _render():
     _editor_settings = st.container(border=True, key="q_editor_full_settings")
     if not st.session_state.get("_q_editor_settings_open", False):
         st.markdown("<style>.st-key-q_editor_full_settings{display:none!important}</style>", unsafe_allow_html=True)
+    else:
+        import streamlit.components.v1 as _qh_settings_components
+        _qh_settings_components.html(r'''<script>
+(() => {
+  const w = window.parent, d = w.document;
+  const marker = "__aplQuoteSettingsDismiss";
+  if (w[marker]) w[marker]();
+  const panel = () => d.querySelector(".st-key-q_editor_full_settings");
+  const toggle = () => d.querySelector(".st-key-q_editor_settings_toggle button");
+  let pending = false;
+  const active = () => {
+    const p = panel();
+    return p && p.isConnected && w.getComputedStyle(p).display !== "none";
+  };
+  const dispose = () => {
+    d.removeEventListener("click", onClick, true);
+    d.removeEventListener("keydown", onKey, true);
+    if (w[marker] === dispose) delete w[marker];
+  };
+  const close = () => {
+    if (pending || !active()) return;
+    pending = true;
+    // Let native input blur/change and the original pointer event finish first.
+    w.setTimeout(() => {
+      const b = toggle();
+      if (active() && b && !b.disabled) { dispose(); b.click(); }
+      else pending = false;
+    }, 80);
+  };
+  const onClick = e => {
+    if (!active()) { dispose(); return; }
+    if (!e.isTrusted) return;
+    const target = e.target;
+    if (!target || !target.closest) return;
+    if (panel().contains(target) || target.closest(".st-key-q_editor_settings_toggle")) return;
+    // Streamlit selectbox menus and other floating input controls live in portals.
+    if (target.closest('[data-baseweb="popover"],[data-baseweb="menu"],[role="listbox"],[role="option"],[data-testid="stPopoverBody"]')) return;
+    close();
+  };
+  const onKey = e => {
+    if (!active()) { dispose(); return; }
+    if (e.key === "Escape" && !e.repeat) close();
+  };
+  d.addEventListener("click", onClick, true);
+  d.addEventListener("keydown", onKey, true);
+  w[marker] = dispose;
+  window.addEventListener("pagehide", dispose, {once:true});
+})();
+</script>''', height=0)
+
     _q_has_cust = bool(safe_str(state.get("q_cust")))
     if _q_has_cust:
         c0, c1, c_id, c2, c_w = _editor_settings.columns([1.2, 2.2, 1, 2.5, 1.2], vertical_alignment="bottom")
