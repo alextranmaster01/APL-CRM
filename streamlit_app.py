@@ -14630,6 +14630,14 @@ if st.session_state.get("main_nav") not in NAV_PAGES:
 _nav = st.session_state["main_nav"]
 url_keep_sync(_nav); tab_keeper()
 if st.session_state.get("_v4_last_page") != _nav:
+    # Close display workspaces only; never clear unsaved forms, selections or pending workflow routes.
+    _old_page = st.session_state.get("_v4_last_page")
+    _close_view = {"Chi phí":"expenses_view_mode","Master data":"master_view_mode",
+                   "Hóa đơn & Chứng từ":"docs_view_mode","Người dùng":"ondemand_users_view"}.get(_old_page)
+    if _close_view:
+        st.session_state[_close_view] = "hub"
+    if _old_page == "Kho hàng":
+        st.session_state["ondemand_stock_open"] = False
     st.session_state["_v4_menu_open"] = False
     st.session_state["_v4_last_page"] = _nav
     if safe_str(st.session_state.get("gsearch")): _gsearch_go()   # ô chung giữ từ khóa khi đổi tab
