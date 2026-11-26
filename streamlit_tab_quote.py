@@ -2630,6 +2630,7 @@ def _render():
                     st.success(f"✅ Đã xuất báo giá: {fname} (dùng {how})")
                     if lnk: st.markdown(f"📂 [Mở Folder]({lnk})")
                     else: st.warning("⚠️ CHƯA lưu được lên Google Drive – bấm 📥 Tải File để giữ bản báo giá.")
+                    if lnk: st.markdown('<div aria-hidden="true" style="height:16px;"></div>', unsafe_allow_html=True)
                     st.download_button("📥 Tải File", data=data_bytes, file_name=fname, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                     # PDF gửi khách: đúng form, A4 vừa trang, chữ rõ (LibreOffice trên máy chủ)
                     with st.spinner("Đang tạo PDF…"):
@@ -2638,6 +2639,7 @@ def _render():
                         pname = fname[:-5] + ".pdf"
                         try: upload_to_drive_structured(io.BytesIO(pdf), path_list, pname)
                         except Exception: pass
+                        st.markdown('<div aria-hidden="true" style="height:8px;"></div>', unsafe_allow_html=True)
                         st.download_button("📄 Tải PDF", data=pdf, file_name=pname, mime="application/pdf", key="dl_quote_pdf", type="primary")
                     else:
                         st.caption("Máy chủ chưa có LibreOffice nên chưa tạo được PDF – mở file Excel › In › Lưu PDF (đã đặt sẵn A4, vừa trang, chữ rõ).")
