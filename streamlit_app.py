@@ -14151,7 +14151,7 @@ def po_register_is_done(group, flow):
     return group["stage"] == "Closed" or bool(PF.closed_info(flow, group["customer"], group["number"]))
 
 
-def render_po_register(bar=None, workspace=None):
+def render_po_register(bar=None, workspace=None, customer_header=None):
     """bar = nhóm TRÁI của thanh hành động tab (action_bar): tab con · Lọc nằm cùng hàng với nút (docs/QUY_TAC_BO_CUC.md)."""
     orders = fetch_all_rows("db_customer_orders")
     suppliers = fetch_all_rows("db_supplier_orders")
@@ -14163,6 +14163,7 @@ def render_po_register(bar=None, workspace=None):
     if "_po_kw_next" in st.session_state: st.session_state["po_search_kw"] = st.session_state.pop("_po_kw_next")
     if st.session_state.pop("_po_filters_reset_next", False):   # mở 1 PO cụ thể: bỏ mọi bộ lọc cũ để PO đó chắc chắn hiện
         st.session_state.update(po_reg_sources=[], po_reg_sales=[], po_reg_stages=[], po_reg_alerts=[], po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
+        if customer_header is not None: st.session_state["po_customer_stage_pill"] = "Tất cả"
     # 1 hàng duy nhất: tab con · ô tìm · Lọc (anh Alex 14/11: trước có 2 ô tìm + 2 nút lọc + radio to)
     with (bar or st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_bar")):
         _flow = po_flow_data()
@@ -14178,9 +14179,14 @@ def render_po_register(bar=None, workspace=None):
                            format_func=lambda m: f"{m} ({_n_done})" if m == PO_DONE else m)
         done_mode = mode == PO_DONE   # 15/11 lịch sử thống nhất: PO giao đủ + thu đủ tự vào đây, dùng chung bảng/hồ sơ của PO khách
         if done_mode: mode = "PO khách"
-        keyword = search_box("po_search_kw", "Tìm số PO, khách, NCC, mã hàng, specs, HEV code…", width="stretch")
+        if customer_header is not None:
+            filt = st.popover("🔍 Lọc", help="Lọc danh sách theo khách / năm / tháng / sale / tình trạng", use_container_width=True)
+            with filt:
+                keyword = search_box("po_search_kw", "Tìm số PO, khách, NCC, mã hàng, specs, HEV code…", width="stretch")
+        else:
+            keyword = search_box("po_search_kw", "Tìm số PO, khách, NCC, mã hàng, specs, HEV code…", width="stretch")
+            filt = st.popover("⏷ Lọc", help="Lọc danh sách theo khách / năm / tháng / sale / tình trạng")
         keyword = pn_parse(keyword) or keyword
-        filt = st.popover("⏷ Lọc", help="Lọc danh sách theo khách / năm / tháng / sale / tình trạng")
     with filt:
         _cl = sorted({safe_str(r.get("customer")) for tb in ("db_customer_orders", "db_supplier_orders", "crm_purchases") for r in fetch_all_rows(tb) if safe_str(r.get("customer"))})
         if st.session_state.get("po_f_cust", "Tất cả") not in ["Tất cả"] + _cl:   # khách từ nút khác không khớp danh sách → tìm theo chữ
@@ -14211,6 +14217,7 @@ def render_po_register(bar=None, workspace=None):
             def clear_filters():
                 for key in ("po_reg_sales", "po_reg_stages", "po_reg_alerts", "po_reg_ncc_states"): st.session_state[key] = []
                 st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
+                if customer_header is not None: st.session_state["po_customer_stage_pill"] = "Tất cả"
             st.button("Xóa bộ lọc PO", key="po_register_clear", on_click=clear_filters)
     if mode == PO_DELETED:
         note("Bản đã xóa được tách khỏi danh sách và tổng tiền. Khôi phục sử dụng mật khẩu và luồng hiện có.")
@@ -14218,17 +14225,18 @@ def render_po_register(bar=None, workspace=None):
     visible = po_register_filter(groups, keyword, customer, year, month, sources if mode == "PO khách" else (), sales, stages, alerts)
     if done_mode: visible = [g for g in visible if _is_done(g)]
     if mode == "PO khách" and not done_mode and not stages and not keyword.strip():   # PO đã xong rời danh sách đang làm → ✅ Hoàn tất (gõ số PO vẫn tìm ra)
-        visible = [g for g in visible if g["stage"] != "Closed" and not PF.closed_info(_flow, g["customer"], g["number"])]
+        if customer_header is None:
+            visible = [g for g in visible if g["stage"] != "Closed" and not PF.closed_info(_flow, g["customer"], g["number"])]
         # 15/11 mỗi tab = 1 công đoạn: Quản lý PO chỉ hiện PO còn việc Ở ĐÂY (chưa đặt đủ NCC / PO chỉ doanh số); PO đã đặt đủ NCC đang ở Tracking / Hóa đơn.
         # Tính từ trường có sẵn của nhóm PO (không dựng timeline từng PO → không nặng thêm). Gõ tìm / lọc / mở từ việc khác: luôn hiện đủ.
         _busy = (one_job() or {}).get("po") or (st.session_state.get("_workflow_focus") or {}).get("po") or st.session_state.get("_po_focus_select")
         if not alerts and not _busy:
-            _here = [g for g in visible if g["stage"] == "Chỉ doanh số / chưa theo dõi" or placing_level(g["placing"]) != "done"]
+            _here = [g for g in visible if (customer_header is None or not _is_done(g)) and (g["stage"] == "Chỉ doanh số / chưa theo dõi" or placing_level(g["placing"]) != "done")]
             _n_else = len(visible) - len(_here)
             if _n_else:
-                with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_stage_bar"):
+                with (customer_header[1] if customer_header is not None else st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_stage_bar")):
                     # 16/11 anh Alex: ẩn mặc định PO đã đặt đủ NCC làm anh tưởng mất PO (4P HP) → mặc định HIỆN ĐỦ, bật công tắc mới lọc
-                    _only = st.toggle(f"Chỉ PO chưa đặt đủ NCC ({len(_here)})", key="po_reg_only_stage",
+                    _only = st.toggle(f"{'Chưa đặt đủ NCC' if customer_header is not None else 'Chỉ PO chưa đặt đủ NCC'} ({len(_here)})", key="po_reg_only_stage",
                                       help=f"Ẩn {_n_else} PO đã đặt đủ NCC (đang ở Tracking / Hóa đơn). Mặc định hiện mọi PO đã lưu.")
                 if _only: visible = _here
     _kwpo = keyword.split("·")[0].strip()   # dán nguyên nhãn cảnh báo "PO · Đối tác" vẫn tìm được
@@ -14241,10 +14249,37 @@ def render_po_register(bar=None, workspace=None):
         st.caption(f"🔎 PO NCC **{_esc(_kwpo)}** thuộc PO khách **{_esc(_par[1])}** · {_esc(_par[0])}")
     elif not done_mode and not visible and _kwpo:   # PO NCC chỉ có ở Tracking (chưa gắn PO khách): vẫn tìm ra + chỉ cách xử lý
         _orphan = next((r for r in fetch_all_rows("crm_tracking") if safe_str(r.get("order_type")) == "NCC" and po_key(r.get("po_no")) == po_key(_kwpo)), None)
+    if customer_header is not None:
+        _total_slot, _quick_slot, _pill_cols = customer_header
+        _pill_names = ["Tất cả"] + [n for n, *_ in PO_STAGE_SCALE]
+        _focus = (one_job() or {}).get("po") or (st.session_state.get("_workflow_focus") or {}).get("po") or st.session_state.get("_po_focus_select")
+        if _focus: st.session_state["po_customer_stage_pill"] = "Tất cả"
+        _pill_stage = st.session_state.get("po_customer_stage_pill", "Tất cả")
+        _pill_labels = {n: f"{PO_STAGE_ICON[n]} {n}" for n, *_ in PO_STAGE_SCALE}
+        _pill_counts = {n: sum(po_where(g, _is_done(g)) == label for g in visible) for n, label in _pill_labels.items()}
+        _pill_counts["Tất cả"] = len(visible)
+        def _choose_customer_stage(name):
+            st.session_state["po_customer_stage_pill"] = name
+        for _col, _name in zip(_pill_cols, _pill_names):
+            _label = f"{_name} ({_pill_counts[_name]})"
+            _col.button(_label, key=f"po_customer_stage_{_name}", on_click=_choose_customer_stage, args=(_name,),
+                        width="stretch", help=f"Lọc {_name.lower()} · {_pill_counts[_name]} PO")
+        # Keep existing stage palette; scope the original gradient treatment to new buttons.
+        _pill_css = []
+        for _name, _dark, _light, _tab in PO_STAGE_SCALE:
+            _idx = _pill_names.index(_name) + 1
+            _pill_css.append(f'.st-key-po_customer_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(7)) > [data-testid="stColumn"]:nth-child({_idx}) button {{background:linear-gradient(180deg,{_dark} 0%,color-mix(in srgb,{_dark} 78%,#000) 100%)!important;border-color:{_light}!important;color:#fff!important;}}')
+        _active_idx = _pill_names.index(_pill_stage) + 1 if _pill_stage in _pill_names else 1
+        _pill_css.append(f'.st-key-po_customer_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(7)) > [data-testid="stColumn"]:nth-child({_active_idx}) button {{outline:2px solid currentColor;outline-offset:-3px;}}')
+        st.markdown("<style>" + "".join(_pill_css) + "</style>", unsafe_allow_html=True)
+        if _pill_stage in _pill_labels and not _focus:
+            visible = [g for g in visible if po_where(g, _is_done(g)) == _pill_labels[_pill_stage]]
+        _total_slot.caption(f"{len(visible)} PO · Tổng: {local_fmt_vnd(sum(g['value'] for g in visible))} VND")
     table, identities = [], []
     # 20/11 UI (Gate 1 duyệt): thang màu + dòng đếm là "khung danh sách" → giữ chỗ ở đây, chỉ vẽ khi CHƯA mở 1 PO (DETAIL ẩn LIST)
-    _reg_head, _reg_notes = st.container(), []
+    _reg_head, _reg_notes = (st.container() if customer_header is None else None), []
     def _flush_reg_notes():
+        if _reg_head is None: return
         with _reg_head:
             for _fn in _reg_notes: _fn()
     if mode == "PO khách":
@@ -14256,10 +14291,11 @@ def render_po_register(bar=None, workspace=None):
                 "Thanh toán": g["payment"], "Hạn giao gần nhất": g["deadline"], "Cảnh báo": " · ".join(g["alerts"]), "Nguồn": g["source"],
                 **({"Hoàn tất": (lambda x: "✅ Đủ" if x[0] >= x[1] else f"🟡 {x[0]}/{x[1]}")(PF.score(po_flow_of(g, flow=_flow)))} if done_mode else {})})
             identities.append((g["key"], ""))
-        if table: _reg_notes.append(po_stage_legend)
+        if table and customer_header is None: _reg_notes.append(po_stage_legend)
         if done_mode: table = [{"Số PO": r["Số PO"], "Hoàn tất": r["Hoàn tất"], **{k: v for k, v in r.items() if k not in ("Số PO", "Hoàn tất")}} for r in table]   # nhãn 🟡 x/8 ngay cạnh số PO
-        _reg_notes.append(lambda _t=(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
-                   + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết.")): st.caption(_t))
+        if customer_header is None:
+            _reg_notes.append(lambda _t=(f"{len(table)} PO" + (" đã xong (giao đủ + thu đủ, hoặc đã đóng khi chưa đủ bước)" if done_mode else "") + f" · Tổng giá trị theo bộ lọc: {local_fmt_vnd(sum(g['value'] for g in visible))} VND · "
+                       + ("Tick 1 PO để xem hồ sơ (item, PO NCC, hóa đơn, thu tiền, chứng từ)." if done_mode else "Chọn dòng để xem chi tiết.")): st.caption(_t))
         if done_mode and table:
             st.download_button("⬇ Xuất Excel", lambda d=pd.DataFrame(table).drop(columns="_stage", errors="ignore"): xlsx_bytes({"PO hoan tat": d}), f"PO_HOAN_TAT_{datetime.now():%Y%m%d}.xlsx", key="dl_po_done")
     else:
