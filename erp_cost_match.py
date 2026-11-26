@@ -5,6 +5,7 @@
   phần chưa trả = "Chờ ghi nhận". Luỹ kế tối đa 100% chi phí item -> cộng các tháng không bao giờ vượt (không tính trùng).
 - Tháng đã chốt (crm_cost_recognition) giữ nguyên; tháng sau chỉ cộng phần còn lại (kể cả điều chỉnh khi số thực đổi).
 Tiền tính bằng đồng (int), chia bằng phần dư lớn nhất -> tổng các phần = tổng gốc, lệch 0 đồng."""
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from datetime import date
 import json
 
@@ -553,7 +554,8 @@ def _lock_panel(st, m_, v, due, data, ctx):
                     ctx['unlock'](m_, why.strip()); ctx['done'](f'Đã mở khoá {label}')
         return
     block = f'còn {len(due)} việc ở mục ④' if due else f'chốt tháng trước trước: {prev_open[0]}' if prev_open else ''
-    st.caption(f'Chốt {label}: lưu dấu "Đã ghi nhận" cho từng item, sau này không cộng lại.' + (f' Chưa chốt được: {block}.' if block else ''))
+    ihint(st, f'Chốt {label}: lưu dấu "Đã ghi nhận" cho từng item, sau này không cộng lại.')
+    if block: st.caption(f'Chưa chốt được: {block}.')
     if st.button(f'🔒 Chốt ghi nhận {label}', key='cm_lock', type='primary', disabled=bool(block) or not ctx['can_lock']):
         rows = snapshot_rows(m_, v['per_po'], ctx['user'])
         if ctx['insert'](REC_TABLE, rows or [{'period': m_, 'customer': '', 'customer_po': '', 'item_key': '(tháng trống)', 'item_code': '',

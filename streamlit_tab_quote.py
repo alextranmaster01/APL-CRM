@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 from types import FunctionType
@@ -1008,7 +1009,7 @@ def _render():
                         _preview_price_dirty = False
                         if _quick_edit:
                             st.markdown("**8 khoản chi phí · sửa trực tiếp từng dòng**")
-                            st.caption("GAP điều chỉnh qua giá AP; các khoản còn lại sửa tỷ lệ % hoặc tiền vận chuyển. Thành tiền và lợi nhuận tự tính bên dưới.")
+                            ihint(st, "GAP điều chỉnh qua giá AP; các khoản còn lại sửa tỷ lệ % hoặc tiền vận chuyển. Thành tiền và lợi nhuận tự tính bên dưới.")
                             _cost_fields = ("AP price(VND)", *_line_cost_inputs.values())
                             _cost_grid = pd.DataFrame([{"No": safe_str(row.get("No")) or str(i+1), "Item name": safe_str(row.get("Item name")),
                                 "AP price(VND)": local_parse_money(row.get("AP price(VND)")),
