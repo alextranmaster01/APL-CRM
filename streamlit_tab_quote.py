@@ -1208,7 +1208,7 @@ def _render():
     for _k in ("q_entity", "q_warranty"):        # nạp báo giá cũ / bản nháp -> pháp nhân + bảo hành của bản đó
         if f"_pending_{_k}" in st.session_state: st.session_state[_k] = st.session_state.pop(f"_pending_{_k}")
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
-    _editor_info = st.container(border=True, horizontal=True, vertical_alignment="center", gap="small")
+    _editor_info = st.container(border=True, key="q_editor_summary_card", horizontal=True, vertical_alignment="center", gap="small")
     _editor_summary = _editor_info.container(width="stretch")
     if _editor_info.button("✏️ Sửa thông tin & Công thức", key="q_editor_settings_toggle"):
         st.session_state["_q_editor_settings_open"] = not st.session_state.get("_q_editor_settings_open", False)
@@ -1494,16 +1494,25 @@ def _render():
     if "_q_reset_source" in st.session_state:
         st.session_state["q_input_source"] = st.session_state.pop("_q_reset_source")
     # 17/11 anh Alex (vừa 1 màn zoom 100%): Nhập tay|Import + "N hạng mục…" + Đủ cột chung 1 hàng (2 ô sau điền ở phần bảng bên dưới)
-    with st.container(key="q_src_row", horizontal=True, vertical_alignment="center", gap="small"):
-        _q_toolbar_left, _q_toolbar_right = st.columns([1, 1], gap="medium", vertical_alignment="center")
-        with _q_toolbar_left.container(horizontal=True, vertical_alignment="center", gap="small"):
-            q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
-                                      key="q_input_source", label_visibility="collapsed", width="content")
-            _q_src_cap = st.container(width="content")
-            _q_margin_slot = st.container(width="content")
-        with _q_toolbar_right.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
+    st.markdown("""<style>
+    .st-key-q_editor_summary_card, .st-key-q_src_row {background:var(--crm-glass-solid)!important;padding:6px 8px!important;}
+    .st-key-q_src_row [data-testid="stHorizontalBlock"] {gap:4px!important;}
+    .st-key-q_src_row [data-testid="stColumn"] {min-width:0!important;}
+    .st-key-q_src_row button p, .st-key-q_src_row [data-testid="stMarkdownContainer"] p {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
+    </style>""", unsafe_allow_html=True)
+    with st.container(key="q_src_row", border=True, gap="small"):
+        # One radio retains the original workspace key; its column spans the first two requested proportions.
+        _q_source, _q_count, _q_cost, _q_margin, _q_match, _q_finance, _q_rows = st.columns(
+            [2.6, 1.8, 1.4, 1.1, 2.2, 1.1, 1.4], gap="small", vertical_alignment="center")
+        q_input_source = _q_source.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
+                                         key="q_input_source", label_visibility="collapsed", width="stretch")
+        _q_src_cap = _q_count.container()
+        _q_cost_slot = _q_cost.empty()
+        _q_margin_slot = _q_margin.container()
+        with _q_match:
             _slot_q = sel_slot("q")
-            _q_src_full = st.popover("☰ Thao tác dòng hàng")
+        _q_finance_slot = _q_finance.empty()
+        _q_src_full = _q_rows.popover("☰ Thao tác dòng hàng", use_container_width=True)
     manual_source = q_input_source == "✍️ Nhập tay"
     workspace = (quote_mode, q_input_source)
     previous_workspace = st.session_state.get("_q_entry_context")
@@ -1999,7 +2008,7 @@ def _render():
         if bad_ap: st.error(f"🔴 Dòng {', '.join(bad_ap)}: AP price > Unit price (GAP âm) → lãi đang bị tính cao hơn thực tế. Kiểm tra lại AP.")
         low_margin=quote_low_margin_rows(st.session_state.quote_df,target_pct)
         if low_margin:
-            _q_margin_slot.caption(f"⚠️ Lãi thấp ({len(low_margin)} dòng)", help=f"Dòng {', '.join(low_margin)}: lãi % thấp hơn mục tiêu {target_pct:g}% trong Công thức giá.")
+            _q_margin_slot.caption(f"⚠️ Lãi thấp ({len(low_margin)})", help=f"Dòng {', '.join(low_margin)}: lãi % thấp hơn mục tiêu {target_pct:g}% trong Công thức giá.")
 
         # Mặt hàng ĐÃ TỪNG BÁO cho khách này (kể cả giá cũ nhập từ Google Sheet) -> hỏi có dùng lại giá cũ không
         decided = st.session_state.setdefault("_oldpx_decided", set())
@@ -2444,6 +2453,7 @@ def _render():
                                          "cit_on_sales": grid_params.get("cit_on_sales", False),
                                          "cit_on_profit": grid_params.get("cit_on_profit", False)},
                            _crm_live_costs=st.session_state.quote_df,
+                           _crm_cost_slots=(_q_cost_slot, _q_finance_slot),
                            num_rows="dynamic" if grid_dynamic else "fixed", width="stretch",
                            row_height=grid_row_height, height=grid_height, key=grid_widget,
                            hide_index=True, on_change=on_grid_change)
