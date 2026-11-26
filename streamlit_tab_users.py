@@ -1,4 +1,5 @@
 from crm_tab_fragment import crm_tab_fragment, rerun_local
+from crm_action_hub import data_hub, data_detail_head, set_view
 
 @crm_tab_fragment
 def render(
@@ -52,15 +53,25 @@ def render(
     timedelta,
     vn_now,
 ):
-    sec("HỆ THỐNG · NGƯỜI DÙNG", "Tài khoản & phân quyền", page=True, sub="Giám đốc và Admin quản lý; chỉ Giám đốc cấp được vai trò Giám đốc")
+    # The parent navigation continues to enforce the existing access rules.
     users = load_users()
     if users is None:
         st.warning("Chưa có bảng tài khoản – chạy **SUPABASE_MIGRATION.sql** trong Supabase SQL Editor rồi tải lại trang.")
         st.stop()
     is_gd = CURRENT_USER["role"] == "Giám đốc"
     grant = ROLES if is_gd else [r for r in ROLES if r != "Giám đốc"]
-    tab_u, tab_r, tab_a, tab_b, tab_tg = st.tabs(["Tài khoản", "Phân quyền", "Nhật ký thao tác", "Sao lưu dữ liệu", "📣 Thông báo"])
-    with tab_tg:
+    cards = [("accounts","Tài khoản",True),("roles","Phân quyền",False),("audit","Nhật ký thao tác",False),("backup","Sao lưu dữ liệu",False),("notify","📣 Thông báo",False)]
+    mode = st.session_state.setdefault("ondemand_users_view", "hub")
+    if mode == "hub":
+        def quick_search(target, query):
+            st.session_state["aud_q"] = query
+            set_view(st,"ondemand_users_view","audit")
+        data_hub(st,"ondemand_users_view","Tài khoản & phân quyền",cards,
+                 search=({"Nhật ký thao tác":"audit"},quick_search),count=f"{len(users)} tài khoản",
+                 shortcuts=(("accounts","Quản lý tài khoản"),("roles","Phân quyền")))
+        return
+    data_detail_head(st,"ondemand_users_view",next((label for view,label,_ in cards if view==mode),"Tài khoản & phân quyền"),"ondemand_users_close")
+    if mode == "notify":
         # ---------- EMAIL cảnh báo quá hạn ----------
         st.markdown('<span class="crm-eyebrow">EMAIL · CẢNH BÁO QUÁ HẠN</span>', unsafe_allow_html=True)
         _ecfg = email_cfg()
@@ -130,7 +141,7 @@ def render(
                 (st.success if ok else st.error)("Đã gửi bản tổng hợp." if ok else "Gửi KHÔNG được.")
             with c3.popover("👁 Xem trước bản tổng hợp", width="stretch"):
                 st.markdown(re.sub(r"</?i>", "_", re.sub(r"</?b>", "**", _dg)).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("\n", "  \n"))
-    with tab_u:
+    if mode == "accounts":
         if st.session_state.get("_msg_users"): st.success(st.session_state.pop("_msg_users"))
         df_u = pd.DataFrame([{"Tên đăng nhập": u.get("username"), "Họ tên": safe_str(u.get("full_name")), "Vai trò": u.get("role"),
                               "Hoạt động": safe_str(u.get("active")) != "N", "Đăng nhập gần nhất": safe_str(u.get("last_login"))} for u in users],
@@ -210,7 +221,7 @@ def render(
                         try: supabase.table("crm_sessions").delete().eq("username", who).execute()
                         except Exception: pass
                         st.toast(f"Đã đặt lại mật khẩu cho {who} (các phiên đang mở của {who} bị đăng xuất).", icon="✅")
-    with tab_r:
+    if mode == "roles":
         st.dataframe(pd.DataFrame([{"Vai trò": r, "Được vào trang": ", ".join(ROLE_PAGES[r]),
                                     "Thấy giá vốn": "✓" if can("see_cost", r) else "—", "Thấy giá bán / doanh số": "✓" if can("see_price", r) else "—",
                                     "Quản lý người dùng": "✓" if can("manage_users", r) else "—", "Xóa / reset dữ liệu": "✓" if can("danger", r) else "—"}
@@ -245,7 +256,7 @@ def render(
                         else: db_insert(QA.SETTINGS_TABLE, [{"key": _k, "value": _v}])
                     audit("Cấu hình duyệt báo giá", QA.SETTINGS_TABLE, f"bật={_en} · ngưỡng={_mp:g}% · xét={_sc}")
                     st.toast("Đã lưu cấu hình duyệt báo giá.", icon="✅"); st.rerun()
-    with tab_a:
+    if mode == "audit":
         audit_flush()
         try: logs = cached_query("audit2000", ("crm_audit",), lambda: supabase.table("crm_audit").select("*").order("id", desc=True).limit(2000).execute().data or [])
         except Exception: logs = []
@@ -258,7 +269,7 @@ def render(
         st.dataframe(pd.DataFrame([{"Lúc": l.get("ts"), "Người": l.get("username"), "Vai trò": l.get("role"), "Thao tác": l.get("action"),
                                     "Bảng": l.get("tbl"), "Chi tiết": l.get("detail")} for l in rows[:500]]), hide_index=True, width="stretch", height=420)
         st.caption(f"{len(rows)} dòng (hiện 500 gần nhất). Nhật ký ghi tự động mọi lệnh thêm / sửa / xóa dữ liệu, đăng nhập, đăng xuất.")
-    with tab_b:
+    if mode == "backup":
         note("Supabase gói Free KHÔNG tự sao lưu. Nên tải bản sao lưu ít nhất 1 lần/tuần và cất ở nơi an toàn (Drive / ổ cứng ngoài).")
         BK_TABLES = ["crm_customers", "crm_suppliers", "crm_items", "crm_item_aliases", "crm_purchases", "crm_quotations_log", "db_customer_orders",
                      "db_supplier_orders", "crm_shared_history", "crm_tracking", "crm_payments", "crm_code_registry", "crm_sales_targets",
