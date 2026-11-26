@@ -1210,12 +1210,17 @@ def _render():
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
     _editor_info = st.container(border=True, horizontal=True, vertical_alignment="center", gap="small")
     _editor_summary = _editor_info.container(width="stretch")
-    _editor_settings = _editor_info.popover("✏️ Thông tin & Công thức", width="content")
+    if _editor_info.button("✏️ Sửa thông tin & Công thức", key="q_editor_settings_toggle"):
+        st.session_state["_q_editor_settings_open"] = not st.session_state.get("_q_editor_settings_open", False)
+    # Keep widgets mounted even when closed: no widget cleanup or calculation changes.
+    _editor_settings = st.container(border=True, key="q_editor_full_settings")
+    if not st.session_state.get("_q_editor_settings_open", False):
+        st.markdown("<style>.st-key-q_editor_full_settings{display:none!important}</style>", unsafe_allow_html=True)
     _q_has_cust = bool(safe_str(state.get("q_cust")))
     if _q_has_cust:
-        c0, c1, c_id, c2, c_w = _editor_settings.columns([.8, 2, .7, 2, .8], vertical_alignment="bottom")
+        c0, c1, c_id, c2, c_w = _editor_settings.columns([1.2, 2.2, 1, 2.5, 1.2], vertical_alignment="bottom")
     else:
-        c0, c1, c2, c_w = _editor_settings.columns([.8, 2, 2, .8], vertical_alignment="bottom")
+        c0, c1, c2, c_w = _editor_settings.columns([1.2, 2.2, 2.5, 1.2], vertical_alignment="bottom")
         c_id = None
     # Pháp nhân: chọn NGAY TỪ ĐẦU (user 24/10) – quyết định form báo giá + tiền tố số BG; khách nào cũng báo được bằng PN nào
     # Pháp nhân KHÔNG bắt buộc khi làm báo giá (user 26/10): chọn khách là đủ để khớp mã / SKU / NCC; pháp nhân chỉ quyết định form + tiền tố số BG khi xuất
@@ -1322,20 +1327,29 @@ def _render():
     _rate_summary = _cost_value("rate")
     _cost_summary += f" · RMB {_rate_summary:g}" if _rate_summary else " · Tỷ giá theo kho"
     _editor_summary.caption(f"🏢 {entity or 'Chưa chọn pháp nhân'} · 👤 {cust_name or 'Chưa chọn khách'} ({customer_code or '—'}) · 📄 {quote_no or 'Chưa có số BG'} · 🛡 BH: {warranty} · ⚙️ {_cost_summary}")
-    _cfg_bar = _editor_settings.expander(f"⚙️ Cấu hình chi phí & Công thức giá · {_cost_summary}", expanded=False)
+    _cfg_bar = _editor_settings.container()
+    _cfg_bar.markdown("**⚙️ Cấu hình chi phí & Công thức giá**")
+    st.markdown("""<style>
+    .st-key-q_editor_full_settings .st-key-q_cfg_box [data-testid="stWidgetLabel"],
+    .st-key-q_editor_full_settings .st-key-q_cfg_box [data-testid="stWidgetLabel"] p {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
+    .st-key-q_editor_full_settings .st-key-q_cfg_box .stButton button p {white-space:normal!important;}
+    .st-key-q_editor_full_settings .st-key-q_cfg_box .stButton button {height:auto!important;}
+    </style>""", unsafe_allow_html=True)
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
         # 16/11 V2 anh Alex: LƯỚI thẳng hàng – trái 8 ô đơn vị (chi phí), phải Công thức giá + nút Apply cùng hàng.
         # gap=None + padding cột (CSS .st-key-q_cfg_box) -> ô rộng 2 đơn vị = đúng 2 ô 1 đơn vị => mép trên/dưới thẳng nhau.
-        _F, _B = 2.6, 1.4
-        _h = st.columns([8, _F + _B], gap=None)
-        for _c, _t, _z in zip(_h, ("Chi phí", "Công thức giá"), ("1", "2")):
-            _c.html(f'<div class="q-zone-h q-zone-{_z}">{_t}</div>')
-        _r1 = st.columns([1] * 8 + [_F, _B], gap=None, vertical_alignment="bottom")
-        _r2 = st.columns([2, 1, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
-        _r3 = st.columns([3, 2, 3, _F, _B], gap=None, vertical_alignment="bottom")
-        _cfg_rows = [(_r1[8].container(key="q_z2_r1"), _r1[9]), (_r2[4].container(key="q_z2_r2"), _r2[5]),
-                     (_r3[3].container(key="q_z2_r3"), _r3[4])]   # Công thức AP / Giá bán / % lãi
-        _cfg_left = st.container()
+        _qh_cost_left, _qh_formula_right = st.columns([7, 3], gap="medium")
+        _qh_cost_left.html('<div class="q-zone-h q-zone-1">Chi phí</div>')
+        _qh_formula_right.html('<div class="q-zone-h q-zone-2">Công thức giá</div>')
+        _r1 = list(_qh_cost_left.columns(4, gap="small", vertical_alignment="bottom")) + list(_qh_cost_left.columns(4, gap="small", vertical_alignment="bottom"))
+        _r2 = _qh_cost_left.columns([1.2, 1, 1.3, 2], gap="small", vertical_alignment="bottom")
+        _r3 = _qh_cost_left.columns([2, 1, 1], gap="small", vertical_alignment="bottom")
+        _qh_f1, _qh_a1 = _qh_formula_right.columns([3, 2], gap="small", vertical_alignment="bottom")
+        _qh_f2, _qh_a2 = _qh_formula_right.columns([3, 2], gap="small", vertical_alignment="bottom")
+        _qh_f3, _qh_a3 = _qh_formula_right.columns([3, 2], gap="small", vertical_alignment="bottom")
+        _cfg_rows = [(_qh_f1.container(key="q_z2_r1"), _qh_a1), (_qh_f2.container(key="q_z2_r2"), _qh_a2),
+                     (_qh_f3.container(key="q_z2_r3"), _qh_a3)]
+        _cfg_left = _qh_cost_left.container()
         with _cfg_left:
             cols = list(_r1[:8])
             keys = ["end", "buy", "pay", "mgmt", "tax", "vat", "trans"]
@@ -1481,13 +1495,15 @@ def _render():
         st.session_state["q_input_source"] = st.session_state.pop("_q_reset_source")
     # 17/11 anh Alex (vừa 1 màn zoom 100%): Nhập tay|Import + "N hạng mục…" + Đủ cột chung 1 hàng (2 ô sau điền ở phần bảng bên dưới)
     with st.container(key="q_src_row", horizontal=True, vertical_alignment="center", gap="small"):
-        q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
-                                  key="q_input_source", label_visibility="collapsed", width="content")
-        _q_src_cap = st.container(horizontal=True, vertical_alignment="center", gap="small", width="stretch")
-        _q_margin_slot = st.container(width="content")
-        _slot_q = sel_slot("q")
-        # 20/11 (duyệt): tên riêng, không trùng "⋯ Thao tác khác" ở thanh trên – chỉ chứa việc với dòng hàng (Đủ cột, Dán cả cột, chọn dòng)
-        _q_src_full = st.popover("☰ Thao tác dòng hàng")
+        _q_toolbar_left, _q_toolbar_right = st.columns([1, 1], gap="medium", vertical_alignment="center")
+        with _q_toolbar_left.container(horizontal=True, vertical_alignment="center", gap="small"):
+            q_input_source = st.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
+                                      key="q_input_source", label_visibility="collapsed", width="content")
+            _q_src_cap = st.container(width="content")
+            _q_margin_slot = st.container(width="content")
+        with _q_toolbar_right.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
+            _slot_q = sel_slot("q")
+            _q_src_full = st.popover("☰ Thao tác dòng hàng")
     manual_source = q_input_source == "✍️ Nhập tay"
     workspace = (quote_mode, q_input_source)
     previous_workspace = st.session_state.get("_q_entry_context")
