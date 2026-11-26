@@ -845,19 +845,20 @@ def _render():
                             roots = child(ROOT_FOLDER_ID, "QUOTATION_HISTORY")
                             customers = {x["id"] for root in roots for x in child(root["id"], customer)}
                             prefix = f"QUOTE_{safe_fname(number)}_{safe_fname(customer)}_"
-                            pattern = re.compile(re.escape(prefix) + r"[0-9]+\\.(xlsx|pdf)$")
-                            files = list_all(f"name contains '{drive_q(prefix)}' and trashed=false",
-                                             "id,name,parents,webViewLink")
+                            pattern = re.compile(re.escape(prefix) + r"[0-9]+[.](xlsx|pdf)$")
                             matched = []
-                            for file in files:
-                                if not pattern.fullmatch(file.get("name", "")):
-                                    continue
-                                for parent in file.get("parents", []):
-                                    month = srv.files().get(fileId=parent, fields="parents").execute()
-                                    for year_id in month.get("parents", []):
-                                        year = srv.files().get(fileId=year_id, fields="parents").execute()
-                                        if customers.intersection(year.get("parents", [])):
-                                            matched.append((parent, file))
+                            def folders(parent):
+                                return list_all(f"'{drive_q(parent)}' in parents and "
+                                                "mimeType='application/vnd.google-apps.folder' and trashed=false", "id,name")
+                            for customer_id in customers:
+                                for year in folders(customer_id):
+                                    for month in folders(year["id"]):
+                                        parent = month["id"]
+                                        files = list_all(f"'{drive_q(parent)}' in parents and trashed=false",
+                                                         "id,name,webViewLink")
+                                        for file in files:
+                                            if pattern.fullmatch(file.get("name", "")):
+                                                matched.append((parent, file))
                             return customers, matched, ""
                         except Exception as exc:
                             import logging
@@ -865,7 +866,7 @@ def _render():
                             status = getattr(getattr(exc, "resp", None), "status", None)
                             detail = f"HTTP {status}" if status else type(exc).__name__
                             return None, [], f"Không đọc được Google Drive ({detail}). Kiểm tra kết nối rồi thử lại."
-                    _history_drive_key = ("_qh_drive_files", sel_quote_hist)
+                    _history_drive_key = ("_qh_drive_files_v2", sel_quote_hist)
                     if st.session_state.get("_qh_drive_current") != _history_drive_key:
                         with st.spinner("Đang tìm file báo giá đã lưu…"):
                             st.session_state["_qh_drive_result"] = _history_drive_files(_sel_quote_customer, _sel_quote_no)
@@ -874,7 +875,7 @@ def _render():
                     if _drive_error:
                         st.caption(_drive_error)
                     elif not _drive_matches:
-                        st.caption("Chưa tìm thấy file Excel/PDF đã xuất của đúng báo giá này trên Google Drive.")
+                        st.caption("Chưa tìm thấy file Excel/PDF đã xuất của đúng báo giá này trên Google Drive." if _drive_customers else "Không tìm thấy thư mục khách hàng trong QUOTATION_HISTORY của môi trường này.")
                     else:
                         _drive_batches = {}
                         for _drive_parent, _drive_file in _drive_matches:
