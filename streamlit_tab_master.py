@@ -1,4 +1,4 @@
-from crm_action_hub import set_view, show_hub
+from crm_action_hub import set_view, show_hub, data_hub, data_detail_head
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -99,17 +99,23 @@ def render(
     mode = st.session_state.setdefault("master_view_mode", "hub")
     if mode == "hub":
         count = len(fetch_all_rows("crm_customers"))
-        show_hub(st, "master_view_mode", [
+        cards = [
             ("customers", f"Khách hàng · `{count} khách`", True),
             ("suppliers", "Nhà cung cấp", False),
             ("skus", "Mã hàng (SKU)", False),
             ("old_prices", "Giá cũ", False),
             ("import", "Import", False),
-        ])
+        ]
+        def quick_search(target, query):
+            view, search_key = target
+            st.session_state[search_key] = query
+            set_view(st, "master_view_mode", view)
+        data_hub(st, "master_view_mode", "Master data", cards,
+                 search=({"Khách hàng": ("customers","q_cust"), "Nhà cung cấp": ("suppliers","q_supp"),
+                          "Mã hàng": ("skus","q_sku")}, quick_search),
+                 count=f"{count} khách hàng", shortcuts=(("customers","Quản lý khách hàng"),("import","Import dữ liệu")))
         return
-    st.button("← Quay lại", key="master_back_to_hub", on_click=set_view,
-              args=(st, "master_view_mode", "hub"))
-    sec("", "Master data", page=True)
+    data_detail_head(st, "master_view_mode", {"customers":"Danh sách khách hàng","suppliers":"Danh sách nhà cung cấp","skus":"Mã hàng (SKU)","old_prices":"Giá cũ","import":"Import dữ liệu"}.get(mode,"Master data"), "master_back_to_hub")
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
                     "phone", "fax", "tax_code", "destination", "payment_term"]
 
