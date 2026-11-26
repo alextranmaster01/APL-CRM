@@ -830,8 +830,10 @@ def _render():
                         def list_all(query, fields):
                             result, token = [], None
                             while True:
-                                page = srv.files().list(q=query, fields=f"nextPageToken,files({fields})",
-                                                        page_size=100, pageToken=token).execute()
+                                args = {"q": query, "fields": f"nextPageToken,files({fields})", "pageSize": 100}
+                                if token:
+                                    args["pageToken"] = token
+                                page = srv.files().list(**args).execute()
                                 result.extend(page.get("files", []))
                                 token = page.get("nextPageToken")
                                 if not token:
@@ -857,8 +859,12 @@ def _render():
                                         if customers.intersection(year.get("parents", [])):
                                             matched.append((parent, file))
                             return customers, matched, ""
-                        except Exception:
-                            return None, [], "Không đọc được Google Drive. Kiểm tra kết nối rồi thử lại."
+                        except Exception as exc:
+                            import logging
+                            logging.getLogger(__name__).exception("Quotation history Drive lookup failed")
+                            status = getattr(getattr(exc, "resp", None), "status", None)
+                            detail = f"HTTP {status}" if status else type(exc).__name__
+                            return None, [], f"Không đọc được Google Drive ({detail}). Kiểm tra kết nối rồi thử lại."
                     _history_drive_key = ("_qh_drive_files", sel_quote_hist)
                     if st.session_state.get("_qh_drive_current") != _history_drive_key:
                         with st.spinner("Đang tìm file báo giá đã lưu…"):
