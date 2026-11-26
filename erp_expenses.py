@@ -420,7 +420,7 @@ def _money_cfg(st, cols):
 def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None, match=None, hq_rates=None, settle=None):
     import io
     import base64
-    from crm_action_hub import set_view, show_hub
+    from crm_action_hub import set_view, show_hub, data_hub, data_detail_head, data_surface
 
     state = st.session_state
     cards = []
@@ -439,8 +439,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     allowed = {card[0] for card in cards}
     mode = state.expenses_view_mode = mode if mode in allowed else "hub"
     if mode != "hub":
-        st.button("← Quay lại", key="expenses_back_to_hub", on_click=set_view,
-                  args=(st, "expenses_view_mode", "hub"))
+        data_detail_head(st,"expenses_view_mode",next((label for view,label,_ in cards if view==mode),"Chi phí"),"expenses_back_to_hub")
     # Quy tắc bố cục (docs/QUY_TAC_BO_CUC.md): tiêu đề 1 hàng (chữ giải thích vào ⓘ) → 1 thanh hành động: TRÁI = Năm · Lọc khách
     st.markdown('<div class="crm-sec crm-page"><span class="crm-eyebrow">TÀI CHÍNH · CHI PHÍ</span><h2>Chi phí <span class="crm-help" title="'
                 'Tổng chi phí phải trả = chi phí chuẩn từng PO (mua NCC, GAP, End user, Buyer, quản lý…) + chi phí phát sinh trong sổ. '
@@ -462,7 +461,8 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     for widget in ("expense_cus_on", "expense_cus", "expense_mode"):
         if widget in state:
             state[widget] = state[widget]
-    with st.container(key='crm_bar_chi_phi', horizontal=True, vertical_alignment='center', gap='small'):
+    st.html('<style>.st-key-crm_bar_chi_phi,.st-key-exp_kpis{background:var(--crm-glass-solid)!important;padding:8px!important;}</style>')
+    with st.container(key='crm_bar_chi_phi', border=True, horizontal=True, vertical_alignment='center', gap='small'):
         with st.container(key='crm_barl_chi_phi', horizontal=True, vertical_alignment='center', gap='small', width='content'):
             year = st.selectbox('Năm', ['Tất cả'] + [y for y in years if y.isdigit()], key='expense_year', label_visibility='collapsed',
                                 format_func=lambda y: f'Năm: {y}', width=150)
@@ -476,7 +476,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     if can_profit and mode in ("hub", "by_customer"):
         rep = cost_report(hist, saved, customers_pick or None, year, hq_rates)
         t = rep['total']
-        with st.container(key='exp_kpis'):
+        with st.container(key='exp_kpis', border=True):
             m1, m2, m3 = st.columns(3)
             m1.metric('Doanh thu', f"{_vnd(t['Doanh thu'])} VND", f"{money_short(t['Doanh thu'])} · {rep['n_po'] - len(rep['missing'])}/{rep['n_po']} PO đủ dữ liệu", delta_color='off', delta_arrow='off')
             m2.metric('Tổng chi phí phải trả', f"{_vnd(rep['cost'])} VND" if rep['complete'] else 'Chưa đủ',
@@ -504,7 +504,19 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
                     st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT (giá khai HQ)', 'Net Profit lý thuyết')]),
                                  hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
     if mode == "hub":
-        show_hub(st, "expenses_view_mode", cards)
+        def quick_search(target, query):
+            matches = [name for name in names if query.casefold() in name.casefold()]
+            if not matches:
+                st.warning("Không tìm thấy khách hàng khớp. Chưa mở danh sách.")
+                return False
+            state["expense_cus_on"] = True
+            state["expense_cus"] = matches
+            set_view(st,"expenses_view_mode","by_customer" if can_profit else "incurred")
+            return True
+        data_hub(st,"expenses_view_mode","Chi phí",cards,
+                 search=({"Khách hàng":"customer"},quick_search),
+                 count=f"{len(filtered)} khoản chi trong kỳ",
+                 shortcuts=(("input","＋ Nhập chi phí phát sinh"),("incurred","Sổ chi phí phát sinh")))
         return
     if mode == "pay_supplier":
         _settle_tab(st, pd, settle, today, customers_pick)
