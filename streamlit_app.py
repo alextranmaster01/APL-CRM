@@ -374,7 +374,7 @@ def cost_overview_data(df, cfg=None):
     totals={c:sum(parse_number(v,0) for v in rows[c]) for c in costs}
     return rows,costs,totals
 
-def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_editor=None):
+def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_editor=None, slots=None):
     rows,costs,totals=cost_overview_data(df,cfg)
     if not costs:return []
     # 20/11 UI (duyệt): bảng chưa có hạng mục thật (chỉ dòng trống) -> ẩn hẳn dải chi phí / Tài chính, bảng nhập trồi lên sát thanh công cụ
@@ -382,9 +382,16 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_ed
                for r in rows.to_dict("records")):return []
     finance=finance or {}
     changes=[]
-    with st.container(border=True,key="cost_card_"+identity):
-        heading,more=st.columns([4,1],vertical_alignment="center")
-        heading.caption("CHI PHÍ BÁO GIÁ" if st.session_state.get("main_nav")=="Báo giá" else "CHI PHÍ")
+    if slots is not None:
+        cost_slot, finance_slot = slots
+        card = cost_slot.container().container(key="cost_card_"+identity)
+        more = finance_slot.container()
+    else:
+        card = st.container(border=True,key="cost_card_"+identity)
+        with card:
+            heading,more=st.columns([4,1],vertical_alignment="center")
+            heading.caption("CHI PHÍ BÁO GIÁ" if st.session_state.get("main_nav")=="Báo giá" else "CHI PHÍ")
+    with card:
         with more:
             if all(c in rows and (c not in cfg or cfg[c] is not None) for c in ("Total price(VND)","Profit(VND)")):
                 with st.popover("Tài chính",use_container_width=True):
@@ -395,12 +402,14 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_ed
                         st.caption(label);st.markdown(f"**{value:,.0f} VND**")
                     revenue=sum(parse_number(r.get("Total price(VND)"),0) for r in records)
                     st.caption("Lãi trước thuế (%)");st.markdown(f"**{tax['pre']/revenue*100 if revenue else 0:.2f}%**")
-        with st.expander(f"{len(costs)} khoản chi phí · VND",expanded=False):
+        cost_panel = card.popover(f"{len(costs)} khoản chi phí", use_container_width=True) if slots is not None else st.expander(f"{len(costs)} khoản chi phí · VND",expanded=False)
+        with cost_panel:
             # 17/11 anh Alex: 8 khoản xếp 1 HÀNG NGANG, mỗi ô vừa chữ (trước: lưới 4 cột x 2 hàng, nhãn/số lệch, chồng chữ)
             import html as _h
             st.html('<div class="cost-strip">'+"".join(f'<div class="cost-it"><span>{_h.escape(COST_OVERVIEW[c])}</span><b>{totals[c]:,.0f}</b></div>' for c in costs)+'</div>')
             if pct_editor: pct_editor()   # bảng sửa (PO): ô % cả PO, nhập xong tiền từng dòng tính lại như Báo giá
-            with st.popover("⚙️ Chi phí từng dòng",use_container_width=True):
+            detail_panel = st.expander("⚙️ Chi phí từng dòng", expanded=False) if slots is not None else st.popover("⚙️ Chi phí từng dòng",use_container_width=True)
+            with detail_panel:
                 note("Đơn vị: VND. GAP được tính từ giá bán và AP; các tỷ lệ vẫn xem ở Cấu hình chi phí.")
                 identifiers=[c for c in ("No","Item code","Item name") if c in rows]
                 detail=rows[identifiers+costs].copy()
@@ -466,6 +475,7 @@ def _wrap_rows(fn):
         cfg = dict(kw.get("column_config") or {})
         finance=kw.pop("_crm_finance",None)
         live_costs=kw.pop("_crm_live_costs",None)
+        cost_slots=kw.pop("_crm_cost_slots",None)
         edit_costs=kw.pop("_crm_edit_costs",False)
         pct_editor=kw.pop("_crm_cost_pct",None)
         owner = getattr(fn, "__self__", None) or st._main
@@ -476,7 +486,9 @@ def _wrap_rows(fn):
         order=[c for c in kw.get("column_order",df.columns) if edit_costs or c not in costs]   # bảng sửa (PO): chi phí ở ngay trong bảng để thấy/sửa
         pages, widths = grid_column_pages(df, cfg, order, budget=320 if _is_mobile() else 1480)
         with st.container(key="crm_grid_" + identity):
-            changes=render_cost_overview(df if live_costs is None else live_costs,cfg,identity,finance,pct_editor=pct_editor) if costs else []
+            if cost_slots is not None:
+                for slot in cost_slots: slot.empty()
+            changes=render_cost_overview(df if live_costs is None else live_costs,cfg,identity,finance,pct_editor=pct_editor,slots=cost_slots) if costs else []
             if not edit_costs:
                 for c in costs:cfg[c]=None
             leading = ([c for c in ("Select", "_gop", "no", "sku", "item_name", "hev_code") if c in pages[0]]
