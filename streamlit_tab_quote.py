@@ -821,6 +821,75 @@ def _render():
                     history_kind, history_categories = history_metadata(hist_rows.to_dict("records"))
                     st.caption(f"{history_kind} · {history_categories}")
 
+                    # Read existing Drive files only; never regenerate or save a quotation here.
+                    def _history_drive_files(customer, number):
+                        import re
+                        srv = get_drive_service()
+                        if not srv:
+                            return None, [], "Chưa kết nối Google Drive."
+                        def list_all(query, fields):
+                            result, token = [], None
+                            while True:
+                                page = srv.files().list(q=query, fields=f"nextPageToken,files({fields})",
+                                                        page_size=100, pageToken=token).execute()
+                                result.extend(page.get("files", []))
+                                token = page.get("nextPageToken")
+                                if not token:
+                                    return result
+                        def child(parent, name):
+                            return list_all(f"'{drive_q(parent)}' in parents and name='{drive_q(name)}' "
+                                            "and mimeType='application/vnd.google-apps.folder' and trashed=false", "id")
+                        try:
+                            roots = child(ROOT_FOLDER_ID, "QUOTATION_HISTORY")
+                            customers = {x["id"] for root in roots for x in child(root["id"], customer)}
+                            prefix = f"QUOTE_{safe_fname(number)}_{safe_fname(customer)}_"
+                            pattern = re.compile(re.escape(prefix) + r"[0-9]+\\.(xlsx|pdf)$")
+                            files = list_all(f"name contains '{drive_q(prefix)}' and trashed=false",
+                                             "id,name,parents,webViewLink")
+                            matched = []
+                            for file in files:
+                                if not pattern.fullmatch(file.get("name", "")):
+                                    continue
+                                for parent in file.get("parents", []):
+                                    month = srv.files().get(fileId=parent, fields="parents").execute()
+                                    for year_id in month.get("parents", []):
+                                        year = srv.files().get(fileId=year_id, fields="parents").execute()
+                                        if customers.intersection(year.get("parents", [])):
+                                            matched.append((parent, file))
+                            return customers, matched, ""
+                        except Exception:
+                            return None, [], "Không đọc được Google Drive. Kiểm tra kết nối rồi thử lại."
+                    _history_drive_key = ("_qh_drive_files", sel_quote_hist)
+                    if st.session_state.get("_qh_drive_current") != _history_drive_key:
+                        with st.spinner("Đang tìm file báo giá đã lưu…"):
+                            st.session_state["_qh_drive_result"] = _history_drive_files(_sel_quote_customer, _sel_quote_no)
+                        st.session_state["_qh_drive_current"] = _history_drive_key
+                    _drive_customers, _drive_matches, _drive_error = st.session_state["_qh_drive_result"]
+                    if _drive_error:
+                        st.caption(_drive_error)
+                    elif not _drive_matches:
+                        st.caption("Chưa tìm thấy file Excel/PDF đã xuất của đúng báo giá này trên Google Drive.")
+                    else:
+                        _drive_batches = {}
+                        for _drive_parent, _drive_file in _drive_matches:
+                            _drive_batches.setdefault((_drive_parent, _drive_file["name"].rsplit(".", 1)[0]), {})[_drive_file["name"].rsplit(".", 1)[1]] = _drive_file
+                        _drive_options = sorted(_drive_batches, key=lambda v: int(v[1].rsplit("_", 1)[1]), reverse=True)
+                        _drive_choice = _drive_options[0] if len(_drive_options) == 1 else st.selectbox(
+                            "File báo giá đã xuất", _drive_options, format_func=lambda v: v[1],
+                            key=f"qh_drive_export_{sel_quote_hist}")
+                        _drive_folder, _drive_excel, _drive_pdf = st.columns(3, gap="medium")
+                        _drive_folder.link_button("📂 Mở Folder", f"https://drive.google.com/drive/folders/{_drive_choice[0]}", width="stretch")
+                        for _drive_col, _drive_ext, _drive_label in ((_drive_excel, "xlsx", "📥 File Excel đã lưu"), (_drive_pdf, "pdf", "📄 PDF đã lưu")):
+                            _drive_doc = _drive_batches[_drive_choice].get(_drive_ext)
+                            if _drive_doc:
+                                _drive_col.link_button(_drive_label, f"https://drive.google.com/file/d/{_drive_doc['id']}/view", width="stretch")
+                            else:
+                                _drive_col.caption(f"Chưa có {_drive_ext.upper()}")
+                    if st.button("↻ Tìm lại file đã lưu", key="qh_drive_refresh"):
+                        st.session_state.pop("_qh_drive_current", None)
+                        rerun_local(st)
+
+
                     if clean_config_for_ui:
                         _saved_cost_summary = " · ".join(f"{label} {clean_config_for_ui.get(key, 0)}"
                                                          for label, key in (("Thuế NK", "tax"), ("VAT", "vat"), ("Tỷ giá RMB", "rate")))
