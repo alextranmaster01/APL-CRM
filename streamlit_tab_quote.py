@@ -804,7 +804,8 @@ def _render():
                         st.caption("Mỗi phiên bản giữ riêng dữ liệu. Xóa bản đang mở bằng nút 🗑 ở phía trên; bản khác không bị xóa.")
                     _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
                     hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
-                    _history_nav.button("← Danh sách", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc")
+                    _qh_back_col, _qh_title_col, _qh_actions_col = _history_nav.columns([0.65, 5.35, 4], gap="small", vertical_alignment="center")
+                    _qh_back_col.button("←", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc", help="Quay lại danh sách")
                     st.markdown("<style>.st-key-qh_sum_one{display:none!important}</style>", unsafe_allow_html=True)
                     st.dataframe(hist_rows[["date", "customer", "quote_no"]].head(1).rename(
                         columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}),
@@ -820,9 +821,11 @@ def _render():
                     else: clean_config_for_ui = config_loaded if any(k in config_loaded for k in ("end", "buy", "tax", "pay", "mgmt")) else {}
                     full_data = config_loaded.get("full_data", [])
                     history_kind, history_categories = history_metadata(hist_rows.to_dict("records"))
-                    _history_nav.markdown(f"**{_esc(_sel_quote_no)} · {_esc(history_categories)}**")
-                    _history_actions = _history_nav.container(horizontal=True, vertical_alignment="center", gap="small")
-                    _history_delete_slot = _history_nav.container()
+                    _qh_title_row = _qh_title_col.container(horizontal=True, vertical_alignment="center", gap="small")
+                    _qh_title_row.markdown(f"#### {_esc(_sel_quote_no)}")
+                    _qh_title_row.caption(f"{history_kind} · {history_categories}")
+                    _qh_edit_col, _qh_clone_col, _qh_menu_col = _qh_actions_col.columns([1.25, 1.15, 0.55], gap="small", vertical_alignment="center")
+                    _qh_menu_slot = _qh_menu_col.container()
 
                     # Read existing Drive files only; never regenerate or save a quotation here.
                     def _history_drive_files(customer, number):
@@ -875,7 +878,12 @@ def _render():
                             st.session_state["_qh_drive_result"] = _history_drive_files(_sel_quote_customer, _sel_quote_no)
                         st.session_state["_qh_drive_current"] = _history_drive_key
                     _drive_customers, _drive_matches, _drive_error = st.session_state["_qh_drive_result"]
-                    _drive_bar = st.container(horizontal=True, vertical_alignment="center", gap="small", border=True)
+                    _qh_detail_info = st.container(border=True, key="qh_compact_summary")
+                    _qh_info_left, _drive_bar = _qh_detail_info.columns(2, gap="medium", vertical_alignment="top")
+                    _q_tl_box = _qh_info_left.container()
+                    _history_summary_bar = _qh_info_left.container(horizontal=True, vertical_alignment="center", gap="small")
+                    _qh_drive_select = _drive_bar.container()
+                    _qh_drive_buttons = _drive_bar.container()
                     if _drive_error:
                         _drive_bar.caption(_drive_error)
                     elif not _drive_matches:
@@ -885,18 +893,20 @@ def _render():
                         for _drive_parent, _drive_file in _drive_matches:
                             _drive_batches.setdefault((_drive_parent, _drive_file["name"].rsplit(".", 1)[0]), {})[_drive_file["name"].rsplit(".", 1)[1]] = _drive_file
                         _drive_options = sorted(_drive_batches, key=lambda v: int(v[1].rsplit("_", 1)[1]), reverse=True)
-                        _drive_choice = _drive_bar.selectbox(
+                        _drive_choice = _qh_drive_select.selectbox(
                             "File báo giá đã xuất", _drive_options, format_func=lambda v: v[1], label_visibility="collapsed",
                             key=f"qh_drive_export_{sel_quote_hist}")
-                        _drive_folder = _drive_excel = _drive_pdf = _drive_bar
-                        _drive_folder.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_drive_choice[0]}")
+                        _drive_folder, _drive_excel, _drive_pdf, _drive_refresh = _qh_drive_buttons.columns([2, 2, 2, 0.7], gap="small", vertical_alignment="center")
+                        _drive_folder.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_drive_choice[0]}", use_container_width=True)
                         for _drive_col, _drive_ext, _drive_label in ((_drive_excel, "xlsx", "📥 Excel"), (_drive_pdf, "pdf", "📄 PDF")):
                             _drive_doc = _drive_batches[_drive_choice].get(_drive_ext)
                             if _drive_doc:
-                                _drive_col.link_button(_drive_label, f"https://drive.google.com/file/d/{_drive_doc['id']}/view")
+                                _drive_col.link_button(_drive_label, f"https://drive.google.com/file/d/{_drive_doc['id']}/view", use_container_width=True)
                             else:
                                 _drive_col.caption(f"Chưa có {_drive_ext.upper()}")
-                    if _drive_bar.button("↻", key="qh_drive_refresh", help="Tìm lại file đã lưu"):
+                    if _drive_error or not _drive_matches:
+                        _drive_refresh = _drive_bar
+                    if _drive_refresh.button("↻", key="qh_drive_refresh", help="Tìm lại file đã lưu", use_container_width=True):
                         st.session_state.pop("_qh_drive_current", None)
                         rerun_local(st)
 
@@ -904,9 +914,10 @@ def _render():
                     st.markdown("""<style>
                     .st-key-qh_compact_summary .apl-tl.h {padding: 0 !important; margin: 0 !important; border: 0 !important; background: transparent !important;}
                     .st-key-qh_compact_summary .apl-tl.h h4 {display:none;}
-                    .st-key-qh_compact_summary .apl-tl.h ol {margin:0 !important;}
+                    .st-key-qh_compact_summary .apl-tl.h ol {margin:0 !important; padding-top:10px !important;}
+                    .st-key-qh_compact_summary .apl-tl.h li {margin-bottom:0 !important;}
+                    .st-key-qh_compact_summary .apl-tl.h li small {display:inline; margin-left:3px;}
                     </style>""", unsafe_allow_html=True)
-                    _history_summary_bar = st.container(horizontal=True, vertical_alignment="center", gap="small", border=True, key="qh_compact_summary")
                     if clean_config_for_ui:
                         _saved_cost_summary = " · ".join(f"{label} {clean_config_for_ui.get(key, 0)}"
                                                          for label, key in (("Thuế NK", "tax"), ("VAT", "vat"), ("Tỷ giá RMB", "rate")))
@@ -923,8 +934,10 @@ def _render():
                         _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
                         if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
                         return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
+                    _q_more_h = _qh_menu_slot.popover("⋯", help="Thao tác khác")
+                    if full_data:
+                        _reload_history = _q_more_h.button("↻ Nạp lại", key="btn_load_old_quote", help="Mở báo giá đã lưu trong bảng soạn thảo")
                     if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
-                        _q_more_h = _history_delete_slot.popover("⋯", help="Xóa đúng phiên bản đang chọn, có mật khẩu và bản khôi phục.")
                         _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
                                    and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
                         if _qd_won:
@@ -945,7 +958,7 @@ def _render():
                     # Bảng chi tiết lấy thẳng từ DB (config_data.full_data) -> không phụ thuộc file trên Drive nữa
                     if full_data:
                         _quick_edit = st.session_state.get("_q_history_quick_edit") == sel_quote_hist
-                        if _history_actions.button("Đóng sửa nhanh" if _quick_edit else "✏️ Sửa nhanh", key="qh_quick_edit"):
+                        if _qh_edit_col.button("Đóng sửa nhanh" if _quick_edit else "✏️ Sửa nhanh", key="qh_quick_edit", use_container_width=True):
                             if _quick_edit:
                                 st.session_state.pop("_q_history_quick_edit", None)
                                 st.session_state.pop(f"qh_pick_{sel_quote_hist}", None)
@@ -953,8 +966,7 @@ def _render():
                             else:
                                 st.session_state["_q_history_quick_edit"] = sel_quote_hist
                             rerun_local(st)
-                        clone_history = _history_actions.button("📋 Nhân bản", key="btn_clone_old_quote")
-                        _reload_history = _history_actions.button("↻ Nạp lại", key="btn_load_old_quote", help="Mở báo giá đã lưu trong bảng soạn thảo")
+                        clone_history = _qh_clone_col.button("📋 Nhân bản", key="btn_clone_old_quote", use_container_width=True)
                         df_full = pd.DataFrame(full_data)
                         show_cols = [c for c in ["No", "Item code", "Item name", "Specs", CAT_COL, "Q'ty", "Buying price(VND)", "AP price(VND)",
                                                  LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
@@ -974,7 +986,6 @@ def _render():
                         _pick.insert(0, "Chọn", [x == "pending" for x in _sts])
                         _nl = _sts.count("lost") + _sts.count("expired")
                         _history_summary_bar.caption(f"{len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
-                        _q_tl_box = _history_summary_bar.container()   # 22/11: khung tiến độ đặt trên bảng item (điền sau khi biết trạng thái duyệt)
                         # Native numeric money cells keep thousands separators after every edit.
                         _history_money_cols = [c for c in ("Buying price(VND)", "AP price(VND)", LIST_COL,
                                                             "Unit price(VND)", "Total price(VND)", "Profit(VND)") if c in _pick.columns]
