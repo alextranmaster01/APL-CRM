@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
@@ -255,7 +256,7 @@ def render(
                         draft["imports"].add(signature)
                     except Exception as exc:
                         st.error(f"Không đọc được Excel: {exc}")
-            st.caption("Thêm dòng trực tiếp hoặc dùng sheet đầu của Excel với tiêu đề ở dòng 1. Đặt cột Serial No ở dạng Text để giữ số 0 đầu.")
+            ihint(st, "Thêm dòng trực tiếp hoặc dùng sheet đầu của Excel với tiêu đề ở dòng 1. Đặt cột Serial No ở dạng Text để giữ số 0 đầu.")
         config = {field: st.column_config.TextColumn(repair_columns[field][0]) for field in fields}
         config["job_key"] = st.column_config.TextColumn("Phiếu đã lưu")
         # Dropdowns retain historical and Excel values so they can be corrected in place.
@@ -477,13 +478,13 @@ def render(
                                                           "done" if d else "doing" if i==_rn else "todo") for i,((n,k),d) in enumerate(zip(_rs,_rd))],horizontal=True)
         if warranty["end"]:
             (st.success if warranty["days"]>=0 else st.warning)(f"Bảo hành từ {warranty['start']:%d/%m/%Y} đến {warranty['end']:%d/%m/%Y} · " + (f"còn {warranty['days']} ngày" if warranty["days"]>=0 else f"đã hết {-warranty['days']} ngày"))
-        elif original.get("warranty_required"): st.caption("Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
+        elif original.get("warranty_required"): ihint(st, "Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
         if original.get("expected_return_on") and not original.get("returned_on") and days_left(original["expected_return_on"]) < 0:
             st.warning("Phiếu đã quá ngày dự kiến nhận về; cần kiểm tra với NCC.")
         if original.get("return_due_on") and not original.get("delivered_on") and days_left(original["return_due_on"]) <= 0:
             st.warning("Đến / quá hạn cam kết trả hàng cho khách.")
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
-        if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
+        if not editable: ihint(st, "Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
         ocr_mode = False
         if not selected and editable:
             ocr_mode = st.radio(
@@ -529,7 +530,7 @@ def render(
                     except Exception as e:
                         st.session_state.pop(slot,None); draft=None; st.error(str(e))
                 if draft:
-                    st.caption("Kiểm tra đủ dòng, số lượng và serial theo ảnh gốc; ô chưa đọc được để trống. Mỗi dòng tạo một phiếu riêng.")
+                    ihint(st, "Kiểm tra đủ dòng, số lượng và serial theo ảnh gốc; ô chưa đọc được để trống. Mỗi dòng tạo một phiếu riêng.")
                     with st.form("repair_ocr_confirm_"+draft["version"]):
                         edited=st.data_editor(pd.DataFrame(draft["rows"]).astype({"qty":"float64"}),hide_index=True,use_container_width=True,num_rows="fixed",disabled=["Ảnh nguồn","ocr_warning"],column_config={
                             "item_name":st.column_config.TextColumn("Tên hàng"),"qty":st.column_config.NumberColumn("Số lượng",min_value=0.001),

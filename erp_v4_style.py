@@ -2205,7 +2205,13 @@ html body .stApp.stApp [data-testid=stMain] [data-testid=stMetricLabel] p{color:
 V4_STYLE += r"""
 <style id="apl-text-contrast-20261123">
 html body .stApp.stApp .crm-selhint{color:rgb(170,184,200) !important}
-html body .stApp.stApp details.crm-note>summary{color:rgb(170,188,206) !important;opacity:1 !important}
+/* nút ⓘ giải thích (erp_hint.hint / note): 1 vòng tròn nhỏ, bấm mở hộp nổi, không đẩy bố cục */
+html body .stApp.stApp details.crm-hint{position:relative;display:inline-block;margin:0 !important;font-size:13px !important;line-height:1.5 !important;color:rgb(220,232,242) !important}
+html body .stApp.stApp details.crm-hint>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;border:1px solid rgba(187,231,255,.35);color:rgb(170,188,206) !important;font-size:12px !important;opacity:1 !important;background:transparent !important}
+html body .stApp.stApp details.crm-hint>summary::-webkit-details-marker{display:none}
+html body .stApp.stApp details.crm-hint>summary:hover,html body .stApp.stApp details.crm-hint[open]>summary{color:rgb(255,255,255) !important;border-color:rgba(187,231,255,.8);background:rgba(187,231,255,.10) !important}
+html body .stApp.stApp details.crm-hint>div{position:absolute;z-index:60;top:26px;left:0;width:max-content;max-width:min(460px,86vw);margin:0 !important;padding:10px 12px !important;border:1px solid rgba(187,231,255,.25) !important;border-left:1px solid rgba(187,231,255,.25) !important;border-radius:8px !important;background:rgb(14,30,48) !important;box-shadow:0 8px 24px rgba(0,0,0,.5);white-space:normal}
+html body .stApp.stApp [data-testid=stElementContainer]:has(>[data-testid=stMarkdown] details.crm-hint){overflow:visible !important;z-index:5}
 html body .stApp.stApp [data-testid=stMain] [data-testid=stCode] pre{background:rgb(8,18,32) !important}
 html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer]{opacity:1 !important}
 html body .stApp.stApp [data-testid=stMain] [data-testid=stCaptionContainer] p{color:rgb(190,204,218) !important}

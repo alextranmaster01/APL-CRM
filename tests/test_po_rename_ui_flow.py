@@ -100,6 +100,7 @@ class PORenameUiFlowTests(unittest.TestCase):
             "verify_password": lambda value: value == "correct",
             "can": lambda perm: perm == "danger" and self.allow_danger,
             "is_director": lambda: self.director,
+            "ihint": lambda st, text: st.caption(text),
         }
         exec(render_source, env)
         self.render = env["render_po_rename"]
