@@ -184,6 +184,7 @@ def test_next_run_exports_file_only_after_saved_history(flow):
     workbook.save.side_effect = lambda out: out.write(b'xlsx-test')
     ns['build_quote_workbook'] = lambda df: (workbook, 'test template')
     ns['st'].spinner.return_value = nullcontext()
+    ns['st'].columns.side_effect = lambda n, **kw: [ns['st']] * (n if isinstance(n, int) else len(n))   # 26/11 (#419-#421): 3 nút xuất chia 3 cột
     run(node_with("pop('_q_export_go', False)"), ns)
     assert events == ['db_saved', 'drive_history', 'drive_history', 'drive_history'], ns['st'].error.call_args_list
     assert ns['st'].download_button.call_count == 2
