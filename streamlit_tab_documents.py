@@ -1,5 +1,5 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
-from crm_action_hub import route_focus, set_view, show_hub
+from crm_action_hub import route_focus, set_view, show_hub, data_hub, data_detail_head
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -89,10 +89,14 @@ def render(
         ]
         if supplier_access:
             cards.append(("supplier_pay", "Trả NCC", False))
-        show_hub(st, "docs_view_mode", cards)
+        def quick_search(target, query):
+            state["doc_q"] = query
+            state["_ondemand_doc_find"] = True
+            set_view(st, "docs_view_mode", "documents")
+        data_hub(st, "docs_view_mode", "Hóa đơn & Chứng từ", cards,
+                 search=({"Chứng từ":"documents"},quick_search),count=f"{len(_live)} chứng từ · {_n_miss} PO còn thiếu")
         return
-    st.button("← Quay lại", key="docs_back_to_hub", on_click=set_view,
-              args=(st, "docs_view_mode", "hub"))
+    data_detail_head(st, "docs_view_mode", {"by_po":"Chứng từ theo PO","payment_invoice":"Thanh toán & xuất HĐ","documents":"Chứng từ","supplier_pay":"Trả NCC"}.get(mode,"Hóa đơn & Chứng từ"), "docs_back_to_hub")
     sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
         f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
         help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.", page=True)
@@ -193,9 +197,13 @@ def render(
     _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_all_rows("db_customer_orders")} - {""})
     _custs = load_data("crm_customers")
     _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
-    d_add, d_find, d_bin = st.tabs(["📤 Thêm", "🔎 Tra cứu & tải về", f"🗑 Thùng rác ({len(_bin)}) & sao lưu"])
-    d_bak = d_bin
-    with d_add:
+    # Each section is gated, rather than executing every native tab on each rerun.
+    _doc_sections = ["📤 Thêm", "🔎 Tra cứu & tải về", f"🗑 Thùng rác ({len(_bin)}) & sao lưu"]
+    if state.pop("_ondemand_doc_find", False):
+        state["ondemand_doc_section"] = 1
+    _doc_section = st.radio("Chức năng chứng từ", range(3), key="ondemand_doc_section",
+                            format_func=lambda i: _doc_sections[i], horizontal=True, label_visibility="collapsed")
+    if _doc_section == 0:
         with st.form("f_doc_add", clear_on_submit=True):
             a1, a2, a3 = grid_row(n=3)
             n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
@@ -227,7 +235,7 @@ def render(
                         if not dups and not errs: rerun_local(st)
                         st.success(st.session_state.pop("_doc_msg"))
 
-    with d_find:
+    if _doc_section == 1:
         with toolbar():
             f_q = search_box("doc_q", "Số HĐ, PO, khách, ghi chú…", width=260)
             f_t = st.multiselect("Loại", list(DOC_TYPES), key="doc_f_type", placeholder="Mọi loại", label_visibility="collapsed", width=260)
@@ -292,7 +300,7 @@ def render(
                     _b, _n = st.session_state["_doc_dl"]
                     st.download_button(f"💾 Tải về: {_n}", _b, file_name=_n, key="btn_doc_dl_get", type="primary")
 
-    with d_bin:
+    if _doc_section == 2:
         note("Chứng từ ở đây vẫn còn nguyên file trên Drive, khôi phục được. Xoá hẳn: chỉ Giám đốc, BẮT BUỘC tải ZIP sao lưu trước; "
                    "bản trên Mega không bị xoá.")
         if _bin:
@@ -323,7 +331,7 @@ def render(
                             st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; rerun_local(st)
                     else: ihint(st, "Bấm Bước 1 để tạo bản sao lưu đúng các chứng từ đang tick.")
 
-    with d_bak:
+    if _doc_section == 2:
         _kb = sum(to_float(r.get("size_kb")) for r in _docs_kept)
         st.markdown(f"**{len(_live)}** chứng từ đang dùng · **{len(_bin)}** trong thùng rác · tổng **{_kb / 1024:,.1f} MB**")
         note(f"Sao lưu: ① file gốc Google Drive › {DOC_ROOT} (thùng rác 30 ngày + lịch sử phiên bản) · ② Mega: máy văn phòng chạy DONG_BO_MEGA.bat "

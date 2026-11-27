@@ -1,0 +1,1 @@
+ALTER TABLE public.crm_company_expenses DROP CONSTRAINT crm_company_expenses_category_check, ADD CONSTRAINT crm_company_expenses_category_check CHECK (category IN ('Vận chuyển','Comm','Quà tặng','Công tác','Taxi','Ăn uống','Chế tài','Mua hàng của nhà cung cấp','Khác'));
