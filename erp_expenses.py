@@ -9,7 +9,7 @@ import erp_customs_profit as HQ
 from erp_grid import grid_row
 from crm_tab_fragment import rerun_local
 
-CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Khác']
+CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Mua hàng của nhà cung cấp', 'Khác']
 ADDITIONAL = 'Chi bổ sung'
 INCLUDED = 'Đã trong giá vốn PO'
 PENDING = 'Chờ đối soát'
@@ -75,7 +75,7 @@ def parse_day(v, today):
 
 def default_scope(category, po):
     """Mặc định hợp lý: khoản chi thêm = Chi bổ sung; vận chuyển gắn PO chờ đối soát (đã có cước tạm tính trong PO)."""
-    return PENDING if category == 'Vận chuyển' and str(po or '').strip() else ADDITIONAL
+    return PENDING if category == 'Mua hàng của nhà cung cấp' or (category == 'Vận chuyển' and str(po or '').strip()) else ADDITIONAL
 
 def money(v):
     """Số tiền đủ dấu phân cách: 1,234,567,890 — đọc ra ngay tỉ/triệu/nghìn."""
@@ -565,7 +565,7 @@ def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False)
     ihint(st, hint)
     view = (df.iloc[[cur]] if cur is not None else df).copy()
     view.insert(0, 'Chọn', cur is not None)
-    ed = st.data_editor(style(view) if style else view, hide_index=True, width='stretch', key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
+    ed = st.data_editor(style(view) if style else view, hide_index=True, width='stretch', height=min(520, 42 * (len(view) + 1) + 24), key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
                         column_config={'Chọn': st.column_config.CheckboxColumn('Chọn', width=44), **_money_cfg(st, [c for c in money_cols if c in df]), **(cfg or {})})
     ticked = [int(i) for i, v in zip(view.index, ed['Chọn']) if v]
     new = (cur if cur in ticked else None) if cur is not None else (ticked[0] if ticked else None)

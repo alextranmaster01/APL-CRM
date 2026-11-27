@@ -5,7 +5,7 @@ create table public.crm_company_expenses (
  customer text not null check(length(trim(customer)) > 0),
  customer_po text not null default '',
  cost_group text not null,
- category text not null check(category in ('Vận chuyển','Comm','Quà tặng','Công tác','Taxi','Ăn uống','Chế tài','Khác')),
+ category text not null check(category in ('Vận chuyển','Comm','Quà tặng','Công tác','Taxi','Ăn uống','Chế tài','Mua hàng của nhà cung cấp','Khác')),
  detail text not null check(length(trim(detail)) > 0),
  quantity numeric not null check(quantity > 0 and quantity < 1e9),
  unit_amount numeric not null check(unit_amount >= 0 and unit_amount < 1e15),
