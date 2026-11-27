@@ -11918,7 +11918,8 @@ def supplier_po_text(rows, rmb=False, po_no="", *, intro=""):
         amount = qty * unit_price
         total += amount
         specs = cell_text(row.get("SPECS")) or cell_text(row.get("Specs")) or cell_text(row.get("Item code")) or "N/A"
-        lines += [f"{index}. {item_name(row)}", f"P/N: {specs}",
+        cur = "RMB" if rmb else "VND"
+        lines += [f"{index}. {item_name(row)}", "", f"P/N: {specs}, {number(unit_price).replace(',', '')}{cur}/pcs.", "",
                   f"Qty: {number(qty)} x {number(unit_price)} = {number(amount)}", ""]
     lines.append("TOTAL AMOUNT: " + number(total))
     if po_no and intro:
