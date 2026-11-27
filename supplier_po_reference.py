@@ -5,7 +5,7 @@ from datetime import datetime
 
 
 SUPPLIER_PO_REF = re.compile(
-    r"(?P<number>[0-9]+)-(?P<code>[A-Z0-9]+(?:-[A-Z0-9]+)*)-"
+    r"(?P<number>[0-9]+(?:-[0-9]+)*)-(?P<code>[A-Z0-9]+(?:-[A-Z0-9]+)*)-"
     r"(?P<index>[1-9][0-9]*)/(?P<total>[1-9][0-9]*)-(?P<date>[0-9]{2}/[0-9]{2}/[0-9]{2})",
     re.ASCII | re.IGNORECASE,
 )
@@ -13,10 +13,15 @@ SUPPLIER_PO_REF = re.compile(
 
 def numeric_customer_po(value):
     value = re.sub(r"^PO\s*(?:NO\.?\s*|:\s*)", "", value.strip(), flags=re.I)
-    digits = "".join(re.findall(r"[0-9]+", value))  # nhiều dãy số (HMV2-261123-02) -> ghép lại (anh Alex 27/11)
-    if not digits:
+    # Anh Alex 27/11: giữ các nhóm toàn số + gạch nối, bỏ nhóm có chữ (không lộ tên khách):
+    # HP-APOLLO-2611-38 -> 2611-38, HMV2-261123-02 -> 261123-02
+    tokens = re.split(r"[^A-Za-z0-9]+", value)
+    groups = [t for t in tokens if t.isascii() and t.isdigit()]
+    if not groups:  # chỉ có nhóm dính chữ (vd CHEM261028) -> lấy phần số trong đó
+        groups = [d for t in tokens for d in re.findall(r"[0-9]+", t)]
+    if not groups:
         raise ValueError("Số PO khách không có chữ số nào. Kiểm tra lại số PO khách.")
-    return digits
+    return "-".join(groups)
 
 
 def supplier_po_intro(categories):
