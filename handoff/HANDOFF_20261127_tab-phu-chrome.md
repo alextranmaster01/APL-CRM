@@ -1,0 +1,29 @@
+# HANDOFF 27/11/2026 · Thanh tab phụ kiểu Chrome dưới đáy (STAGING)
+
+## Mục tiêu (anh Alex 27/11)
+Đang làm Báo giá (hoặc Quản lý PO / Chi phí) mà cần tra Master data, PO… thì mở thành **tab phụ** dưới đáy, không rời trang chính, không mất nháp. Giữ nguyên theme, tối ưu điện thoại. Chỉ sửa điều hướng + CSS, không đụng logic tính toán. **Chỉ staging, chưa lên main** (main đang OK).
+
+## Đã làm
+- `erp_sub_tabs.py` (mới): toàn bộ trạng thái + thanh tab + khung phụ + CSS. Không ghi DB.
+  - State: `sub_tabs` (≤4), `active_sub_tab`, `sub_drawer_expanded`; `primary_tab` = bản sao `main_nav` (tab chính vẫn là `main_nav`, không đổi).
+  - `nav_click` (menu trái): trang chính ∈ `PRIMARY_WORK` (Báo giá, Quản lý PO, Chi phí) → mở trang mới thành tab phụ; trang khác → đổi trang như cũ; bấm lại trang chính → thu gọn khung phụ.
+  - `bar_click`: bấm tab đang mở = thu gọn/mở; tab khác = chuyển. `close_sub` (×): chuyển sang tab liền kề, hết tab → `None`. `promote` (⤢ Trang chính): đổi chỗ tab phụ ↔ trang chính.
+  - `sanitize` mỗi lần chạy: bỏ tab trùng trang chính / không có quyền / "Việc hôm nay" (dùng chung st.tabs với Issue); nút chuyển trang **bên trong** app rời Báo giá/PO/Chi phí → trang cũ tự xuống thanh tab phụ (không mất). F5: thanh tab giữ qua URL `?sub=` (khung phụ thu gọn).
+  - `page_slot`: `for _ in _page_slot("Báo giá"):` thay `if t3:` → thân khối giữ nguyên thụt lề; trang chính vẽ như cũ, tab phụ vẽ trong khung phụ; **khung thu gọn thì tab phụ KHÔNG chạy** (không nặng app).
+- `streamlit_app.py`: menu trái `on_click=SUBT.nav_click`; 1 dòng `_page_slot = SUBT.setup(...)` sau menu trái; 11 khối trang đổi `if tX:` → `for _ in _page_slot(...)`; `initial_sidebar_state="auto"` (điện thoại tự thu menu). Không đổi hàm nào.
+- CSS: dùng biến theme app `--crm-glass-solid`, `--crm-glass2`, `--crm-edge`, `--crm-shadow-lg` + màu nền `UI["bg"]` (không thêm màu mới; không dùng transform/backdrop-filter cho khung có bảng – luật dòng 1016). Khung phụ chừa đúng bề rộng menu trái (248px / clamp 15.3vw). ≤768px: thanh vuốt ngang, tab ≤145px cắt "…", cao 42px, × 28px, `env(safe-area-inset-bottom)`, `dvh`, ẩn `manage-app-button`; trang chính tự thêm padding-bottom khi khung mở; nút ✨ How to use tự đẩy lên.
+- Test: `tests-audit/test_sub_tabs_state.py` (9 test: 4 tình huống, tối đa 4, không trùng, promote, F5). `tests-erp/test_sti_reference_visual_100.py`: đổi 1 assert `_go_page` → `SUBT.nav_click` (menu trái cố ý đổi).
+
+## Đã test (server RAM tests-audit/e2e_giao_dien_moi/serve.py, Playwright, 1440px + 390px)
+- T1 mở app lần đầu: không lỗi, không thanh tab.
+- T2 Báo giá gõ nháp NHAP-123 vào bảng → mở Master data (tab phụ) → thu gọn/mở → mở thêm Quản lý PO → đóng hết: nháp còn nguyên.
+- T3 Master data (tab phụ) › Nhà cung cấp › ＋ Thêm "QWERTY77" → ô chọn NCC trong bảng Báo giá có ngay QWERTY77, bảng nháp không reset.
+- T4 đóng hết × → `active_sub_tab=None`, khung đóng, không lỗi.
+- Quét chéo AppTest 33 cặp (Báo giá/PO/Chi phí × 11 trang) + Playwright bấm 4 nút đầu trong khung phụ ở 30 cặp: **0 exception, 0 trùng key**.
+- Thêm: ⤢ Trang chính, menu trái khi trang chính là Dashboard (điều hướng thường), mở 5 tab → giữ 4, F5 giữ thanh tab.
+
+## Lưu ý / việc còn dở
+- Widget của tab phụ (ô đang gõ dở trong khung phụ) mất khi thu gọn/đóng tab phụ (Streamlit xoá state widget không vẽ). Trang chính không bị.
+- Khung phụ mở = chạy 2 trang mỗi lần bấm (thời gian ≈ tổng 2 trang). Thu gọn = như cũ.
+- Chưa test trên Streamlit Cloud staging + điện thoại thật (Brave/Safari). Lên main: chỉ khi anh duyệt riêng; port đúng 2 file + 11 dòng `for _ in _page_slot` (main có thể khác khối trang → kiểm lại từng khối).
+- Rollback: revert PR này trên staging.

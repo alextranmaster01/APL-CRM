@@ -246,7 +246,7 @@ del _initialize_po_search_helpers
 # 1. CẤU HÌNH & KHỞI TẠO
 # =============================================================================
 APP_VERSION = "APL CRM SYSTEM"
-st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="expanded",
+st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="auto",   # 27/11: điện thoại tự thu gọn menu trái, máy tính mở
                    menu_items={"About": "APL CRM"})   # 20/11: toolbarMode=minimal chỉ hiện thanh (kèm biểu tượng Running) khi có menu -> luôn có 1 mục About
 # Lần đầu sau khi bật app, nạp thư viện + kết nối mất ~20s -> báo ngay để người dùng không tưởng app treo (xóa khi menu hiện ra)
 _boot = st.empty()
@@ -14694,6 +14694,7 @@ with st.container(key="gs_results_slot"):   # 16/11: khung luôn có (rỗng khi
 if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
 if st.session_state.get("_gs_record"): gsearch_record_dialog(st.session_state.pop("_gs_record"))
 render_focus_bar()
+import erp_sub_tabs as SUBT   # 27/11 tab phụ kiểu Chrome
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
@@ -14711,11 +14712,12 @@ with st.sidebar:
             st.markdown(f'<div class="crm-sbgrp">{_esc(_sb_group)}</div>', unsafe_allow_html=True)
         st.button(NAV_LABELS.get(_p, _p), key=f"sb_nav_{ALL_PAGES.index(_p)}",
                   type="primary" if _p == _nav else "secondary",
-                  width="stretch", on_click=_go_page, args=(_p,))
-# Staging-only taskbar: render after navigation and before page content.
-# UX A: bỏ taskbar (trùng menu bên trái)
+                  width="stretch", on_click=SUBT.nav_click, args=(_p,))   # 27/11: đang ở Báo giá/PO/Chi phí -> mở thành tab phụ
+# 27/11 Tab phụ kiểu Chrome dưới đáy + khung phụ (erp_sub_tabs): tab chính vẫn là main_nav; tab phụ chỉ vẽ khi khung phụ mở.
+# Mỗi khối trang dùng `for _ in _page_slot(trang):` -> vẽ ở màn chính, hoặc trong khung phụ, hoặc bỏ qua.
+_page_slot = SUBT.setup(_nav, NAV_PAGES, NAV_LABELS, ALL_PAGES, UI["bg"])
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
-if _nav == "Chi phí" and "Chi phí" in NAV_PAGES:
+for _ in _page_slot("Chi phí"):
     from streamlit_tab_expenses import render as _render_expenses_tab
     _render_expenses_tab(
         _hq_rates=_hq_rates,
@@ -14767,7 +14769,7 @@ if can("danger"):   # 17/11 anh Alex: 1 nút 🗑 Reset data dùng chung mọi t
 # Xoá PO: chọn PO (Quản lý PO / Tracking) -> 🗑 Xoá PO cạnh PO đang chọn (po_delete_btn), không còn khung xoá cứng.
 render_progress_update()
 _role_pages = ROLE_PAGES.get(st.session_state["auth_user"]["role"], [])
-if _nav == "Trung tâm công việc":
+for _ in _page_slot("Trung tâm công việc"):
     from streamlit_tab_control_center import render as _render_control_center_tab
     def _cc_po_steps(po):   # 22/11 khung tiến độ PO trong Trung tâm công việc: cùng dữ liệu thanh 8 bước ở Quản lý PO
         k = po_key(po)
@@ -14801,7 +14803,7 @@ if _nav == "Trung tâm công việc":
         trk_line_due=trk_line_due,
         vn_now=vn_now,
     )
-if _nav == "Giao nhận & sửa chữa": render_repair_jobs()
+for _ in _page_slot("Giao nhận & sửa chữa"): render_repair_jobs()
 _iss_tab = contextlib.nullcontext()
 if _nav == "Việc hôm nay":
     if "Issue" in _role_pages:
@@ -14973,7 +14975,7 @@ def render_kpi_cards():
 
 # --- TAB 1: DASHBOARD (UPDATED - FIX METRICS LOGIC) ---
 # =============================================================================
-if t1:
+for _ in _page_slot("Dashboard"):
     from streamlit_tab_dashboard import render as _render_dashboard_tab
     _render_dashboard_tab(
         CURRENT_USER=CURRENT_USER,
@@ -15032,7 +15034,7 @@ if t1:
     )
 
 # --- TAB 2: KHO HÀNG (FINAL FIX: FORCE TYPE CASTING) ---
-if t2:
+for _ in _page_slot("Kho hàng"):
     from streamlit_tab_inventory import render as _render_inventory_tab
     _render_inventory_tab(
         CACHE_TTL=CACHE_TTL,
@@ -15128,7 +15130,7 @@ if t2:
 # =============================================================================
 # --- TAB 3: BÁO GIÁ (GIỮ NGUYÊN NHƯ CŨ - CHỈ CHỈNH LẠI FORMAT CHUẨN) ---
 # =============================================================================
-if t3:
+for _ in _page_slot("Báo giá"):
     from streamlit_tab_quote import render as _render_quote_tab
     _render_quote_tab(globals())
 import pandas as pd
@@ -15167,7 +15169,7 @@ from po_quote_identity import match_quote_line, match_stock_line
 # --- TAB 4: QUẢN LÝ PO (FULL VERSION - ĐÃ THÊM UPLOAD PDF/IMG CHO KHÁCH) ---
 # =============================================================================
 # LƯU Ý: Đảm bảo không có lệnh 'try:' nào bị bỏ dở ngay phía trên dòng này
-if t4:
+for _ in _page_slot("Quản lý PO"):
     from streamlit_tab_po import render as _render_po_tab
     _render_po_tab(globals())
 
@@ -16026,7 +16028,7 @@ def render_po_follow():
     elif st.button("↗ Xem lại chi tiết PO đã chọn", key="pf_detail_reopen", width="stretch"):
         _show_po_detail()
 
-if t5:
+for _ in _page_slot("Tracking"):
     from streamlit_tab_tracking import render as _render_tracking_tab
     _render_tracking_tab(
         BILL_INBOX=BILL_INBOX,
@@ -16123,7 +16125,7 @@ if t5:
     # ==========================================================================
 # =============================================================================
 # --- TAB 6: MASTER DATA (RESTORED ALGORITHM V6025 - SELF HEALING IMPORT) ---
-if t6:
+for _ in _page_slot("Master data"):
     from streamlit_tab_master import render as _render_master_tab
     _render_master_tab(
         ADMIN_PASS=ADMIN_PASS,
@@ -16219,7 +16221,7 @@ if t6:
 # --- TAB 7: PROJECT MANAGEMENT (FINAL FIX - NO MORE ERROR) ---
 # =============================================================================
 
-if t7:
+for _ in _page_slot("Dự án"):
     from streamlit_tab_projects import render as _render_projects_tab
     _render_projects_tab(
         CURRENT_USER=CURRENT_USER,
@@ -16319,7 +16321,7 @@ if t_docs and (_oj := one_job()) and _oj.get("kind") in ("supplier_payment", "pa
     # CHẾ ĐỘ 1 VIỆC: chỉ form của đúng PO đang xử lý, các phần khác ẩn (✖ trên thanh để xem toàn trang)
     (render_supplier_payments if _oj["kind"] == "supplier_payment" else render_payments)(one=True)
     st.stop()
-if t_docs:
+for _ in _page_slot("Hóa đơn & Chứng từ"):
     from streamlit_tab_documents import render as _render_documents_tab
     _render_documents_tab(
         DOC_MOVE_COLS=DOC_MOVE_COLS,
@@ -16373,7 +16375,7 @@ if t_docs:
 # =============================================================================
 # TRANG NGƯỜI DÙNG (Giám đốc / Admin): tài khoản, phân quyền, nhật ký, sao lưu
 # =============================================================================
-if t_users:
+for _ in _page_slot("Người dùng"):
     from streamlit_tab_users import render as _render_users_tab
     _render_users_tab(
         CURRENT_USER=CURRENT_USER,
