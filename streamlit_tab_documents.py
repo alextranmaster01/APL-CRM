@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import route_focus, set_view, show_hub, data_hub, data_detail_head
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
@@ -329,7 +330,7 @@ def render(
                             doc_purge(_rb, _pz[1]); st.session_state.pop("_doc_purge", None)
                             st.session_state["_doc_msg"] = f"Đã xoá hẳn {len(_rb)} chứng từ (sao lưu: {_pz[1]}; Drive giữ trong thùng rác 30 ngày, Mega vẫn còn)."
                             st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; rerun_local(st)
-                    else: st.caption("Bấm Bước 1 để tạo bản sao lưu đúng các chứng từ đang tick.")
+                    else: ihint(st, "Bấm Bước 1 để tạo bản sao lưu đúng các chứng từ đang tick.")
 
     if _doc_section == 2:
         _kb = sum(to_float(r.get("size_kb")) for r in _docs_kept)

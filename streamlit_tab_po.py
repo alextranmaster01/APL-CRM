@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 from types import FunctionType
@@ -323,7 +324,7 @@ def _render():
         df = st.session_state.po_main_df
         if df is None or df.empty: return
         ver = st.session_state.get("po_editor_ver", 0)
-        st.caption("Nhập % cho cả PO → tiền từng dòng tự tính lại (giống Báo giá). Sửa riêng 1 dòng: gõ số tiền trong bảng. "
+        ihint(st, "Nhập % cho cả PO → tiền từng dòng tự tính lại (giống Báo giá). Sửa riêng 1 dòng: gõ số tiền trong bảng. "
                    "PO đã lưu: xong bấm 💾 Lưu chi phí (cuối trang) để tab Chi phí, Dashboard dùng số mới.")
         cols = st.columns(len(PO_PCT))
         for col, (k, label, _) in zip(cols, PO_PCT):

@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import route_focus, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
@@ -152,7 +153,7 @@ def render(
         _o_hs = _hq and _erp_section_fold("🔎 Gợi ý mã HS & thuế NK · lịch sử đã khai → ✨ AI → Lưu theo mã hàng", "tracking_hs_suggest", box=_fr, short="🔎 Mã HS & thuế NK")
         _o_qc = _erp_section_fold("🧪 Kiểm tra chất lượng (QC)", "tracking_qc", expanded=_focus.get("kind") == "qc", box=_fr, short="🧪 QC")
         if not (_o_ship or _o_ecus or _o_val or _o_hs or _o_qc):
-            st.caption("Bắt đầu bằng: bấm 1 mục ở hàng trên ▸ Kiện hàng để nhận hàng theo kiện, Tờ khai HQ để gắn ECUS với PO.")
+            ihint(st, "Bắt đầu bằng: bấm 1 mục ở hàng trên ▸ Kiện hàng để nhận hàng theo kiện, Tờ khai HQ để gắn ECUS với PO.")
         if _o_ship: render_shipments()
         if _o_ecus: render_customs_decl()
         if _o_val:
@@ -307,7 +308,7 @@ def render(
                 if _trk_view.empty:
                     st.warning(f"Không có PO đang theo dõi khớp “{_trk_q}”. PO đã xong xem ở Quản lý PO › ✅ Hoàn tất.")
             if sel_po is None and not _trk_view.empty:
-                st.caption("Bước tiếp: tick 1 dòng PO ▸ mở form cập nhật trạng thái / nhận hàng ngay dưới bảng.")
+                ihint(st, "Bước tiếp: tick 1 dòng PO ▸ mở form cập nhật trạng thái / nhận hàng ngay dưới bảng.")
             def _trk_unpick():
                 st.session_state["_tracking_pending_grid_po"] = ""   # cơ chế bỏ chọn sẵn có: lần vẽ sau xoá PO đang chọn
             if _o_tbl and not _trk_view.empty:

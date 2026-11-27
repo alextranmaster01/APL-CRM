@@ -4,6 +4,7 @@ One warning -> its matching rows -> an explicit explanation -> one owner action.
 There are no duplicate forms here: updates stay in the owning transactional module.
 """
 from __future__ import annotations
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from erp_workflow import action_queue, cross_customer_conflicts, WORKFLOW_STEPS, ALERT_TYPES
 from erp_alert_ui import BUCKETS, PAGE_SIZE, identity, counts, bucket_for, filter_actions, page_actions, explain
 
@@ -44,7 +45,7 @@ def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors
         if _focus: st.markdown('<style>.st-key-erp_center_top,.st-key-v4_close_full_alerts{display:none!important}</style>', unsafe_allow_html=True)
         with st.container(key="erp_center_top"):
             st.title("Trung tâm công việc · Việc cần làm")
-            st.caption("Một nơi theo dõi việc cần làm: lọc mức ưu tiên → xem đúng hồ sơ → đến tab xử lý. Màn hình chỉ đọc, không thay đổi dữ liệu.")
+            ihint(st, "Một nơi theo dõi việc cần làm: lọc mức ưu tiên → xem đúng hồ sơ → đến tab xử lý. Màn hình chỉ đọc, không thay đổi dữ liệu.")
             # Quick access is visible without scrolling, and uses only authorized pages.
             _shortcuts = [(page, label) for page, label in QUICK_ACTIONS if page in pages]
             if _shortcuts:
@@ -107,7 +108,7 @@ def render_control_center(st, user, pages, alerts, customer_po_rows, data_errors
                 st.session_state.pop("_erp_group", None)
                 group = ""
             st.markdown("### Công việc ưu tiên")
-            st.caption("Chọn mức ưu tiên hoặc tìm PO, khách hàng, NCC; nhấn Xem để kiểm tra và mở nơi xử lý.")
+            ihint(st, "Chọn mức ưu tiên hoặc tìm PO, khách hàng, NCC; nhấn Xem để kiểm tra và mở nơi xử lý.")
             if group:
                 title = ALERT_TYPES.get(group, (group,))[0]
                 st.info(f"Đang xem: **{title}** · {sum(a['_group'] == group for a in actions)} công việc")
