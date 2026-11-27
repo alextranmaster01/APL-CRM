@@ -59,3 +59,10 @@ def test_bill_parser_rejects_invalid_reference(reference):
 def test_grouped_number_ref_parses():
     ref = supplier_po_refs("HP-APOLLO-2611-38", {"KAMI": "SKM482"}, ORDER_DATE)["KAMI"]
     assert ref == "2611-38-SKM482-1/1-25/11/26" and parse_supplier_po_ref(ref) == ref
+
+
+def test_customer_code_prefix():
+    ref = supplier_po_refs("HP-APOLLO-2611-38", {"KAMI": "SKM482"}, ORDER_DATE, customer_code="hs")["KAMI"]
+    assert ref == "HS-2611-38-SKM482-1/1-25/11/26" and parse_supplier_po_ref(ref) == ref
+    with pytest.raises(ValueError, match="mã kín khách"):
+        supplier_po_refs("2611", {"KAMI": "SKM482"}, ORDER_DATE, customer_code="")

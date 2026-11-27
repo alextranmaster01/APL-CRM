@@ -5,7 +5,7 @@ from datetime import datetime
 
 
 SUPPLIER_PO_REF = re.compile(
-    r"(?P<number>[0-9]+(?:-[0-9]+)*)-(?P<code>[A-Z0-9]+(?:-[A-Z0-9]+)*)-"
+    r"(?:(?P<cust>[A-Z0-9]+)-)?(?P<number>[0-9]+(?:-[0-9]+)*)-(?P<code>[A-Z0-9]+(?:-[A-Z0-9]+)*)-"
     r"(?P<index>[1-9][0-9]*)/(?P<total>[1-9][0-9]*)-(?P<date>[0-9]{2}/[0-9]{2}/[0-9]{2})",
     re.ASCII | re.IGNORECASE,
 )
@@ -31,8 +31,13 @@ def supplier_po_intro(categories):
     return "please help me repair" if categories == {"service"} else "Please help me order and repair"
 
 
-def supplier_po_refs(customer_po, codes, order_date, start=1, total=None):
+def supplier_po_refs(customer_po, codes, order_date, start=1, total=None, customer_code=None):
     number = numeric_customer_po(customer_po)
+    if customer_code is not None:  # anh Alex 27/11: <mã kín khách>-<nhóm số PO khách>-<mã kín NCC>-i/n-ngày
+        customer_code = customer_code.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9]+", customer_code):
+            raise ValueError("Thiếu hoặc sai mã kín khách hàng trong Master Data (chỉ chữ và số).")
+        number = f"{customer_code}-{number}"
     total = total or len(codes)
     used = set()
     refs = {}

@@ -14,8 +14,8 @@ import _ramdb as fake
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-NEW_REF = "2026110120-03KAMI-1/2-25/11/26"
-SERVICE_REF = "2026110120-10LNC-2/2-25/11/26"
+NEW_REF = "HS-2026110120-03KAMI-1/2-25/11/26"
+SERVICE_REF = "HS-2026110120-10LNC-2/2-25/11/26"
 
 
 def lines():
@@ -32,7 +32,7 @@ def run():
     os.chdir(ROOT)
     supabase.create_client = fake.create_client
     db = fake.create_client().db
-    db["crm_customers"] = [{"id": 1, "short_name": "HANSOL"}]
+    db["crm_customers"] = [{"id": 1, "short_name": "HANSOL", "cust_code": "HS"}]
     db["crm_suppliers"] = [
         {"id": 1, "short_name": "KAMI", "supp_code": "03KAMI", "misa_code": "MISA-1"},
         {"id": 2, "short_name": "LNC", "supp_code": "10LNC", "misa_code": "MISA-2"},
@@ -96,7 +96,7 @@ def run():
     app.run()
     execute("btn_po_ncc_only")
     assert not any(str(e.value).startswith(("Lỗi lưu PO", "Lỗi đặt NCC")) for e in app.error), [e.value for e in app.error]
-    assert {item["po"] for item in app.session_state["_ncc_out"]} == {NEW_REF, "2026110120-OTHER-2/2-26/11/26"}
+    assert {item["po"] for item in app.session_state["_ncc_out"]} == {NEW_REF, "HS-2026110120-OTHER-2/2-26/11/26"}
     print("PASS: issue, TXT + XLSX, Tracking, stable re-export, add supplier keeps old numbers")
 
 
