@@ -11,7 +11,7 @@ class SearchWiringTests(unittest.TestCase):
     def setUpClass(cls):
         path = Path(__file__).resolve().parents[1] / 'streamlit_app.py'
         tree=ast.parse(path.read_text(encoding='utf-8'))
-        names={'_gs_business_hits','gsearch_hits','_gs_pick','_gs_open_record'}
+        names={'_gs_business_hits','gsearch_hits','_gs_pick','_gs_open_record','gs_quote_display','po_open'}
         cls.nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
     def setUp(self):
         self.db={'crm_items':[{'sku':'SKU-9','specs':'CYLINDER'}],
@@ -24,7 +24,8 @@ class SearchWiringTests(unittest.TestCase):
                  'norm_key':key,'po_key':key,'_gs_groups':lambda:[],
                  'fetch_all_rows':lambda t:self.db.get(t,[]),
                  'fetch_rows':lambda t,cols=None,filters=None:[r for r in self.db.get(t,[]) if all(r.get(k)==v for k,v in (filters or {}).items())],'global_search':lambda q:[],
-                 'customer_match':lambda a,b:key(a)==key(b)}
+                 'customer_match':lambda a,b:key(a)==key(b),
+                 'clear_quote_history_selection':lambda:[self.state.pop(k,None) for k in ('qh_sel','_qh_sel_seen')]}
         exec(compile(ast.Module(self.nodes,[]),'streamlit_app.py','exec'),self.ns)
     def test_header_finds_unopened_sources_from_every_active_page(self):
         for page in self.ns['NAV_PAGES']:
@@ -41,6 +42,19 @@ class SearchWiringTests(unittest.TestCase):
         self.assertEqual(self.state['_pending_nav'],'Báo giá')
         self.assertEqual(self.state['_panel_q'],'history')
         self.assertEqual(self.state['gsearch'],'Q-9')
+        self.assertEqual(self.state['qh_sel'],'None | A | Quote: Q-9')
+    def test_open_imported_quote_goes_straight_to_detail(self):
+        # 28/11: dòng IMP-KHO bị ẩn ở danh sách -> bấm Mở Báo giá phải vào thẳng chi tiết, không ra 'Không tìm thấy'
+        self.db['crm_quotations_log']=[{'history_id':'IMP-KHO-1','date':'2026-09-26','quote_no':'VTN00001461','customer':'NEXGA','item_code':'LEVER F'},
+                                       {'history_id':'X','date':'2026-01-01','quote_no':'VTN00001461','customer':'OTHER'}]
+        self.ns['_gs_open_record']({'page':'Báo giá','query':'KLJ','row':{'history_id':'IMP-KHO-1','quote_no':'VTN00001461','customer':'NEXGA'}})
+        self.assertEqual(self.state['qh_sel'],'2026-09-26 | NEXGA | Quote: VTN00001461')
+        self.ns['_gs_open_record']({'page':'Báo giá','query':'KLJ','row':{'quote_no':'VTN00001461'}})
+        self.assertEqual(self.state['qh_sel'],'2026-09-26 | NEXGA | Quote: VTN00001461')
+    def test_open_po_record_opens_dossier(self):
+        self.ns['_gs_open_record']({'page':'Quản lý PO','query':'x','row':{'po_number':'PO-NCC-1','customer_po':'PO-1'}})
+        self.assertEqual(self.state['_po_open'],'PO-NCC-1')
+        self.assertEqual(self.state['_pending_nav'],'Quản lý PO')
     def test_sales_hidden_customer_cannot_seed_related_results(self):
         self.ns['CURRENT_USER']={'role':'Sales'}
         self.ns['MY_CUSTOMERS']=['B']

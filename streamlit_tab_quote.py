@@ -105,6 +105,22 @@ def _render():
         if editor_back is not None:
             state.quote_editor_back = editor_back
 
+    def quote_log_full_data(rows):
+        """Dòng log không có config_data.full_data (IMP-KHO / Sheet cũ) -> bảng soạn thảo, ngược lại với lúc LƯU."""
+        cols = {"Item code": "item_code", "Item name": "item_name", "Specs": "specs", "Q'ty": "qty", "Unit price(VND)": "unit_price",
+                "Total price(VND)": "total_price_vnd", "Profit(VND)": "profit_vnd", "Buying price(RMB)": "buying_price_rmb",
+                "Exchange rate": "exchange_rate", "Buying price(VND)": "buying_price_vnd", "AP price(VND)": "ap_price_vnd",
+                "Supplier": "supplier_name", "Leadtime": "leadtime", "SKU": "sku", "Item code 2": "cust_item_code", CAT_COL: "category"}
+        out = []
+        for r in rows:
+            if not (safe_str(r.get("item_code")) or safe_str(r.get("item_name"))): continue
+            d = {"No": str(len(out) + 1)}
+            for col, f in cols.items():
+                v = r.get(f)
+                d[col] = "" if v is None or (isinstance(v, float) and v != v) else v
+            out.append(d)
+        return out
+
     def record_mode(value):
         return QUOTE_MODES[1] if norm_key(value) in ("service", "suachua", norm_key(QUOTE_MODES[1])) else QUOTE_MODES[0]
 
@@ -821,7 +837,7 @@ def _render():
                     if not isinstance(config_loaded, dict): config_loaded = {}
                     if "params" in config_loaded: clean_config_for_ui = config_loaded["params"] or {}
                     else: clean_config_for_ui = config_loaded if any(k in config_loaded for k in ("end", "buy", "tax", "pay", "mgmt")) else {}
-                    full_data = config_loaded.get("full_data", [])
+                    full_data = config_loaded.get("full_data", []) or quote_log_full_data(hist_rows.to_dict("records"))   # 28/11: BG nhập từ Kho/Sheet (IMP-) sửa được như BG thường
                     history_kind, history_categories = history_metadata(hist_rows.to_dict("records"))
                     _qh_title_row = _qh_title_col.container(horizontal=True, vertical_alignment="center", gap="small")
                     _qh_title_row.markdown(f"#### {_esc(_sel_quote_no)}")
