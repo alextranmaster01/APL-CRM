@@ -1,4 +1,4 @@
-from crm_action_hub import set_view, show_hub
+from crm_action_hub import hub_back, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -75,7 +75,7 @@ def render(
         state.pop("_prj_create_name", None)
         set_view(st, "projects_view_mode", "hub")
 
-    st.button("← Quay lại", key="projects_back_to_hub", on_click=back_to_hub)
+    hub_back(st, "projects_back_to_hub", back_to_hub)
 
     _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users_cached() or [])} - {""})
     _cdb = load_data("crm_customers")

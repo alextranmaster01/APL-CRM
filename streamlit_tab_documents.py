@@ -1,5 +1,5 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
-from crm_action_hub import route_focus, set_view, show_hub
+from crm_action_hub import hub_back, route_focus, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -91,8 +91,7 @@ def render(
             cards.append(("supplier_pay", "Trả NCC", False))
         show_hub(st, "docs_view_mode", cards)
         return
-    st.button("← Quay lại", key="docs_back_to_hub", on_click=set_view,
-              args=(st, "docs_view_mode", "hub"))
+    hub_back(st, "docs_back_to_hub", set_view, (st, "docs_view_mode", "hub"))
     sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
         f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
         help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.", page=True)
