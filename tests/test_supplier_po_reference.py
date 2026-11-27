@@ -15,10 +15,10 @@ def test_supplier_po_refs_preserve_leading_zeros_and_confidential_codes():
 
 
 @pytest.mark.parametrize("value,number", [
-    ("HMV2-261123-02", "226112302"), ("HP-APOLLO-2611-38", "261138"), ("YV2026-01006", "202601006"),
-    ("PO Wilson PRE 19- Nov", "19"), ("2026110120/MRO/HEV2", "20261101202"),
+    ("HMV2-261123-02", "261123-02"), ("HP-APOLLO-2611-38", "2611-38"), ("YV2026-01006", "01006"),
+    ("PO Wilson PRE 19- Nov", "19"), ("2026110120/MRO/HEV2", "2026110120"), ("CHEM261028", "261028"),
 ])
-def test_multi_number_customer_po_joins_digits(value, number):
+def test_customer_po_keeps_digit_groups_only(value, number):
     assert numeric_customer_po(value) == number
 
 
@@ -54,3 +54,8 @@ def test_txt_intro_by_category():
 @pytest.mark.parametrize("reference", ["11-03KAMI-3/2-25/11/26", "11-03KAMI-1/2-31/11/26"])
 def test_bill_parser_rejects_invalid_reference(reference):
     assert parse_supplier_po_ref(reference) == ""
+
+
+def test_grouped_number_ref_parses():
+    ref = supplier_po_refs("HP-APOLLO-2611-38", {"KAMI": "SKM482"}, ORDER_DATE)["KAMI"]
+    assert ref == "2611-38-SKM482-1/1-25/11/26" and parse_supplier_po_ref(ref) == ref
