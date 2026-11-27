@@ -1,5 +1,7 @@
-from crm_action_hub import hub_back, set_view, show_hub
+from erp_hint import hint
+from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
+from crm_action_hub import hub_back
 
 @crm_tab_fragment
 def render(
@@ -343,7 +345,7 @@ def render(
 
         # ---------- HẠNG MỤC NHÁP -> BÁO GIÁ ----------
         if active == labels[2]:
-            st.caption("Hạng mục chưa đủ data để báo giá: ghi dần mô tả, SL ước tính, NCC đã hỏi, giá ước tính. Đủ data → **📤 Tạo báo giá từ dự án**.")
+            hint(st, "Hạng mục chưa đủ data để báo giá: ghi dần mô tả, SL ước tính, NCC đã hỏi, giá ước tính. Đủ data → **📤 Tạo báo giá từ dự án**.")
             _items = [x for x in fetch_all_rows("crm_project_items") if safe_str(x.get("project_code")) == sel]
             _cols = ["id"] + PRJ_ITEM_COLS + ["status", "quote_no", "image_link"]
             df_it = pd.DataFrame([{c: x.get(c) for c in _cols} for x in _items], columns=_cols)

@@ -83,7 +83,7 @@ class T(unittest.TestCase):
         self.assertEqual(hdr[-1], "Remark"); self.assertEqual(ws.cell(2, len(hdr)).value, "Hàng có sẵn")   # không có -> thêm cột Remark cuối
         ws = fill(b.getvalue(), {}, [dict(lines[0], note="")]); self.assertNotIn("Remark", [c.value for c in ws[1]])   # tắt: không thêm
     def test_ui_3_khu_mac_dinh_tat(self):
-        for t in ("① Cấu hình chi phí", "② Công thức giá", "③ VAT & Nego", 'key="q_vat_on"', 'key="q_nego_on"', 'key="q_remark_on"'): self.assertIn(t, SRC)
+        for t in ('q-zone-1">Chi phí', 'q-zone-2">Công thức giá', 'key="q_cfg_toggles"', 'key="q_vat_on"', 'key="q_nego_on"', 'key="q_remark_on"'): self.assertIn(t, SRC)
         self.assertNotIn('key="q_vat_on", value=True', SRC)
     def test_luu_lon_full_data_1_dong(self):
         """17/11: >200 item timeout – full_data chỉ ghi dòng đầu; chữ ký bản cũ (mọi dòng có full_data) = bản mới."""
