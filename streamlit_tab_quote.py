@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 from types import FunctionType
@@ -744,6 +745,10 @@ def _render():
                                        "Số dòng": ("quote_no", "size"), "Tổng (VND)": ("_tot", lambda x: sum(to_float(v) for v in x))})
                                 .sort_values("date", ascending=False))
                         _sum["Tổng (VND)"] = _sum["Tổng (VND)"].apply(local_fmt_vnd)
+                        # Group quotation revisions visually; preserve exact quote_no for navigation/deletion.
+                        _sum.insert(2, "Phiên bản", _sum["quote_no"].apply(
+                            lambda no: "Bản gốc" if safe_str(no).lower() == quote_base(no).lower()
+                            else safe_str(no)[len(quote_base(no)):].lstrip("-") or "Bản gốc"))
                         try: _oc_all = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
                         except Exception: _oc_all = {}
                         _keys = {}
@@ -776,6 +781,29 @@ def _render():
                         st.caption("Không tìm thấy báo giá phù hợp.")
                 else:
                     hist_rows = df_hist_idx[df_hist_idx['display'] == sel_quote_hist]
+                    # Every saved revision is an independent choice; never merge or mutate historical rows.
+                    _sel_quote_no = safe_str(hist_rows.iloc[0]["quote_no"])
+                    _sel_quote_customer = safe_str(hist_rows.iloc[0]["customer"])
+                    _family = df_hist_idx[
+                        (df_hist_idx["customer"].astype(str).str.casefold() == _sel_quote_customer.casefold())
+                        & (df_hist_idx["quote_no"].astype(str).apply(lambda no: quote_base(no).casefold()) == quote_base(_sel_quote_no).casefold())
+                    ].drop_duplicates(subset=["quote_no"]).copy()
+                    if len(_family) > 1:
+                        _family = _family.sort_values(["date", "quote_no"], ascending=[False, False])
+                        _family_displays = _family["display"].tolist()
+                        if sel_quote_hist not in _family_displays: _family_displays.insert(0, sel_quote_hist)
+                        _family_choice = st.selectbox(
+                            f"📑 {len(_family)} phiên bản báo giá · chọn bản cần xem / giữ / xóa",
+                            _family_displays, index=_family_displays.index(sel_quote_hist),
+                            format_func=lambda disp: ("Bản gốc" if safe_str(disp.split(" | Quote: ")[-1]).lower() == quote_base(_sel_quote_no).lower()
+                                else safe_str(disp.split(" | Quote: ")[-1])[len(quote_base(_sel_quote_no)):].lstrip("-"))
+                                + " · " + disp,
+                            key=f"qh_family_version_{sel_quote_hist}")
+                        if _family_choice != sel_quote_hist:
+                            st.session_state["qh_sel"] = _family_choice
+                            st.session_state.pop("_q_history_quick_edit", None)
+                            rerun_local(st)
+                        st.caption("Mỗi phiên bản giữ riêng dữ liệu. Xóa bản đang mở bằng nút 🗑 ở phía trên; bản khác không bị xóa.")
                     _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
                     hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
                     _qh_back_col, _qh_title_col, _qh_actions_col = _history_nav.columns([0.65, 5.35, 4], gap="small", vertical_alignment="center")
@@ -983,16 +1011,19 @@ def _render():
                         _preview_price_dirty = False
                         if _quick_edit:
                             st.markdown("**8 khoản chi phí · sửa trực tiếp từng dòng**")
-                            st.caption("GAP điều chỉnh qua giá AP; các khoản còn lại sửa tỷ lệ % hoặc tiền vận chuyển. Thành tiền và lợi nhuận tự tính bên dưới.")
+                            ihint(st, "GAP điều chỉnh qua giá AP; các khoản còn lại sửa tỷ lệ % hoặc tiền vận chuyển. Thành tiền và lợi nhuận tự tính bên dưới.")
                             _cost_fields = ("AP price(VND)", *_line_cost_inputs.values())
                             _cost_grid = pd.DataFrame([{"No": safe_str(row.get("No")) or str(i+1), "Item name": safe_str(row.get("Item name")),
                                 "AP price(VND)": local_parse_money(row.get("AP price(VND)")),
                                 **{col: _line_cost_value(row, k, clean_config_for_ui) for k, col in _line_cost_inputs.items()}}
                                 for i, row in enumerate(full_data)])
                             _cost_labels = {"AP price(VND)": "AP → GAP (VND)", "Ship/dòng": "Vận chuyển (VND)"}
+                            # Text inputs accept VN separators/decimal commas; preview uses existing local_parse_money.
+                            for _money_col in _cost_fields:
+                                _cost_grid[_money_col] = _cost_grid[_money_col].map(lambda v: f"{float(v):g}")
                             _cost_live = st.data_editor(_cost_grid, hide_index=True, width="stretch",
                                 key=f"qh_cost_{sel_quote_hist}", disabled=["No", "Item name"],
-                                column_config={c: st.column_config.NumberColumn(_cost_labels.get(c, c), format="localized") for c in _cost_fields},
+                                column_config={c: st.column_config.TextColumn(_cost_labels.get(c, c), help="Nhập số / %, ví dụ 5 hoặc 1.500.000") for c in _cost_fields},
                                 height=min(340, max(110, 45+36*len(_cost_grid))))
                             _pick_ed = _pick_ed.copy()
                             for _col in _cost_fields:
@@ -3019,6 +3050,7 @@ def _render():
                     st.session_state["_q_match_msg"] = (f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + "!"
                                + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "") + _q_stock_msg(_n_kho, _no_ncc)
                                + (f"  \n📂 [Folder Lịch Sử]({lnk})" if lnk else ""))
+                    _bump("crm_quotations_log"); clear_data_cache()
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = bool(_no_ncc)   # chỉ mở khung kho khi còn dòng thiếu NCC
                     st.session_state.pop("_q_overwrite_ask", None)
@@ -3028,6 +3060,11 @@ def _render():
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
                     if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
+                    if not _q_then_export:
+                        st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
+                        st.session_state.pop("_q_history_quick_edit", None)
+                        go("history")
+                        st.rerun()
                     rerun_local(st)
                 except _QuoteUnchanged as e:
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))

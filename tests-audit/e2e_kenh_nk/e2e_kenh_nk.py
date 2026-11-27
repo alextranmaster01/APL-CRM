@@ -32,23 +32,33 @@ with sync_playwright() as pw:
     import re
     m = re.search(r"Gợi ý kênh nhập khẩu: (\w+)", t); best = m[1] if m else ""
     check("Đơn nhỏ 2tr → gợi ý SH/OZ (không DHL)", best in ("SH", "OZ"), best)
-    check("Báo thiếu cân nặng + HS", "Chưa có cân nặng" in t and "chưa có mã HS" in t, t[-800:])
+    check("Chi tiết thiếu cân nặng + HS mặc định ẩn", "Thiếu cân nặng ở" not in t and "chưa đủ mã HS" not in t)
     check("Có nút ✅ Đồng ý", main().get_by_role("button", name=f"✅ Đồng ý {best}").count() == 1)
     p.get_by_text("Gợi ý kênh nhập khẩu:").first.scroll_into_view_if_needed(); p.screenshot(path=OUT + "kenh_1_goi_y.png")
+    bell = main().get_by_role("button", name=re.compile("mục cần kiểm tra"))
+    bell.click()
+    t = main().inner_text()
+    check("Bấm chuông → báo thiếu cân nặng + HS", "Thiếu cân nặng ở" in t and "chưa đủ mã HS" in t, t[-800:])
+    p.keyboard.press("Escape")
     # người dùng tự chọn DHL cho cả PO → cảnh báo đắt hơn / lỗ
     sb = main().get_by_label("Khai báo – áp cho cả PO"); sb.click(); p.keyboard.type("DHL"); p.keyboard.press("Enter"); wait(p, 4000)
+    bell.click()
     t = main().inner_text()
-    check("Chọn tay DHL → cảnh báo đắt hơn hoặc LỖ", ("Kênh đang chọn DHL đắt hơn" in t) or ("Kênh đang chọn **DHL**" in t) or ("làm PO LỖ" in t), t[-900:])
-    p.get_by_text("Gợi ý kênh nhập khẩu:").first.scroll_into_view_if_needed(); p.screenshot(path=OUT + "kenh_2_chon_dhl_canh_bao.png")
+    check("Chọn tay DHL → chuông có cảnh báo đắt hơn hoặc lỗ", "Kênh đang chọn DHL" in t and ("đắt hơn" in t or "lỗ" in t), t[-900:])
+    p.screenshot(path=OUT + "kenh_2_chon_dhl_canh_bao.png")
     # mở chi tiết → AI tra cân nặng + HS
-    p.locator("summary", has_text="Chi tiết so sánh").first.click(); wait(p, 1500)
+    main().get_by_role("button", name="So sánh kênh · Cân nặng & HS").click(); wait(p, 1500)
+    p.keyboard.press("Escape")
     check("Chưa bấm → chưa gọi AI", not os.path.exists(LOG))
     main().get_by_role("button", name="✨ Tìm cân nặng & HS (AI tra internet)").click(); wait(p, 4000)
     sent = [json.loads(x) for x in open(LOG)] if os.path.exists(LOG) else []
     body = json.dumps(sent[0]["body"]["contents"], ensure_ascii=False) if sent else ""
     check("AI gọi 1 lần, chỉ gửi mô tả hàng (không khách/PO/giá)", len(sent) == 1 and "IT0" in body and all(x not in body for x in ("KH AN", "AN-1", "400000", "1000000")), body)
     t = main().inner_text()
-    check("Sau AI: hết báo thiếu cân nặng", "Chưa có cân nặng" not in t, t[-800:])
+    if bell.count(): bell.click()
+    t = main().inner_text()
+    check("Sau AI: hết báo thiếu cân nặng", "Thiếu cân nặng ở" not in t, t[-800:])
+    if bell.count(): p.keyboard.press("Escape")
     p.locator("summary", has_text="Chi tiết so sánh").first.scroll_into_view_if_needed(); p.screenshot(path=OUT + "kenh_3_ai_kg_hs.png")
     main().get_by_role("button", name="💾 Lưu cân nặng & HS cho mã hàng").click(); wait(p, 3500)
 
@@ -56,7 +66,10 @@ with sync_playwright() as pw:
     p.get_by_role("button", name="Quản lý PO").first.click(); wait(p)
     open_po(p)
     t = main().inner_text()
-    check("Phiên mới: cân nặng + HS đã lưu (không báo thiếu kg, dòng 1 có HS)", "Chưa có cân nặng" not in t, t[-800:])
+    if bell.count(): bell.click()
+    t = main().inner_text()
+    check("Phiên mới: cân nặng + HS đã lưu", "Thiếu cân nặng ở" not in t and "chưa đủ mã HS" not in t, t[-800:])
+    if bell.count(): p.keyboard.press("Escape")
     m = re.search(r"Gợi ý kênh nhập khẩu: (\w+)", t); best = m[1] if m else ""
     ok = main().get_by_role("button", name=f"✅ Đồng ý {best}")
     check("Có ✅ Đồng ý sau khi mở lại", ok.count() == 1, best)

@@ -57,7 +57,8 @@ def test_real_section_fold_opens_and_closes_independently():
 
 
 def test_tracking_expanders_are_role_gated_and_lazily_rendered():
-    area = APP.split("    with t5_ship:", 1)[1].split("    with t5_0:", 1)[0]
+    # 25/11 (8546d6a): Tracking thành hub, khu Kiện hàng & HQ = mode "customs" (trước là tab t5_ship)
+    area = APP.split('    if mode == "customs":', 1)[1].split('    if mode == "countdown":', 1)[0]
     for marker in ("tracking_shipments", "tracking_ecus", "tracking_customs_valuation",
                    "tracking_qc"):
         assert marker in area
@@ -135,4 +136,4 @@ def test_no_business_schema_or_form_writes_in_new_ui_controls():
         if isinstance(n, ast.FunctionDef) and n.name == "_erp_section_fold"))
     for operation in ("db_update(", "db_insert(", "db_delete(", ".rpc(", ".upsert("):
         assert operation not in section
-    assert 'with t5_ship:' in APP
+    assert 'if mode == "customs":' in APP

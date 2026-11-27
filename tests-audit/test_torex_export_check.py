@@ -74,6 +74,7 @@ def flow():
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
         target_columns=("Loại giá target", "Giá target (VND)"),
         _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q, **kw: copy.deepcopy(db), db_insert=insert,
+        _bump=Mock(), clear_data_cache=Mock(),
         customs_save=Mock(), learn_aliases=Mock(return_value=0), upload_to_drive_structured=upload,
         delete_draft=Mock(), qa_cfg=lambda: {'enabled':False},
         _q_save_stock=lambda rows, qno: (0, []), _q_stock_msg=lambda n, miss: '')   # 16/11: lưu giá Kho test riêng ở e2e_luu_bg_kho
@@ -183,6 +184,7 @@ def test_next_run_exports_file_only_after_saved_history(flow):
     workbook.save.side_effect = lambda out: out.write(b'xlsx-test')
     ns['build_quote_workbook'] = lambda df: (workbook, 'test template')
     ns['st'].spinner.return_value = nullcontext()
+    ns['st'].columns.side_effect = lambda n, **kw: [ns['st']] * (n if isinstance(n, int) else len(n))   # 26/11 (#419-#421): 3 nút xuất chia 3 cột
     run(node_with("pop('_q_export_go', False)"), ns)
     assert events == ['db_saved', 'drive_history', 'drive_history', 'drive_history'], ns['st'].error.call_args_list
     assert ns['st'].download_button.call_count == 2

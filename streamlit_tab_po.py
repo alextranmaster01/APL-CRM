@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 from types import FunctionType
@@ -324,7 +325,7 @@ def _render():
         df = st.session_state.po_main_df
         if df is None or df.empty: return
         ver = st.session_state.get("po_editor_ver", 0)
-        st.caption("Nhập % cho cả PO → tiền từng dòng tự tính lại (giống Báo giá). Sửa riêng 1 dòng: gõ số tiền trong bảng. "
+        ihint(st, "Nhập % cho cả PO → tiền từng dòng tự tính lại (giống Báo giá). Sửa riêng 1 dòng: gõ số tiền trong bảng. "
                    "PO đã lưu: xong bấm 💾 Lưu chi phí (cuối trang) để tab Chi phí, Dashboard dùng số mới.")
         cols = st.columns(len(PO_PCT))
         for col, (k, label, _) in zip(cols, PO_PCT):
@@ -418,7 +419,8 @@ def _render():
         return
 
     back_key = "po_back_to_register" if view_mode == "create" else "po_back_to_hub"
-    st.button("← Quay lại", key=back_key, on_click=open_po_view, args=("hub",))
+    if view_mode != "list_customer":
+        st.button("← Quay lại", key=back_key, on_click=open_po_view, args=("hub",))
 
     if view_mode != "create":
         titles = {"list_customer": "Quản lý PO khách", "list_supplier": "Quản lý PO NCC",
@@ -428,6 +430,38 @@ def _render():
         def _render_po_list():
             if po_state.po_view_mode != view_mode:
                 st.rerun()
+            if view_mode == "list_customer":
+                _detail_open = bool(po_state.get("_po_reg_selected"))
+                if _detail_open:
+                    st.button("← Quay lại", key=back_key, on_click=open_po_view, args=("hub",))
+                    sec("", "Chi tiết PO", page=True)
+                st.markdown("""<style>
+                .st-key-po_customer_header {background:var(--crm-glass-solid)!important;padding:6px 8px!important;gap:4px!important;}
+                .st-key-po_customer_header [data-testid="stHorizontalBlock"] {flex-wrap:nowrap!important;gap:4px!important;}
+                .st-key-po_customer_header [data-testid="stColumn"] {min-width:0!important;}
+                .st-key-po_customer_header button {padding-inline:4px!important;}
+                .st-key-po_customer_header button p,.st-key-po_customer_header [data-testid="stToggle"] p {white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;font-size:clamp(10px, .85vw, 14px)!important;}
+                .st-key-po_customer_header [data-testid="stMarkdownContainer"] p {margin:0!important;}
+                .st-key-po_customer_header h3 {margin:0!important;padding:0!important;white-space:nowrap!important;}
+                .st-key-po_customer_header [data-testid="stCaptionContainer"] {white-space:nowrap!important;}
+                </style>""", unsafe_allow_html=True)
+                if _detail_open:
+                    st.markdown("<style>.st-key-po_customer_header{display:none!important}</style>", unsafe_allow_html=True)
+                with st.container(border=True, key="po_customer_header", gap="small"):
+                    _back, _title, _filter, _quick, _create = st.columns([0.5, 4.3, 1.1, 2.5, 1.6], gap="small", vertical_alignment="center")
+                    if not _detail_open:
+                        _back.button("←", key=back_key, on_click=open_po_view, args=("hub",), help="Quay lại")
+                    _title_row = _title.container(horizontal=True, vertical_alignment="center", gap="small")
+                    _title_row.markdown("### Quản lý PO khách")
+                    _total_slot = _title_row.empty()
+                    _pill_cols = st.columns([1.1, 1.8, 1.7, 1.7, 1.7, 1.3, 1.4], gap="small", vertical_alignment="center")
+                    if not _detail_open:
+                        draft = po_state.get("po_main_df")
+                        has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
+                        _create.button("Tiếp tục PO đang sửa" if has_draft else "＋ Nhập PO mới", key="po_open_editor",
+                                       type="primary", on_click=open_po_view, args=("create",), width="stretch")
+                render_po_register(bar=_filter, workspace=view_mode, customer_header=(_total_slot, _quick, _pill_cols))
+                return
             sec("", "Chi tiết PO" if po_state.get("_po_reg_selected") else titles[view_mode], page=True)
             if po_state.get("_po_reg_selected"):
                 # Preserve filters while the saved PO detail is open.
@@ -860,7 +894,13 @@ def _render():
     st.session_state.po_main_df = clean_po_items(st.session_state.po_main_df)
     # --- 4. HIỂN THỊ & EDIT ---
     if not st.session_state.get("_po_load_batch") and not st.session_state.po_main_df.empty:
-        for m in st.session_state.get("_po_load_msgs", []): (st.info if m.startswith("🔎") else st.warning)(m)
+        _source_notes = []
+        for m in st.session_state.get("_po_load_msgs", []):
+            if m.startswith("📋 Từ báo giá "):
+                _source_notes.append(m)
+            else:
+                (st.info if m.startswith("🔎") else st.warning)(m)
+        _po_import_advice = st.container()
         # Từ Lịch sử báo giá: giá Kho mới nhất khác giá mua lúc báo giá -> CHỌN giá mua (cùng khung ⚖️ như ở Báo giá). Giá bán / AP giữ như báo giá.
         _bc = st.session_state.get("_po_load_buy_choices") or []
         if _bc:
@@ -997,12 +1037,19 @@ def _render():
                 audit("lưu " + what, "crm_settings", k, before=old, after=val)
             def _apply_ch(ch):
                 st.session_state.po_main_df[DECL_COL] = ch; st.session_state["po_all_decl"] = ch; bump_po_editor()
-            IMPC.render(st, st.session_state.po_main_df, key_of=customs_key, names=customs_names, hist_hs=_hist_hs, settings=_setting,
-                        save_setting=_save_setting, apply=_apply_ch, can_cfg=can("see_cost"), cols={"decl": DECL_COL},
-                        save_hs=lambda k, c, n, hs, tx: HS.save(lambda rec: (supabase.table(CUSTOMS_TABLE).upsert(rec, on_conflict="item_key").execute(),
-                                                                             _bump(CUSTOMS_TABLE)), k, c, n, hs, tx or 0, "Tư vấn kênh NK", CURRENT_USER.get("username", "")))
+            with _po_import_advice:
+                IMPC.render(st, st.session_state.po_main_df, key_of=customs_key, names=customs_names, hist_hs=_hist_hs, settings=_setting,
+                            save_setting=_save_setting, apply=_apply_ch, can_cfg=can("see_cost"), cols={"decl": DECL_COL},
+                            source_notes=_source_notes,
+                            save_hs=lambda k, c, n, hs, tx: HS.save(lambda rec: (supabase.table(CUSTOMS_TABLE).upsert(rec, on_conflict="item_key").execute(),
+                                                                                 _bump(CUSTOMS_TABLE)), k, c, n, hs, tx or 0, "Tư vấn kênh NK", CURRENT_USER.get("username", "")))
         except Exception as _ich_err:
-            st.caption("⚠️ Chưa tính được gợi ý kênh nhập khẩu: " + str(_ich_err)[:160])
+            with _po_import_advice:
+                st.caption("⚠️ Chưa tính được gợi ý kênh nhập khẩu: " + str(_ich_err)[:160])
+                if _source_notes:
+                    with st.popover("ⓘ Nguồn báo giá"):
+                        for m in _source_notes:
+                            st.write(m)
 
         def po_column_summary(column):
             values = st.session_state.po_main_df[column].map(safe_str).unique()

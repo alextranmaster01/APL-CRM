@@ -221,6 +221,8 @@ DATA_CHANGES_20261106 = {
     "supplier_settle_ctx", "supplier_pay_status",
     # 22/11 fix race nhiều người dùng (NameError 'can'): gắn wrapper bảng sau khi lượt chạy định nghĩa đủ hàm – không đổi logic bảng
     "_crm_install_grids",
+    # 25-26/11 (c899442/#434 tách hub PO + lọc giai đoạn) – thay đổi có chủ đích của anh Alex
+    "po_register_is_done", "render_po_follow_sync",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
@@ -233,11 +235,11 @@ STAGING_REFERENCES = {
         "quote_service_tax_addback", "quote_target_prices", "quote_target_stock_index",
         "render_quote_target_prices", "resolve_partner_code", "save_repair_grid",
     ),
-    # MAIN already includes the newer quote editor synchronization before this price fix.
-    "a485747c2361846aa678bdce86d70d1f0b0c4bdf": ("quote_sync_editor",),
     # Released Tracking statuses and supplier PO replacement-part export.
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
+    # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.
+    "35771f703c47754b5899cae2aa9410e4c9ac6e72": ("quote_sync_editor",),
 }
 for revision, names in STAGING_REFERENCES.items():
     staging_reference = defs(ast.parse(subprocess.check_output(

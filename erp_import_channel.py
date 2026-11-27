@@ -93,13 +93,16 @@ def flag(cfg, o):
     return "✅"
 
 
-def advise(cfg, opts, miss):
+def advise(cfg, opts, miss, *, include_warnings=True):
     """-> (kênh gợi ý, lý do 1-3 câu)."""
     best, nxt = opts[0], opts[1] if len(opts) > 1 else None
     why = [f"**{best['ch']}** rẻ nhất: {vnd(best['total'])}đ (phí {vnd(best['fee'])} + cước {vnd(best['ship'])} + thuế NK {vnd(best['tax'])})"
            + (f", rẻ hơn {nxt['ch']} {vnd(nxt['total'] - best['total'])}đ." if nxt else ".")]
     dhl = next(o for o in opts if o["ch"] == "DHL")
-    if best["ch"] != "DHL" and dhl["tax"] > 0: why.append(f"DHL phải nộp thuế NK ≈ {vnd(dhl['tax'])}đ theo mã HS.")
+    if best["ch"] != "DHL" and dhl["tax"] > 0 and (include_warnings or not miss["hs"]):
+        why.append(f"DHL phải nộp thuế NK ≈ {vnd(dhl['tax'])}đ theo mã HS.")
+    if not include_warnings:
+        return best["ch"], " ".join(why)
     if best["profit"] is not None:
         if best["profit"] < 0: why.append(f"🔴 Kể cả kênh rẻ nhất PO vẫn LỖ {vnd(-best['profit'])}đ – xem lại giá bán / gộp đơn.")
         elif best["margin"] is not None and best["margin"] < cfg["low_margin"]: why.append(f"⚠️ Biên lãi còn {best['margin']:.1f}%.")
@@ -166,14 +169,21 @@ def ask(items):
 
 
 # ---------- giao diện (PO khách, cạnh ô "Khai báo – áp cho cả PO") ----------
-def render(st, df, *, key_of, names, hist_hs, settings, save_setting, save_hs, apply, actor="", can_cfg=True, cols=None):
+def render(st, df, *, key_of, names, hist_hs, settings, save_setting, save_hs, apply, actor="", can_cfg=True, cols=None,
+           source_notes=()):
     """df = bảng PO đang sửa. key_of(code,name), names() = bảng gốc HS, hist_hs(text) -> (hs, tax%) từ lịch sử,
     settings(key) -> dict, save_setting(key, dict, what), save_hs(key, code, name, hs, tax), apply(channel)."""
     C = cols or {}
     cfg = cfg_from(settings(CFG_KEY)); weights = settings(W_KEY) or {}
     S = st.session_state.setdefault("imp_ch", {})
     recs = [r for r in df.to_dict("records") if str(r.get("No")) != "TOTAL" and (r.get("Item code") or r.get("Item name"))]
-    if not recs: st.caption("Bắt đầu bằng: thêm hàng vào PO → app tự so SH / OZ / DHL."); return
+    if not recs:
+        if source_notes:
+            with st.popover("ⓘ Nguồn báo giá"):
+                for message in source_notes:
+                    st.write(message)
+        st.caption("Bắt đầu bằng: thêm hàng vào PO → app tự so SH / OZ / DHL.")
+        return
     nm = names(); lines, meta = [], []
     for r in recs:
         code, name = str(r.get("Item code") or "").strip(), str(r.get("Item name") or "").strip()
@@ -196,20 +206,53 @@ def render(st, df, *, key_of, names, hist_hs, settings, save_setting, save_hs, a
     pb = sum(num(r.get("Profit(VND)")) + num(r.get("Import tax(%)")) + num(r.get("Transportation")) for r in recs) if rev else None
     m3 = st.session_state.get("imp_ch_m3", 0.0) or 0.0
     opts, miss = compare(cfg, lines, m3, pb, rev)
-    best, why = advise(cfg, opts, miss)
+    best, why = advise(cfg, opts, miss, include_warnings=False)
     cur = {str(r.get(C.get("decl", "Khai báo")) or "") for r in recs}
     chosen = next(iter(cur)) if len(cur) == 1 else ""
-    head = st.container(horizontal=True, vertical_alignment="center")
-    head.markdown(f"🧭 **Gợi ý kênh nhập khẩu: {best}** – " + why)
+    ch_opt = next((o for o in opts if o["ch"] == chosen), None)
+    losing = [o["ch"] for o in opts if flag(cfg, o).startswith("🔴")]
+    warnings = []
+    if losing:
+        if best in losing:
+            warnings.append(("error", f"Cả kênh rẻ nhất **{best}** vẫn lỗ {vnd(-opts[0]['profit'])}đ."))
+        elif chosen in losing:
+            warnings.append(("error", f"Kênh đang chọn **{chosen}** làm PO lỗ {vnd(-ch_opt['profit'])}đ."))
+        else:
+            warnings.append(("error", f"Kênh đang lỗ theo dữ liệu hiện tại: **{', '.join(losing)}**."))
+    if ch_opt and chosen != best and chosen not in losing and ch_opt["total"] > opts[0]["total"]:
+        warnings.append(("warning", f"Kênh đang chọn **{chosen}** đắt hơn {best} {vnd(ch_opt['total'] - opts[0]['total'])}đ."))
+    if flag(cfg, opts[0]).startswith("⚠"):
+        warnings.append(("warning", f"Biên lãi của {best} còn {opts[0]['margin']:.1f}%."))
+    if miss["kg"]:
+        warnings.append(("warning", f"Thiếu cân nặng ở **{len(miss['kg'])}** mặt hàng. Cước có thể thay đổi khi bổ sung."))
+    if miss["hs"]:
+        warnings.append(("warning", f"**{len(miss['hs'])}** mặt hàng chưa đủ mã HS hoặc thuế suất. DHL tạm tính {cfg['DHL_tax_unknown']:g}%."))
+    if miss["over"]:
+        warnings.append(("warning", "Có mặt hàng vượt bậc cuối bảng phí. Kiểm tra lại với SH/OZ."))
+
+    head = st.container(horizontal=True, vertical_alignment="center", gap="small")
+    provisional = " tạm tính" if any(miss.values()) else ""
+    with head.popover(f"🧭 Gợi ý kênh nhập khẩu: {best} · {vnd(opts[0]['total'])}đ{provisional}"):
+        st.markdown(why)
+        if st.button("Xem bảng so sánh", key="imp_ch_show_comparison"):
+            S["details_revision"] = S.get("details_revision", 0) + 1
+    if warnings:
+        critical = " · Có kênh lỗ" if losing else ""
+        with head.popover(f"🔔 {len(warnings)} mục cần kiểm tra{critical}"):
+            for level, message in warnings:
+                getattr(st, level)(message)
+            if st.button("So sánh kênh · Cân nặng & HS", key="imp_ch_show_checks"):
+                S["details_revision"] = S.get("details_revision", 0) + 1
+    if source_notes:
+        with head.popover("ⓘ Nguồn báo giá"):
+            for message in source_notes:
+                st.write(message)
     if chosen != best:
         head.button(f"✅ Đồng ý {best}", key="imp_ch_ok", type="primary", on_click=apply, args=(best,))
-    else: head.caption(f"Đã chọn {best} ✓")
-    ch_opt = next((o for o in opts if o["ch"] == chosen), None)
-    if ch_opt and chosen != best and flag(cfg, ch_opt).startswith("🔴"):
-        st.error(f"🔴 Kênh đang chọn **{chosen}** làm PO LỖ {vnd(-ch_opt['profit'])}đ – nên đổi sang {best}.")
-    elif ch_opt and chosen != best and ch_opt["total"] > opts[0]["total"]:
-        st.warning(f"Kênh đang chọn {chosen} đắt hơn {best} {vnd(ch_opt['total'] - opts[0]['total'])}đ.")
-    with st.expander("Chi tiết so sánh · cân nặng · mã HS", expanded=False):
+    else:
+        head.caption(f"Đã chọn {best} ✓")
+    revision = S.get("details_revision", 0)
+    with st.container(key=f"imp_ch_details_{revision}"), st.expander("Chi tiết so sánh · cân nặng · mã HS", expanded=bool(revision)):
         st.dataframe([{"Kênh": o["ch"], "Phí ủy thác/thông quan": vnd(o["fee"]), "Cước": vnd(o["ship"]), "Thuế NK": vnd(o["tax"]),
                        "Tổng chi phí": vnd(o["total"]), "Lãi PO sau kênh": "" if o["profit"] is None else vnd(o["profit"]),
                        "Biên %": "" if o["margin"] is None else f"{o['margin']:.1f}%", "": flag(cfg, o)} for o in opts],
