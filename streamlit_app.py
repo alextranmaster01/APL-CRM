@@ -246,7 +246,7 @@ del _initialize_po_search_helpers
 # 1. CẤU HÌNH & KHỞI TẠO
 # =============================================================================
 APP_VERSION = "APL CRM SYSTEM"
-st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="auto",   # 27/11: điện thoại tự thu gọn menu trái, máy tính mở
+st.set_page_config(page_title="APL CRM", layout="wide", page_icon="💠", initial_sidebar_state="collapsed",   # 27/11 anh Alex: menu trái đóng sẵn, bấm » để mở, điện thoại tràn 100%
                    menu_items={"About": "APL CRM"})   # 20/11: toolbarMode=minimal chỉ hiện thanh (kèm biểu tượng Running) khi có menu -> luôn có 1 mục About
 # Lần đầu sau khi bật app, nạp thư viện + kết nối mất ~20s -> báo ngay để người dùng không tưởng app treo (xóa khi menu hiện ra)
 _boot = st.empty()

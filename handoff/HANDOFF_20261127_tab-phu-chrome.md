@@ -35,3 +35,6 @@ Anh Alex đổi yêu cầu: KHÔNG chia đôi / khung phụ; mỗi tab là 1 mà
 - Đo AppTest 5 trang × 5 lần (median): bản gốc trước tab 1,70–1,80 s, bản 2: 1,78–1,83 s → bằng nhau trong sai số.
 - Test Playwright 1440 + 390px: mở lần đầu 1 tab; Báo giá nháp NHAP-123 → Master → PO → quay lại Báo giá nháp còn; lúc xem Master bảng Báo giá KHÔNG chạy; đóng × về 1 tab; điện thoại menu tự thu, 0 lỗi. pytest 4324 pass.
 - Giữ như cũ: widget đang gõ dở (chưa commit vào session_state) ở trang rời đi thì mất – giống đổi trang ở menu trái trước đây; dữ liệu nháp đã lưu (quote_df, nháp bảng) còn nguyên.
+
+## 27/11 13:40 · Sửa điện thoại tràn 100%
+Anh Alex: menu trái đóng sẵn (`initial_sidebar_state="collapsed"`, cả máy tính – bấm » mở); ≤768px menu trượt đè (fixed, z 999999) không đẩy nội dung; `.block-container` bỏ padding trái/phải, max-width 100%; dải tab left 0 / 100vw / z 999998 (trước bị thụt 248px do luật :has của máy tính thắng trên điện thoại); viên thuốc 13px, padding 6px 14px; × 22px (máy tính) / 30px (điện thoại); ẩn `manage-app-button`, `.stAppDeployButton`, `footer` mọi cỡ màn. Lưu ý: comment trong dòng set_page_config KHÔNG được có dấu ngoặc ( ) – test_running_icon_visible đọc bằng regex.
