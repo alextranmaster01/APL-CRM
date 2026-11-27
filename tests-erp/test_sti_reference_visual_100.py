@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 import subprocess
+import time
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,10 +16,20 @@ APP_ONLY = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
 # 20/11 tách tab: kiểm chuỗi trên app + streamlit_tab_*.py; hàm/biến top-level vẫn so trên riêng streamlit_app.py
 SOURCE = "\n".join([APP_ONLY, *(p.read_text(encoding="utf-8") for p in sorted(ROOT.glob("streamlit_tab_*.py")))])
 CSS = (ROOT / "streamlit_glass_theme.py").read_text(encoding="utf-8")
-BASE = subprocess.check_output(
-    ["git", "show", f"{BACKUP_SHA}:streamlit_app.py"],
-    cwd=ROOT, text=True, encoding="utf-8"
-)
+def _git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False)
+
+def git_show_app(revision):
+    """27/11: máy clone nông (--depth 1) thiếu commit mốc -> tự fetch đúng commit đó rồi đọc."""
+    for _ in range(5):  # pytest -n: nhiều worker cùng fetch -> khoá shallow.lock, thử lại
+        if not _git("cat-file", "-e", f"{revision}^{{commit}}").returncode:
+            break
+        _git("fetch", "-q", "--depth=1", "origin", revision)
+        time.sleep(1)
+    return subprocess.check_output(["git", "show", f"{revision}:streamlit_app.py"],
+                                   cwd=ROOT, text=True, encoding="utf-8")
+
+BASE = git_show_app(BACKUP_SHA)
 TREE = ast.parse(APP_ONLY)
 BEFORE = ast.parse(BASE)
 
@@ -242,10 +253,7 @@ STAGING_REFERENCES = {
     "35771f703c47754b5899cae2aa9410e4c9ac6e72": ("quote_sync_editor",),
 }
 for revision, names in STAGING_REFERENCES.items():
-    staging_reference = defs(ast.parse(subprocess.check_output(
-        ["git", "show", f"{revision}:streamlit_app.py"],
-        cwd=ROOT, text=True, encoding="utf-8",
-    )))
+    staging_reference = defs(ast.parse(git_show_app(revision)))
     for name in names:
         ORIGINAL_DEFS.pop(name, None)
         if name in staging_reference:
@@ -302,8 +310,14 @@ def test_100_role_safe_reference_ui_regressions(case):
     assert '@media (prefers-reduced-motion:reduce)' in CSS
 
 def test_backup_reference_is_an_ancestor_of_the_running_branch():
-    upstream = subprocess.run(["git", "merge-base", "--is-ancestor", BACKUP_SHA, "HEAD"],
-                              cwd=ROOT, check=False)
+    upstream = _git("merge-base", "--is-ancestor", BACKUP_SHA, "HEAD")
+    if upstream.returncode and _git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        # 27/11: clone nông không đủ lịch sử để xét tổ tiên -> lấy thêm lịch sử có giới hạn rồi xét lại.
+        for fetch in (("--deepen=3000",), ("--depth=3000", "origin", "main"), ("--depth=3000", "origin", "staging")):
+            _git("fetch", "-q", *fetch)
+            upstream = _git("merge-base", "--is-ancestor", BACKUP_SHA, "HEAD")
+            if upstream.returncode == 0:
+                break
     assert upstream.returncode == 0, "Required full-code backup must be retained in history"
 
 

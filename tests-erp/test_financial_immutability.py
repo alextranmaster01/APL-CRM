@@ -86,6 +86,11 @@ class FinancialIntegrityTests(unittest.TestCase):
         # The current production main branch is the authoritative unmodified
         # baseline for a staging-only ERP-V2 release.
         import subprocess
+        root = Path(__file__).resolve().parents[1]
+        if subprocess.run(["git", "rev-parse", "-q", "--verify", "origin/main"], cwd=root,
+                          capture_output=True).returncode:  # 27/11: clone 1 nhánh thiếu origin/main
+            subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", "main:refs/remotes/origin/main"],
+                           cwd=root, capture_output=True)
         baseline_source = subprocess.check_output(
             ["git", "show", "origin/main:streamlit_app.py"], cwd=Path(__file__).resolve().parents[1],
             text=True, encoding="utf-8")
