@@ -44,7 +44,7 @@ def run():
     app.secrets["auto_image"] = False
     app.query_params["s"] = "tok-audit_gd"
     for key, value in {
-        "main_nav": "Quản lý PO", "_pending_po_no": "2026110120/MRO/HEV", "_pending_po_cust": "HANSOL",
+        "main_nav": "Quản lý PO", "_pending_po_no": "PO 2026110120/MRO/HEV", "_pending_po_cust": "HANSOL",
         "po_date_val": date(2026, 11, 25), "po_main_df": lines(),
     }.items():
         app.session_state[key] = value
@@ -53,14 +53,8 @@ def run():
         app.button(key=button).click().run()
         assert not app.exception, [e.message for e in app.exception]
 
-    bad = lines()
-    bad.loc[2, "Loại hàng"] = "Service"
-    app.session_state["po_main_df"] = bad
     app.run()
     assert not app.exception, [e.message for e in app.exception]
-    execute("btn_confirm_po")
-    assert any("cả Service và hàng mới" in str(e.value) for e in app.error), [e.value for e in app.error]
-    assert not db.get("db_customer_orders") and not db.get("db_supplier_orders")
 
     app.session_state["po_main_df"] = lines()
     db["crm_suppliers"][0]["supp_code"] = ""
@@ -97,15 +91,13 @@ def run():
     assert [item["po"] for item in app.session_state["_ncc_out"]] == [NEW_REF, SERVICE_REF]
 
     changed = lines()
-    changed.loc[0, "Supplier"] = "OTHER"
+    changed.loc[0, "Supplier"] = "OTHER"   # bỏ LNC, thêm OTHER: KAMI giữ số, OTHER lấy số tiếp theo
     app.session_state["po_main_df"] = changed
     app.run()
-    fake.WRITES.clear()
     execute("btn_po_ncc_only")
-    assert any("Danh sách NCC đã đổi" in str(e.value) for e in app.error)
-    assert not any(table in {"db_customer_orders", "db_supplier_orders", "crm_tracking", "crm_po_files"}
-                   for _, table, *_ in fake.WRITES)
-    print("PASS: issue, TXT + XLSX, Tracking, stable re-export, supplier change guard")
+    assert not any(str(e.value).startswith(("Lỗi lưu PO", "Lỗi đặt NCC")) for e in app.error), [e.value for e in app.error]
+    assert {item["po"] for item in app.session_state["_ncc_out"]} == {NEW_REF, "2026110120-OTHER-2/2-26/11/26"}
+    print("PASS: issue, TXT + XLSX, Tracking, stable re-export, add supplier keeps old numbers")
 
 
 if __name__ == "__main__":

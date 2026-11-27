@@ -13,29 +13,25 @@ SUPPLIER_PO_REF = re.compile(
 
 def numeric_customer_po(value):
     value = re.sub(r"^PO\s*(?:NO\.?\s*|:\s*)", "", value.strip(), flags=re.I)
-    numbers = re.findall(r"\d+", value)
-    if len(numbers) != 1 or not numbers[0].isascii():
-        raise ValueError("Cần xác nhận phần số PO khách: chỉ tự tạo PO NCC khi có đúng một dãy số.")
-    return numbers[0]
+    digits = "".join(re.findall(r"[0-9]+", value))  # nhiều dãy số (HMV2-261123-02) -> ghép lại (anh Alex 27/11)
+    if not digits:
+        raise ValueError("Số PO khách không có chữ số nào. Kiểm tra lại số PO khách.")
+    return digits
 
 
-def supplier_po_intro(categories, supplier, new_categories):
+def supplier_po_intro(categories):
     categories = set(categories)
-    if not categories or categories - (set(new_categories) | {"service"}):
-        raise ValueError(f"Cần xác nhận Loại hàng cho từng dòng của NCC {supplier}.")
     if "service" not in categories:
-        return "Please help me order"
-    if categories == {"service"}:
-        return "please help me repair"
-    raise ValueError(f"NCC {supplier} có cả Service và hàng mới. Cần xác nhận cách xuất TXT trước khi đặt.")
+        return "Please help me order"  # Loại hàng trống/khác -> mặc định đặt hàng
+    return "please help me repair" if categories == {"service"} else "Please help me order and repair"
 
 
-def supplier_po_refs(customer_po, codes, order_date):
+def supplier_po_refs(customer_po, codes, order_date, start=1, total=None):
     number = numeric_customer_po(customer_po)
-    total = len(codes)
+    total = total or len(codes)
     used = set()
     refs = {}
-    for index, (supplier, code) in enumerate(codes.items(), 1):
+    for index, (supplier, code) in enumerate(codes.items(), start):
         if not code:
             raise ValueError(f"Thiếu mã kín NCC {supplier} trong Master Data.")
         if not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", code):

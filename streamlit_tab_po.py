@@ -13,7 +13,7 @@ def render(app_globals):
 
 def _render():
     from crm_tab_fragment import crm_tab_fragment, rerun_local
-    from supplier_po_reference import supplier_po_intro, supplier_po_refs, parse_supplier_po_ref
+    from supplier_po_reference import SUPPLIER_PO_REF, supplier_po_intro, supplier_po_refs, parse_supplier_po_ref
     global HS, IMPC, PO_PCT, _, _ap, _apply_ch, _bc, _blocked
     global _bo, _c, _create_supplier_pos, _cur, _df, _df_bc, _ec, _ed_bc
     global _fb, _fm, _fn, _fq, _hist_hs, _hmemo, _ich_err, _k
@@ -1284,8 +1284,6 @@ def _render():
                 if not supplier or not ref or existing.get(supplier, ref) != ref:
                     raise ValueError("PO NCC đã lưu có dữ liệu không nhất quán. Cần đối soát trước khi xuất lại.")
                 existing[supplier] = ref
-            if existing and existing.keys() != groups.keys():
-                raise ValueError("Danh sách NCC đã đổi sau khi cấp số PO. Cần xác nhận cách xử lý trước khi thêm hoặc bỏ NCC.")
 
             if any(row.get("id") is None for row in olds):
                 raise ValueError("Dòng PO NCC đã lưu thiếu ID. Cần đối soát trước khi xuất lại.")
@@ -1301,9 +1299,16 @@ def _render():
                 if supplier in groups and supplier in sups:
                     raise ValueError(f"NCC {supplier} có nhiều bản ghi trong Master Data. Cần đối soát trước khi xuất.")
                 sups[supplier] = row
-            refs = existing or supplier_po_refs(
-                curr_po, {name: safe_str(sups.get(name, {}).get("supp_code")).strip() for name in groups}, now.date(),
-            )
+            # NCC đã có số giữ nguyên số (đã gửi NCC); NCC thêm sau được số tiếp theo, không đánh lại số cũ
+            existing = {name: ref for name, ref in existing.items() if name in groups}
+            added = [name for name in groups if name not in existing]
+            refs = dict(existing)
+            if added:
+                used_idx = [int(m["index"]) for m in (SUPPLIER_PO_REF.fullmatch(r) for r in existing.values()) if m]
+                first = max(used_idx + [len(existing)]) + 1
+                fresh = supplier_po_refs(curr_po, {name: safe_str(sups.get(name, {}).get("supp_code")).strip() for name in added},
+                                         now.date(), start=first, total=first - 1 + len(added))
+                refs.update(fresh)
             tracking = _read_table("crm_tracking")
             occupied = set()
             for row in all_supp + files:
@@ -1324,10 +1329,7 @@ def _render():
                     or safe_str(row.get("partner")).strip().upper() != supplier for row in matches
                 ):
                     raise ValueError(f"Số PO của NCC {supplier} trùng dữ liệu đã lưu. Cần đối soát trước khi xuất.")
-                intro = supplier_po_intro(
-                    (safe_str(value).strip().casefold() for value in group.get(CAT_COL, ())),
-                    supplier, {name.casefold() for name in PRODUCT_CATS if name not in {"Service", "Khác"}},
-                )
+                intro = supplier_po_intro(safe_str(value).strip().casefold() for value in group.get(CAT_COL, ()))
                 previous_dates = {safe_str(row.get("order_date")) for row in olds
                                   if safe_str(row.get("supplier")).strip().upper() == supplier
                                   and safe_str(row.get("order_date"))}

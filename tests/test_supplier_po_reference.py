@@ -14,10 +14,23 @@ def test_supplier_po_refs_preserve_leading_zeros_and_confidential_codes():
     assert all(parse_supplier_po_ref(ref) == ref for ref in refs.values())
 
 
-@pytest.mark.parametrize("value", ["MRO/HEV", "2026110120/MRO/HEV2", "2026-110120", "١2"])
-def test_needs_unambiguous_numeric_po(value):
-    with pytest.raises(ValueError, match="đúng một dãy số"):
+@pytest.mark.parametrize("value,number", [
+    ("HMV2-261123-02", "226112302"), ("HP-APOLLO-2611-38", "261138"), ("YV2026-01006", "202601006"),
+    ("PO Wilson PRE 19- Nov", "19"), ("2026110120/MRO/HEV2", "20261101202"),
+])
+def test_multi_number_customer_po_joins_digits(value, number):
+    assert numeric_customer_po(value) == number
+
+
+@pytest.mark.parametrize("value", ["MRO/HEV", "١٢"])
+def test_customer_po_without_ascii_digits(value):
+    with pytest.raises(ValueError, match="chữ số"):
         numeric_customer_po(value)
+
+
+def test_added_supplier_continues_numbering():
+    refs = supplier_po_refs("261118003", {"NEW": "SAB123"}, ORDER_DATE, start=3, total=3)
+    assert refs == {"NEW": "261118003-SAB123-3/3-25/11/26"}
 
 
 @pytest.mark.parametrize("codes", [
@@ -31,14 +44,11 @@ def test_invalid_confidential_codes(codes):
         supplier_po_refs("2026110120/MRO/HEV", codes, ORDER_DATE)
 
 
-def test_requires_one_known_txt_order_type_per_supplier():
-    new_categories = {"machine", "spare part"}
-    assert supplier_po_intro(["machine", "spare part"], "KAMI", new_categories) == "Please help me order"
-    assert supplier_po_intro(["service"], "LNC", new_categories) == "please help me repair"
-    with pytest.raises(ValueError, match="cả Service và hàng mới"):
-        supplier_po_intro(["service", "machine"], "LNC", new_categories)
-    with pytest.raises(ValueError, match="Loại hàng"):
-        supplier_po_intro([""], "LNC", new_categories)
+def test_txt_intro_by_category():
+    assert supplier_po_intro(["machine", "spare part"]) == "Please help me order"
+    assert supplier_po_intro([""]) == "Please help me order"
+    assert supplier_po_intro(["service"]) == "please help me repair"
+    assert supplier_po_intro(["service", "machine"]) == "Please help me order and repair"
 
 
 @pytest.mark.parametrize("reference", ["11-03KAMI-3/2-25/11/26", "11-03KAMI-1/2-31/11/26"])
