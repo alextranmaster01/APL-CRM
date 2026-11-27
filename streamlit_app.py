@@ -10942,10 +10942,27 @@ def _gs_open_record(hit):
         st.session_state.update(_repair_list_next=True, repair_search=query)
     if page == "Quản lý PO":
         st.session_state["_po_kw_next"] = query
+        po = next((safe_str(row.get(f)) for f in ("po_number", "po_no", "customer_po") if safe_str(row.get(f))), "")
+        if po: po_open(po)      # 28/11: mở thẳng hồ sơ PO như nút PO khách/PO NCC, không chỉ lọc danh sách
     if page == "Báo giá":
         st.session_state["_panel_q"] = "history"
         for k in ("qh_cust", "qh_year", "qh_month"): st.session_state[k] = "(Tất cả)"
+        clear_quote_history_selection()
+        disp = gs_quote_display(row, fetch_all_rows("crm_quotations_log"))
+        if disp: st.session_state["qh_sel"] = st.session_state["_qh_sel_seen"] = disp
     st.session_state["_pending_nav"] = page
+
+
+def gs_quote_display(row, logs):
+    """28/11: kết quả 🔍 Báo giá -> khoá mở chi tiết ('ngày | khách | Quote: số'), kể cả dòng IMP- (ẩn ở danh sách).
+    Dòng không thuộc crm_quotations_log (nháp, kết quả, sửa chữa): lấy bản mới nhất cùng số BG (+ khách nếu có)."""
+    q, c = safe_str(row.get("quote_no")).strip(), norm_key(row.get("customer") or row.get("customer_name"))
+    if not q: return ""
+    same = [h for h in logs if safe_str(h.get("quote_no")).strip().casefold() == q.casefold()]
+    same = [h for h in same if not c or norm_key(h.get("customer")) == c] or same
+    exact = [h for h in same if safe_str(h.get("history_id")) and safe_str(h.get("history_id")) == safe_str(row.get("history_id"))]
+    h = (exact or sorted(same, key=lambda h: safe_str(h.get("date")), reverse=True) or [None])[0]
+    return f"{h.get('date')} | {h.get('customer')} | Quote: {h.get('quote_no')}" if h else ""
 
 
 @st.dialog("🔎 Kết quả tìm kiếm", width="large")
