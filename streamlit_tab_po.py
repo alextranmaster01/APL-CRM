@@ -484,7 +484,7 @@ def _render():
     _po_bl, _po_br = action_bar("po")
     with _po_br:
         draft = po_state.get("po_main_df")
-        po_import = st.popover("Tải file PO" if draft is None or draft.empty else "Thao tác khác")
+        po_import = st.popover("Thao tác khác")
         if po_import.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
             reset_po_workspace(); bump_po_editor()
             st.rerun()
@@ -492,7 +492,8 @@ def _render():
     if 'po_main_df' not in st.session_state: st.session_state.po_main_df = pd.DataFrame()
 
     c_in1, c_in2, c_inD = st.columns([1.2, 1.2, 1])
-    c_in3 = po_import
+    # Upload nằm NGOÀI popover: trên điện thoại popover đóng/unmount khi mở trình chọn file -> file không hiện.
+    c_in3 = st.expander("📎 Tải file PO", expanded=draft is None or draft.empty)
     po_no_input = c_in1.text_input("Số PO", key="po_no_input_val")
     if c_in1.button("Chưa có PO final · tạo số tạm",key="po_make_temporary"):
         import uuid
@@ -558,7 +559,7 @@ def _render():
         g_pay = cg6.number_input("Payback (%)", value=d_pay, step=1.0, key=f"gpay{k_suffix}")
     # --- ACTION: TẢI PO (từ file PO, hoặc từ item đã chọn trong 1 báo giá cũ – menu Báo giá › Lịch sử) ---
     _fq = st.session_state.pop("_po_from_quote", None)
-    if po_import.button("🚀 Tải PO & Load Lịch Sử", key="btn_load_po_action", type="primary", width="stretch") or _fq:
+    if c_in3.button("🚀 Tải PO & Load Lịch Sử", key="btn_load_po_action", type="primary", width="stretch") or _fq:
         st.session_state.pop("_po_load_batch", None)
         st.session_state.pop("_po_load_batch_saved", None)
         if not uploaded_files and not _fq:
@@ -574,6 +575,10 @@ def _render():
                 # Mã hàng đã biết (Kho + Lịch sử báo giá) -> giúp OCR sửa mã đọc sai
                 known_codes = [(r.get("item_code"), None) for r in po_stock_rows] + \
                               [(r.get("item_code"), to_float(r.get("unit_price")) or None) for r in po_quote_rows]
+                for f in uploaded_files or []:   # điện thoại (Android) hay gửi file không đuôi -> lấy đuôi từ MIME
+                    if "." not in f.name.rsplit("/", 1)[-1]:
+                        import mimetypes
+                        f.name += {"image/jpg": ".jpg", "application/vnd.ms-excel": ".xls"}.get(f.type) or mimetypes.guess_extension(f.type or "") or ""
                 prio = lambda f: 0 if f.name.lower().endswith(('.xlsx', '.xls', '.csv')) else (1 if f.name.lower().endswith('.pdf') else 2)
                 for f in sorted(uploaded_files or [], key=prio):   # Excel trước, rồi PDF, cuối cùng ảnh chụp (OCR)
                     if not f.name.lower().endswith(('.xlsx', '.xls', '.csv', '.pdf', '.png', '.jpg', '.jpeg','.webp','.bmp','.tif','.tiff','.docx','.doc','.odt','.rtf')): continue
