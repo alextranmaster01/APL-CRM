@@ -2153,7 +2153,7 @@ html body .stApp [data-testid=stStatusWidget] :is(label,span,p,button){color:rgb
 html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock]{flex-wrap:wrap !important;row-gap:4px !important}
 html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]{flex:1 1 calc(50% - 6px) !important;width:calc(50% - 6px) !important;min-width:calc(50% - 6px) !important}
 html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]:has(:is([class*=st-key-q_z2_],.st-key-q_cfg_invoice)){flex:1 1 100% !important;width:100% !important;min-width:100% !important}
-html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock]:has(.q-zone-h){display:none !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stElementContainer]:has(.q-zone-h){display:none !important}
 html body .stApp .st-key-q_cfg_box [class*=st-key-q_z2_]{border-left:0 !important;padding-left:0 !important}
 html body .stApp .st-key-q_cfg_box [data-testid=stWidgetLabel] p{white-space:normal !important}
 }

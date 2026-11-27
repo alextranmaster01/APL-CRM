@@ -2468,14 +2468,10 @@ def _render():
 
         def on_grid_change():
             nonlocal needs_page_refresh
-            if time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60:
-                # Revalidate through the app before applying the browser delta.
-                st.session_state[recovery_key] = {
-                    "grid": json.loads(grid_base.to_json(orient="split", index=False)),
-                    "delta": st.session_state[grid_widget], "writer": draft_writer, "widget": grid_widget,
-                }
-                needs_page_refresh = True
-                return
+            # 27/11 (=ap ra 0): ghi ô vừa gõ NGAY (chỉ vào session, chưa ghi DB). Trước đây quá 60s đăng nhập thì hoãn qua
+            # 2 lần chạy lại toàn trang -> bảng đổi key giữa chừng, ô gõ ngay sau đó bị mất (AP mất -> =ap ra 0).
+            # Kiểm đăng nhập vẫn giữ: cần kiểm thì chạy lại cả trang (app tự kiểm trước khi vẽ / đồng bộ nháp lên DB).
+            auth_due = time.monotonic() - st.session_state.get("_auth_checked_at", 0) >= 60
             old_rows = st.session_state.quote_df
             commit_grid_delta(st.session_state[grid_widget], grid_base, draft_writer, grid_widget)
             new_rows = st.session_state.quote_df
@@ -2483,9 +2479,13 @@ def _render():
                 return set(rows.loc[rows["Select"].map(is_true), "__row_id"]) if {"Select", "__row_id"} <= set(rows) else set()
             # Selection changes expose different row actions. The first / last
             # line or a validation change affects the available quote actions.
-            needs_page_refresh = (old_rows.empty != new_rows.empty
+            # Đang mở REVIEW: bảng review nằm ngoài fragment -> phải vẽ lại cả trang mới thấy giá vừa gõ.
+            needs_page_refresh = (auth_due or st.session_state.get("show_review", False)
+                                  or old_rows.empty != new_rows.empty
                                   or selected_ids(old_rows) != selected_ids(new_rows)
                                   or quote_has_input_errors(old_rows) != quote_has_input_errors(new_rows))
+            # Callback có thể thuộc lượt vẽ trước (bấm REVIEW khi ô còn đang gõ) -> biến nonlocal không tới fragment hiện tại; đánh dấu qua session.
+            if needs_page_refresh: st.session_state["_quote_grid_refresh"] = True
 
         if st.__version__ == "1.52.1":
             browser(scope=draft_scope, editor={
@@ -2496,7 +2496,7 @@ def _render():
 
         @st.fragment
         def render_quote_grid():
-            if needs_page_refresh:
+            if st.session_state.pop("_quote_grid_refresh", False) or needs_page_refresh:
                 st.rerun()
             st.data_editor(grid_base, column_config=grid_config, column_order=grid_columns,
                            _crm_finance={"cit": grid_params.get("cit", CIT_DEFAULT),
@@ -2518,6 +2518,7 @@ def _render():
             sync_quote_drafts()
 
         save_quote_draft()
+        if not needs_page_refresh: st.session_state.pop("_quote_grid_refresh", None)   # lượt vẽ cả trang: đã mới, khỏi chạy lại
         render_quote_grid()
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
@@ -3059,10 +3060,9 @@ def _render():
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
                     if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
                     if not _q_then_export:
+                        # 27/11 anh Alex: lưu xong Ở LẠI màn soạn (thấy ngay nút XUẤT Excel), không nhảy sang Lịch sử; Lịch sử vẫn chọn sẵn bản vừa lưu.
                         st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
                         st.session_state.pop("_q_history_quick_edit", None)
-                        go("history")
-                        st.rerun()
                     rerun_local(st)
                 except _QuoteUnchanged as e:
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))
