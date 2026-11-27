@@ -822,6 +822,8 @@ def _render():
                     if "params" in config_loaded: clean_config_for_ui = config_loaded["params"] or {}
                     else: clean_config_for_ui = config_loaded if any(k in config_loaded for k in ("end", "buy", "tax", "pay", "mgmt")) else {}
                     full_data = config_loaded.get("full_data", [])
+                    _sel_quote_no = safe_str(hist_row["quote_no"])
+                    _sel_quote_customer = safe_str(hist_row["customer"])
                     history_kind, history_categories = history_metadata(hist_rows.to_dict("records"))
                     _qh_title_row = _qh_title_col.container(horizontal=True, vertical_alignment="center", gap="small")
                     _qh_title_row.markdown(f"#### {_esc(_sel_quote_no)}")
