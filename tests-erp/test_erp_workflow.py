@@ -162,7 +162,7 @@ class WorkflowTests(unittest.TestCase):
         # rather than hiding non-primary pages in the old expander.
         self.assertIn('for _p in NAV_PAGES:', py)
         self.assertIn('_sb_group_next = NAV_GROUPS.get(_p, "Khác")', py)
-        self.assertIn('on_click=_go_page, args=(_p,)', py)
+        self.assertIn('on_click=SUBT.nav_click, args=(_p,)', py)   # 27/11 menu trái qua thanh tab phụ
         self.assertNotIn('with st.expander("⋯ Báo cáo, dữ liệu và chức năng khác"', py)
         self.assertIn('workflow_focus_selection("follow",', py)
         self.assertIn('workflow_focus_selection("tracking",', py)
@@ -177,7 +177,7 @@ class WorkflowTests(unittest.TestCase):
         source = "\n".join(_p.read_text(encoding="utf-8") for _p in [path, *sorted(path.parent.glob("streamlit_tab_*.py"))])
         ast.parse(source)
         self.assertIn('"Trung tâm công việc"', source)
-        self.assertIn('if _nav == "Trung tâm công việc":', source)
+        self.assertIn('for _ in _page_slot("Trung tâm công việc"):', source)   # 27/11 tab phụ kiểu Chrome
         # #211 (11/11) bỏ reset hàng loạt chỉ-staging (thay bằng reset có hoàn nguyên); chốt chặn môi trường còn lại:
         # secrets ghi staging thì bắt buộc trỏ đúng Supabase APL-CRM-STAGING, và không còn cờ reset hàng loạt kiểu cũ.
         self.assertIn('st.secrets.get("environment", "")).lower() == "staging"', source)
