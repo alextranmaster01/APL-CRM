@@ -1,3 +1,4 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -81,7 +82,7 @@ def render(
                 (st.success if ok else st.error)(f"Đã gửi tới {len(_to)} người." if ok else f"Gửi KHÔNG được: {_shared().get('mail_err', '')}")
         if not _rcp_ok: st.warning("Chưa có bảng `crm_notify_recipients` – chạy SUPABASE_MIGRATION.sql để lưu danh sách email.")
         else:
-            st.caption("Danh sách nhận email: thêm dòng ở cuối bảng · Nhận = N để tạm ngừng · tick 🗑 Xoá rồi bấm Lưu để xoá:")
+            ihint(st, "Danh sách nhận email: thêm dòng ở cuối bảng · Nhận = N để tạm ngừng · tick 🗑 Xoá rồi bấm Lưu để xoá:")
             df_r = pd.DataFrame([{"id": r.get("id"), "name": safe_str(r.get("name")), "email": safe_str(r.get("email")),
                                   "active": safe_str(r.get("active")) or "Y"} for r in _rcp], columns=["id", "name", "email", "active"])
             ed_r = st.data_editor(df_r, num_rows="dynamic", hide_index=True, width="stretch", key="ed_recipients", disabled=["id"],
