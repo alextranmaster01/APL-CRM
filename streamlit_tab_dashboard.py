@@ -1,3 +1,4 @@
+from erp_hint import hint, hint_html
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 
@@ -218,6 +219,9 @@ DASH_CSS = """
 html body .stApp .st-key-dash_overview :is([class*="st-key-card_dash_"],[class*="st-key-dashbox_"]){border:0 !important;border-top:1px solid rgba(187,231,255,.12) !important;border-radius:0 !important;background:transparent !important;box-shadow:none !important;backdrop-filter:none !important;padding:12px 4px 4px !important;}
 html body .stApp .st-key-dash_overview .block-container div.crm-kpi.crm-kpi, html body .stApp .st-key-dash_overview div.crm-kpi.crm-kpi{background:transparent !important;border:0 !important;border-left:1px solid rgba(187,231,255,.12) !important;border-radius:0 !important;box-shadow:none !important;padding:4px 14px 6px !important;min-height:0 !important;}
 html body .stApp .st-key-dash_overview [data-testid=stColumn]:first-child div.crm-kpi.crm-kpi{border-left:0 !important;padding-left:4px !important;}
+html body .stApp .st-key-dash_overview :is(div.crm-kpi.crm-kpi,[data-testid=stColumn]:has(.crm-kpi),[data-testid=stElementContainer]:has(.crm-kpi),[data-testid=stMarkdownContainer]:has(.crm-kpi),[class*="st-key-card_dash_"]){overflow:visible !important;}
+html body .stApp .st-key-dash_overview [data-testid=stHorizontalBlock]:has(.crm-kpi){position:relative;z-index:6;}
+html body .stApp .st-key-dash_overview [data-testid=stColumn]:has(details.crm-hint[open]){position:relative;z-index:50 !important;}
 html body .stApp .st-key-dash_overview div.crm-kpi .ico, html body .stApp .st-key-dash_overview div.crm-kpi.crm-kpi::before, html body .stApp .st-key-dash_overview div.crm-kpi.crm-kpi::after{display:none !important;}
 html body .stApp .st-key-dash_overview div.crm-kpi .lbl{color:#8EA3B8 !important;font-size:13px !important;font-weight:400 !important;min-height:0 !important;}
 html body .stApp .st-key-dash_overview div.crm-kpi .val{font-size:26px !important;font-weight:600 !important;text-shadow:none !important;}
@@ -433,7 +437,7 @@ def render(
                     _expense_delta = float(profit_adjustment(profit_expenses, profit_history, year))
                     profit_total += _expense_delta
                 _dash_cost_tip = re.sub(r"\*\*", "", (f"Tổng chi phí trên các dòng đã có giá vốn + chi bổ sung: **{fmt_num(_company_po_cost - _expense_delta)} VND** · " if profit_total is not None else "") + f"Chi bổ sung đã trừ: {float(_expense_totals[ADDITIONAL]):,.0f} VND · Chờ đối soát: {float(_expense_totals[PENDING]):,.0f} VND. Vận chuyển thực tế đã chốt PO thay khoản tạm tính; khoản đã trong giá vốn không trừ lần hai.")
-                if _dt != DASH_TABS[0]: st.caption(_dash_cost_tip)
+                if _dt != DASH_TABS[0]: hint(st, _dash_cost_tip)
                 if _expense_totals[PENDING]: st.warning("Còn chi phí chờ đối soát; lợi nhuận sau phí chưa chốt.")
             except Exception:
                 profit_total = None
@@ -448,7 +452,7 @@ def render(
         # --- 3. KPI CARDS ---
         def kpi(col, label, value, note, tone="", tip="", cls="", extra=""):
             ico = next((i for k, i in (("Doanh thu", "chart_up"), ("Chi phí", "package"), ("Lợi nhuận", "moneybag"), ("Biên", "target"), ("Phải thu", "calendar"), ("Đơn đang", "truck")) if label.startswith(k)), "coin")
-            tip = f' <span class="crm-help" title="{_esc(tip)}">ⓘ</span>' if tip else ""
+            tip = " " + hint_html(tip) if tip else ""   # 23/11 anh Alex: giải thích vào nút ⓘ (bấm mới mở)
             col.markdown(f'<div class="crm-kpi {cls}"><span class="ico" style="background-image:{ico3d(ico)}"></span><span class="lbl">{label}{tip}</span><span class="val">{value}</span>'
                          f'<span class="note {tone}">{note}</span>{extra}</div>', unsafe_allow_html=True)
         SEE_COST, SEE_PRICE = can("see_cost"), can("see_price")      # Kế toán: không giá vốn/lãi · Admin: không giá bán/lãi
@@ -564,7 +568,7 @@ def render(
                     else:
                         st.subheader(kind)
                         if kind in ("Lợi nhuận sau phí", "Biên lợi nhuận"):
-                            st.caption("Các dòng PO đủ dữ liệu dùng để tính chỉ số.")
+                            hint(st, "Các dòng PO đủ dữ liệu dùng để tính chỉ số.")
                         frame = detail_sources[kind]
                     if frame.empty:
                         st.caption("Chưa có dữ liệu.")
@@ -587,22 +591,22 @@ def render(
                                 if biggest and can_show_expense_detail else "")
                 scope_tip = scope_label + (f" · {title_total}: {fmt_num(expense_total)} VND" if SEE_COST and expense_total is not None else "")
                 kpi(c1, "Doanh thu (PO khách)", _vnd_compact(revenue_total) if SEE_PRICE else LOCK,
-                    f"VND · {len(rev)} dòng hàng" if SEE_PRICE else "Không có quyền xem giá bán",
-                    tip=f"{fmt_num(revenue_total)} VND · {scope_tip}" if SEE_PRICE else "", cls="k-rev",
+                    "" if SEE_PRICE else "Không có quyền xem giá bán",
+                    tip=f"{fmt_num(revenue_total)} VND · {len(rev)} dòng hàng · {scope_tip}" if SEE_PRICE else "", cls="k-rev",
                     extra=_dash_delta_html(_esc, rev_delta))
                 kpi(c2, "Chi phí mua hàng (PO NCC)", _vnd_compact(cost_total) if SEE_COST else LOCK,
-                    f"VND · {len(cost)} dòng hàng" if SEE_COST else "Không có quyền xem giá vốn",
-                    tip=f"{fmt_num(cost_total)} VND · {scope_tip}" if SEE_COST else "", cls="k-cost",
+                    "" if SEE_COST else "Không có quyền xem giá vốn",
+                    tip=f"{fmt_num(cost_total)} VND · {len(cost)} dòng hàng · {scope_tip}" if SEE_COST else "", cls="k-cost",
                     extra=_dash_delta_html(_esc, cost_delta, invert=True) + biggest_html)
                 if SEE_COST and SEE_PRICE:
                     # 16/11 anh Alex chọn: số chính = theo giá mua thật (bảng chi phí PO); theo giá khai HQ ở dòng phụ
                     kpi(c3, "Lợi nhuận sau phí", _vnd_compact(profit_th) if profit_th is not None else "—",
-                        "Theo báo giá (lãi thật)" if profit_th is not None else "Chưa đủ dữ liệu chi phí",
+                        "" if profit_th is not None else "Chưa đủ dữ liệu chi phí",
                         "good" if profit_th is not None and profit_th > 0 else "bad" if profit_th is not None and profit_th < 0 else "",
-                        tip=(f"{fmt_num(profit_th)} VND · sổ sách theo giá khai HQ {fmt_short(profit_total)} · " if profit_th is not None else "") + _dash_cost_tip,
+                        tip=(f"{fmt_num(profit_th)} VND · theo báo giá (lãi thật) · sổ sách theo giá khai HQ {fmt_short(profit_total)} · " if profit_th is not None else "") + _dash_cost_tip,
                         cls="k-profit")
                     kpi(c4, "Biên lợi nhuận", f"{margin_th:.1f}%".replace(".", ",") if margin_th is not None else "—",
-                        f"Trên {_vnd_compact(margin_base)}" if margin_th is not None else "Chưa có doanh số và lợi nhuận cùng nguồn",
+                        "" if margin_th is not None else "Chưa có doanh số và lợi nhuận cùng nguồn",
                         "good" if margin_th is not None and margin_th >= 15 else "warn" if margin_th is not None and margin_th >= 10 else "bad" if margin_th is not None else "",
                         tip=(f"Theo báo giá (lãi thật) · sổ sách theo giá khai HQ {margin_pct:.1f}% · trên {fmt_short(margin_base)}"
                              + (" · Biên lợi nhuận là ước tính trên các dòng có doanh số và lợi nhuận trong bảng chi phí, KHÔNG phải biên của toàn bộ doanh số Kho hoặc tất cả PO."
@@ -613,7 +617,7 @@ def render(
                 if SEE_PRICE:
                     try:
                         _ar_total = sum(to_float(r.get("amount")) for r in unpaid)
-                        kpi(c5, "Phải thu (chưa TT)", _vnd_compact(_ar_total), "⚠ Cần lưu ý" if unpaid else f"VND · {len(unpaid)} khoản", "warn",
+                        kpi(c5, "Phải thu (chưa TT)", _vnd_compact(_ar_total), "⚠ Cần lưu ý" if unpaid else "", "warn",
                             tip=f"{fmt_num(_ar_total)} VND · {len(unpaid)} khoản", cls="k-ar")
                     except Exception:
                         kpi(c5, "Phải thu (chưa TT)", "—", "Không đọc được dữ liệu", cls="k-ar")
@@ -622,7 +626,7 @@ def render(
 
                 if "Tracking" in NAV_PAGES:
                     try:
-                        kpi(c6, "Đơn đang theo dõi", f"{len(tracked):,}", "Dòng Tracking khách hàng")
+                        kpi(c6, "Đơn đang theo dõi", f"{len(tracked):,}", "", tip="Số dòng Tracking khách hàng đang theo dõi")
                     except Exception:
                         kpi(c6, "Đơn đang theo dõi", "—", "Không đọc được Tracking")
                 else:
@@ -640,7 +644,9 @@ def render(
                     _dash_monthly_chart(st, alt, pd, _esc, available)
 
                 with order_panel.container(border=True, key="card_dash_order_status"):
-                    st.markdown('<div class="dash-card-h"><b>Trạng thái xử lý PO</b></div>', unsafe_allow_html=True)
+                    st.markdown('<div class="dash-card-h"><b>Trạng thái xử lý PO</b>'
+                                + (hint_html("Đếm lượt cảnh báo theo nhóm · 1 PO có thể nằm ở nhiều nhóm.") if "Tracking" in NAV_PAGES else "")
+                                + '</div>', unsafe_allow_html=True)
                     if "Tracking" in NAV_PAGES:
                         # Same counts as staging: alerts per group, a PO may appear in several groups.
                         ring_colors = {"Chờ NCC": "#2F9BFF", "Sắp hạn": "#F4C46A", "Sẵn sàng giao": "#26D991", "Quá hạn": "#F45D67"}
@@ -663,7 +669,6 @@ def render(
                         st.markdown('<div class="dash-ring-legend">' + "".join(
                             f'<span><i style="background:{ring_colors[k]}"></i>{k} ({status_counts[k]})</span>'
                             for k in ("Chờ NCC", "Sắp hạn", "Sẵn sàng giao", "Quá hạn")) + "</div>", unsafe_allow_html=True)
-                        st.caption("Lượt cảnh báo theo nhóm · PO có thể trùng nhóm")
                     else:
                         st.caption("Vai trò này không được xem Tracking.")
 
@@ -696,7 +701,7 @@ def render(
                             st.markdown(_dash_list_bars(_esc, [(n, v) for n, v in cost_lines if v > 0][:5], expense_total),
                                         unsafe_allow_html=True)
                             if any(value < 0 for _, value in cost_lines):
-                                st.caption("Tổng chi đã trừ các khoản điều chỉnh giảm.")
+                                hint(st, "Tổng chi đã trừ các khoản điều chỉnh giảm.")
                             picked = st.selectbox("Xem hồ sơ", [n for n, _ in cost_lines], index=None, key="dash_expense_pick",
                                                   placeholder="Xem hồ sơ theo khoản chi…", label_visibility="collapsed")
                             if picked:
@@ -757,12 +762,12 @@ def render(
                                 unit = st.selectbox("Đơn vị tính", units, key="dash_category_unit")
                                 scoped = [r for r in period_sales if safe_str(r.get("unit")).strip().casefold() == unit]
                                 groups, total = top_groups(scoped, category, lambda r: to_float(r.get("qty")))
-                                st.caption(f"% trên tổng số lượng có đơn vị {unit}")
+                                hint(st, f"% trên tổng số lượng có đơn vị {unit}")
                             else:
                                 groups, total = [], 0
                         else:
                             groups, total = top_groups(period_sales, category, lambda r: to_float(r.get("total_price")))
-                            st.caption("% trên doanh số trong kỳ")
+                            hint(st, "% trên doanh số trong kỳ")
                         _dash_share_chart(st, alt, pd, groups, total, key="dash_category_share")
                     with sales:
                         st.markdown("#### Top Sales")
@@ -938,7 +943,7 @@ def render(
                                                                                    alt.Tooltip("pct:Q", title="%", format=".1f")])
                     tick = alt.Chart(df_t).mark_tick(color=UI["warn"], thickness=3, size=28).encode(x="Tháng:N", y="target:Q")
                     st.altair_chart((bars + tick).properties(height=230), width="stretch")
-                    st.caption("Cột teal = đã đạt (PO khách) · vạch vàng = mục tiêu tháng")
+                    hint(st, "Cột teal = đã đạt (PO khách) · vạch vàng = mục tiêu tháng")
 
             if SEE_PRICE:
                 if _dashboard_fold("01 · MỤC TIÊU DOANH SỐ", "target"):
