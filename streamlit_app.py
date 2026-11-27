@@ -14694,7 +14694,7 @@ with st.container(key="gs_results_slot"):   # 16/11: khung luôn có (rỗng khi
 if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
 if st.session_state.get("_gs_record"): gsearch_record_dialog(st.session_state.pop("_gs_record"))
 render_focus_bar()
-import erp_sub_tabs as SUBT   # 27/11 tab phụ kiểu Chrome
+import erp_sub_tabs as SUBT   # 27/11 dải tab viên thuốc kiểu Brave/Chrome ở đáy
 # Menu trái (máy tính – mẫu 3D anh Alex 30/10): chỉ đổi trang giống ô ☰ ở thanh đầu; điện thoại Streamlit tự thu gọn menu này.
 with st.sidebar:
     st.markdown(f'<div class="crm-sbbrand"><span class="crm-logo"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="{UI["accent"]}" '
@@ -14712,10 +14712,10 @@ with st.sidebar:
             st.markdown(f'<div class="crm-sbgrp">{_esc(_sb_group)}</div>', unsafe_allow_html=True)
         st.button(NAV_LABELS.get(_p, _p), key=f"sb_nav_{ALL_PAGES.index(_p)}",
                   type="primary" if _p == _nav else "secondary",
-                  width="stretch", on_click=SUBT.nav_click, args=(_p,))   # 27/11: đang ở Báo giá/PO/Chi phí -> mở thành tab phụ
-# 27/11 Tab phụ kiểu Chrome dưới đáy + khung phụ (erp_sub_tabs): tab chính vẫn là main_nav; tab phụ chỉ vẽ khi khung phụ mở.
-# Mỗi khối trang dùng `for _ in _page_slot(trang):` -> vẽ ở màn chính, hoặc trong khung phụ, hoặc bỏ qua.
-_page_slot = SUBT.setup(_nav, NAV_PAGES, NAV_LABELS, ALL_PAGES, UI["bg"])
+                  width="stretch", on_click=SUBT.nav_click, args=(_p,))   # 27/11: mở thành tab viên thuốc ở đáy, điện thoại tự thu menu
+# 27/11 Dải tab viên thuốc ở đáy (erp_sub_tabs): mỗi lần chạy CHỈ vẽ trang đang xem (main_nav); tab khác không chạy.
+# Mỗi khối trang dùng `for _ in _page_slot(trang):` (= `if trang == _nav:`).
+_page_slot = SUBT.setup(_nav, NAV_PAGES, NAV_LABELS, ALL_PAGES, UI["bg"], UI["accent"], "Việc hôm nay" if "Việc hôm nay" in NAV_PAGES else NAV_PAGES[0])
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
 for _ in _page_slot("Chi phí"):
     from streamlit_tab_expenses import render as _render_expenses_tab

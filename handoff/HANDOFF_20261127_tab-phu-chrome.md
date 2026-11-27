@@ -27,3 +27,11 @@
 - Khung phụ mở = chạy 2 trang mỗi lần bấm (thời gian ≈ tổng 2 trang). Thu gọn = như cũ.
 - Chưa test trên Streamlit Cloud staging + điện thoại thật (Brave/Safari). Lên main: chỉ khi anh duyệt riêng; port đúng 2 file + 11 dòng `for _ in _page_slot` (main có thể khác khối trang → kiểm lại từng khối).
 - Rollback: revert PR này trên staging.
+
+## 27/11 chiều · BẢN 2: dải tab viên thuốc, 1 trang/lần (thay khung phụ)
+Anh Alex đổi yêu cầu: KHÔNG chia đôi / khung phụ; mỗi tab là 1 màn hình độc lập, chỉ chạy trang active; dải tab viên thuốc ở đáy kiểu Brave.
+- `erp_sub_tabs.py` viết lại: `open_tabs` (≤5, F5 giữ qua `?tabs=`), `active_tab` = bản sao `main_nav`. Menu trái `nav_click` → mở/chuyển tab + điện thoại tự thu menu (1 iframe cao 0 chỉ xuất hiện ngay sau lần bấm menu; Streamlit không có lệnh Python thu menu). Bấm viên thuốc = chuyển; × chỉ trên tab active, đóng thì lùi về tab trước; còn 1 tab thì ẩn ×. Chuyển trang bên trong app (nút ➡) cũng thành tab.
+- Mỗi lần chạy CHỈ vẽ trang `main_nav` (`for _ in _page_slot(...)` = `if trang == _nav:`). Không còn khung phụ, không chạy ngầm.
+- Đo AppTest 5 trang × 5 lần (median): bản gốc trước tab 1,70–1,80 s, bản 2: 1,78–1,83 s → bằng nhau trong sai số.
+- Test Playwright 1440 + 390px: mở lần đầu 1 tab; Báo giá nháp NHAP-123 → Master → PO → quay lại Báo giá nháp còn; lúc xem Master bảng Báo giá KHÔNG chạy; đóng × về 1 tab; điện thoại menu tự thu, 0 lỗi. pytest 4324 pass.
+- Giữ như cũ: widget đang gõ dở (chưa commit vào session_state) ở trang rời đi thì mất – giống đổi trang ở menu trái trước đây; dữ liệu nháp đã lưu (quote_df, nháp bảng) còn nguyên.
