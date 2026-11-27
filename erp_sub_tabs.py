@@ -70,7 +70,8 @@ CSS = """<style>
 /* chừa chỗ menu trái máy tính (cùng bề rộng CSS menu trái của app) */
 .stApp:has([data-testid="stSidebar"][aria-expanded="true"]){--apl-left:248px}
 @media (min-width:1200px){.stApp:has([data-testid="stSidebar"][aria-expanded="true"]){--apl-left:clamp(220px,15.3vw,420px)}}
-.stMainBlockContainer,.block-container{padding-bottom:68px!important}
+/* chừa đáy = chiều cao dải tab; mạnh hơn luật padding:0 1.1vw 10px của erp_v4_style (nút cuối trang không bị che) */
+html body .stApp.stApp .block-container,html body .stApp.stApp .stMainBlockContainer{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))!important}
 .st-key-crm_ask_fab{bottom:calc(72px + env(safe-area-inset-bottom,0px))!important}
 [data-testid="stExpandSidebarButton"],[data-testid="stSidebarCollapsedControl"]{z-index:1001!important;visibility:visible!important;opacity:1!important}
 /* ẩn nút Manage app / Deploy / footer của Streamlit Cloud (dải tab chiếm trọn đáy) */
