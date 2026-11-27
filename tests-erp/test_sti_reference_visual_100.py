@@ -282,7 +282,7 @@ def test_100_role_safe_reference_ui_regressions(case):
     # All top-level business/service functions remain unchanged from backup.
     assert CURRENT_DEFS == ORIGINAL_DEFS, "A top-level function was added, removed or modified"
     assert 'for _p in NAV_PAGES:' in SOURCE
-    assert 'on_click=_go_page, args=(_p,)' in SOURCE
+    assert 'on_click=SUBT.nav_click, args=(_p,)' in SOURCE   # 27/11 menu trái qua thanh tab phụ (erp_sub_tabs.nav_click)
     assert 'key=f"sb_nav_{ALL_PAGES.index(_p)}"' in SOURCE
     assert '_search_page = "Kho hàng" if "Kho hàng" in NAV_PAGES' in SOURCE
 
