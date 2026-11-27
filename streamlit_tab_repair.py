@@ -1,3 +1,5 @@
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
+from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -254,7 +256,7 @@ def render(
                         draft["imports"].add(signature)
                     except Exception as exc:
                         st.error(f"Không đọc được Excel: {exc}")
-            st.caption("Thêm dòng trực tiếp hoặc dùng sheet đầu của Excel với tiêu đề ở dòng 1. Đặt cột Serial No ở dạng Text để giữ số 0 đầu.")
+            ihint(st, "Thêm dòng trực tiếp hoặc dùng sheet đầu của Excel với tiêu đề ở dòng 1. Đặt cột Serial No ở dạng Text để giữ số 0 đầu.")
         config = {field: st.column_config.TextColumn(repair_columns[field][0]) for field in fields}
         config["job_key"] = st.column_config.TextColumn("Phiếu đã lưu")
         # Dropdowns retain historical and Excel values so they can be corrected in place.
@@ -319,16 +321,41 @@ def render(
                     st.caption("Chưa tải được ảnh. Kiểm tra kết nối Google Drive.")
         return None
 
-    def render_repair_jobs():
+    def repair_rows():
+        return [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
+
+    def create_project():
+        import uuid
+        with st.form("repair_project_create_form"):
+            title=st.text_input("Tên dự án")
+            customers=[""]+sorted({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers") if safe_str(r.get("short_name"))})
+            cust=st.selectbox("Khách hàng",customers)
+            submitted=st.form_submit_button("Tạo dự án",type="primary")
+        if submitted:
+            if not title.strip() or not cust: st.error("Nhập tên dự án và khách hàng.")
+            else:
+                try:
+                    pid="RP-"+uuid.uuid4().hex
+                    db_insert("crm_repair_projects",[dict(project_key=pid,project_name=title.strip(),customer=cust,created_by=CURRENT_USER["username"])])
+                    st.session_state["repair_project_tbl__pick"]=pid; st.session_state["repair_project_tbl__v"]=st.session_state.get("repair_project_tbl__v",0)+1
+                    st.session_state["_repair_new_close"]=True
+                    st.session_state.repair_view_mode = "list"
+                    st.toast("Đã tạo dự án."); st.rerun()
+                except Exception as e: st.error(f"Chưa tạo được dự án: {e}")
+
+    def render_repair_jobs(mode):
         import uuid
         _rp_l, _rp_r = page_head("", "Repair/Warranty/Carryout", key="repair_warranty_carryout", both=True, page=True)
-        if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""
+        if st.session_state.pop("_repair_new_close", False): st.session_state["repair_new_open"] = False; st.session_state["repair_search"] = ""; st.session_state["repair_create_project"] = False
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
+        if mode == "create":
+            create_project()
+            return
         # 22/11 anh Alex: đang mở 1 phiếu thì ẩn hết mục khác (ô tìm, nút dự án, mục dự án). Widget vẫn vẽ để giữ key/state, chỉ ẩn bằng CSS.
         if st.session_state.get("repair_tbl__pick"):
             st.markdown("<style>.st-key-repair_srch,.st-key-repair_projpick,.st-key-repair_projtools{display:none!important}</style>", unsafe_allow_html=True)
         with _rp_l, st.container(key="repair_srch"): search = open_or_new("repair_search", "Tìm dự án / khách hàng / serial / tên hàng")
-        rows = [r for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived")]
+        rows = repair_rows()
         projects=fetch_all_rows("crm_repair_projects")
         if _RUN_CACHE.get("_err_crm_repair_projects"): return
         from erp_expenses import _picked
@@ -347,20 +374,8 @@ def render(
             i=_picked(st,pd,pd.DataFrame(matches),"repair_project_tbl",[],"Chọn 1 dự án để mở hồ sơ.",cfg={"ID":None},back="Quay lại danh sách dự án") if matches else None
         if i is None:
             if editable and st.toggle("＋ Tạo dự án mới",key="repair_create_project"):
-                with st.form("repair_project_create_form"):
-                    title=st.text_input("Tên dự án")
-                    customers=[""]+sorted({safe_str(r.get("short_name")) for r in fetch_all_rows("crm_customers") if safe_str(r.get("short_name"))})
-                    cust=st.selectbox("Khách hàng",customers)
-                    submitted=st.form_submit_button("Tạo dự án",type="primary")
-                if submitted:
-                    if not title.strip() or not cust: st.error("Nhập tên dự án và khách hàng.")
-                    else:
-                        try:
-                            pid="RP-"+uuid.uuid4().hex
-                            db_insert("crm_repair_projects",[dict(project_key=pid,project_name=title.strip(),customer=cust,created_by=CURRENT_USER["username"])])
-                            st.session_state["repair_project_tbl__pick"]=pid; st.session_state["repair_project_tbl__v"]=st.session_state.get("repair_project_tbl__v",0)+1
-                            st.session_state["_repair_new_close"]=True; st.toast("Đã tạo dự án."); st.rerun()
-                        except Exception as e: st.error(f"Chưa tạo được dự án: {e}")
+                st.session_state.repair_view_mode = "create"
+                st.rerun()
             return
         project_key=matches[i]["ID"]
         project=next(p for p in projects if p["project_key"]==project_key)
@@ -463,13 +478,13 @@ def render(
                                                           "done" if d else "doing" if i==_rn else "todo") for i,((n,k),d) in enumerate(zip(_rs,_rd))],horizontal=True)
         if warranty["end"]:
             (st.success if warranty["days"]>=0 else st.warning)(f"Bảo hành từ {warranty['start']:%d/%m/%Y} đến {warranty['end']:%d/%m/%Y} · " + (f"còn {warranty['days']} ngày" if warranty["days"]>=0 else f"đã hết {-warranty['days']} ngày"))
-        elif original.get("warranty_required"): st.caption("Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
+        elif original.get("warranty_required"): ihint(st, "Bảo hành bắt đầu từ ngày thực tế nhận hàng sửa về, sau khi xác nhận sửa thành công.")
         if original.get("expected_return_on") and not original.get("returned_on") and days_left(original["expected_return_on"]) < 0:
             st.warning("Phiếu đã quá ngày dự kiến nhận về; cần kiểm tra với NCC.")
         if original.get("return_due_on") and not original.get("delivered_on") and days_left(original["return_due_on"]) <= 0:
             st.warning("Đến / quá hạn cam kết trả hàng cho khách.")
         editable=CURRENT_USER.get("role") in ("Giám đốc","Sales","Admin")
-        if not editable: st.caption("Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
+        if not editable: ihint(st, "Tài khoản này xem thông tin; Sales/Admin/Giám đốc cập nhật phiếu.")
         ocr_mode = False
         if not selected and editable:
             ocr_mode = st.radio(
@@ -515,7 +530,7 @@ def render(
                     except Exception as e:
                         st.session_state.pop(slot,None); draft=None; st.error(str(e))
                 if draft:
-                    st.caption("Kiểm tra đủ dòng, số lượng và serial theo ảnh gốc; ô chưa đọc được để trống. Mỗi dòng tạo một phiếu riêng.")
+                    ihint(st, "Kiểm tra đủ dòng, số lượng và serial theo ảnh gốc; ô chưa đọc được để trống. Mỗi dòng tạo một phiếu riêng.")
                     with st.form("repair_ocr_confirm_"+draft["version"]):
                         edited=st.data_editor(pd.DataFrame(draft["rows"]).astype({"qty":"float64"}),hide_index=True,use_container_width=True,num_rows="fixed",disabled=["Ảnh nguồn","ocr_warning"],column_config={
                             "item_name":st.column_config.TextColumn("Tên hàng"),"qty":st.column_config.NumberColumn("Số lượng",min_value=0.001),
@@ -570,4 +585,19 @@ def render(
             st.session_state["_repair_new_close"] = True
             rerun_local(st)
 
-    return render_repair_jobs()
+    state = st.session_state
+    mode = state.setdefault("repair_view_mode", "hub")
+    if state.pop("_repair_list_next", False):
+        mode = state.repair_view_mode = "list"
+    editable = CURRENT_USER.get("role") in ("Giám đốc", "Sales", "Admin")
+    if mode == "hub":
+        active = sum(repair_stage(row) != "Đã trả khách" for row in repair_rows())
+        cards = [("list", f"Danh sách hồ sơ đang xử lý · `{active} hồ sơ`", False)]
+        if editable:
+            cards.insert(0, ("create", "＋ Tạo hồ sơ Repair / Warranty / Carryout", True))
+        show_hub(st, "repair_view_mode", cards)
+        return
+    st.button("← Quay lại", key="repair_back_to_hub", on_click=set_view,
+              args=(st, "repair_view_mode", "hub"))
+    if mode != "create" or editable:
+        return render_repair_jobs(mode)

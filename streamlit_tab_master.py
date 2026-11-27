@@ -1,3 +1,4 @@
+from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -95,9 +96,20 @@ def render(
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
     # 17/11: Reset toàn bộ Master data nằm trong nút 🗑 Reset data dùng chung (cuối menu trái), chọn tab 'Master data'.
     # 22/11 anh Alex: gộp IMPORT MISA / TEMPLATE / IMPORT DATA vào 1 tab "IMPORT" (tab con) – nội dung + key bên trong giữ nguyên.
+    mode = st.session_state.setdefault("master_view_mode", "hub")
+    if mode == "hub":
+        count = len(fetch_all_rows("crm_customers"))
+        show_hub(st, "master_view_mode", [
+            ("customers", f"Khách hàng · `{count} khách`", True),
+            ("suppliers", "Nhà cung cấp", False),
+            ("skus", "Mã hàng (SKU)", False),
+            ("old_prices", "Giá cũ", False),
+            ("import", "Import", False),
+        ])
+        return
+    st.button("← Quay lại", key="master_back_to_hub", on_click=set_view,
+              args=(st, "master_view_mode", "hub"))
     sec("", "Master data", page=True)
-    tc, ts, tsku, tgia, timp = st.tabs(["KHÁCH HÀNG", "NHÀ CUNG CẤP", "MÃ HÀNG (SKU)", "📜 GIÁ CŨ", "📥 IMPORT"])
-    with timp: tmisa, tt, ti = st.tabs(["Tồn kho MISA", "Template báo giá", "Import data (forwarder/HS)"])
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
                     "phone", "fax", "tax_code", "destination", "payment_term"]
 
@@ -142,7 +154,7 @@ def render(
                                                    "Từ giờ chứng từ gửi NCC dùng mã này thay tên thật.")
                 st.session_state.pop(f"_codeplan_{key}", None)
                 st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1
-                st.rerun()
+                rerun_local(st)
 
     def render_partner_master(table, title, key, kind="KH"):
         who = "khách hàng" if kind == "KH" else "nhà cung cấp"
@@ -207,7 +219,7 @@ def render(
                 st.warning(f"⚠️ {pend['rec']['short_name']} gần giống: " + "; ".join(f"**{n}** ({why})" for why, n in pend["dups"][:5]))
                 c_ok, c_no = st.columns(2)
                 if c_ok.button("Vẫn là bên KHÁC, thêm", key=f"dup_ok_{key}"): st.session_state.pop(f"_dup_{key}"); audit("dup_override", table, f"{pend['rec']['short_name']} ~ " + ", ".join(n for _, n in pend["dups"][:5])); _add_partner(pend["rec"], pend["code"])
-                if c_no.button("Huỷ", key=f"dup_no_{key}"): st.session_state.pop(f"_dup_{key}"); st.rerun()
+                if c_no.button("Huỷ", key=f"dup_no_{key}"): st.session_state.pop(f"_dup_{key}"); rerun_local(st)
             with st.popover("⋯ Công cụ", help="Nhập / xuất hàng loạt"):
                 st.button("🔐 Cấp mã kín từ file Excel", key=f"tool_codes_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "codes"))
                 st.button(f"📥 Import danh sách {who} từ Excel", key=f"tool_imp_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "import"))
@@ -353,7 +365,7 @@ def render(
                 st.session_state[f"_msg_{key}"] = f"Đã lưu: sửa {n_up}, thêm {n_ins} dòng." + \
                     (f" Cấp mã mới: {', '.join(f'{w} → {cd}' for cd, w in new_codes)}" if new_codes else "")
                 st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1
-                st.rerun()
+                rerun_local(st)
             except Exception as e: st.error(f"Lỗi lưu: {e}")
 
     def partner_import_plan(recs, old_rows, kind, code_col, reg):
@@ -424,7 +436,7 @@ def render(
                 st.session_state[f"_msg_{key}"] = f"Import xong: thêm mới {len(adds)}, cập nhật {len(ups)}."
                 st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1
                 st.session_state.pop(f"_panel_{key}", None)
-                st.rerun()
+                rerun_local(st)
             except Exception as e: st.error(f"Lỗi Import: {e}")
 
     # ------------------------------------------------------------------ MÃ HÀNG (SKU)
@@ -500,7 +512,7 @@ def render(
                                              "item_type": n_type, "vat_pct": to_float(n_vat), "source": "CRM", "misa_synced": ""}])
                     db_insert("crm_code_registry", [{"code": code_preview, "kind": "SKU", "owner": n_name.strip()}])
                     st.session_state["_msg_sku"] = f"✅ Đã tạo mã {code_preview}. Nhớ xuất file 'Mã mới cho MISA' gửi kế toán."
-                    st.rerun()
+                    rerun_local(st)
 
         with st.expander("🔎 RÀ TRÙNG MÃ HÀNG (chỉ xem, không tự gộp)", expanded=False):
             g = scan_item_dups(items)
@@ -637,7 +649,7 @@ def render(
             if st.button(f"✅ NHẬP {len(recs):,} DÒNG GIÁ CŨ", key="ph_import", type="primary"):
                 for k in range(0, len(recs), 500): db_insert("crm_quotations_log", recs[k:k + 500])
                 st.session_state["_msg_ph"] = f"✅ Đã nhập {len(recs):,} dòng giá cũ từ {fname} cho {len({r['customer'] for r in recs})} khách."
-                st.session_state.pop("_ph_data", None); st.rerun()
+                st.session_state.pop("_ph_data", None); rerun_local(st)
 
     # ------------------------------------------------------------------ BÁO GIÁ PHÁP NHÂN (file đã làm) -> LỊCH SỬ + FORM (user 25/10)
     def render_entity_quote_import():
@@ -756,7 +768,7 @@ def render(
                                              f"{len(crm_only)} đối tượng trong CRM chưa có trong MISA" + (f": {', '.join(crm_only[:15])}…" if crm_only else ".")
                                              + (f" ℹ️ Nhiều mục CRM chung 1 MST (đã nối cùng mã MISA): " + "; ".join(", ".join(v) for v in same_mst.values()) + "." if same_mst else "")
                                              + (f" ⚠️ Tên viết tắt bị TRÙNG trong CRM – nên gộp/xóa bớt: {', '.join(dup_names)}." if dup_names else ""))
-            st.rerun()
+            rerun_local(st)
 
         if f_kh and c1.button("🔄 Đồng bộ khách hàng", key="btn_misa_kh"): sync_partners(f_kh, "crm_customers", "Khách hàng")
         if f_ncc and c2.button("🔄 Đồng bộ nhà cung cấp", key="btn_misa_ncc"): sync_partners(f_ncc, "crm_suppliers", "Nhà cung cấp")
@@ -807,21 +819,26 @@ def render(
                     snap = [dict(r, as_of=as_of) for r in dft.to_dict("records")]
                     for k in range(0, len(snap), 200): db_insert("crm_misa_stock", snap[k:k + 200])
                     st.session_state["_msg_misa"] = f"✅ Tồn kho MISA {as_of}: thêm {len(new_items)} mã hàng mới, cập nhật {n_upd} mã, lưu {len(snap)} dòng tồn để đối soát."
-                    st.rerun()
+                    rerun_local(st)
 
-    with tc: render_partner_master("crm_customers", "1. QUẢN LÝ KHÁCH HÀNG", "cust", "KH")
-    with ts: render_partner_master("crm_suppliers", "2. QUẢN LÝ NHÀ CUNG CẤP", "supp", "NCC")
-    with tsku:
+    if mode == "customers":
+        render_partner_master("crm_customers", "1. QUẢN LÝ KHÁCH HÀNG", "cust", "KH")
+    elif mode == "suppliers":
+        render_partner_master("crm_suppliers", "2. QUẢN LÝ NHÀ CUNG CẤP", "supp", "NCC")
+    elif mode == "skus":
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_sku", "danh mục mã hàng (SKU) + mã bí danh", [("crm_items", None), ("crm_item_aliases", None)])
         render_item_master()
-    with tgia:
+    elif mode == "old_prices":
         if can("see_price"):
             with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
                 reset_box("md_gia", "giá cũ đã import (giữ nguyên báo giá làm trong app)", [("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-"))])
             render_price_history_import()
             st.divider(); render_entity_quote_import()
         else: st.info("🔒 Tab này chứa giá bán đã báo – vai trò của bạn không được xem.")
+    if mode != "import":
+        return
+    tmisa, tt, ti = st.tabs(["Tồn kho MISA", "Template báo giá", "Import data (forwarder/HS)"])
     with tmisa:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_misa", "số tồn kho MISA đã import", [("crm_misa_stock", None)])
@@ -857,7 +874,7 @@ def render(
                 elif fid:
                     db_insert("crm_templates", [{"template_name": t_name.strip(), "file_id": fid, "last_updated": datetime.now().strftime("%d/%m/%Y")}])
                     st.session_state["_msg_tmpl"] = f"✅ Đã lưu template '{t_name.strip()}' thành công (File ID: {fid})."
-                    st.rerun()
+                    rerun_local(st)
                 else: st.error("❌ Upload template lên Google Drive thất bại – kiểm tra kết nối Drive/quyền thư mục.")
 
         df_t = pd.DataFrame(fetch_all_rows("crm_templates"))
@@ -877,12 +894,12 @@ def render(
                 else:
                     supabase.table("crm_templates").delete().in_("id", ids).execute()
                     st.session_state["_msg_tmpl"] = f"✅ Đã xóa {len(ids)} template."; st.session_state["ver_tmpl"] = st.session_state.get("ver_tmpl", 0) + 1
-                    st.rerun()
+                    rerun_local(st)
             if c_d3.button("⚠️ Reset tất cả", key="btn_reset_tmpl"):
                 if pw_t != ADMIN_PASS: st.error("Sai mật khẩu!")
                 else:
                     supabase.table("crm_templates").delete().neq("id", 0).execute()
-                    st.session_state["_msg_tmpl"] = "✅ Đã xóa toàn bộ template."; st.rerun()
+                    st.session_state["_msg_tmpl"] = "✅ Đã xóa toàn bộ template."; rerun_local(st)
     # --- IMPORT DATA (UPDATED) ---
     with ti:
       if not can("see_cost"): st.info("🔒 Tab này chứa giá mua (giá vốn) – vai trò của bạn không được xem.")
@@ -953,6 +970,6 @@ def render(
                             for k in range(0, len(old_ids), 200): supabase.table("crm_import_data").delete().in_("id", old_ids[k:k + 200]).execute()
                             st.toast(f"Đã import thành công {len(data)} dòng dữ liệu!", icon="✅")
                             time.sleep(1)
-                            st.rerun()
+                            rerun_local(st)
                 except Exception as e:
                     st.error(f"Lỗi Import: {e}")

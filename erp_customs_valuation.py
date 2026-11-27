@@ -3,6 +3,7 @@ No alteration of supplier or customer PO values; proposal != customs declaration
 Server-side authenticated role context inherited from existing Streamlit app.
 """
 from __future__ import annotations
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 import ast
 import io
 import operator
@@ -277,7 +278,7 @@ def render_quick(st, pd, sources, fetch_rows=None, insert=None, update=None, act
                         help="Giá khai D = giá bán cuối × (1 − % profit) / (1 + thuế NK%). Thuế NK, VAT, GAP, End user, Buyer % sửa từng dòng trong bảng")
     pct=100-prof
     if not po:
-        st.caption("Bước tiếp: chọn PO ▸ chỉnh % profit (giá khai = giá bán × (1 − % profit) / (1 + thuế NK%)) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
+        ihint(st, "Bước tiếp: chọn PO ▸ chỉnh % profit (giá khai = giá bán × (1 − % profit) / (1 + thuế NK%)) ▸ 💾 Lưu giá khai (Net Profit dùng số này) ▸ ⬇ Xuất Excel gửi khai hải quan.");return
     ed_key=f"cv_quick_ed_{po}"   # thuế NK % sửa từng dòng: đọc trước khi vẽ để giá khai tính ngay theo số mới
     import erp_customs_profit as H
     sv=H.saved_rates([l for l in (fetch_rows(LINES) if fetch_rows else []) if k(l.get("supplier_po"))==po or k(l.get("customer_po"))==po])
