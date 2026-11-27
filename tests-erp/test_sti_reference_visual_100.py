@@ -221,6 +221,8 @@ DATA_CHANGES_20261106 = {
     "supplier_settle_ctx", "supplier_pay_status",
     # 22/11 fix race nhiều người dùng (NameError 'can'): gắn wrapper bảng sau khi lượt chạy định nghĩa đủ hàm – không đổi logic bảng
     "_crm_install_grids",
+    # 25-26/11 (c899442/#434 tách hub PO + lọc giai đoạn) – thay đổi có chủ đích của anh Alex
+    "po_register_is_done", "render_po_follow_sync",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
@@ -230,13 +232,15 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 STAGING_REFERENCES = {
     "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
         "estimate_after_tax", "put_document_number", "quote_cit_rate",
-        "quote_service_tax_addback", "quote_sync_editor", "quote_target_prices", "quote_target_stock_index",
+        "quote_service_tax_addback", "quote_target_prices", "quote_target_stock_index",
         "render_quote_target_prices", "resolve_partner_code", "save_repair_grid",
     ),
     # Released Tracking statuses and supplier PO replacement-part export.
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
     "c8994427cd3e3cc3a98bbb5c98d6d3a3f7f5abac": ("quote_sync_editor", "po_register_is_done"),
+    # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.
+    "35771f703c47754b5899cae2aa9410e4c9ac6e72": ("quote_sync_editor",),
 }
 for revision, names in STAGING_REFERENCES.items():
     staging_reference = defs(ast.parse(subprocess.check_output(

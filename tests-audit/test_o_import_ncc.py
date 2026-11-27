@@ -42,10 +42,9 @@ def test_O02_vietnamese_headers_title_rows_second_sheet():
 
 def test_O03_name_only_file_misa_and_chinese():
     a = app()
-    recs, _ = a.read_partner_file(_xlsx([["Mã MISA", "Mã nhà cung cấp", "Tên nhà cung cấp", "Địa chỉ", "Mã số thuế"],
-                                         ["NCC01", "03KAMI", "CÔNG TY TNHH KAMI VIỆT NAM", "HN", "0101"]]), "NCC")
-    assert recs[0]["supp_code"] == "03KAMI"
-    assert recs[0]["misa_code"] == "NCC01" and recs[0]["short_name"] and recs[0]["_auto_short"]
+    recs, _ = a.read_partner_file(_xlsx([["Mã nhà cung cấp", "Tên nhà cung cấp", "Địa chỉ", "Mã số thuế"],
+                                         ["NCC01", "CÔNG TY TNHH KAMI VIỆT NAM", "HN", "0101"]]), "NCC")
+    assert recs[0]["supp_code"] == "NCC01" and recs[0]["short_name"] and recs[0]["_auto_short"]   # 25/11 (2e39f3c): "Mã nhà cung cấp" = mã NCC (supp_code), không còn là mã MISA
     recs, _ = a.read_partner_file(_xlsx([["序号", "供应商", "电话"], [1, "Shenzhen Hero Tech", "138"]]), "NCC")
     assert recs[0]["short_name"] == "Shenzhen Hero Tech" and recs[0]["phone"] == "138"
 
