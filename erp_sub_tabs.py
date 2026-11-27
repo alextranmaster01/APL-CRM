@@ -60,26 +60,31 @@ CSS = """<style>
 .st-key-apl_tab_strip::-webkit-scrollbar{display:none}
 .st-key-apl_tab_strip>div{flex:0 0 auto!important;width:auto!important}
 [class*="st-key-apl_pill_"]{position:relative;flex:0 0 auto!important;width:auto!important;padding-top:4px}
-[class*="st-key-tabgo_"] button{border-radius:999px!important;min-height:36px;height:36px;padding:0 16px!important;max-width:200px;
+[class*="st-key-tabgo_"] button{border-radius:999px!important;min-height:36px;height:auto;padding:6px 14px!important;max-width:200px;
  background:var(--crm-glass2)!important;border:1px solid var(--crm-edge)!important;opacity:.78;box-shadow:none!important}
-[class*="st-key-tabgo_"] button p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[class*="st-key-tabgo_"] button p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px!important}
 [class*="st-key-tabgo_"] button:hover{opacity:1}
 [class*="st-key-tabx_"]{position:absolute!important;top:-3px;right:-6px;z-index:2;width:auto!important}
-[class*="st-key-tabx_"] button{min-width:20px;width:20px;min-height:20px;height:20px;padding:0!important;border-radius:50%!important;
- font-size:12px;line-height:1;background:var(--apl-bg)!important;border:1px solid var(--apl-acc)!important}
+[class*="st-key-tabx_"] button{min-width:22px;width:22px;min-height:22px;height:22px;padding:0!important;border-radius:50%!important;
+ font-size:14px;font-weight:700;line-height:1;background:var(--apl-bg)!important;border:1px solid var(--apl-acc)!important}
 /* chừa chỗ menu trái máy tính (cùng bề rộng CSS menu trái của app) */
 .stApp:has([data-testid="stSidebar"][aria-expanded="true"]){--apl-left:248px}
 @media (min-width:1200px){.stApp:has([data-testid="stSidebar"][aria-expanded="true"]){--apl-left:clamp(220px,15.3vw,420px)}}
 .stMainBlockContainer,.block-container{padding-bottom:68px!important}
 .st-key-crm_ask_fab{bottom:calc(72px + env(safe-area-inset-bottom,0px))!important}
 [data-testid="stExpandSidebarButton"],[data-testid="stSidebarCollapsedControl"]{z-index:1001!important;visibility:visible!important;opacity:1!important}
+/* ẩn nút Manage app / Deploy / footer của Streamlit Cloud (dải tab chiếm trọn đáy) */
+[data-testid="manage-app-button"],.stAppDeployButton,footer{display:none!important}
 @media (max-width:768px){
- .stApp:has([data-testid="stSidebar"]){--apl-left:0px}
- [data-testid="manage-app-button"]{display:none!important}
- .st-key-apl_tab_strip{padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
- [class*="st-key-tabgo_"] button{max-width:145px;min-height:42px;height:42px;padding:0 14px!important}
- [class*="st-key-tabx_"]{top:-4px;right:-4px}
- [class*="st-key-tabx_"] button{min-width:28px;width:28px;min-height:28px;height:28px}
+ /* điện thoại: menu trái trượt đè lên nội dung (không đẩy lệch), nội dung + dải tab tràn 100% ngang */
+ section[data-testid="stSidebar"]{position:fixed!important;top:0;left:0;bottom:0;z-index:999999!important;height:100dvh!important}
+ [data-testid="stMain"]{margin-left:0!important;width:100%!important}
+ html body .stApp .block-container,html body .stApp .stMainBlockContainer{padding-left:0!important;padding-right:0!important;max-width:100%!important;width:100%!important}
+ html body .stApp .st-key-apl_tab_strip{left:0!important;right:0!important;width:100vw!important;z-index:999998!important;
+  padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
+ [class*="st-key-tabgo_"] button{max-width:150px;min-height:42px;padding:6px 14px!important}
+ [class*="st-key-tabx_"]{top:-6px;right:-6px}
+ [class*="st-key-tabx_"] button{min-width:30px;width:30px;min-height:30px;height:30px;font-size:17px}
 }
 </style>"""
 
