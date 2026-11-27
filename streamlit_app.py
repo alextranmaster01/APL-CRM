@@ -718,6 +718,75 @@ def grid_focus_keeper():
   };
   new MutationObserver(()=>{if(!scheduled){scheduled=true;w.requestAnimationFrame(()=>w.requestAnimationFrame(restore));}}).observe(d.body,{childList:true,subtree:true});
   w.__crmGridKeeperV3={states};
+
+// Global UX: only presentation; no database calls or changes to widget values.
+(() => {
+  if (w.__crmInteractionV1) return;
+  w.__crmInteractionV1 = true;
+  const indicator = d.createElement('div');
+  indicator.id = 'crm-action-progress';
+  indicator.setAttribute('role','status');
+  indicator.setAttribute('aria-live','polite');
+  indicator.hidden = true;
+  indicator.textContent = 'Đang xử lý…';
+  const style = d.createElement('style');
+  style.textContent = `
+    #crm-action-progress {position:fixed;top:64px;right:16px;z-index:99990;
+      background:#142b40;color:#fff;border:1px solid #6baaff;border-radius:10px;
+      padding:10px 15px;box-shadow:0 4px 20px #0005;font-size:14px;pointer-events:none;}
+    #crm-action-progress[hidden]{display:none!important;}
+    #crm-action-progress::before{content:"";display:inline-block;width:11px;height:11px;
+      border:2px solid #a9c9ee;border-top-color:transparent;border-radius:50%;
+      margin-right:9px;animation:crm-action-spin .7s linear infinite;}
+    @keyframes crm-action-spin{to{transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){#crm-action-progress::before{animation:none}}
+  `;
+  d.head.appendChild(style); d.body.appendChild(indicator);
+  let pendingUntil=0, running=false, queued=false, timer=0;
+  const isRunning=()=> {
+    const app=d.querySelector('[data-testid="stApp"]');
+    return !!(app && app.getAttribute('data-test-script-state')==='running')
+      || [...d.querySelectorAll('[data-testid="stStatusWidget"]')].some(v=>
+        v.getClientRects().length && (/running|đang chạy|đang xử lý/i.test(v.textContent||'') || v.querySelector('[data-testid="stStatusWidgetRunning"]')));
+  };
+  const sync=()=>{
+    queued=false; running=isRunning();
+    indicator.hidden=!(running || Date.now()<pendingUntil);
+  };
+  const queue=()=>{if(!queued){queued=true;w.requestAnimationFrame(sync)}};
+  const acknowledge=()=>{
+    pendingUntil=Date.now()+1200;
+    indicator.hidden=false;
+    w.clearTimeout(timer);timer=w.setTimeout(queue,1250);
+  };
+  const inPortal=t=>t.closest('[role="dialog"],[role="listbox"],[role="menu"],[data-baseweb="popover"],[data-baseweb="menu"],[data-testid="stPopoverBody"],.gdg-input,[id^="gdg-overlay-"]');
+  d.addEventListener('click',e=>{
+    const t=e.target;
+    if(!e.isTrusted || !t || !t.closest)return;
+    const b=t.closest('button');
+    if(b && !b.disabled && b.getAttribute('aria-disabled')!=='true' &&
+      b.closest('[data-testid="stButton"],[data-testid="stFormSubmitButton"]')) acknowledge();
+    if(inPortal(t))return;
+    // Wait until the click/blur has been delivered; never move its target underneath the pointer.
+    const outside=[...d.querySelectorAll('[data-testid="stExpander"] details[open]')]
+      .filter(p=>p.getClientRects().length && !p.contains(t) && !p.closest('[data-testid="stSidebar"],[role="dialog"]'));
+    if(!outside.length)return;
+    w.requestAnimationFrame(()=>{
+      for(const p of outside){
+        if(!p.isConnected || !p.open || p.contains(d.activeElement))continue;
+        if(d.querySelector('[role="dialog"],[role="listbox"],[data-testid="stPopoverBody"]'))continue;
+        const summary=p.querySelector(':scope > summary');
+        if(summary)summary.click();
+      }
+    });
+  },true);
+  d.addEventListener('change',e=>{
+    if(e.isTrusted && e.target.closest && e.target.closest('[data-testid="stMain"],[data-testid="stSidebar"]')) acknowledge();
+  },true);
+  new w.MutationObserver(queue).observe(d.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state']});
+  queue();
+})();
+
 })();
 </script>''', height=0, scrolling=False)
 
