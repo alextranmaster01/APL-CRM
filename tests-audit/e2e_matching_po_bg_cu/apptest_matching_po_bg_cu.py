@@ -20,6 +20,7 @@ btn = lambda lb: next(b for b in a.button if str(b.label).startswith(lb) or b.ke
 hist = lambda qn: [r for r in db.get("crm_quotations_log", []) if r.get("quote_no") == qn]
 
 def save_quote(qn, rows):
+    a.session_state["quote_view_mode"] = "editor"   # 25/11 Báo giá có màn chọn (hub) -> vào thẳng màn soạn
     a.session_state["_pending_q_no"] = qn; a.run()
     a.session_state["quote_df"] = pd.DataFrame([{"Select": False, "No": i + 1, "Item code": c, "Item name": n, "Specs": "S" + c, "Q'ty": 10,
         "Buying price(VND)": b, "Unit price(VND)": u, "Total price(VND)": u * 10, "Supplier": s} for i, (c, n, b, u, s) in enumerate(rows)])
@@ -31,6 +32,8 @@ for r in hist("BG-RPT-JUL"): r["date"] = "2026-07-15"
 save_quote("BG-RPT-SEP", [("TX-2", "Van khí 2 loại mới", 210000, 320000, "NCC MOI")])
 for r in hist("BG-RPT-SEP"): r["date"] = "2026-09-10"
 res["0_bg_10_item"] = len(hist("BG-RPT-JUL")) == 10 and len(hist("BG-RPT-SEP")) == 1
+# 27/11 anh Alex: lưu xong Ở LẠI màn soạn, thấy ngay nút XUẤT Excel (không nhảy sang Lịch sử)
+res["0_luu_xong_o_lai_xuat_excel"] = a.session_state["quote_view_mode"] == "editor" and any(str(b.label).startswith("📤 XUẤT BÁO GIÁ") for b in a.button)
 # 3) Lịch sử import cũ (GIÁ CŨ, không có giá mua, cùng 1 lô import nhiều năm) + Kho có giá mua
 for i, d in enumerate(("2024-03-01", "2025-05-01")):
     db["crm_quotations_log"].append({"id": 90000 + i, "history_id": "IMP-KHO-1", "date": d, "quote_no": "GIÁ CŨ", "customer": "REPEATCO",
@@ -75,7 +78,9 @@ db["crm_purchases"] += [
 po3 = load_po("PO-RPT-3", [[1, "PONCC-9", "Đầu hút 9", "N9", 2, 600000], [2, "", "Lọc khí 5", "F5", 1, 250000]])
 p9, l5 = po3.get("PONCC-9", {}), po3.get("", {})
 res["3_lich_su_po_ncc"] = round(p9.get("Buying price(VND)", 0)) == 345000 and p9.get("Supplier") == "NCC PO CU" and "PO NCC" in safe(p9.get("Cảnh báo"))
-res["3_kho_lay_gia_moi_nhat"] = round(l5.get("Buying price(VND)", 0)) == 120000 and l5.get("Supplier") == "NCC MOI KHO"
+# 25/11 (ed8d20d, chốt chặn giá vốn): Kho có NHIỀU giá khác nhau -> không tự lấy, bắt xác nhận; giá mới nhất (NCC MOI KHO) đứng đầu danh sách
+_w5 = safe(l5.get("Cảnh báo"))
+res["3_kho_lay_gia_moi_nhat"] = "Có nhiều giá vốn" in _w5 and _w5.index("NCC MOI KHO") < _w5.index("NCC CU")
 # 20/11 (3) ca thật anh Alex: BG ghi mã "213510\n (Vòi phun 3510)" / specs "Nozzle 2.0/4.5"; PO khách ghi mã 213510 + "Nozzle 2.0/4.5".
 # "3510" là tên tắt của chính P/N -> không được coi là kích thước khác.
 db["crm_quotations_log"].append({"id": 90100, "history_id": "RPT_NOZ", "date": "2026-11-01", "quote_no": "BG-RPT-NOZ", "customer": "REPEATCO",
