@@ -38,7 +38,7 @@ def test_r2_home_puts_critical_work_above_analytics_and_hides_secondary_navigati
 
 
 def test_approved_navigation_is_permission_gated_and_sidebar_visible():
-    assert 'initial_sidebar_state="auto"' in APP   # 27/11: máy tính vẫn mở menu trái, điện thoại tự thu gọn
+    assert 'initial_sidebar_state="collapsed"' in APP   # 27/11 anh Alex: menu trái đóng sẵn, nút » mở
     # UX A 06/11: menu trang CHỈ ở thanh bên (bỏ 5 popover header trùng lặp), vẫn theo quyền NAV_PAGES
     assert 'with st.sidebar:' in APP
     assert 'for _p in NAV_PAGES:' in APP and 'on_click=SUBT.nav_click, args=(_p,)' in APP
