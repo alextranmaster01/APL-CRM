@@ -482,12 +482,13 @@ def _render():
     _po_head_no = safe_str((po_state.get("_po_edit_identity") or ("", ""))[1])
     sec("", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới", page=True)
     _po_bl, _po_br = action_bar("po")
-    with _po_br:
-        draft = po_state.get("po_main_df")
-        po_import = st.popover("Tải file PO" if draft is None or draft.empty else "Thao tác khác")
-        if po_import.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
-            reset_po_workspace(); bump_po_editor()
-            st.rerun()
+    draft = po_state.get("po_main_df")
+    # Expander thay popover: trên điện thoại mở trình chọn file làm popover tự đóng -> mất file vừa chọn (27/11)
+    po_import = st.expander("📎 Tải file PO" if draft is None or draft.empty else "📎 Tải file PO · Thao tác khác",
+                            expanded=draft is None or draft.empty)
+    if po_import.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
+        reset_po_workspace(); bump_po_editor()
+        st.rerun()
 
     if 'po_main_df' not in st.session_state: st.session_state.po_main_df = pd.DataFrame()
 
