@@ -63,7 +63,7 @@ def data_surface(st, key):
     return st.container(border=True, key="ondemand_surface_"+key, gap="small")
 
 
-def data_hub(st, key, title, cards, search=None, count=None, shortcuts=()):
+def data_hub(st, key, title, cards, search=None, count=None):
     """Data-tab hub: function cards + one quick search. Cards are shown once (no duplicate menu/shortcuts)."""
     with data_surface(st, key):
         st.markdown("### "+title)

@@ -516,8 +516,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
             return True
         data_hub(st,"expenses_view_mode","Chi phí",cards,
                  search=({"Khách hàng":"customer"},quick_search),
-                 count=f"{len(filtered)} khoản chi trong kỳ",
-                 shortcuts=(("input","＋ Nhập chi phí phát sinh"),("incurred","Sổ chi phí phát sinh")))
+                 count=f"{len(filtered)} khoản chi trong kỳ")
         return
     if mode == "pay_supplier":
         _settle_tab(st, pd, settle, today, customers_pick)

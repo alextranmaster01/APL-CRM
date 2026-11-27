@@ -207,7 +207,7 @@ def render(
         with data_surface(st,"inventory_detail"):
             title, close = st.columns([4,1.5],gap="small",vertical_alignment="center")
             title.markdown("### "+workflow)
-            close.button("✕ Thu gọn",key="ondemand_stock_close",width="stretch",
+            close.button("← Quay lại",key="ondemand_stock_close",width="stretch",
                          on_click=lambda: state.update(ondemand_stock_open=False))
         if workflow == "Nhập/Xuất":
             render_unified_po_hub(_inv_rows, expanded=True)   # 20/11 (duyệt): luồng Nhập/Xuất -> hồ sơ PO mở sẵn

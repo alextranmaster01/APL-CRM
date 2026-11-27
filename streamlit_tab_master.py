@@ -113,7 +113,7 @@ def render(
         data_hub(st, "master_view_mode", "Master data", cards,
                  search=({"Khách hàng": ("customers","q_cust"), "Nhà cung cấp": ("suppliers","q_supp"),
                           "Mã hàng": ("skus","q_sku")}, quick_search),
-                 count=f"{count} khách hàng", shortcuts=(("customers","Quản lý khách hàng"),("import","Import dữ liệu")))
+                 count=f"{count} khách hàng")
         return
     data_detail_head(st, "master_view_mode", {"customers":"Danh sách khách hàng","suppliers":"Danh sách nhà cung cấp","skus":"Mã hàng (SKU)","old_prices":"Giá cũ","import":"Import dữ liệu"}.get(mode,"Master data"), "master_back_to_hub")
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",

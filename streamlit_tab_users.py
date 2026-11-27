@@ -68,8 +68,7 @@ def render(
             st.session_state["aud_q"] = query
             set_view(st,"ondemand_users_view","audit")
         data_hub(st,"ondemand_users_view","Tài khoản & phân quyền",cards,
-                 search=({"Nhật ký thao tác":"audit"},quick_search),count=f"{len(users)} tài khoản",
-                 shortcuts=(("accounts","Quản lý tài khoản"),("roles","Phân quyền")))
+                 search=({"Nhật ký thao tác":"audit"},quick_search),count=f"{len(users)} tài khoản")
         return
     data_detail_head(st,"ondemand_users_view",next((label for view,label,_ in cards if view==mode),"Tài khoản & phân quyền"),"ondemand_users_close")
     if mode == "notify":
