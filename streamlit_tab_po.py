@@ -12,6 +12,7 @@ def render(app_globals):
 
 def _render():
     from crm_tab_fragment import crm_tab_fragment, rerun_local
+    from supplier_po_reference import SUPPLIER_PO_REF, supplier_po_intro, supplier_po_refs, parse_supplier_po_ref
     global HS, IMPC, PO_PCT, _, _ap, _apply_ch, _bc, _blocked
     global _bo, _c, _create_supplier_pos, _cur, _df, _df_bc, _ec, _ed_bc
     global _fb, _fm, _fn, _fq, _hist_hs, _hmemo, _ich_err, _k
@@ -36,7 +37,7 @@ def _render():
     global lt, m, m_buy, m_end, m_mgmt, m_pay, m_tax, m_trans
     global m_vat, master_recs, match_hist, match_master, match_status, match_triple_then_code, msg, msgs
     global n0, n_ap, n_bad_f, n_buy, n_qty, n_rate, n_rmb, n_unit
-    global ncc_pay_check, nd, no, normalize_match_str, now, numeric_sums, o, o_ap
+    global nd, no, normalize_match_str, now, numeric_sums, o, o_ap
     global o_buy, o_qty, o_rmb, o_unit, ordered_recs, overwrite, p_buy_, p_cat
     global p_code, p_end_, p_mgmt_, p_name, p_pay_, p_qty, p_specs, p_tax_
     global p_vat_, parsed_cfg, pkey, po_already_saved, po_apply_pct, po_cost_pct_bar, po_customers_for_number, po_date
@@ -1206,105 +1207,175 @@ def _render():
                 except Exception as _e: st.session_state["_follow_err"] = str(_e)[:300]   # chưa chạy SQL -> không chặn lưu PO
             return lnk, bool(old_ids)
 
-        def ncc_pay_check(ncc=True):
-            """Chặn TRƯỚC khi ghi bất cứ gì (XÁC NHẬN PO lưu PO khách trước rồi mới tách NCC -> không để lưu dở).
-            PO khách: tổng mới không thấp hơn số đã xuất HĐ / đã thu; PO NCC: theo supplier_po_pay_guard."""
-            curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
-            errs = customer_po_pay_guard(cust_name, curr_po, df["Total price(VND)"].apply(to_float).sum() if "Total price(VND)" in df.columns else 0,
-                                         fetch_all_rows("crm_payments"), receipts=receipt_rows())
-            if errs: raise ValueError("⛔ Chưa lưu gì: " + "; ".join(errs) + ".")
-            if not ncc: return
-            df["Supplier"] = df["Supplier"].apply(lambda s: safe_str(s).strip().upper())
-            olds = [r for r in _read_table("db_supplier_orders") if safe_str(r.get("customer_po")).upper() == curr_po.upper()
-                    and safe_str(r.get("customer")).lower() == str(cust_name).lower()]
-            errs, _ = supplier_po_pay_guard(olds, df.to_dict("records"), supplier_pay_rows() or [])
-            if errs: raise ValueError("⛔ Chưa lưu gì: " + "; ".join(errs) + ".")
-
-        def create_supplier_pos():   # T09: PO NCC đổi giá/SL -> tính lại giá vốn, lãi các PO khách dùng PO NCC đó
+        def check_customer_payment():
             curr_po = st.session_state["po_no_input"]
-            _sp = sorted({safe_str(r.get("po_number")) for r in _read_table("db_supplier_orders") if po_key(r.get("customer_po")) == po_key(curr_po)} - {""})
-            with cost_recalc_watch("sửa PO NCC " + (", ".join(_sp) or curr_po), sup_pos=_sp, cus_pos=[curr_po]):
-                out = _create_supplier_pos(); save_cost(); return out   # lưu chi phí PO (lãi dự kiến) trong cùng lần so
+            df = st.session_state.po_main_df
+            total = df["Total price(VND)"].apply(to_float).sum() if "Total price(VND)" in df else 0
+            errors = customer_po_pay_guard(cust_name, curr_po, total, fetch_all_rows("crm_payments"),
+                                           receipts=receipt_rows())
+            if errors:
+                raise ValueError("⛔ Chưa lưu gì: " + "; ".join(errors) + ".")
 
-        def _create_supplier_pos():
-            curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df.copy()
-            missing = po_missing_suppliers(df)
-            if missing: raise ValueError("Thiếu nhà cung cấp tại dòng " + ", ".join(missing) + ". Điền cột Supplier trước khi đặt hàng.")
-            df["Supplier"] = df["Supplier"].apply(lambda s: safe_str(s).strip().upper())
-            all_supp = _read_table("db_supplier_orders")   # đọc thẳng DB trong khóa lưu PO
-            olds = [r for r in all_supp if safe_str(r.get("customer_po")).upper() == curr_po.upper() and safe_str(r.get("customer")).lower() == str(cust_name).lower()]
-            keep = {safe_str(r.get("supplier")).upper(): safe_str(r.get("po_number")) for r in olds if safe_str(r.get("po_number"))}
-            # Số PO NCC theo thứ tự (user 26/10): <mã NCC>-<mã đơn chung>-<i>-<n>. Lưu lại PO: giữ mã đơn chung; số NCC đổi thì i/n đổi theo
-            trk_all = fetch_all_rows("crm_tracking")
-            taken = {safe_str(r.get("po_number")).upper() for r in all_supp} | {safe_str(r.get("po_no")).upper() for r in trk_all}
-            cores = {m[2] for m in (PN_SEQ_RE.fullmatch(x) for x in taken) if m}
-            old_core = next((m[2] for m in (PN_SEQ_RE.fullmatch(v.upper()) for v in keep.values()) if m), None)
-            core = old_core or pn_core_new(cores)
-            sups = {safe_str(r.get("short_name")).upper(): r for r in fetch_all_rows("crm_suppliers")}
-            groups = list(df.groupby("Supplier")); n_sup = len(groups)
-            _perr, _pwarn = supplier_po_pay_guard(olds, df.to_dict("records"), supplier_pay_rows() or [])
-            if _perr: raise ValueError("⛔ Chưa lưu PO NCC: " + "; ".join(_perr) + ".")
+        def prepare_supplier_pos():
+            curr_po = st.session_state["po_no_input"]
+            df = st.session_state.po_main_df.copy()
+            df["Supplier"] = df["Supplier"].apply(lambda value: safe_str(value).strip().upper())
+            groups = {name: group for name, group in df.groupby("Supplier", sort=True)}
+            all_supp = _read_table("db_supplier_orders")
+            files = _read_table("crm_po_files")
+
+            def owned(row):
+                return (safe_str(row.get("customer_po")).strip().upper() == curr_po.strip().upper()
+                        and safe_str(row.get("customer")).strip().casefold() == str(cust_name).strip().casefold())
+
+            olds = [row for row in all_supp if owned(row)]
+            owned_files = [row for row in files if owned(row)]
+            existing = {}
+            for row in olds + owned_files:
+                supplier = safe_str(row.get("supplier")).strip().upper()
+                ref = safe_str(row.get("po_number") or row.get("supplier_po"))
+                if not supplier or not ref or existing.get(supplier, ref) != ref:
+                    raise ValueError("PO NCC đã lưu có dữ liệu không nhất quán. Cần đối soát trước khi xuất lại.")
+                existing[supplier] = ref
+
+            if any(row.get("id") is None for row in olds):
+                raise ValueError("Dòng PO NCC đã lưu thiếu ID. Cần đối soát trước khi xuất lại.")
+            if olds:
+                period_guard("db_supplier_orders", "delete", ids=[row["id"] for row in olds])
+            errors, warnings = supplier_po_pay_guard(olds, df.to_dict("records"), supplier_pay_rows() or [])
+            if errors:
+                raise ValueError("Chưa lưu PO NCC: " + "; ".join(errors) + ".")
+
+            sups = {}
+            for row in _read_table("crm_suppliers"):
+                supplier = safe_str(row.get("short_name")).strip().upper()
+                if supplier in groups and supplier in sups:
+                    raise ValueError(f"NCC {supplier} có nhiều bản ghi trong Master Data. Cần đối soát trước khi xuất.")
+                sups[supplier] = row
+            # NCC đã có số giữ nguyên số (đã gửi NCC); NCC thêm sau được số tiếp theo, không đánh lại số cũ
+            existing = {name: ref for name, ref in existing.items() if name in groups}
+            added = [name for name in groups if name not in existing]
+            refs = dict(existing)
+            if added:
+                used_idx = [int(m["index"]) for m in (SUPPLIER_PO_REF.fullmatch(r) for r in existing.values()) if m]
+                first = max(used_idx + [len(existing)]) + 1
+                cust_code = next((safe_str(c.get("cust_code")) for c in _read_table("crm_customers")
+                                  if safe_str(c.get("short_name")).strip().casefold() == str(cust_name).strip().casefold()), "")
+                fresh = supplier_po_refs(curr_po, {name: safe_str(sups.get(name, {}).get("supp_code")).strip() for name in added},
+                                         now.date(), start=first, total=first - 1 + len(added), customer_code=cust_code)
+                refs.update(fresh)
+            tracking = _read_table("crm_tracking")
+            occupied = set()
+            for row in all_supp + files:
+                ref = safe_str(row.get("po_number") or row.get("supplier_po"))
+                if not owned(row):
+                    occupied.add(po_key(ref))
+            tracking_by_ref = {}
+            for row in tracking:
+                tracking_by_ref.setdefault(po_key(row.get("po_no")), []).append(row)
+            if len({po_key(ref) for ref in refs.values()}) != len(refs):
+                raise ValueError("Các NCC đang dùng trùng số PO. Cần đối soát trước khi xuất.")
+            plan = []
+            for supplier, group in groups.items():
+                ref = refs[supplier]
+                matches = tracking_by_ref.get(po_key(ref), ())
+                if po_key(ref) in occupied or len(matches) > 1 or any(
+                    supplier not in existing or row.get("order_type") != "NCC"
+                    or safe_str(row.get("partner")).strip().upper() != supplier for row in matches
+                ):
+                    raise ValueError(f"Số PO của NCC {supplier} trùng dữ liệu đã lưu. Cần đối soát trước khi xuất.")
+                intro = supplier_po_intro(safe_str(value).strip().casefold() for value in group.get(CAT_COL, ()))
+                previous_dates = {safe_str(row.get("order_date")) for row in olds
+                                  if safe_str(row.get("supplier")).strip().upper() == supplier
+                                  and safe_str(row.get("order_date"))}
+                if len(previous_dates) > 1:
+                    raise ValueError(f"PO NCC {supplier} có nhiều ngày đặt hàng đã lưu. Cần đối soát trước khi xuất.")
+                order_date = next(iter(previous_dates), today_s)
+                txt_ref = ref if parse_supplier_po_ref(ref) else f"{ref}-{order_date}"
+                plan.append((supplier, group, sups.get(supplier, {}), ref, order_date, intro, txt_ref))
+
+            return plan, olds, warnings
+
+        def create_supplier_pos(plan, olds, pay_warnings):
+            curr_po = st.session_state["po_no_input"]
+            previous_refs = sorted({safe_str(r.get("po_number")) for r in olds} - {""})
+            with cost_recalc_watch("sửa PO NCC " + (", ".join(previous_refs) or curr_po),
+                                   sup_pos=previous_refs, cus_pos=[curr_po]):
+                out = _create_supplier_pos(plan, olds, pay_warnings)
+                save_cost()
+                return out
+
+        def _create_supplier_pos(plan, olds, _pwarn):
+            curr_po = st.session_state["po_no_input"]
             old_ids = [r["id"] for r in olds if r.get("id") is not None]
-            new_ids, renamed = [], []   # ghi PO NCC mới trước; xong hết mới xóa bản cũ, lỗi giữa chừng -> gỡ phần mới + trả số tracking cũ
-            tmpl = template_bytes("QUOTE-APL")   # form PO NCC = form báo giá APL (user 26/10)
-            created, outs = [], []
+            new_ids = []
+            tmpl = template_bytes("QUOTE-APL")
+            prepared = []
+            for supp_name, group, srow, ncc_po, order_date, intro, txt_ref in plan:
+                recs = [{"po_number": ncc_po, "customer_po": curr_po, "customer": cust_name, "supplier": supp_name, "order_date": order_date,
+                         "item_code": r.get("Item code", ""), "item_name": r.get("Item name", ""), "specs": r.get("SPECS", ""),
+                         "qty": to_float(r.get("Q'ty")), "buying_price_rmb": to_float(r.get("Buying price(RMB)")),
+                         "total_rmb": to_float(r.get("Total buying price(rmb)")), "exchange_rate": to_float(r.get("Exchange rate")),
+                         "buying_price_vnd": to_float(r.get("Buying price(VND)")), "total_vnd": to_float(r.get("Total buying price(VND)")),
+                         "leadtime": safe_str(r.get("Leadtime")), "eta": calc_eta(now, r.get("Leadtime", 0)),
+                         "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))} for r in group.to_dict('records')]
+                rmb = group["Buying price(RMB)"].apply(to_float).sum() > 0
+                export_rows = [supplier_po_export_row(r) for r in group.to_dict("records")]
+                data = None
+                if tmpl:
+                    try:
+                        lts = [safe_str(x) for x in group["Leadtime"].tolist() if safe_str(x)] if "Leadtime" in group.columns else []
+                        data = fill_supplier_po(tmpl, "APL", ncc_po,
+                            {"short": supp_name, "name": safe_str(srow.get("eng_name")) or safe_str(srow.get("vn_name")) or supp_name,
+                             "address": safe_str(srow.get("address_1")), "contact": safe_str(srow.get("contact_person")), "phone": safe_str(srow.get("phone"))},
+                            [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("SPECS"), "qty": to_float(r.get("Q'ty")), "unit": "EA",
+                              "price": to_float(r.get("Buying price(RMB)" if rmb else "Buying price(VND)"))} for r in export_rows],
+                            "CNY" if rmb else "VND", leadtime=max(lts, key=leadtime_days) if lts else "")
+                    except Exception as e: st.session_state["_ncc_form_err"] = str(e)[:200]
+                if data is None:                                                          # chưa có form QUOTE-APL -> file bảng đơn giản
+                    data = _wb_from(pd.DataFrame(export_rows), cols_ncc, "PO NCC", ["TOTAL", "", "", "", group["Q'ty"].apply(to_float).sum(), "",
+                                    group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""],
+                                    head=[["PO No.", ncc_po, "", "Date", today_s], [PO_NCC_NOTE], []]).getvalue()
+                fname = f"{safe_fname(ncc_po)}.xlsx"
+                prepared.append((recs, max_eta(group["Leadtime"].tolist(), now), {
+                    "supplier": supp_name, "po": ncc_po, "fname": fname, "data": data,
+                    "text": supplier_po_text(export_rows, rmb, txt_ref, intro=intro),
+                    "customer_po": curr_po, "customer": cust_name,
+                }))
+
             try:
-                for idx, (supp_name, group) in enumerate(groups, 1):
-                    srow = sups.get(supp_name, {})
-                    code = safe_str(srow.get("supp_code")).upper() or re.sub(r"[^A-Z0-9]", "", supp_name)[:6] or "NCC"
-                    old = keep.get(supp_name, "")
-                    _om = PN_SEQ_RE.fullmatch(old.upper()) if old else None
-                    if _om: code = _om[1]   # PO NCC đã có số: giữ tiền tố cũ (NCC mới được cấp mã kín không làm đổi số PO đã gửi/đã trả)
-                    if old and not PN_SEQ_RE.fullmatch(old.upper()): ncc_po = old            # số cũ dạng khác (P26-…, {PO}-{NCC}): giữ nguyên
-                    else:
-                        ncc_po = pn_seq(code, core, idx, n_sup)
-                        if old and old.upper() != ncc_po:                                     # đổi i/n -> đổi luôn số trên tracking (giữ trạng thái)
-                            rename_supplier_po(old, ncc_po); renamed.append((ncc_po, old)); st.session_state["_ncc_renum"] = True
-                    taken.add(ncc_po)
-                    recs = [{"po_number": ncc_po, "customer_po": curr_po, "customer": cust_name, "supplier": supp_name, "order_date": today_s,
-                             "item_code": r.get("Item code", ""), "item_name": r.get("Item name", ""), "specs": r.get("SPECS", ""),
-                             "qty": to_float(r.get("Q'ty")), "buying_price_rmb": to_float(r.get("Buying price(RMB)")),
-                             "total_rmb": to_float(r.get("Total buying price(rmb)")), "exchange_rate": to_float(r.get("Exchange rate")),
-                             "buying_price_vnd": to_float(r.get("Buying price(VND)")), "total_vnd": to_float(r.get("Total buying price(VND)")),
-                             "leadtime": safe_str(r.get("Leadtime")), "eta": calc_eta(now, r.get("Leadtime", 0)),
-                             "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))} for r in group.to_dict('records')]
+                for recs, _, _ in prepared:
                     new_ids += _inserted_ids(db_insert("db_supplier_orders", with_line_keys(recs, "db_supplier_orders")))
-                    rmb = group["Buying price(RMB)"].apply(to_float).sum() > 0
-                    export_rows = [supplier_po_export_row(r) for r in group.to_dict("records")]
-                    data = None
-                    if tmpl:
-                        try:
-                            lts = [safe_str(x) for x in group["Leadtime"].tolist() if safe_str(x)] if "Leadtime" in group.columns else []
-                            data = fill_supplier_po(tmpl, "APL", ncc_po,
-                                {"short": supp_name, "name": safe_str(srow.get("eng_name")) or safe_str(srow.get("vn_name")) or supp_name,
-                                 "address": safe_str(srow.get("address_1")), "contact": safe_str(srow.get("contact_person")), "phone": safe_str(srow.get("phone"))},
-                                [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("SPECS"), "qty": to_float(r.get("Q'ty")), "unit": "EA",
-                                  "price": to_float(r.get("Buying price(RMB)" if rmb else "Buying price(VND)"))} for r in export_rows],
-                                "CNY" if rmb else "VND", leadtime=max(lts, key=leadtime_days) if lts else "")
-                        except Exception as e: st.session_state["_ncc_form_err"] = str(e)[:200]
-                    if data is None:                                                          # chưa có form QUOTE-APL -> file bảng đơn giản
-                        data = _wb_from(pd.DataFrame(export_rows), cols_ncc, "PO NCC", ["TOTAL", "", "", "", group["Q'ty"].apply(to_float).sum(), "",
-                                        group["Total buying price(rmb)"].apply(to_float).sum(), "", "", group["Total buying price(VND)"].apply(to_float).sum(), ""],
-                                        head=[["PO No.", ncc_po, "", "Date", today_s], [PO_NCC_NOTE], []]).getvalue()
-                    fname = f"{safe_fname(ncc_po)}.xlsx"
-                    try:
-                        link = store_supplier_po_file(ncc_po,supp_name,curr_po,cust_name,fname,data)
-                    except Exception as e:
-                        link = ""; st.session_state["_ncc_drive_err"] = str(e)[:200]
-                    upsert_tracking(ncc_po, supp_name, "NCC", ORDER_WAIT, max_eta(group["Leadtime"].tolist(), now))   # chờ xác nhận đã đặt (≤ 24h)
-                    created.append(f"{supp_name}: {ncc_po}")
-                    text = supplier_po_text(export_rows, rmb, ncc_po, today_s)
-                    txt_folder = ""
-                    try:
-                        txt_folder, txt_id = upload_to_drive_structured(io.BytesIO(text.encode('utf-8')),supplier_po_path(supp_name,curr_po),f"{safe_fname(ncc_po)}.txt",public=False)
-                        if not txt_id: raise RuntimeError("Không nhận được file ID")
-                    except Exception as e: st.warning(f"TXT chưa lưu Drive, hãy tải về và thử lại: {str(e)[:150]}")
-                    outs.append({"supplier": supp_name, "po": ncc_po, "fname": fname, "data": data, "link": link,"text":text,"folder":txt_folder,"customer_po":curr_po,"customer":cust_name})
-            except Exception:   # lỗi giữa chừng: gỡ dòng PO NCC mới + trả số tracking cũ -> bản cũ còn nguyên
-                if new_ids: supabase.table("db_supplier_orders").delete().in_("id", new_ids).execute()
-                for _new, _old in reversed(renamed): rename_supplier_po(_new, _old)
+            except Exception:
+                if new_ids:
+                    supabase.table("db_supplier_orders").delete().in_("id", new_ids).execute()
                 raise
             if old_ids: supabase.table("db_supplier_orders").delete().in_("id", old_ids).execute()
+            # Keep the assigned references in the order table if Tracking or Drive needs a retry.
+            for _, eta, out in prepared:
+                upsert_tracking(out["po"], out["supplier"], "NCC", ORDER_WAIT, eta)
+
+            created, outs = [], []
+            for _, _, out in prepared:
+                ncc_po, supp_name = out["po"], out["supplier"]
+                try:
+                    out["link"] = store_supplier_po_file(ncc_po, supp_name, curr_po, cust_name, out["fname"], out["data"])
+                except Exception as e:
+                    out["link"] = ""
+                    st.session_state["_ncc_drive_err"] = str(e)[:200]
+                out["folder"] = ""
+                try:
+                    folder, txt_id = upload_to_drive_structured(
+                        io.BytesIO(out["text"].encode("utf-8")), supplier_po_path(supp_name, curr_po),
+                        f"{safe_fname(ncc_po)}.txt", public=False,
+                    )
+                    if not txt_id:
+                        raise RuntimeError("Không nhận được file ID")
+                    out["folder"] = folder
+                except Exception as e:
+                    st.warning(f"TXT chưa lưu Drive, hãy tải về và thử lại: {str(e)[:150]}")
+                created.append(f"{supp_name}: {ncc_po}")
+                outs.append(out)
             close_ncc_placeholders(curr_po, {o["po"] for o in outs})
             if _pwarn:
                 st.session_state["_ncc_pay_warn"] = _pwarn
@@ -1387,7 +1458,11 @@ def _render():
                         help="Lưu PO khách + tách PO NCC + chi phí + tracking"):
             if check_ready(need_supplier=True) and not _blocked():
                 try:
-                    with _po_save_lock(): ncc_pay_check(); lnk, _ = save_customer_po(); supps = create_supplier_pos()
+                    with _po_save_lock():
+                        check_customer_payment()
+                        supplier_plan = prepare_supplier_pos()
+                        lnk, _ = save_customer_po()
+                        supps = create_supplier_pos(*supplier_plan)
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     po_state["_po_standard_file_owner"] = (cust_name, po_state["po_no_input"])
                     po_state["_po_save_feedback"] = (
@@ -1402,7 +1477,7 @@ def _render():
                 try:
                     _df = st.session_state.po_main_df
                     n0 = int((_df["Unit price(VND)"].apply(to_float) <= 0).sum())
-                    with _po_save_lock(): ncc_pay_check(ncc=False); lnk, _ = save_customer_po(track=False)
+                    with _po_save_lock(): check_customer_payment(); lnk, _ = save_customer_po(track=False)
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     po_state["_po_save_feedback"] = (
                         f"Đã lưu PO {po_state['po_no_input']} vào doanh số: {len(_df)} dòng · "
@@ -1430,7 +1505,8 @@ def _render():
                         help="Chỉ tách & đặt PO cho từng NCC + lưu chi phí (Dashboard). Không lưu PO khách vào doanh số."):
             if check_ready(need_supplier=True):
                 try:
-                    with _po_save_lock(): supps = create_supplier_pos()
+                    with _po_save_lock():
+                        supps = create_supplier_pos(*prepare_supplier_pos())
                     st.toast(f"Đã đặt {len(supps)} PO NCC ({', '.join(supps)}) + lưu chi phí.", icon="✅")
                 except Exception as e: st.error(f"Lỗi đặt NCC: {e}")
         if po_state.get("_po_std_file") and po_state.get("_po_standard_file_owner") == (cust_name, po_state["po_no_input"]):
@@ -1438,7 +1514,6 @@ def _render():
             po_save_options.download_button("📥 Tải form PO chuẩn", data=_fb, file_name=_fn, key="dl_po_std",
                                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         # File PO NCC vừa tạo: link Drive + tải về máy để gửi NCC
-        if st.session_state.pop("_ncc_renum", None): st.warning("🔢 Số nhà cung cấp của PO đã đổi → số PO NCC được đánh lại thứ tự. Gửi lại file PO mới cho NCC.")
         for _w in st.session_state.pop("_ncc_pay_warn", None) or []: st.warning("⚠️ " + _w)
         show_cost_recalc_msg()
         if can("see_cost"):   # T09: giá vốn PO khách đổi do sửa chứng từ trước

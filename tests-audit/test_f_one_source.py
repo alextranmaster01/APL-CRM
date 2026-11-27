@@ -205,3 +205,23 @@ def test_AU04_fallback_detail_when_no_columns(A, monkeypatch):
                                                    "audit_thread": type("T", (), {"is_alive": lambda s: True})()})
     A.audit("update", "crm_payments", "sửa amount", before=[{"id": 1, "amount": 100}], after={"amount": 90})
     assert "trước:" in q[0]["detail"] and '"amount": 90' in q[0]["detail"] and "before_data" not in q[0]
+
+def test_supplier_po_ref_requires_exact_tracking_and_parent_ownership(A, monkeypatch):
+    reference = "2026110120-03KAMI-1/2-25/11/26"
+    parent = "2026110120/MRO/HEV"
+    tracking = [{"po_no": reference, "order_type": "NCC", "partner": "KAMI", "status": "Ordered"}]
+
+    assert A.pn_find(f"Bill for ({reference})") == [reference]
+    assert A.bill_candidates([reference], "", tracking) == [reference]
+    assert A.bill_candidates(["2026110121-03KAMI-1/2-25/11/26"], "KAMI", tracking) == []
+    assert not A.is_ncc_of("2026110120", reference, {reference: (parent, "HANSOL")})
+    assert A.is_ncc_of(parent, reference, {reference: (parent, "HANSOL")})
+
+    sources = {"db_supplier_orders": [{"po_number": reference, "customer_po": parent, "customer": "HANSOL"}]}
+    groups = [{"number": parent, "customer": "OTHER"}, {"number": parent, "customer": "HANSOL"}]
+    monkeypatch.setitem(A._ns, "fetch_all_rows", lambda table: sources.get(table, []))
+    monkeypatch.setitem(A._ns, "cached_po_groups", lambda: groups)
+    assert A.ncc_parent_po(reference) == ("HANSOL", parent)
+    sources.clear()
+    groups.append({"number": "2026110120", "customer": "OTHER"})
+    assert A.ncc_parent_po(reference) is None
