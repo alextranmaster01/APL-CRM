@@ -1,6 +1,6 @@
 # HANDOFF 27/11 – Đánh số PO NCC (task #566 = PR #416, CHỈ STAGING)
 
-**Mục tiêu:** PO NCC mới có số `<chữ số PO khách>-<mã kín NCC>-<i>/<n>-<dd/mm/yy>` (vd `261118003-03KAMI-1/2-27/11/26`); PO NCC đã có số giữ nguyên.
+**Mục tiêu (anh Alex 27/11):** PO NCC mới có số `<mã kín khách>-<nhóm số PO khách>-<mã kín NCC>-<i>/<n>-<dd/mm/yy>` (vd `HS-2611-38-SKM482-1/2-27/11/26`); PO NCC đã có số giữ nguyên. Mã kín khách = crm_customers.cust_code (thiếu → báo lỗi, staging+main đủ 100%).
 
 **Đã làm (PR #416 merge vào staging d22ebe0, backup `backup/staging-truoc-so-po-ncc-20261127` = 2bb5c33):**
 - `supplier_po_reference.py`: `numeric_customer_po` giữ các nhóm toàn số + gạch nối, bỏ nhóm có chữ (anh Alex 27/11: HP-APOLLO-2611-38 → 2611-38, HMV2-261123-02 → 261123-02; chỉ có nhóm dính chữ → lấy phần số; không có số → báo lỗi), `supplier_po_intro` (Service → "please help me repair", Service+hàng mới → "Please help me order and repair", còn lại/trống → "Please help me order"), `supplier_po_refs(start,total)`, `parse_supplier_po_ref`.

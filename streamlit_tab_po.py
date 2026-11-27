@@ -1306,8 +1306,10 @@ def _render():
             if added:
                 used_idx = [int(m["index"]) for m in (SUPPLIER_PO_REF.fullmatch(r) for r in existing.values()) if m]
                 first = max(used_idx + [len(existing)]) + 1
+                cust_code = next((safe_str(c.get("cust_code")) for c in _read_table("crm_customers")
+                                  if safe_str(c.get("short_name")).strip().casefold() == str(cust_name).strip().casefold()), "")
                 fresh = supplier_po_refs(curr_po, {name: safe_str(sups.get(name, {}).get("supp_code")).strip() for name in added},
-                                         now.date(), start=first, total=first - 1 + len(added))
+                                         now.date(), start=first, total=first - 1 + len(added), customer_code=cust_code)
                 refs.update(fresh)
             tracking = _read_table("crm_tracking")
             occupied = set()
