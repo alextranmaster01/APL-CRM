@@ -1,4 +1,5 @@
 """Company expenses: append-only batches, decimal arithmetic, explicit cost scope."""
+from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date, datetime
 import re
@@ -529,7 +530,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
             _saved_panel(st, pd, client, refresh, user, filtered, base64)
         else: st.caption('Chưa có khoản chi trong bộ lọc này. Bấm thẻ "Nhập chi phí" để thêm.')
     elif mode == "input":
-        if can_profit and settle and settle.get('pos'): st.caption(f'Trả tiền thực tế cho NCC (từng nhà, kèm bill): thẻ **{SUP_TAB}** – ghi thẳng sổ Trả NCC, không nhập ở đây.')
+        if can_profit and settle and settle.get('pos'): ihint(st, f'Trả tiền thực tế cho NCC (từng nhà, kèm bill): thẻ **{SUP_TAB}** – ghi thẳng sổ Trả NCC, không nhập ở đây.')
         _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, all_names, po_map)
 
 DRILL_COST = ['Tiền mua NCC', 'End user', 'Buyer', 'Quản lý', 'GAP', 'Thuế NK', 'VAT NK', 'Vận chuyển tạm tính']
@@ -550,7 +551,7 @@ def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False)
             st.session_state[pk] = None; st.session_state[key + '__v'] = ver + 1; rerun_local(st)
         _esc_hook(st)
         return cur
-    st.caption(hint)
+    ihint(st, hint)
     view = (df.iloc[[cur]] if cur is not None else df).copy()
     view.insert(0, 'Chọn', cur is not None)
     ed = st.data_editor(style(view) if style else view, hide_index=True, width='stretch', height=min(520, 42 * (len(view) + 1) + 24), key=f'{key}__{ver}', disabled=[c for c in view.columns if c != 'Chọn'],
@@ -792,7 +793,7 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     if level is None:
         level = st.radio('Chi phí cho', LEVELS, horizontal=True, key=k('level'),
                          help='Đơn hàng: chia xuống item, trừ lãi PO · Khách hàng: không PO, trừ lãi khách · Chung công ty: trừ Net Profit tháng')
-        st.caption({FOR_PO: 'Chọn khách + PO (có sẵn hoặc gõ số PO mới). Tiền chia xuống từng item theo tỉ lệ trị giá, trừ vào lãi PO.',
+        ihint(st, {FOR_PO: 'Chọn khách + PO (có sẵn hoặc gõ số PO mới). Tiền chia xuống từng item theo tỉ lệ trị giá, trừ vào lãi PO.',
                     FOR_CUS: 'Chọn khách, không gắn PO. Trừ vào lãi của khách đó.',
                     FOR_CO: 'Không gắn khách/PO. Trừ vào Net Profit của tháng chi.'}[level])
     c1, c2, c3, c4 = grid_row(st=st)   # 16/11: lưới chuẩn 4 cột đều -> mọi ô thẳng hàng
@@ -813,7 +814,7 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
                          help='Chi bổ sung: trừ vào Net Profit. Chờ đối soát: chưa chốt. Vận chuyển thực tế: thay cước tạm tính của PO.')
     total = Decimal(str(qty)) * Decimal(str(price))
     if cat == COMM and str(po).strip() and scope == ADDITIONAL:
-        st.caption('Bước tiếp: Comm gắn PO = số THỰC TẾ, thay End user + Buyer của báo giá (không trừ lãi 2 lần). Chưa ghi thì lãi dùng số báo giá.')
+        ihint(st, 'Bước tiếp: Comm gắn PO = số THỰC TẾ, thay End user + Buyer của báo giá (không trừ lãi 2 lần). Chưa ghi thì lãi dùng số báo giá.')
     c8.caption(f'Thành tiền: **{money(total)} VND** ({money_short(total)})')
     with st.form(k('form'), border=False, enter_to_submit=False):
         c5, c9, c10 = grid_row(2, 1, 2, n=5, st=st)
@@ -856,7 +857,7 @@ def _template(pd, io, customers, pos):
     return buf.getvalue()
 
 def _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, customers, pos):
-    st.caption('1) Tải mẫu → mỗi dòng 1 khoản chi: Tên khách hàng, Phân loại, Chi tiết, Số tiền (bắt buộc); Chi phí cho = Đơn hàng / Khách hàng / Chung công ty '
+    ihint(st, '1) Tải mẫu → mỗi dòng 1 khoản chi: Tên khách hàng, Phân loại, Chi tiết, Số tiền (bắt buộc); Chi phí cho = Đơn hàng / Khách hàng / Chung công ty '
                '(trống = tự suy: có PO là Đơn hàng, có khách không PO là Khách hàng, trống khách là Chung công ty; PO mới cần ghi Đơn hàng); Ngày chi trống = hôm nay, Số lượng trống = 1, '
                'Hạch toán trống = Chi bổ sung. Tên khách/PO/phân loại lấy đúng ở sheet "Danh mục", "PO theo khách". 2) Kéo file vào → kiểm tra → Lưu.')
     c1, c2 = st.columns([1, 3], vertical_alignment='bottom')
@@ -953,7 +954,7 @@ def _saved_panel(st, pd, client, refresh, user, filtered, base64):
                     history = client.table('crm_company_expense_audit').select('*').eq('expense_id', options[selected]['id']).order('id').execute().data
                     st.dataframe(pd.DataFrame(history or []), width='stretch')
                 except Exception: st.error('Chưa đọc được lịch sử khoản chi. Vui lòng thử lại.')
-        st.caption('Khoản đã lưu được giữ nguyên để truy vết. Đối soát từng dòng hoặc toàn bộ kết quả lọc bên dưới.')
+        ihint(st, 'Khoản đã lưu được giữ nguyên để truy vết. Đối soát từng dòng hoặc toàn bộ kết quả lọc bên dưới.')
         labels = {r['id']: f"{i}. {r['customer']} · {r['detail']} · {money(r['amount'])} VND" for i,r in enumerate(filtered,1)}
         ids = st.multiselect('Chọn dòng cần xử lý', [r['id'] for r in filtered], format_func=lambda k: labels[k])
         all_rows = st.checkbox('Áp dụng tất cả dòng đang lọc')
@@ -990,7 +991,7 @@ def _settle_tab(st, pd, settle, today, customers_pick=None):
     if st.session_state.get('_exp_sup_msg_tab'): st.success(st.session_state.pop('_exp_sup_msg_tab'))
     pk = {str(c).casefold() for c in (customers_pick or [])}
     rows = [r for r in settle['pos']() if not pk or r['customer'].casefold() in pk]
-    if not rows: st.caption('Bắt đầu bằng: đặt PO NCC cho PO khách ở Quản lý PO – PO có PO NCC sẽ hiện ở đây để trả.'); return
+    if not rows: ihint(st, 'Bắt đầu bằng: đặt PO NCC cho PO khách ở Quản lý PO – PO có PO NCC sẽ hiện ở đây để trả.'); return
     opts = {f"{r['customer']}|{r['customer_po']}": r for r in rows}
     lab = lambda k: (f"{opts[k]['customer_po']} · {opts[k]['customer']} · {opts[k]['done']}/{opts[k]['n']} NCC trả xong · {opts[k]['pct']:g}%"
                      + (' ✅' if opts[k]['done'] >= opts[k]['n'] else ''))
@@ -999,7 +1000,7 @@ def _settle_tab(st, pd, settle, today, customers_pick=None):
                      placeholder='🔍 Gõ số PO hoặc tên khách…')
     st.session_state['_exp_sup_po_last'] = k
     if k is None:
-        st.caption(f"Bước tiếp: chọn PO ▸ tick NCC ▸ nhập VND thực trả + bill ▸ 💾 Ghi. Còn nợ NCC: {sum(r['done'] < r['n'] for r in rows)} PO.")
+        st.caption(f"Còn nợ NCC: {sum(r['done'] < r['n'] for r in rows)} PO."); ihint(st, "Bước tiếp: chọn PO ▸ tick NCC ▸ nhập VND thực trả + bill ▸ 💾 Ghi.")
         return
     _supplier_settle(st, pd, opts[k]['customer'], opts[k]['customer_po'], settle, today, in_tab=True)
 
