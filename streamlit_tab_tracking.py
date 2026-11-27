@@ -1,5 +1,5 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
-from crm_action_hub import route_focus, set_view, show_hub
+from crm_action_hub import hub_back, route_focus, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -107,8 +107,7 @@ def render(
     mode = state.tracking_view_mode
     left, right = st.columns([3, 1])
     if mode != "hub":
-        left.button("← Quay lại", key="tracking_back_to_hub", on_click=set_view,
-                    args=(st, "tracking_view_mode", "hub"))
+        hub_back(st, "tracking_back_to_hub", set_view, (st, "tracking_view_mode", "hub"), where=left)
     with right:
         render_po_follow_sync()
     if mode == "hub":

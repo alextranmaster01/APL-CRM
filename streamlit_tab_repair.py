@@ -1,5 +1,5 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
-from crm_action_hub import set_view, show_hub
+from crm_action_hub import hub_back, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -597,7 +597,6 @@ def render(
             cards.insert(0, ("create", "＋ Tạo hồ sơ Repair / Warranty / Carryout", True))
         show_hub(st, "repair_view_mode", cards)
         return
-    st.button("← Quay lại", key="repair_back_to_hub", on_click=set_view,
-              args=(st, "repair_view_mode", "hub"))
+    hub_back(st, "repair_back_to_hub", set_view, (st, "repair_view_mode", "hub"))
     if mode != "create" or editable:
         return render_repair_jobs(mode)

@@ -1,5 +1,6 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
+from crm_action_hub import data_surface
 
 @crm_tab_fragment
 def render(
@@ -93,13 +94,16 @@ def render(
 ):
     _inv_rows = fetch_all_rows("crm_purchases")
     state = st.session_state
+    if "ondemand_stock_open" not in state: state["ondemand_stock_open"] = False
     _kho_pending = state.get("_kho_quote_replace_pending")
     _inv_panel = state.get("_panel_inv") or ("import" if state.get("import_step") else None)
     if state.get("_pending_unified_po") or state.get("_pending_hub_search_po"):
         state["_inv_workflow"] = "Nhập/Xuất"
+        state["ondemand_stock_open"] = True
     elif not _inv_panel and state.get("_gsearch_page") == "Kho hàng":
         if state.get("_gsearch_applied", {}).get("search_pur", 0) < state.get("_gsearch_revision", 0):
             state["_inv_workflow"] = "Tồn kho"
+            state["ondemand_stock_open"] = True
 
     if _kho_pending or _inv_panel or state.get("_inv_workflow") in ("Nhập/Xuất", "Kiểm kê"):
         # Streamlit dọn widget ẩn sau rerun. Giữ các tùy chọn của bảng khi đổi màn hình.
@@ -120,8 +124,9 @@ def render(
             st.rerun()
         return
 
-    sec("KHO HÀNG", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng", page=True,   # 20/11 (duyệt): giữ số mặt hàng trên tiêu đề
-        help="Sửa trực tiếp trên bảng rồi bấm Lưu. Chọn dòng để xem chi tiết hoặc mở các thao tác theo dòng.")
+    with data_surface(st, "inventory_header"):
+        sec("KHO HÀNG", "Bảng giá mua & kho hàng", f"{len(_inv_rows):,} mặt hàng", page=True,
+            help="Sửa trực tiếp trên bảng rồi bấm Lưu. Chọn dòng để xem chi tiết hoặc mở các thao tác theo dòng.")
 
     if st.session_state.get("_inv_msg"): st.success(st.session_state.pop("_inv_msg"))
 
@@ -132,10 +137,12 @@ def render(
             if st.button("Đã xem, ẩn", key="hide_inv_bad"): st.session_state.pop("_inv_bad", None); st.rerun()
 
     if not _inv_panel:
-        nav, actions = action_bar("kho")
+        with data_surface(st, "inventory_actions"):
+            nav, actions = action_bar("kho")
         workflow = nav.radio(
             "Luồng kho", ("Tồn kho", "Nhập/Xuất", "Kiểm kê"), horizontal=True,
             key="_inv_workflow", label_visibility="collapsed",
+            on_change=lambda: state.update(ondemand_stock_open=True),
         )
         if workflow == "Kiểm kê":
             actions.button("Mở Master data", key="inv_open_stock_count",
@@ -143,7 +150,7 @@ def render(
             ihint(st, "Mở Master data › 📥 IMPORT › Tồn kho MISA để lập phiếu, xem tồn âm hoặc duyệt kiểm kê.")
             return
         with actions:
-            with st.popover("Thao tác khác", help="Excel, hồ sơ PO và công cụ quản trị kho"):
+            with st.popover("⋯ Thao tác khác", help="Excel, hồ sơ PO và công cụ quản trị kho"):
                 st.button("Đổi số PO", key="inv_open_rename", on_click=panel_cb("_panel_inv", "rename"),
                           width="stretch", disabled=not any(r.get("customer") and r.get("po_no") for r in _inv_rows))
                 st.button("📥 Import kho từ Excel", key="tool_inv_imp", width="stretch",
@@ -180,6 +187,28 @@ def render(
                     st.button("⚠️ Xóa sạch kho…", key="tool_inv_reset", width="stretch",
                               on_click=panel_cb("_panel_inv", "reset"))
 
+        if not state.get("ondemand_stock_open"):
+            # Search and action controls remain available without constructing the inventory grid.
+            with data_surface(st,"inventory_quick"):
+                with st.form("ondemand_inventory_search",border=False):
+                    query = st.text_input("Tìm nhanh",key="ondemand_inventory_query",placeholder="Tên, mã hàng, quy cách…")
+                    def _quick_stock_find():
+                        q = str(state.get("ondemand_inventory_query") or "").strip()
+                        if q:
+                            state["search_pur"] = q
+                            state["_inv_workflow"] = "Tồn kho"
+                            state["ondemand_stock_open"] = True
+                    find = st.form_submit_button("Tìm nhanh",type="primary",width="stretch",on_click=_quick_stock_find)
+                c_open,c_import = st.columns(2,gap="small")
+                c_open.button("Mở tồn kho" if workflow=="Tồn kho" else "Mở nhập/xuất",key="ondemand_stock_show",width="stretch",
+                              on_click=lambda: state.update(ondemand_stock_open=True))
+                c_import.button("＋ Import kho từ Excel",key="ondemand_stock_import",width="stretch",on_click=panel_cb("_panel_inv","import"))
+            return
+        with data_surface(st,"inventory_detail"):
+            title, close = st.columns([4,1.5],gap="small",vertical_alignment="center")
+            title.markdown("### "+workflow)
+            close.button("← Quay lại",key="ondemand_stock_close",width="stretch",
+                         on_click=lambda: state.update(ondemand_stock_open=False))
         if workflow == "Nhập/Xuất":
             render_unified_po_hub(_inv_rows, expanded=True)   # 20/11 (duyệt): luồng Nhập/Xuất -> hồ sơ PO mở sẵn
             return
