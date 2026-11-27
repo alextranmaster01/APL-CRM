@@ -54,21 +54,16 @@ def data_surface(st, key):
 
 
 def data_hub(st, key, title, cards, search=None, count=None, shortcuts=()):
+    """Data-tab hub: function cards + one quick search. Cards are shown once (no duplicate menu/shortcuts)."""
     with data_surface(st, key):
-        head, menu = st.columns([4, 1], vertical_alignment="center", gap="small")
-        head.markdown("### "+title)
-        if count is not None: head.caption(count)
-        with menu.popover("⋯ Thao tác khác", width="stretch"):
-            st.caption("Chọn chức năng để mở dữ liệu theo yêu cầu.")
-            for view, label, _ in cards:
-                st.button(label, key=f"ondemand_menu_{key}_{view}", on_click=set_view,
-                          args=(st,key,view), width="stretch")
+        st.markdown("### "+title)
+        if count is not None: st.caption(count)
         for start in range(0,len(cards),2):
             for col,(view,label,primary) in zip(st.columns(2,gap="small"),cards[start:start+2]):
                 col.button(label,key=f"{key}_{view}",type="primary" if primary else "secondary",
                            width="stretch",on_click=set_view,args=(st,key,view))
-    with data_surface(st,key+"_quick"):
-        if search is not None:
+    if search is not None:
+        with data_surface(st,key+"_quick"):
             options, callback = search
             with st.form("ondemand_search_"+key,border=False):
                 target = st.selectbox("Tìm trong",list(options),key="ondemand_target_"+key) if len(options)>1 else next(iter(options))
@@ -77,13 +72,11 @@ def data_hub(st, key, title, cards, search=None, count=None, shortcuts=()):
             if submitted and query.strip():
                 if callback(options[target],query.strip()) is not False:
                     st.rerun()
-        for start in range(0,len(shortcuts),2):
-            for col,(view,label) in zip(st.columns(2,gap="small"),shortcuts[start:start+2]):
-                col.button(label,key=f"ondemand_shortcut_{key}_{view}",width="stretch",on_click=set_view,args=(st,key,view))
 
 
 def data_detail_head(st, key, title, back_key):
     with data_surface(st,key+"_detail"):
         left,right=st.columns([4,1.5],gap="small",vertical_alignment="center")
         left.markdown("### "+title)
-        right.button("✕ Thu gọn",key=back_key,on_click=set_view,args=(st,key,"hub"),width="stretch")
+        st.html(f"<style>body:has({_DETAIL_BACK}) .st-key-{back_key}{{display:none!important}}</style>")
+        right.button("← Quay lại",key=back_key,on_click=set_view,args=(st,key,"hub"),width="stretch")
