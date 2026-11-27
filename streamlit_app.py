@@ -10972,7 +10972,10 @@ def gsearch_record_dialog(hit):
     st.caption(hit["page"])
     st.dataframe(pd.DataFrame([{"Thông tin": k, "Giá trị": " · ".join(values(v))}
                               for k, v in hit["row"].items()]), hide_index=True, width="stretch")
-    st.button(f"Mở {hit['page']}", key="gs_record_open", type="primary", on_click=_gs_open_record, args=(hit,))
+    # 28/11: dialog là fragment -> on_click chỉ vẽ lại popup, không chuyển trang; phải st.rerun() cả app
+    if st.button(f"Mở {hit['page']}", key="gs_record_open", type="primary"):
+        _gs_open_record(hit)
+        st.rerun()
 
 
 def gsearch_hits(q, per=6):
