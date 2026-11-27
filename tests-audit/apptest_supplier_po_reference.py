@@ -72,6 +72,7 @@ def run():
     assert [item["po"] for item in outputs] == [NEW_REF, SERVICE_REF]
     for item, intro in zip(outputs, ("Please help me order", "please help me repair")):
         assert item["text"].splitlines()[:2] == [intro, f"PO: {item['po']}"]
+        assert "|" not in item["text"] and all(len(line) <= 60 for line in item["text"].splitlines())
         assert "/" not in item["fname"] and "\\" not in item["fname"]
         workbook = load_workbook(io.BytesIO(item["data"]))
         values = [str(cell.value) for sheet in workbook for row in sheet for cell in row]
