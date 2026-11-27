@@ -11890,19 +11890,16 @@ def supplier_po_export_row(row):
 
 
 def supplier_po_text(rows, rmb=False, po_no="", *, intro=""):
-    """Supplier PO TXT: six aligned columns plus purchase request and order identity.
+    """Supplier PO TXT để dán WeChat/Zalo: mỗi item vài dòng ngắn, không cột (điện thoại không vỡ dòng).
 
     Keep the description/specification and prices from the selected PO rows.
     Never guess an item name, supplier, cost, or part number from another row.
     """
-    from unicodedata import east_asian_width
     rows = list(rows)
-
     price_col = "Buying price(RMB)" if rmb else "Buying price(VND)"
 
     def cell_text(value):
-        # Protect the six-column pipe-delimited layout from source newlines/pipes.
-        return " ".join(safe_str(value).replace("|", "¦").split())
+        return " ".join(safe_str(value).split())
 
     def item_name(row):
         name = cell_text(row.get("Item name"))
@@ -11915,29 +11912,15 @@ def supplier_po_text(rows, rmb=False, po_no="", *, intro=""):
     def number(value):
         return f"{to_float(value):,.2f}".rstrip("0").rstrip(".")
 
-    def visible_width(value):
-        return sum(2 if east_asian_width(ch) in ("W", "F") else 1 for ch in value)
-
-    def pad(value, width, right=False):
-        spaces = " " * max(0, width - visible_width(value))
-        return spaces + value if right else value + spaces
-
-    headers = ["No", "Item Name", "Specs / Part Number", "Q'ty", "Unit Price", "Amount"]
-    cells = []
-    total = 0.0
+    lines, total = [], 0.0
     for index, row in enumerate(rows, 1):
         qty, unit_price = to_float(row.get("Q'ty")), to_float(row.get(price_col))
         amount = qty * unit_price
         total += amount
-        cells.append([
-            str(index), item_name(row),
-            cell_text(row.get("SPECS")) or cell_text(row.get("Specs")) or cell_text(row.get("Item code")) or "N/A",
-            number(qty), number(unit_price), number(amount),
-        ])
-    widths = [max([visible_width(headers[i])] + [visible_width(row[i]) for row in cells]) for i in range(6)]
-    lines = [" | ".join(pad(v, widths[i]) for i, v in enumerate(headers))]
-    lines.extend(" | ".join(pad(v, widths[i], right=i >= 3) for i, v in enumerate(row)) for row in cells)
-    lines.extend(["-" * visible_width(lines[0]), "TOTAL AMOUNT: " + number(total)])
+        specs = cell_text(row.get("SPECS")) or cell_text(row.get("Specs")) or cell_text(row.get("Item code")) or "N/A"
+        lines += [f"{index}. {item_name(row)}", f"P/N: {specs}",
+                  f"Qty: {number(qty)} x {number(unit_price)} = {number(amount)}", ""]
+    lines.append("TOTAL AMOUNT: " + number(total))
     if po_no and intro:
         lines = [intro, f"PO: {cell_text(po_no)}", ""] + lines
     return "\n".join(lines) + "\n"
