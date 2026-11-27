@@ -13,3 +13,9 @@
 **Test:** `tests-audit/e2e_mo_ket_qua_tim_20261128/apptest_mo_ket_qua.py` (app thật + DB RAM, dữ liệu thật VTN00001461; cần ~/.streamlit/secrets.toml giả). Trước sửa: FAIL 3 bước; sau sửa: ĐẠT HẾT 12 bước. `tests/test_global_search_wiring.py` thêm 2 test. `pytest tests tests-erp`: 3638 passed.
 
 **Lưu ý:** dòng IMP sửa xong bấm LƯU → thành bản báo giá thường (-R) có full_data; dòng IMP gốc giữ nguyên.
+
+## Lần 2 (28/11, sau #463/#464): anh Alex bấm Mở Báo giá trên main vẫn không có gì
+- **Gốc thật:** `st.dialog` là fragment → nút `on_click=_gs_open_record` chỉ vẽ lại popup, KHÔNG chạy lại cả app → `_pending_nav` không áp, popup đứng yên. AppTest không bắt được (AppTest luôn chạy lại cả script).
+- **Sửa:** `gsearch_record_dialog`: `if st.button(...): _gs_open_record(hit); st.rerun()` (rerun cả app, đóng popup).
+- **Test trình duyệt thật:** `serve.py` (DB RAM, `?gsrec=1` mở sẵn popup từ Kho hàng) + `robot.js`. Trước sửa FAIL (popup còn mở), sau sửa PASS (sang Báo giá, thấy VTN00001461 + Sửa nhanh). Ảnh /mnt/project-files/audit/mo_ket_qua_tim_20261128/.
+- **Bài học:** nút điều hướng trong `st.dialog`/fragment phải `st.rerun()` cả app; nghiệm thu bằng trình duyệt thật, không chỉ AppTest.
