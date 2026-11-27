@@ -264,6 +264,7 @@ import json
 import mimetypes
 import numpy as np
 import altair as alt # Thêm thư viện vẽ biểu đồ
+from supplier_po_reference import SUPPLIER_PO_REF, parse_supplier_po_ref
 
 # Bảng sửa được bắt đầu TRỐNG (dự án mới, danh sách email…): cột toàn rỗng bị Streamlit coi là kiểu "empty"
 # -> giá trị gõ vào trả về dạng LIST ['abc'] (lỗi 24/10: "Email sai định dạng: ['ten@congty.vn']").
@@ -9003,7 +9004,7 @@ def pn_parse(s):
     """Số PO NCC hợp lệ -> dạng chuẩn, sai -> ''. Dạng thứ tự SKM482-K7M3X-1-3, hoặc số kín P26-XXXXX-C
     (chấp nhận thiếu gạch / khoảng trắng / chữ thường)."""
     t = re.sub(r"\s", "", safe_str(s).upper())
-    if PN_SEQ_RE.fullmatch(t): return t
+    if PN_SEQ_RE.fullmatch(t) or parse_supplier_po_ref(t): return t
     m = re.fullmatch(r"P(\d{2})([A-Z0-9]{5})([A-Z0-9])", re.sub(r"[\s\-_.]", "", safe_str(s).upper()))
     if not m or any(c not in PN_ALPHA for c in m[2] + m[3]) or pn_check(m[1] + m[2]) != m[3]: return ""
     return f"P{m[1]}-{m[2]}-{m[3]}"
@@ -9060,14 +9061,14 @@ def ncc_children(trk, links):
     for k in trk:
         if safe_str(k.get("order_type")) != "NCC": continue
         n = safe_str(k.get("po_no")).upper()
-        parents = {n[:i] for i, ch in enumerate(n) if ch == "-"}
+        parents = set() if parse_supplier_po_ref(n) else {n[:i] for i, ch in enumerate(n) if ch == "-"}
         if n in links: parents.add(links[n][0])
         for p in parents: out.setdefault(p, []).append(k)
     return out
 
 def is_ncc_of(po_kh, ncc_no, links):
     po, n = safe_str(po_kh).upper(), safe_str(ncc_no).upper()
-    return (n in links and links[n][0] == po) or n.startswith(po + "-")   # PO NCC cũ dạng {PO khách}-{NCC}
+    return (n in links and links[n][0] == po) or (not parse_supplier_po_ref(n) and n.startswith(po + "-"))   # PO NCC cũ dạng {PO khách}-{NCC}
 
 def po_filter(d, kw="", cust="Tất cả", year="Tất cả", month="Tất cả"):
     """Lọc bảng PO (khách / NCC): từ khóa (mọi cột: số PO, mã, tên, specs, HEV code…) + khách + năm + tháng theo order_date."""
@@ -9082,12 +9083,13 @@ def po_filter(d, kw="", cust="Tất cả", year="Tất cả", month="Tất cả"
 def po_ncc_matching(po_khs, supp_rows, trk):
     """Bảng matching: mỗi PO khách -> các PO NCC (số, NCC, SL đặt, SL đã nhận, còn thiếu, trạng thái, bill) + dòng tổng 'đủ x/n'."""
     st_of = {safe_str(r.get("po_no")).upper(): r for r in trk if safe_str(r.get("order_type")) == "NCC"}
+    legacy_refs = [n for n in st_of if not parse_supplier_po_ref(n)]
     out = []
     for po in sorted({safe_str(p).upper() for p in po_khs if safe_str(p)}):
         grp = collections.OrderedDict()
         for r in supp_rows:
             if safe_str(r.get("customer_po")).upper() == po: grp.setdefault(safe_str(r.get("po_number")), []).append(r)
-        for n in st_of:                                              # PO NCC cũ dạng {PO khách}-{NCC} chưa có trong db_supplier_orders
+        for n in legacy_refs:  # PO NCC cũ dạng {PO khách}-{NCC} chưa có trong db_supplier_orders
             if n.startswith(po + "-") and not any(k.upper() == n for k in grp): grp[st_of[n]["po_no"]] = []
         if not grp: continue
         done = 0
@@ -9115,7 +9117,9 @@ def pn_find(text):
     """Mọi số PO NCC kín HỢP LỆ trong 1 đoạn chữ (email / invoice OCR); ký tự kiểm tra loại số giả."""
     out = []
     t = safe_str(text).upper()
-    for m in list(PN_SEQ_RE.finditer(t)) + list(re.finditer(r"P\s?\d{2}[\s\-_.]?[A-Z0-9]{5}[\s\-_.]?[A-Z0-9]", t)):
+    pattern = (r"(?<![A-Z0-9/-])" + SUPPLIER_PO_REF.pattern + r"(?![A-Z0-9/-])"
+               + "|" + PN_SEQ_RE.pattern + r"|P\s?\d{2}[\s\-_.]?[A-Z0-9]{5}[\s\-_.]?[A-Z0-9]")
+    for m in re.finditer(pattern, t):
         p = pn_parse(m.group(0))
         if p and p not in out: out.append(p)
     return out
@@ -9154,7 +9158,7 @@ def bill_candidates(pns, sender, trk, suppliers=()):
     """PO NCC khớp bill: số PO kín tìm thấy (đúng tuyệt đối) -> nếu không có: PO NCC còn chờ hàng của NCC trùng tên người gửi."""
     ncc = [r for r in trk if safe_str(r.get("order_type")) == "NCC"]
     hit = [safe_str(r.get("po_no")) for r in ncc if safe_str(r.get("po_no")).upper() in pns]
-    if hit or not safe_str(sender): return hit
+    if hit or not safe_str(sender) or any(parse_supplier_po_ref(ref) for ref in pns): return hit
     s = norm_key(sender)
     names = {norm_key(r.get("short_name")): {norm_key(r.get("short_name")), norm_key(r.get("eng_name"))} for r in suppliers}
     def same(partner):
@@ -11863,7 +11867,7 @@ def supplier_po_path(supplier, customer_po, today=None):
     return ["PO_NCC",str(today.year),safe_fname(supplier),f"{today.month:02d}",safe_fname(customer_po)]
 
 def clear_po_outputs():
-    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_ncc_renum", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig"):
+    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig"):
         st.session_state.pop(key, None)
 
 def reset_po_workspace():
@@ -11884,7 +11888,7 @@ def supplier_po_export_row(row):
             "SPECS": f"{code} (Customer item: {original})"}
 
 
-def supplier_po_text(rows, rmb=False, po_no="", order_date=""):
+def supplier_po_text(rows, rmb=False, po_no="", *, intro=""):
     """Supplier PO TXT: six aligned columns plus purchase request and order identity.
 
     Keep the description/specification and prices from the selected PO rows.
@@ -11933,11 +11937,8 @@ def supplier_po_text(rows, rmb=False, po_no="", order_date=""):
     lines = [" | ".join(pad(v, widths[i]) for i, v in enumerate(headers))]
     lines.extend(" | ".join(pad(v, widths[i], right=i >= 3) for i, v in enumerate(row)) for row in cells)
     lines.extend(["-" * visible_width(lines[0]), "TOTAL AMOUNT: " + number(total)])
-    if po_no and order_date:
-        flags = [bool(re.search(r"\b(?:repair(?:ing|ed|s)?|sửa\s+chữa)\b", cell_text(row.get("Item name")), re.I)) for row in rows]
-        intro = ("Please help me repair" if flags and all(flags) else
-                 "Please help me order and repair" if any(flags) else "Please help me order")
-        lines = [intro, f"PO: {cell_text(po_no)}-{cell_text(order_date)}", ""] + lines
+    if po_no and intro:
+        lines = [intro, f"PO: {cell_text(po_no)}", ""] + lines
     return "\n".join(lines) + "\n"
 
 def po_stock_match(rows, code, name, specs, aliases=None, customer=""):
@@ -14046,12 +14047,17 @@ def po_register_groups(orders, suppliers=(), tracking=(), follows=(), payments=(
 def ncc_parent_po(supplier_po):
     """(khách, PO khách) gốc của 1 PO NCC – dò db_supplier_orders → lịch trả NCC → tên PO dạng '<PO khách>-<NCC>'."""
     k = po_key(supplier_po)
+    requires_owner = bool(parse_supplier_po_ref(k))
     for tb in ("db_supplier_orders", "crm_supplier_payments"):
         try: r = next((r for r in fetch_all_rows(tb) if po_key(r.get("po_number") or r.get("supplier_po")) == k and safe_str(r.get("customer_po"))), None)
         except Exception: r = None
         if r:
-            g = next((g for g in cached_po_groups() if po_key(g["number"]) == po_key(r.get("customer_po"))), None)
+            owner = safe_str(r.get("customer")).strip().casefold()
+            g = next((g for g in cached_po_groups() if po_key(g["number"]) == po_key(r.get("customer_po"))
+                      and (not requires_owner or (owner and safe_str(g["customer"]).strip().casefold() == owner))), None)
             if g: return (g["customer"], g["number"])
+    if requires_owner:
+        return None
     return next(((g["customer"], g["number"]) for g in cached_po_groups()
                  if g["number"] and k.startswith(po_key(g["number"]) + "-")), None)
 
