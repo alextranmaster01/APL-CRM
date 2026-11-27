@@ -1,5 +1,6 @@
-from crm_action_hub import hub_back, set_view, show_hub
+from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
+from crm_action_hub import hub_back
 
 @crm_tab_fragment
 def render(
