@@ -1,0 +1,15 @@
+# HANDOFF 28/11/2026 – Nút "Mở ..." trong popup 🔍 Kết quả tìm kiếm
+
+**Mục tiêu (anh Alex 27/11):** 🔍 KLJ-MC245-00 → kết quả Báo giá NEXGA VTN00001461 → bấm "Mở Báo giá" không hiện gì. Cần mở đúng báo giá, sửa/update được như mở từ Lịch sử báo giá; sửa liên động các nút "Mở ..." khác.
+
+**Nguyên nhân:** dòng báo giá nhập từ Kho/Sheet (`history_id` `IMP-…`) bị ẩn có chủ đích ở danh sách Lịch sử báo giá; nút cũ chỉ lọc danh sách theo số BG → "Không tìm thấy báo giá phù hợp". Dòng IMP không có `config_data.full_data` → kể cả mở được cũng chỉ là bảng chỉ đọc.
+
+**Đã sửa:**
+- `streamlit_app.py` `_gs_open_record`: Báo giá → đặt thẳng `qh_sel` (khoá "ngày | khách | Quote: số") qua hàm mới `gs_quote_display(row, logs)` (đúng history_id, else cùng số BG + khách, mới nhất). Quản lý PO → `po_open(po)` mở thẳng hồ sơ PO.
+- `streamlit_tab_quote.py`: `quote_log_full_data(rows)` dựng bảng item từ các dòng log khi không có full_data → có ✏️ Sửa nhanh, ↻ Nạp lại, 📋 Nhân bản, chọn item trúng PO như BG thường.
+- Danh sách Lịch sử BG vẫn ẩn dòng IMP (giữ quyết định cũ); chỉ mở trực tiếp từ 🔍.
+- Kho hàng, Tracking: đã kiểm, mở đúng tab và thấy đúng dòng (không cần sửa).
+
+**Test:** `tests-audit/e2e_mo_ket_qua_tim_20261128/apptest_mo_ket_qua.py` (app thật + DB RAM, dữ liệu thật VTN00001461; cần ~/.streamlit/secrets.toml giả). Trước sửa: FAIL 3 bước; sau sửa: ĐẠT HẾT 12 bước. `tests/test_global_search_wiring.py` thêm 2 test. `pytest tests tests-erp`: 3638 passed.
+
+**Lưu ý:** dòng IMP sửa xong bấm LƯU → thành bản báo giá thường (-R) có full_data; dòng IMP gốc giữ nguyên.
