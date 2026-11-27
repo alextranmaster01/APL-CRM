@@ -36,3 +36,13 @@ def route_focus(st, key, focus, target):
         st.session_state[marker] = focus
     else:
         st.session_state.pop(marker, None)
+
+
+# Detail screens already show "← Quay lại danh sách" (pick_view / _picked / project create).
+_DETAIL_BACK = '[class*="st-key-pickv_"],[class*="__esc"],.st-key-prj_create_back'
+
+
+def hub_back(st, key, on_click, args=(), where=None):
+    """Back-to-hub button, hidden while a detail back button is on screen (one back button only)."""
+    st.html(f"<style>body:has({_DETAIL_BACK}) .st-key-{key}{{display:none!important}}</style>")
+    return (where or st).button("← Quay lại", key=key, on_click=on_click, args=args)
