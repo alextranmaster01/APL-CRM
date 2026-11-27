@@ -94,12 +94,9 @@ class DashboardNavigationTests(unittest.TestCase):
                      "Giao nhận & sửa chữa", "Hóa đơn & Chứng từ",
                      "Dự án", "Master data", "Người dùng", "Issue"):
             self.assertIn(f'"{name}"', SRC)
-        self.assertIn('if t2:', SRC)
-        self.assertIn('if t3:', SRC)
-        self.assertIn('if t4:', SRC)
-        self.assertIn('if t5:', SRC)
-        self.assertIn('if t6:', SRC)
-        self.assertIn('if t7:', SRC)
+        # 27/11 tab phụ kiểu Chrome: khối trang chạy qua _page_slot (trang chính hoặc khung phụ) thay `if tX:`
+        for page in ("Kho hàng", "Báo giá", "Quản lý PO", "Tracking", "Master data", "Dự án"):
+            self.assertIn(f'for _ in _page_slot("{page}"):', SRC)
 
 
 class DashboardFoldBehaviorTests(unittest.TestCase):
