@@ -13,7 +13,13 @@ export function checkPw(pw: string, stored: string): boolean {
 
 export type User = { username: string; full_name: string; role: string };
 const COOKIE = "apl_s", HOURS = 12;
-const secret = () => process.env.SESSION_SECRET || "dev-only-secret-change-me";
+const secret = () => {
+  const value = process.env.SESSION_SECRET;
+  if (!value || value.length < 32) {
+    throw new Error("SESSION_SECRET must be configured with at least 32 characters.");
+  }
+  return value;
+};
 const sign = (b: string) => crypto.createHmac("sha256", secret()).update(b).digest("base64url");
 
 export function setSession(u: User) {

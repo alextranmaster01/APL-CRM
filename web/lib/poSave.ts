@@ -72,7 +72,16 @@ async function confirmPoUnlocked(u: User, q: PoIn) {
   const same = (r: Row, f: string) => s(r[f]).toUpperCase() === po.toUpperCase() && s(r.customer).toLowerCase() === cust.toLowerCase();
   const asg = (await fetchAll("crm_sales_assignments").catch(() => [])).filter((a) => normKey(a.customer) === normKey(cust) && s(a.from_date) <= iso && (!s(a.to_date) || iso <= s(a.to_date)));
   const owner = s(asg[asg.length - 1]?.sales_user);
-  if (q.overwrite === false && (await fetchAll("db_customer_orders")).some((r) => same(r, "po_number"))) throw new Error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại.");
+  // Reject cross-customer reuse before any write, even when overwrite was selected.
+  const customerOrders = await fetchAll("db_customer_orders");
+  const collisions = [...new Set(customerOrders.filter((r) =>
+    s(r.po_number).toUpperCase() === po.toUpperCase() && normKey(r.customer) !== normKey(cust)
+  ).map((r) => s(r.customer)).filter(Boolean))];
+  if (collisions.length) throw new Error(
+    `Số PO ${po} đã được khách hàng khác sử dụng: ${collisions.join(", ")}. Không thể tạo hoặc ghi đè; hãy kiểm tra số PO.`
+  );
+  if (q.overwrite === false && customerOrders.some((r) => same(r, "po_number")))
+    throw new Error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại.");
   // tính trước số PO NCC (giữ mã đơn chung khi lưu lại)
   const allSup = await fetchAll("db_supplier_orders"), olds = allSup.filter((r) => same(r, "customer_po"));
   const keep = new Map(olds.filter((r) => s(r.po_number)).map((r) => [s(r.supplier).toUpperCase(), s(r.po_number)]));
