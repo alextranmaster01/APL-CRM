@@ -14,8 +14,11 @@ import _ramdb as fake
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-NEW_REF = "HS-2026110120-03KAMI-1/2-25/11/26"
-SERVICE_REF = "HS-2026110120-10LNC-2/2-25/11/26"
+from datetime import datetime, timedelta
+# Ngày trong số PO NCC = ngày XUẤT file PO NCC (giờ VN), không phải ngày PO khách (anh Alex 28/11)
+EXPORT_DAY = f"{datetime.utcnow() + timedelta(hours=7):%d/%m/%y}"
+NEW_REF = f"HS-2026110120-03KAMI-1/2-{EXPORT_DAY}"
+SERVICE_REF = f"HS-2026110120-10LNC-2/2-{EXPORT_DAY}"
 
 
 def lines():
@@ -97,7 +100,7 @@ def run():
     app.run()
     execute("btn_po_ncc_only")
     assert not any(str(e.value).startswith(("Lỗi lưu PO", "Lỗi đặt NCC")) for e in app.error), [e.value for e in app.error]
-    assert {item["po"] for item in app.session_state["_ncc_out"]} == {NEW_REF, "HS-2026110120-OTHER-2/2-26/11/26"}
+    assert {item["po"] for item in app.session_state["_ncc_out"]} == {NEW_REF, f"HS-2026110120-OTHER-2/2-{EXPORT_DAY}"}
     print("PASS: issue, TXT + XLSX, Tracking, stable re-export, add supplier keeps old numbers")
 
 
