@@ -236,6 +236,8 @@ DATA_CHANGES_20261106 = {
     "po_register_is_done", "render_po_follow_sync",
     # 28/11 anh Alex: ô tìm tab phải ra kết quả – Lịch sử BG tìm cả BG import (keep_import)
     "filter_quote_hist",
+    # 28/11 anh Alex duyệt A+B+C: 🔍 chung gọn, lọc tại tab, mỗi lúc 1 màn (erp_search_view.py, tests/test_search_view.py)
+    "search_box", "_gs_open_record", "render_gsearch_results", "gs_show_list", "gs_mode", "_gs_view_row",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

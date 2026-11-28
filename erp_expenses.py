@@ -505,17 +505,7 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
                     st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT (giá khai HQ)', 'Net Profit lý thuyết')]),
                                  hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
     if mode == "hub":
-        def quick_search(target, query):
-            matches = [name for name in names if query.casefold() in name.casefold()]
-            if not matches:
-                st.warning("Không tìm thấy khách hàng khớp. Chưa mở danh sách.")
-                return False
-            state["expense_cus_on"] = True
-            state["expense_cus"] = matches
-            set_view(st,"expenses_view_mode","by_customer" if can_profit else "incurred")
-            return True
         data_hub(st,"expenses_view_mode","Chi phí",cards,
-                 search=({"Khách hàng":"customer"},quick_search),
                  count=f"{len(filtered)} khoản chi trong kỳ")
         return
     if mode == "pay_supplier":

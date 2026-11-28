@@ -190,15 +190,7 @@ def render(
         if not state.get("ondemand_stock_open"):
             # Search and action controls remain available without constructing the inventory grid.
             with data_surface(st,"inventory_quick"):
-                with st.form("ondemand_inventory_search",border=False):
-                    query = st.text_input("Tìm nhanh",key="ondemand_inventory_query",placeholder="Tên, mã hàng, quy cách…")
-                    def _quick_stock_find():
-                        q = str(state.get("ondemand_inventory_query") or "").strip()
-                        if q:
-                            state["search_pur"] = q
-                            state["_inv_workflow"] = "Tồn kho"
-                            state["ondemand_stock_open"] = True
-                    find = st.form_submit_button("Tìm nhanh",type="primary",width="stretch",on_click=_quick_stock_find)
+                # 28/11 anh Alex (C): bỏ ô Tìm nhanh trùng – gõ ở 🔍 chung, "Xem tất cả" mở tồn kho đã lọc
                 c_open,c_import = st.columns(2,gap="small")
                 c_open.button("Mở tồn kho" if workflow=="Tồn kho" else "Mở nhập/xuất",key="ondemand_stock_show",width="stretch",
                               on_click=lambda: state.update(ondemand_stock_open=True))
