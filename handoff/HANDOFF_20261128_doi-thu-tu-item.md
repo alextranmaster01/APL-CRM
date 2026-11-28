@@ -3,7 +3,7 @@
 ## Mục tiêu (anh Alex 28/11)
 Item đang ở No 6 cần đẩy lên 2/3; có cơ chế sắp xếp lại thứ tự item ở mọi tab có bảng item.
 
-## Đã làm (PR staging + main, cùng 1 thay đổi)
+## Đã làm (PR #475 staging, #476 main – cùng thay đổi)
 - `streamlit_app.py`: hàm chung `move_rows(df, mask, step, to)` (dòng tick dồn lại, giữ thứ tự nhau, đánh lại No) + `move_tools()` (↕ Vị trí).
 - KÉO THẢ (anh Alex bổ sung): nút "↕ Kéo thả" cạnh 📋 Dán cả cột → danh sách dòng, giữ chuột/ngón tay kéo tới vị trí → No tự đánh lại. Hàm chung `drag_sort_box(get_df, set_df, key, cols)`; component tự viết `crm_sortable.py` + `crm_sortable/index.html` (pointer events, chạy cả điện thoại, không thêm thư viện).
 - `selection_bar(..., on_move=, rows=)`: tick dòng → "↕ Vị trí" (gõ No mới → Chuyển) cho bảng dài. Ẩn khi tick hết bảng.
@@ -20,6 +20,6 @@ Bấm ↕ Kéo thả → kéo dòng tới chỗ mới (popover vẫn mở để 
 - Thêm tên hàm vào tests-erp/test_sti_reference_visual_100.py.
 
 ## Lưu ý
-- Backup: backup/main-truoc-doi-thu-tu-item-20261128, backup/staging-truoc-doi-thu-tu-item-20261128.
+- Merge bị chặn quyền tự động → nhờ anh đồng ý. Backup: backup/main-truoc-doi-thu-tu-item-20261128, backup/staging-truoc-doi-thu-tu-item-20261128.
 - Bảng khác (Kho, danh mục, Dự án) là danh sách, không phải chứng từ → chưa gắn; cần thì truyền on_move vào selection_bar là xong.
 - Không đụng fragment bảng Báo giá (thread "Sửa nút Sửa thông tin & Công thức chạy chậm"); nút nằm ngoài fragment, 1 lần chạy lại như nút Xóa/Sao chép.
