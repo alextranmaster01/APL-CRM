@@ -26,6 +26,13 @@ fake.RPC.execute = rpc
 bad = []
 def check(name, ok, info=""):
     print(("PASS " if ok else "FAIL ") + name, "" if ok else info); (None if ok else bad.append(name))
+def open_record(at, hit):
+    """Bấm nút trong popup: st.dialog là fragment, trình duyệt chạy lại riêng popup (vẫn có _gs_record);
+    AppTest luôn chạy cả script nên phải đặt lại _gs_record để popup được vẽ và nút trả True (như trình duyệt). Trình duyệt thật: robot.js."""
+    btn = next(b for b in at.button if b.key == "gs_record_open")
+    at.session_state["_gs_record"] = hit
+    btn.click().run(timeout=300)
+    return at
 def new(page="Việc hôm nay"):
     at = AppTest.from_file(os.path.join(R, "streamlit_app.py"), default_timeout=300)
     at.query_params["s"] = "tok-audit_gd"; at.session_state["main_nav"] = page
@@ -40,7 +47,7 @@ qh = hits["Báo giá"][0]
 at = new(); at.session_state["_gs_record"] = qh; at.run(timeout=300)
 b = next((b for b in at.button if b.key == "gs_record_open"), None)
 check("Popup có nút Mở Báo giá", b is not None and b.label == "Mở Báo giá", [x.key for x in at.button][:20])
-b.click().run(timeout=300); at.run(timeout=300)
+open_record(at, qh)
 check("Không lỗi", not at.exception, err(at))
 check("Vào đúng trang Báo giá", at.session_state["main_nav"] == "Báo giá")
 check("Mở thẳng chi tiết VTN00001461 (không phải 'Không tìm thấy')", "#### VTN00001461" in md(at) and not any("Không tìm thấy báo giá" in c.value for c in at.caption), md(at)[:400])
@@ -60,7 +67,7 @@ check("Nạp lại giữ số BG + khách", at.session_state["q_no"] == "VTN0000
 ph = hits.get("PO khách", [None])[0]
 if ph:
     at = new(); at.session_state["_gs_record"] = ph; at.run(timeout=300)
-    next(b for b in at.button if b.key == "gs_record_open").click().run(timeout=300)
+    open_record(at, ph)
     check("Mở Quản lý PO → hồ sơ đúng PO", not at.exception and at.session_state["main_nav"] == "Quản lý PO" and "TEST-GS-PO1" in md(at), (err(at), md(at)[:300]))
 else: check("Có kết quả PO khách", False, list(hits))
 # Kho hàng / Tracking: mở tab đích, dòng tìm thấy phải hiện ngay
@@ -68,7 +75,7 @@ for grp, page in (("Kho hàng", "Kho hàng"), ("Tracking", "Tracking")):
     h = (hits.get(grp) or [None])[0]
     if not h: check(f"Có kết quả {grp}", False, list(hits)); continue
     at = new(); at.session_state["_gs_record"] = h; at.run(timeout=300)
-    next(b for b in at.button if b.key == "gs_record_open").click().run(timeout=300)
+    open_record(at, h)
     seen = any("KLJ-MC245-00" in d.value.to_string() or "TEST-GS-PO1" in d.value.to_string() for d in at.dataframe) or "TEST-GS-PO1" in md(at)
-    check(f"Mở {page} → thấy đúng dòng", not at.exception and at.session_state["main_nav"] == page and seen, err(at))
+    check(f"Mở {page} → thấy đúng dòng", not at.exception and at.session_state["main_nav"] == page and seen, (err(at), at.session_state["main_nav"], [m.value[:120] for m in at.markdown if not m.value.startswith("<")][:15], [b.label for b in at.button][-25:]))
 print("\nKẾT QUẢ:", "ĐẠT HẾT" if not bad else f"{len(bad)} LỖI: {bad}")
