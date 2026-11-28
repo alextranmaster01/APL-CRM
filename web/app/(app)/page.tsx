@@ -35,7 +35,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { p?: 
   }
   const p: Period = PERIODS.some(([k]) => k === searchParams.p) ? searchParams.p! : "month";
   const kho = searchParams.kho !== "0", d = await dashboard(p, kho), q = kho ? "" : "&kho=0";
-  const nw = new Date(), inP = (x: Date | null) => p === "all" || (!!x && x.getFullYear() === nw.getFullYear() && (p === "year" || x.getMonth() === nw.getMonth()));
+  const nw = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" })), inP = (x: Date | null) => p === "all" || (!!x && x.getFullYear() === nw.getFullYear() && (p === "year" || x.getMonth() === nw.getMonth()));
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
   const seePrice = can("see_price", u.role), seeCost = can("see_cost", u.role), both = seePrice && seeCost;
   const total = d.status.reduce((a, s) => a + s.value, 0);
