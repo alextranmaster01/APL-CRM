@@ -9512,9 +9512,11 @@ QUOTE_EDIT_FIELDS = ["Item code", PO_REPLACEMENT_COL, "Item name", "Specs", "Eng
                      REMARK_COL, TARGET_TYPE_COL, TARGET_PRICE_COL, *QUOTE_PRICE_VARS]
 
 def quote_row_active(row):
-    if any(safe_str(row.get(c)) for c in ("Item code", "Item name", "Specs", "SKU", "Supplier")): return True
+    """Dòng có item thật. 28/11 anh Alex: xoá hết dữ liệu dòng thì dòng bỏ hẳn (không tự hiện Q'ty 1 / % / giá) –
+    Q'ty, tỷ giá (tự điền theo cấu hình) và SKU ẩn không tính là dữ liệu."""
+    if any(safe_str(row.get(c)) for c in ("Item code", "Item name", "Specs", "Supplier")): return True
     return any(is_cell_formula(row.get(c)) or parse_number(row.get(c), 0) != 0
-               for c in QUOTE_PRICE_VARS if c != "Q'ty")
+               for c in QUOTE_PRICE_VARS if c not in ("Q'ty", "Exchange rate"))
 
 def quote_formula_deps(text):
     s = norm_words_upper(safe_str(text).lstrip("="))
@@ -10022,6 +10024,11 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
                     row["__manual_buy"] = True
                 if col == "AP price(VND)" and safe_str(value): row["__ap_zero"] = numeric == 0
         row["__formulas"] = formulas
+        # Xoá giá RMB -> giá vốn VND tự tính từ RMB cũng về 0 (không còn số cũ giữ dòng lại)
+        if (parse_number(previous.get("Buying price(RMB)"), 0) > 0 and parse_number(row.get("Buying price(RMB)"), 0) == 0
+                and not is_true(row.get("__manual_buy")) and "Buying price(VND)" not in formulas):
+            row["Buying price(VND)"] = 0.0
+        if not quote_row_active(row): continue   # dòng đã xoá hết dữ liệu: bỏ qua khi tính / lưu / xuất
         row["Loại hàng"] = row.get("Loại hàng") or default_category
         row["ĐVT"] = row.get("ĐVT") or "EA"
         row["Leadtime"] = row.get("Leadtime") or LEADTIME_DEFAULT
