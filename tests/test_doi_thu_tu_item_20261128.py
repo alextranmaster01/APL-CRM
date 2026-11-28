@@ -35,5 +35,9 @@ class T(unittest.TestCase):
         js = pathlib.Path("crm_sortable/index.html").read_text(encoding="utf-8")
         self.assertIn("pointerdown", js); self.assertIn("touch-action:none", js)   # chuột + điện thoại
         self.assertIn("setComponentValue", js)
+    def test_khung_vua_du_rong(self):   # 28/11 anh Alex: rộng đủ đọc, không quá rộng; điện thoại gộp 1 ô
+        self.assertIn('st-key-crmdrag_"]) { width: min(960px, 96vw)', APP)
+        js = pathlib.Path("crm_sortable/index.html").read_text(encoding="utf-8")
+        self.assertIn("overflow-wrap:anywhere", js); self.assertIn("narrow()", js)
 
 if __name__ == "__main__": unittest.main()

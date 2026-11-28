@@ -9,7 +9,7 @@ db.setdefault("crm_customers", []).append({"id": 601, "short_name": "ORDERCO", "
 from streamlit.testing.v1 import AppTest
 import crm_sortable
 DRAG = {}   # giả lập 1 lần kéo thả: key -> thứ tự mới (AppTest không kéo chuột được trong iframe)
-crm_sortable.sortable = lambda st, items, key: DRAG.pop(key, None)
+crm_sortable.sortable = lambda st, items, key, heads=None: DRAG.pop(key, None)
 from streamlit.delta_generator import DeltaGenerator
 UP = []
 _orig_up = DeltaGenerator.file_uploader
