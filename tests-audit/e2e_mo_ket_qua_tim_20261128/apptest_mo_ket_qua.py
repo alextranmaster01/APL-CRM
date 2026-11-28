@@ -17,6 +17,15 @@ db["db_customer_orders"] = [{"id": 1, "customer": "NEXGA", "po_number": "TEST-GS
                              "item_name": "LEVER F", "qty": 5, "unit_price": 120000, "total_price": 600000}]
 db["crm_purchases"] = [{"id": 1, "item_code": "KLJ-MC245-00", "item_name": "LEVER F", "supplier_name": "AP TC", "buying_price_rmb": 15, "exchange_rate": 3600, "qty": 5, "buying_price_vnd": 54000, "total_buying_price_rmb": 75, "total_buying_price_vnd": 270000, "created_at": "2026-11-10T04:06:38"}]
 db["crm_tracking"] = [{"id": 1, "po_no": "TEST-GS-PO1", "customer": "NEXGA", "partner": "NEXGA", "order_type": "KH", "status": "Đang đặt hàng", "item_code": "KLJ-MC245-00"}]
+import json as _j
+def _draft(key, owner, qno):
+    rows = [{"No": "1", "Item code": "KLJ-MC245-00", "Item name": "LEVER F 1216", "Specs": "LEVER F (MC245)", "Q'ty": 2, "Unit price(VND)": 150000},
+            {"No": "2", "Item code": "KHJ-MC18A-00", "Item name": "SPRING,CLAMP", "Specs": "SPRING MC18A", "Q'ty": 1, "Unit price(VND)": 560000}]
+    return {"id": len(db.get("crm_quote_drafts", [])) + 1, "draft_key": key, "customer": "AJAX", "quote_no": qno, "quote_mode": "📦 BÁO GIÁ MỚI",
+            "updated_at": "2026-11-28 07:50:00", "data": _j.dumps({"rows": rows, "customer": "AJAX", "quote_no": qno, "mode": "📦 BÁO GIÁ MỚI",
+            "owner": owner, "inputs": {"input_end": "0"}, "params": {"end": 0.0}}, ensure_ascii=False)}
+db["crm_customers"] = [{"id": 1, "short_name": "AJAX", "cust_code": "AJX"}, {"id": 2, "short_name": "NEXGA", "cust_code": "NXG"}]
+db["crm_quote_drafts"] = [_draft("266db5999eca", "audit_gd", "AJAX-SPARE PART-20260910"), _draft("aaaa11112222", "nguoi_khac", "AJAX-KHAC-20260911")]
 _rpc = fake.RPC.execute
 def rpc(self):
     if self.name == "crm_recovery_generation": return fake.Res("ram-0")
@@ -78,4 +87,30 @@ for grp, page in (("Kho hàng", "Kho hàng"), ("Tracking", "Tracking")):
     open_record(at, h)
     seen = any("KLJ-MC245-00" in d.value.to_string() or "TEST-GS-PO1" in d.value.to_string() for d in at.dataframe) or "TEST-GS-PO1" in md(at)
     check(f"Mở {page} → thấy đúng dòng", not at.exception and at.session_state["main_nav"] == page and seen, (err(at), at.session_state["main_nav"], [m.value[:120] for m in at.markdown if not m.value.startswith("<")][:15], [b.label for b in at.button][-25:]))
+# Nháp báo giá (anh Alex 28/11): popup gọn, chữ dễ hiểu, không lộ draft_key, nút Mở nháp vào thẳng bảng soạn
+drafts = hits.get("Báo giá đang soạn", [])
+check("Có kết quả nháp báo giá", len(drafts) == 2, list(hits))
+mine = next(h for h in drafts if h["row"].get("draft_key") == "266db5999eca")
+at = new("Kho hàng"); at.session_state["_gs_record"] = mine; at.run(timeout=300)
+t = md(at)
+check("Popup nháp: thấy Số báo giá, Khách, Số item, Người soạn", all(x in t for x in ("Số báo giá", "AJAX-SPARE PART-20260910", "Khách", "Số item", "Người soạn")), t[-600:])
+check("Popup nháp: không lộ trường kỹ thuật", "draft_key" not in t and "266db5999eca" not in t and not any("draft_key" in d.value.to_string() for d in at.dataframe))
+check("Popup nháp: ghi rõ là nháp", any("nháp" in c.value.lower() for c in at.caption))
+b = next((b for b in at.button if b.key == "gs_record_open"), None)
+check("Có nút Mở nháp báo giá", b is not None and b.label == "Mở nháp báo giá", [x.label for x in at.button if x.key == "gs_record_open"])
+if b:
+    open_record(at, mine); at.run(timeout=300)
+    qdf = at.session_state["quote_df"] if "quote_df" in at.session_state else None
+    check("Bấm → mở nháp trong bảng soạn đúng số BG + 2 item", not at.exception and at.session_state["main_nav"] == "Báo giá"
+          and "q_no" in at.session_state and at.session_state["q_no"] == "AJAX-SPARE PART-20260910" and qdf is not None and len(qdf) == 2,
+          (err(at), at.session_state["q_no"] if "q_no" in at.session_state else None))
+other = next(h for h in drafts if h["row"].get("draft_key") == "aaaa11112222")
+at = new("Kho hàng"); at.session_state["_gs_record"] = other; at.run(timeout=300)
+check("Nháp của người khác: không có nút mở, có ghi chú", not any(b.key == "gs_record_open" for b in at.button) and any("nguoi_khac" in c.value for c in at.caption))
+# Mọi loại kết quả: popup không lộ id/history_id, có nút Mở
+for grp, hs in hits.items():
+    h = hs[0]; at = new("Kho hàng"); at.session_state["_gs_record"] = h; at.run(timeout=300)
+    t = md(at)
+    check(f"Popup {grp}/{h.get('table')}: gọn, không lộ history_id/config_data, có nút", not at.exception and "history_id" not in t and "config_data" not in t
+          and any(b.key == "gs_record_open" for b in at.button), (err(at), t[-300:]))
 print("\nKẾT QUẢ:", "ĐẠT HẾT" if not bad else f"{len(bad)} LỖI: {bad}")

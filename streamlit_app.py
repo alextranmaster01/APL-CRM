@@ -10986,7 +10986,9 @@ def _gs_open_record(hit):
         st.session_state["tracking_view_mode"] = {"crm_tracking": "active", "crm_po_follow": "countdown"}.get(table, "customs")
         if table == "crm_tracking" and safe_str(row.get("po_no")) and safe_str(row.get("partner") or row.get("customer")):
             st.session_state.update(_po_tracking_number=safe_str(row.get("po_no")), _po_tracking_customer=safe_str(row.get("partner") or row.get("customer")))
-    if page == "Báo giá":
+    if page == "Báo giá" and hit.get("table") == "crm_quote_drafts":     # 28/11: nháp -> mở thẳng nháp trong bảng soạn
+        st.session_state["_q_open_draft"] = safe_str(row.get("draft_key"))
+    elif page == "Báo giá":
         st.session_state["_panel_q"] = "history"
         for k in ("qh_cust", "qh_year", "qh_month"): st.session_state[k] = "(Tất cả)"
         clear_quote_history_selection()
@@ -11007,15 +11009,37 @@ def gs_quote_display(row, logs):
     return f"{h.get('date')} | {h.get('customer')} | Quote: {h.get('quote_no')}" if h else ""
 
 
+def gs_raw_record(hit):
+    """Bản ghi gốc của 1 kết quả (cache fetch_all_rows): nháp cần owner/updated_at/data mà projection bỏ."""
+    if hit.get("table") == "crm_quote_drafts":
+        k = safe_str(hit["row"].get("draft_key"))
+        return next((r for r in fetch_all_rows("crm_quote_drafts") if safe_str(r.get("draft_key")) == k), None)
+    return None
+
+
 @st.dialog("🔎 Kết quả tìm kiếm", width="large")
 def gsearch_record_dialog(hit):
-    from erp_global_search import values
+    """28/11 anh Alex: popup gọn – chữ người dùng hiểu, ẩn trường kỹ thuật (draft_key, id…), cao theo nội dung, nút Mở đúng bản ghi."""
+    from erp_search_card import card
+    raw = gs_raw_record(hit)
+    kind, pairs, lines = card(hit.get("table"), hit["row"], raw)
     st.markdown(f"**{_esc(hit['label'])}**")
-    st.caption(hit["page"])
-    st.dataframe(pd.DataFrame([{"Thông tin": k, "Giá trị": " · ".join(values(v))}
-                              for k, v in hit["row"].items()]), hide_index=True, width="stretch")
+    st.caption(" · ".join(x for x in (kind, NAV_LABELS.get(hit["page"], hit["page"])) if x))
+    with st.container(border=True, key="gs_record_card"):
+        st.markdown("\n".join(f"- **{_esc(k)}:** {_esc(v)}" for k, v in pairs) or "_Không có thêm thông tin._")
+        if lines:
+            st.caption("Item: " + " | ".join(_esc(x) for x in lines) + (" | …" if len(lines) >= 5 else ""))
+    label, can_open = f"Mở {hit['page']}", True
+    if hit.get("table") == "crm_quote_drafts":
+        data = (raw or {}).get("data")
+        try: data = json.loads(data) if isinstance(data, str) else data
+        except ValueError: data = {}
+        owner = safe_str((data if isinstance(data, dict) else {}).get("owner"))
+        label, can_open = "Mở nháp báo giá", bool(raw) and owner in ("", safe_str(CURRENT_USER.get("username")))
+        if not raw: st.caption("Nháp này đã được lưu hoặc xoá.")
+        elif not can_open: st.caption(f"Nháp của {_esc(owner)} – chỉ người soạn mở được.")
     # 28/11: dialog là fragment -> on_click chỉ vẽ lại popup; ghi state trong on_click (trước khi ô gsearch vẽ) rồi st.rerun() cả app
-    if st.button(f"Mở {hit['page']}", key="gs_record_open", type="primary", on_click=_gs_open_record, args=(hit,)):
+    if can_open and st.button(label, key="gs_record_open", type="primary", on_click=_gs_open_record, args=(hit,)):
         st.rerun()
 
 
