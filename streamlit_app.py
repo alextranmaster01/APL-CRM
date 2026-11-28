@@ -1482,9 +1482,30 @@ def pw_button(label, key, where=None, help=None):
             st.error("Sai mật khẩu – chưa xoá.")
     return False
 
-def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None, total=0, tools=None):
+def move_rows(df, mask, step=0, to=None):
+    """28/11 anh Alex: đổi thứ tự item. Dòng tick (giữ thứ tự nhau) dồn lại, dòng đầu tới vị trí `to` (1 = đầu)
+    hoặc lùi/tiến `step` ô; đánh lại cột No. Lưu / xuất / Excel / PO đều đi theo thứ tự bảng."""
+    m = pd.Series(mask, index=df.index).map(is_true).to_numpy()
+    if not m.any() or m.all(): return df
+    moved, rest = df[m], df[~m]
+    first = int(m.argmax())   # vị trí 0-based dòng tick đầu
+    pos = (int(to) - 1) if to is not None else first + int(step)
+    pos = max(0, min(pos, len(rest)))
+    out = pd.concat([rest.iloc[:pos], moved, rest.iloc[pos:]], ignore_index=True)
+    if "No" in out: out["No"] = range(1, len(out) + 1)
+    return out
+
+def move_tools(key, n, total, on_move):
+    """⬆ ⬇ + ↕ Vị trí (gõ số) cho dòng đã tick – dùng chung mọi bảng item."""
+    if st.button("⬆", key=f"{key}_up", help=f"Đưa {n} dòng đã chọn lên 1 bậc"): on_move(step=-1)
+    if st.button("⬇", key=f"{key}_dn", help=f"Đưa {n} dòng đã chọn xuống 1 bậc"): on_move(step=1)
+    with st.popover("↕ Vị trí", help="Chuyển dòng đã chọn tới số thứ tự (No) mới"):
+        to = st.number_input("Chuyển tới No", min_value=1, max_value=max(1, total), value=1, step=1, key=f"{key}_to")
+        if st.button("Chuyển", key=f"{key}_go", type="primary"): on_move(to=to)
+
+def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None, total=0, tools=None, on_move=None, rows=0):
     """Hiện khi có dòng được tick: 'Đã chọn N · 📋 · 🗑 · ✕'. Xóa mở hộp nhỏ yêu cầu MẬT KHẨU (chống xóa nhầm).
-    on_delete / on_copy: hàm không tham số (tự rerun). extra: hàm vẽ thêm nút (vd 'Ảnh').
+    on_delete / on_copy: hàm không tham số (tự rerun). on_move(step=, to=): ⬆⬇↕ đổi thứ tự (rows/total = số dòng bảng). extra: hàm vẽ thêm nút (vd 'Ảnh').
     slot: sel_slot() đặt trên bảng. on_clear: set_ticks(...) – nút ☑ Tất cả (bấm lần 2 = bỏ hết), nút ✕ và phím Esc. total: số dòng của bảng."""
     if n <= 0 and not (slot and on_clear and total):
         if slot: slot.markdown('<span class="crm-selhint">☐ Tick dòng để 📋 sao chép / 🗑 xóa · Esc = bỏ chọn</span>', unsafe_allow_html=True)
@@ -1500,6 +1521,7 @@ def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None
             return
         st.markdown(f'<span class="crm-selcount">Đã chọn <b>{n}</b> {what}</span>', unsafe_allow_html=True, width="content")
         if on_copy and st.button("📋", key=f"{key}_copy", help=f"Sao chép (nhân bản) {n} {what} đã chọn"): on_copy()
+        if on_move and n < (rows or total): move_tools(key, n, rows or total, on_move)
         if on_delete:
             with st.popover("🗑 Xóa dòng", help=f"Xóa {n} {what} đã chọn"):
                 if not need_pw:
