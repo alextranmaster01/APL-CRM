@@ -204,6 +204,8 @@ DATA_CHANGES_20261106 = {
     # 16/11 main đã đổi nhưng chưa khai báo (Excel báo giá số lượng / tìm chung thanh đầu) – thêm để test xanh lại
     "fill_entity_quote", "quote_autofit_sheet", "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "gs_raw_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     # 16/11 ô NCC bấm chọn / gõ lọc + English name for customs 1 bảng gốc (handoff/HANDOFF_20261116_chon-ncc-ten-hq.md)
+    # 28/11 dòng xoá hết dữ liệu bỏ hẳn (tests-audit/e2e_dong_trong_xoa_dong_20261128)
+    "quote_row_active", "quote_sync_editor",
     "supplier_options", "paste_col_box", "selection_bar", "move_rows", "move_tools", "drag_sort_box", "quote_log_rows", "quote_full_payload", "quote_calculate", "quote_content_sig", "quote_restore_costs", "quote_sell_price", "quote_nego_save", "quote_nego_load", "quote_vat_out", "xl_insert_col", "xl_insert_rows", "pick_col", "pick_index", "pick_match", "paste_pick", "paste_pick_note", "customs_key", "customs_names", "customs_name_of", "vat_name_of", "customs_fill", "customs_save", "render_payments",
     # 16/11 Giám đốc/Admin xem dữ liệu mọi user: 'Khách của tôi' mặc định tắt (handoff/HANDOFF_20261116_admin-xem-tat-ca.md)
     "mine_default", "render_po_profile",
@@ -254,7 +256,7 @@ STAGING_REFERENCES = {
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
     # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.
-    "35771f703c47754b5899cae2aa9410e4c9ac6e72": ("quote_sync_editor",),
+    # 28/11: quote_sync_editor đổi tiếp (dòng xoá hết dữ liệu bỏ hẳn) -> đã khai báo ở danh sách hàm được sửa phía trên.
 }
 for revision, names in STAGING_REFERENCES.items():
     staging_reference = defs(ast.parse(git_show_app(revision)))
