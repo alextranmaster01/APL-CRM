@@ -9,7 +9,8 @@ import erp_customs_profit as HQ
 from erp_grid import grid_row
 from crm_tab_fragment import rerun_local
 
-CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Mua hàng của nhà cung cấp', 'Khác']
+CATEGORIES = ['Vận chuyển', 'Comm', 'Quà tặng', 'Công tác', 'Taxi', 'Ăn uống', 'Chế tài', 'Mua hàng của nhà cung cấp', 'Mua bù hàng thiếu/mất', 'Khác']
+MUA_BU = 'Mua bù hàng thiếu/mất'   # 28/11 anh Alex: bắt buộc gắn PO khách -> Chi bổ sung chia xuống item, trừ lãi PO
 ADDITIONAL = 'Chi bổ sung'
 INCLUDED = 'Đã trong giá vốn PO'
 PENDING = 'Chờ đối soát'
@@ -151,6 +152,8 @@ def scope_rule(category, scope, customer_po, customer):
         raise ValueError('Vận chuyển thực tế cần đúng khách hàng, PO khách và loại Vận chuyển')
     if category == 'Vận chuyển' and customer_po and scope == ADDITIONAL:
         raise ValueError('Vận chuyển gắn PO phải thay số tạm tính: chọn Vận chuyển thực tế đã chốt PO khi đủ bill, hoặc Chờ đối soát')
+    if category == MUA_BU and (not customer_po or not customer or customer == COMPANY):
+        raise ValueError('Mua bù hàng thiếu/mất: chọn khách + PO khách để cộng chi phí vào PO đó')
 
 def check_saved(rows, category=None, scope=None):
     """Kiểm dòng ĐÃ LƯU trước khi đổi phân loại/hạch toán hàng loạt (cùng quy tắc lúc nhập)."""
@@ -792,6 +795,7 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     if prefix != 'exp' and st.session_state.get(k('msg')): st.success(st.session_state.pop(k('msg')))
     nonce = st.session_state.setdefault(k('nonce'), hashlib.sha256(str(datetime.now().timestamp()).encode()).hexdigest()[:12])
     if level is None:
+        if st.session_state.get(k('cat')) == MUA_BU: st.session_state[k('level')] = FOR_PO   # mua bù luôn gắn PO
         level = st.radio('Chi phí cho', LEVELS, horizontal=True, key=k('level'),
                          help='Đơn hàng: chia xuống item, trừ lãi PO · Khách hàng: không PO, trừ lãi khách · Chung công ty: trừ Net Profit tháng')
         ihint(st, {FOR_PO: 'Chọn khách + PO (có sẵn hoặc gõ số PO mới). Tiền chia xuống từng item theo tỉ lệ trị giá, trừ vào lãi PO.',
@@ -805,7 +809,8 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     if level == FOR_PO:
         po = c3.selectbox('PO khách', pos.get(key(cus), []), key=k(f'po_{key(cus)}'), index=None, accept_new_options=True,
                           placeholder='Chọn hoặc gõ số PO mới…') or ''
-    cat = c4.selectbox('Khoản chi', CATEGORIES, key=k('cat'))
+    cat = c4.selectbox('Khoản chi', CATEGORIES if level == FOR_PO or prefix == 'exp' else [c for c in CATEGORIES if c != MUA_BU], key=k('cat'))
+    if cat == MUA_BU and level != FOR_PO: rerun_local(st)   # vừa chọn mua bù -> chuyển sang Đơn hàng để chọn PO
     c6, c7 = grid_row(1, 1, n=2, st=st)
     qty = c6.number_input('Số lượng', min_value=1.0, value=1.0, step=1.0, key=k('qty'))
     price = c7.number_input('Đơn giá (VND)', min_value=0.0, step=10000.0, format='%.0f', key=k('price'))
@@ -814,6 +819,8 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     scope = c8.selectbox('Hạch toán', SCOPES, index=SCOPES.index(scope0), key=k(f'scope_{cat}_{bool(po)}'),
                          help='Chi bổ sung: trừ vào Net Profit. Chờ đối soát: chưa chốt. Vận chuyển thực tế: thay cước tạm tính của PO.')
     total = Decimal(str(qty)) * Decimal(str(price))
+    if cat == MUA_BU:
+        ihint(st, 'Bước tiếp: chọn PO khách ▸ tiền mua bù cộng vào chi phí PO đó (chia xuống item, trừ lãi PO, Net Profit, Dashboard). Xoá PO thì khoản này xoá theo.')
     if cat == COMM and str(po).strip() and scope == ADDITIONAL:
         ihint(st, 'Bước tiếp: Comm gắn PO = số THỰC TẾ, thay End user + Buyer của báo giá (không trừ lãi 2 lần). Chưa ghi thì lãi dùng số báo giá.')
     c8.caption(f'Thành tiền: **{money(total)} VND** ({money_short(total)})')
