@@ -1169,6 +1169,8 @@ def _render():
             dup = _po[_po_sel].copy(); dup["✅"] = False
             q = pd.concat([_po.assign(**{"✅": False}), dup], ignore_index=True); q["No"] = range(1, len(q) + 1)
             st.session_state.po_main_df = recalculate_po_logic_final(q); bump_po_editor(); rerun_local(st)
+        def _po_move(step=0, to=None):   # 28/11 đổi thứ tự item
+            st.session_state.po_main_df = move_rows(_po, _po_sel.values, step, to); bump_po_editor(); rerun_local(st)
         with _slot_po, st.container(horizontal=True, vertical_alignment="center", gap="small"):
             clear_ticks = set_ticks("po_editor_ver", before=lambda on: st.session_state.po_main_df.__setitem__("✅", on))
             all_selected = bool(_po_sel.all())
@@ -1179,7 +1181,7 @@ def _render():
                           _pick, "po_paste", tick="✅")
             if _po_sel.any():
                 selection_bar(int(_po_sel.sum()), "sel_po", on_delete=_po_del, on_copy=_po_copy,
-                              what="dòng", need_pw=False, on_clear=clear_ticks)
+                              what="dòng", need_pw=False, on_clear=clear_ticks, rows=len(_po), on_move=_po_move)
         total_box("Tổng cộng (VND)", local_fmt_vnd(total_po_val))
 
         # --- CÁC HÀM LƯU (dùng chung cho nút riêng lẻ & nút XÁC NHẬN PO) ---

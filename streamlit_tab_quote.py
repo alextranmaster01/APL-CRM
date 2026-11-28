@@ -2554,6 +2554,9 @@ def _render():
             q["No"] = range(1, len(q) + 1)
             st.session_state.quote_df = q
             bump_editor(); rerun_local(st)
+        def _q_move(step=0, to=None):   # 28/11 đổi thứ tự item
+            st.session_state.quote_df = move_rows(st.session_state.quote_df, sel.values, step, to)
+            bump_editor(); rerun_local(st)
         def _q_sup():   # gán / gõ NCC mới cho các dòng đã tick
             def _set():
                 v = safe_str(st.session_state.get("q_sup_pick")).strip()
@@ -2602,7 +2605,7 @@ def _render():
                           _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select")
             if _selected_count:
                 selection_bar(_selected_count, "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False,
-                              extra=_q_sup, total=_row_count, tools=_q_img, on_clear=_clear_ticks)
+                              extra=_q_sup, total=_row_count, tools=_q_img, on_clear=_clear_ticks, on_move=_q_move)
             elif _row_count:
                 st.button("☑ Tất cả", key="sel_q_all", on_click=_clear_ticks, args=(True,))
     # 6. TOOLBAR & SAVING
