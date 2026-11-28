@@ -1,4 +1,4 @@
-"""28/11 anh Alex: đổi thứ tự item (vd No 6 lên 2) ở Báo giá + PO – 1 hàm chung move_rows, nút ⬆ ⬇ ↕ Vị trí trên thanh chọn."""
+"""28/11 anh Alex: đổi thứ tự item (vd No 6 lên 2) ở Báo giá + PO – 1 hàm chung move_rows, nút ↕ Kéo thả (crm_sortable) + ↕ Vị trí khi tick dòng."""
 import ast, pathlib, unittest
 import pandas as pd
 APP = pathlib.Path("streamlit_app.py").read_text(encoding="utf-8")
@@ -30,5 +30,10 @@ class T(unittest.TestCase):
         self.assertIn("on_move=_q_move", q); self.assertIn("move_rows(st.session_state.quote_df", q)
         self.assertIn("on_move=_po_move", p); self.assertIn("move_rows(_po", p)
         self.assertIn("move_tools(key", APP)
+        self.assertIn('drag_sort_box(lambda: st.session_state.quote_df', q); self.assertIn('drag_sort_box(lambda: st.session_state.po_main_df', p)
+    def test_component_keo_tha(self):
+        js = pathlib.Path("crm_sortable/index.html").read_text(encoding="utf-8")
+        self.assertIn("pointerdown", js); self.assertIn("touch-action:none", js)   # chuột + điện thoại
+        self.assertIn("setComponentValue", js)
 
 if __name__ == "__main__": unittest.main()

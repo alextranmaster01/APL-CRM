@@ -1496,12 +1496,25 @@ def move_rows(df, mask, step=0, to=None):
     return out
 
 def move_tools(key, n, total, on_move):
-    """⬆ ⬇ + ↕ Vị trí (gõ số) cho dòng đã tick – dùng chung mọi bảng item."""
-    if st.button("⬆", key=f"{key}_up", help=f"Đưa {n} dòng đã chọn lên 1 bậc"): on_move(step=-1)
-    if st.button("⬇", key=f"{key}_dn", help=f"Đưa {n} dòng đã chọn xuống 1 bậc"): on_move(step=1)
+    """↕ Vị trí (gõ số No mới) cho dòng đã tick – bảng dài khỏi kéo xa."""
     with st.popover("↕ Vị trí", help="Chuyển dòng đã chọn tới số thứ tự (No) mới"):
         to = st.number_input("Chuyển tới No", min_value=1, max_value=max(1, total), value=1, step=1, key=f"{key}_to")
         if st.button("Chuyển", key=f"{key}_go", type="primary"): on_move(to=to)
+
+def drag_sort_box(get_df, set_df, key, cols=("Item code", "Item name", "Specs")):
+    """28/11 anh Alex: nút ↕ Kéo thả – kéo dòng item lên đầu / tới vị trí mong muốn, No tự đánh lại. Dùng chung mọi bảng item.
+    set_df(df_mới) tự bump editor + chạy lại."""
+    df = get_df()
+    if len(df) < 2: return
+    with st.popover("↕ Kéo thả", help="Kéo dòng lên / xuống tới vị trí mong muốn – No tự đánh lại"):
+        from crm_sortable import sortable
+        items = [(i, " · ".join(safe_str(r.get(c)) for c in cols if safe_str(r.get(c))) or f"Dòng {i + 1}")
+                 for i, r in enumerate(df.to_dict("records"))]
+        order = sortable(st, items, key)
+        if order:
+            out = df.iloc[order].reset_index(drop=True)
+            if "No" in out: out["No"] = range(1, len(out) + 1)
+            set_df(out)
 
 def selection_bar(n, key, on_delete=None, on_copy=None, what="dòng", extra=None, need_pw=True, slot=None, on_clear=None, total=0, tools=None, on_move=None, rows=0):
     """Hiện khi có dòng được tick: 'Đã chọn N · 📋 · 🗑 · ✕'. Xóa mở hộp nhỏ yêu cầu MẬT KHẨU (chống xóa nhầm).
