@@ -61,7 +61,17 @@ EDGES = [
  ('crm_items','crm_item_aliases',(('sku','sku'),),{}),
  ('crm_items','crm_misa_stock',(('sku','sku'),),{}),
  ('crm_customers','crm_sales_assignments',(('short_name','customer'),),{}),
+ # 28/11 anh Alex: xoá PO phải xoá sạch dữ liệu liên quan -> Chi phí gắn PO (+ nhật ký), phiếu thu, trả hàng.
+ ('db_customer_orders','crm_company_expenses',(('customer','customer'),('po_number','customer_po')),{}),
+ ('crm_company_expenses','crm_company_expense_audit',(('id','expense_id'),),{}),
+ ('crm_payments','crm_receipts',(('id','payment_id'),),{}),
+ ('db_customer_orders','crm_receipts',(('customer','partner'),('po_number','po_no')),{}),
+ ('db_customer_orders','crm_returns',(('customer','customer'),('po_number','customer_po')),{}),
 ]
+# Bảng không được xoá hẳn (giữ vết kiểm toán): xoá PO = đánh dấu deleted trong cùng bản chụp, khôi phục được.
+# Thứ tự xoá (cha sau con) + trigger crm_company_expense_parent_guard: Kho/lịch sử/PO khách chỉ xoá sau khi Chi phí gắn PO đã xoá.
+DELETE_AFTER = {(p,c) for p,c,_,_ in EDGES} | {(t,'crm_company_expenses') for t in ('crm_purchases','crm_shared_history','db_customer_orders')}
+SOFT_DELETE = {'crm_documents':('deleted_by','deleted_at'),'crm_receipts':(),'crm_returns':('deleted_by','deleted_at')}
 # Tab được chọn trong nút Reset data dùng chung (multi). md_* chỉ dùng ở Master data.
 TAB_SCOPES = ('warehouse','quotes','po','tracking','documents','projects','delivery','master')
 TABLES = tuple(sorted(set(t for roots in ROOTS.values() for t in roots) | {t for e in EDGES for t in e[:2]} | {'crm_bill_inbox'}))
@@ -223,15 +233,16 @@ def plan_delete(read, scope, identity=None, actor=''):
     # The database intentionally forbids physically deleting documents. Moving
     # their complete records to the existing trash removes them from operation
     # while preserving the original files and allowing exact snapshot recovery.
-    for row in deletes.pop('crm_documents',[]):
-        if not row.get('deleted'):
-            after=deepcopy(row)
-            after.update(deleted=True,deleted_by=actor,deleted_at=datetime.now(timezone.utc).isoformat())
-            updates.setdefault('crm_documents',[]).append({'before':row,'after':after})
+    for table,extra in SOFT_DELETE.items():
+        for row in deletes.pop(table,[]):
+            if not row.get('deleted'):
+                after=deepcopy(row);after['deleted']=True
+                if extra:after.update(zip(extra,(actor,datetime.now(timezone.utc).isoformat())))
+                updates.setdefault(table,[]).append({'before':row,'after':after})
     # Known dependency graph is used for deletion and reversed for restore.
     pending=set(deletes);order=[]
     while pending:
-        leaves=sorted(t for t in pending if not any(p==t and c in pending for p,c,_,_ in EDGES))
+        leaves=sorted(t for t in pending if not any(p==t and c in pending for p,c in DELETE_AFTER))
         if not leaves:raise ValueError('Liên kết vòng; chưa xoá dữ liệu.')
         order+=leaves;pending.difference_update(leaves)
     # 21/11: chỉ gửi đối chiếu (baseline) các bảng bị xoá/sửa + bảng liên kết trực tiếp. Gửi cả 47 bảng (~10MB)
