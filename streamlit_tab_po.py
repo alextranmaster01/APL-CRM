@@ -1318,7 +1318,7 @@ def _render():
                 cust_code = next((safe_str(c.get("cust_code")) for c in _read_table("crm_customers")
                                   if safe_str(c.get("short_name")).strip().casefold() == str(cust_name).strip().casefold()), "")
                 fresh = supplier_po_refs(curr_po, {name: safe_str(sups.get(name, {}).get("supp_code")).strip() for name in added},
-                                         now.date(), start=first, total=first - 1 + len(added), customer_code=cust_code)
+                                         vn_now().date(), start=first, total=first - 1 + len(added), customer_code=cust_code)
                 refs.update(fresh)
             tracking = _read_table("crm_tracking")
             occupied = set()
