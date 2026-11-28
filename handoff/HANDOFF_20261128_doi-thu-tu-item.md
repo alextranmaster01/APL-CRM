@@ -17,6 +17,7 @@ Bấm ↕ Kéo thả → kéo dòng tới chỗ mới (popover vẫn mở để 
 - tests/test_doi_thu_tu_item_20261128.py (hàm + nối 2 tab).
 - tests-audit/e2e_doi_thu_tu_item_20261128/apptest_doi_thu_tu.py (bấm nút thật, DB RAM): BG 6→2 (Vị trí), kéo thả 8→1, lưu lịch sử đúng thứ tự; PO Vị trí + kéo thả (kéo thả giả lập vì AppTest không kéo được iframe).
 - Robot trình duyệt thật cho component: tests-audit/e2e_doi_thu_tu_item_20261128/robot_keo_tha.js + mini_app.py: kéo 6→2 và 8→1 PASS. Ảnh: /mnt/project-files/audit/doi_thu_tu_item_20261128/. PASS cả main và staging.
+- 28/11 chiều (anh Alex: khung hẹp, chữ bị cắt → "rộng đủ dùng, đừng quá rộng"): khung ↕ Kéo thả rộng min(960px, 96vw) (CSS `st-key-crmdrag_` trong streamlit_app.py), dòng hiện Mã / Tên hàng / Specs / SL, chữ xuống dòng không cắt; điện thoại gộp Mã · Tên · Specs 1 ô. Robot máy tính 1440 + điện thoại 390 PASS.
 - Thêm tên hàm vào tests-erp/test_sti_reference_visual_100.py.
 
 ## Lưu ý
