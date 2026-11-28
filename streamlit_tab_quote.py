@@ -747,11 +747,12 @@ def _render():
                             st.form_submit_button("Áp dụng", type="primary")
                     with _hc4:
                         _fq_no = search_box("qh_qno", "Số báo giá, item, specs…")
-                    _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns else df_hist_idx
-                    _dfh = filter_quote_hist(_dfh, *("" if v == _all else v for v in (_fcust, _fyear, _fmonth)))
+                    # 28/11: danh sách mặc định ẩn báo giá import (IMP-…); GÕ TÌM thì tìm cả báo giá import (721 BG cũ) – trước đó ra "Không tìm thấy"
+                    _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns and not _fq_no.strip() else df_hist_idx
+                    _dfh = filter_quote_hist(_dfh, *("" if v == _all else v for v in (_fcust, _fyear, _fmonth)), keep_import=True)
                     _dfh_txt = quote_history_search(_dfh, _fq_no)
                     if _fq_no.strip():      # gộp thêm báo giá khớp HEV/IMV code của item trong Kho
-                        _kho_hit = filter_quote_hist(_dfh, kw=_fq_no, kho_rows=fetch_all_rows("crm_purchases"))
+                        _kho_hit = filter_quote_hist(_dfh, kw=_fq_no, kho_rows=fetch_all_rows("crm_purchases"), keep_import=True)
                         _dfh = _dfh[_dfh.index.isin(_dfh_txt.index) | _dfh.index.isin(_kho_hit.index)]
                     else: _dfh = _dfh_txt
                     if not _dfh.empty:
