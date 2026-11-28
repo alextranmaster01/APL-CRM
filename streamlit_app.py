@@ -951,6 +951,7 @@ div.stButton > button p, div.stDownloadButton > button p, div.stFormSubmitButton
 .crm-note > summary::-webkit-details-marker { display: none; }
 .crm-note > summary:hover, .crm-note[open] > summary { opacity: 1; color: #3DD6C3; }
 [data-testid="stPopoverBody"]:has(.st-key-gsearch) { min-width: min(460px, 92vw) !important; max-width: min(720px, 96vw) !important; }
+[data-testid="stPopoverBody"]:has([class*="st-key-crmdrag_"]) { width: min(960px, 96vw) !important; min-width: min(960px, 96vw) !important; max-width: 96vw !important; }   /* 28/11 ↕ Kéo thả: khung rộng thấy đủ chữ */
 [data-testid="stPopoverBody"]:has(.st-key-gsearch) button p { white-space: normal !important; word-break: break-all; text-align: left; }
 .crm-note > div { margin-top: 4px; padding: 6px 10px; border-left: 2px solid #3DD6C3; background: rgba(61,214,195,.06); border-radius: 4px; line-height: 1.5; }
 .crm-help { cursor: help; }
@@ -1506,11 +1507,14 @@ def drag_sort_box(get_df, set_df, key, cols=("Item code", "Item name", "Specs"))
     set_df(df_mới) tự bump editor + chạy lại."""
     df = get_df()
     if len(df) < 2: return
-    with st.popover("↕ Kéo thả", help="Kéo dòng lên / xuống tới vị trí mong muốn – No tự đánh lại"):
+    with st.popover("↕ Kéo thả", help="Kéo dòng lên / xuống tới vị trí mong muốn – No tự đánh lại"), st.container(key=f"crmdrag_{key}"):
         from crm_sortable import sortable
-        items = [(i, " · ".join(safe_str(r.get(c)) for c in cols if safe_str(r.get(c))) or f"Dòng {i + 1}")
-                 for i, r in enumerate(df.to_dict("records"))]
-        order = sortable(st, items, key)
+        heads = {"Item code": "Mã", "Item name": "Tên hàng", "Specs": "Specs", "SPECS": "Specs", "Q'ty": "SL"}
+        cols = [c for c in (*cols, "Q'ty") if c in df.columns]
+        cell = lambda c, v: f"{parse_number(v, 0):g}" if c == "Q'ty" and safe_str(v) else safe_str(v)
+        items = [(i, [cell(c, r.get(c)) for c in cols]) for i, r in enumerate(df.to_dict("records"))]
+        st.caption("Giữ chuột / ngón tay vào dòng rồi kéo tới vị trí mới – No tự đánh lại.")
+        order = sortable(st, items, key, [heads.get(c, c) for c in cols])
         if order:
             out = df.iloc[order].reset_index(drop=True)
             if "No" in out: out["No"] = range(1, len(out) + 1)
