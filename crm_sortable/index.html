@@ -2,36 +2,59 @@
 <html lang="vi">
 <meta charset="utf-8">
 <style>
-  body{margin:0;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--t,#1f2937)}
-  #box{max-height:420px;overflow-y:auto;padding:2px}
-  .r{display:flex;gap:8px;align-items:center;padding:6px 8px;margin:2px 0;border:1px solid #d1d5db;border-radius:8px;
-     background:#fff;cursor:grab;user-select:none;touch-action:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .r b{min-width:26px;text-align:right;color:#2563eb}
-  .r.drag{opacity:.85;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:grabbing;position:relative;z-index:2;border-color:#2563eb}
-  .gap{height:0;border-top:3px solid #2563eb;margin:-1px 0}
+  body{margin:0;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2937}
+  #box{overflow-y:auto;padding:2px 4px 2px 2px}
+  .r,.h{display:grid;grid-template-columns:var(--cols);gap:10px;align-items:center;padding:7px 10px;margin:3px 0;border-radius:8px}
+  .h{color:#94a3b8;font-size:12px;font-weight:600;text-transform:uppercase;padding-top:0;padding-bottom:2px}
+  .r{border:1px solid #d1d5db;background:#fff;cursor:grab;user-select:none;touch-action:none}
+  .r span{white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+  .r .g{color:#9ca3af}.r b{text-align:right;color:#2563eb}
+  .r .q{text-align:right}
+  .r.drag{opacity:.92;box-shadow:0 6px 18px rgba(0,0,0,.3);cursor:grabbing;position:relative;z-index:2;border-color:#2563eb;transition:none}
+  .r:not(.drag){transition:transform .12s}
+  @media (max-width:600px){.r,.h{gap:6px;padding:6px 6px;font-size:13px}}
 </style>
 <div id="box"></div>
 <script>
 const send=(type,f)=>window.parent.postMessage({isStreamlitMessage:true,type,...f},"*");
 const box=document.getElementById("box");
-let sig="",items=[];
+let sig="",items=[],heads=[];
+const maxH=()=>{try{return Math.round(window.parent.innerHeight*(narrow()?0.55:0.7))}catch(_){return 600}};
+const fit=()=>{const m=maxH();box.style.maxHeight=m+"px";send("streamlit:setFrameHeight",{height:Math.min(box.scrollHeight,m)+6});};
+// Điện thoại (khung hẹp): gộp Mã · Tên · Specs vào 1 ô xuống dòng, SL giữ riêng
+const narrow=()=>window.innerWidth<560;
+const view=(cells)=>{if(!narrow())return cells;const qi=heads.indexOf("SL");
+  const txt=cells.filter((v,k)=>k!==qi&&v).join(" · ");return qi<0?[txt]:[txt,cells[qi]];};
+let wasNarrow=null;
 function draw(){
+  wasNarrow=narrow();
+  const H=narrow()?(heads.includes("SL")?["Hàng","SL"]:["Hàng"]):heads;
+  const n=H.length, qi=H.indexOf("SL");
+  // Mã / Tên / Specs rộng theo nội dung; SL hẹp
+  const w=Array.from({length:n},(_,k)=>k===qi?"44px":(narrow()?"1fr":(k===0?"minmax(90px,1fr)":"minmax(120px,2fr)")));
+  box.style.setProperty("--cols",(narrow()?"14px 22px ":"18px 30px ")+w.join(" "));
   box.innerHTML="";
+  if(heads.length){const h=document.createElement("div");h.className="h";h.innerHTML="<span></span><span>No</span>";
+    H.forEach((t,k)=>{const s=document.createElement("span");s.textContent=t;if(k===qi)s.style.textAlign="right";h.appendChild(s);});box.appendChild(h);}
   items.forEach((t,i)=>{const d=document.createElement("div");d.className="r";d.dataset.i=i;
-    d.innerHTML="<span>⠿</span><b>"+(i+1)+"</b><span></span>";d.lastChild.textContent=t[1];box.appendChild(d);});
-  send("streamlit:setFrameHeight",{height:Math.min(424,items.length*36+8)});
+    d.innerHTML="<span class=g>⠿</span><b>"+(i+1)+"</b>";
+    view(t[1]).forEach((v,k)=>{const s=document.createElement("span");s.textContent=v;if(k===qi)s.className="q";d.appendChild(s);});
+    box.appendChild(d);});
+  requestAnimationFrame(fit);
 }
-let cur=null,startY=0,from=-1,to=-1,rows=[],scrollT=null;
+let cur=null,startY=0,from=-1,to=-1,rows=[],mids=[],scrollT=null;
 box.addEventListener("pointerdown",e=>{
   const r=e.target.closest(".r");if(!r)return;
-  cur=r;from=+r.dataset.i;to=from;startY=e.clientY+box.scrollTop;rows=[...box.children];
+  rows=[...box.querySelectorAll(".r")];cur=r;from=+r.dataset.i;to=from;startY=e.clientY+box.scrollTop;
+  mids=rows.map(d=>d.offsetTop+d.offsetHeight/2);
   r.setPointerCapture(e.pointerId);r.classList.add("drag");
 });
 box.addEventListener("pointermove",e=>{
   if(!cur)return;
-  const h=cur.offsetHeight+4,y=e.clientY+box.scrollTop;
-  cur.style.transform="translateY("+(y-startY)+"px)";
-  to=Math.max(0,Math.min(items.length-1,from+Math.round((y-startY)/h)));
+  const dy=e.clientY+box.scrollTop-startY;cur.style.transform="translateY("+dy+"px)";
+  const c=mids[from]+dy;let t=from;
+  while(t<rows.length-1&&c>=mids[t+1])t++; while(t>0&&c<=mids[t-1])t--; to=t;
+  const h=cur.offsetHeight+6;
   rows.forEach((d,i)=>{if(d===cur)return;let s=0;
     if(from<to&&i>from&&i<=to)s=-h; if(from>to&&i<from&&i>=to)s=h; d.style.transform=s?"translateY("+s+"px)":"";});
   const b=box.getBoundingClientRect();clearInterval(scrollT);
@@ -45,10 +68,11 @@ const end=()=>{
   else draw();
 };
 box.addEventListener("pointerup",end);box.addEventListener("pointercancel",end);
+window.addEventListener("resize",()=>{if(cur)return;if(narrow()!==wasNarrow)draw();else fit();});
 window.addEventListener("message",e=>{
   if(e.data?.type!=="streamlit:render")return;
   const a=e.data.args; if(a.sig===sig&&!cur)return;
-  sig=a.sig;items=a.items||[];if(!cur)draw();
+  sig=a.sig;items=a.items||[];heads=a.heads||[];if(!cur)draw();
 });
 send("streamlit:componentReady",{apiVersion:1});
 </script>
