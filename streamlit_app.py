@@ -12060,18 +12060,21 @@ def supplier_po_text(rows, rmb=False, po_no="", *, intro=""):
     def number(value):
         return f"{to_float(value):,.2f}".rstrip("0").rstrip(".")
 
+    # Mẫu anh Alex 28/11 (dán WeChat): tên / P/N + đơn giá / Qty 2 chữ số / Sub-total / Total amount
+    cur = "RMB" if rmb else "VND"
+    plain = lambda value: number(value).replace(",", "")
     lines, total = [], 0.0
     for index, row in enumerate(rows, 1):
         qty, unit_price = to_float(row.get("Q'ty")), to_float(row.get(price_col))
         amount = qty * unit_price
         total += amount
         specs = cell_text(row.get("SPECS")) or cell_text(row.get("Specs")) or cell_text(row.get("Item code")) or "N/A"
-        cur = "RMB" if rmb else "VND"
-        lines += [f"{index}. {item_name(row)}", "", f"P/N: {specs}, {number(unit_price).replace(',', '')}{cur}/pcs.", "",
-                  f"Qty: {number(qty)} x {number(unit_price)} = {number(amount)}", ""]
-    lines.append("TOTAL AMOUNT: " + number(total))
+        qty_s = f"{int(qty):02d}" if qty == int(qty) else plain(qty)
+        lines += [f"{index}. {item_name(row)}", f"P/N: {specs}, {plain(unit_price)}{cur}/pcs.", f"Qty: {qty_s}",
+                  f"Sub-total: {plain(qty)}x{plain(unit_price)}={number(amount)} {cur}"]
+    lines.append(f"Total amount: {number(total)} {cur}")
     if po_no and intro:
-        lines = [intro, f"PO: {cell_text(po_no)}", ""] + lines
+        lines = [intro, f"PO: {cell_text(po_no)}"] + lines
     return "\n".join(lines) + "\n"
 
 def po_stock_match(rows, code, name, specs, aliases=None, customer=""):

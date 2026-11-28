@@ -1584,6 +1584,7 @@ def _render():
             f3.download_button("📥 Tải file PO", data=_o["data"], file_name=_o["fname"], key=f"dl_ncc_{_o['po']}", width="stretch",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             st.download_button("📋 Tải nội dung TXT",data=_o.get("text",""),file_name=f"{safe_fname(_o['po'])}.txt",mime="text/plain",key=f"txt_ncc_{_o['po']}")
+            st.code(_o.get("text", ""), language=None, wrap_lines=True)   # nút copy góc phải -> dán WeChat
             if _o.get("folder"): st.link_button("📁 Thư mục Excel + TXT",_o["folder"])
             st.caption(" / ".join(supplier_po_path(_o["supplier"],st.session_state.get("po_no_input",""))))
             if not _o.get("link") and st.button("☁️ Lưu lại PO NCC lên Drive",key=f"retry_ncc_{_o['po']}"):
