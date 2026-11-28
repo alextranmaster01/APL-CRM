@@ -19,10 +19,11 @@ export type Period = "month" | "year" | "all";
 export async function dashboard(period: Period, useKho = true) {
   const [appPo, spo, hist, pays, track, audit, items, custs, arch] = await Promise.all(
     ["db_customer_orders", "db_supplier_orders", "crm_shared_history", "crm_payments", "crm_tracking", "crm_audit", ...(useKho ? ["crm_purchases", "crm_customers", "crm_po_archive"] : [])]
-      .map((t) => fetchAll(t).catch(() => [] as Row[])));
+      .map((t) => fetchAll(t)));
   const khoRev = useKho && items?.length ? khoSalesOrders(items, appPo, custs ?? [], arch ?? []) : [];
   const cpo = appPo.concat(khoRev);
-  const now = new Date();
+  // Kỳ kế toán theo ngày Việt Nam, không theo múi giờ máy chủ Vercel.
+  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
   const inP = (d: Date | null) => period === "all" || (!!d && d.getFullYear() === now.getFullYear() && (period === "year" || d.getMonth() === now.getMonth()));
   const sum = (rows: Row[], dc: string, ac: string) => rows.filter((r) => inP(parseDate(r[dc]))).reduce((a, r) => a + num(r[ac]), 0);
   const revenue = sum(cpo, "order_date", "total_price"), cost = sum(spo, "order_date", "total_vnd");
