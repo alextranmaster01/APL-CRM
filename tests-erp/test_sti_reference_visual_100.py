@@ -234,6 +234,8 @@ DATA_CHANGES_20261106 = {
     "_crm_install_grids",
     # 25-26/11 (c899442/#434 tách hub PO + lọc giai đoạn) – thay đổi có chủ đích của anh Alex
     "po_register_is_done", "render_po_follow_sync",
+    # 28/11 anh Alex: ô tìm tab phải ra kết quả – Lịch sử BG tìm cả BG import (keep_import)
+    "filter_quote_hist",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}

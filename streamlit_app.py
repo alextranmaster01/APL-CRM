@@ -6989,11 +6989,11 @@ def outcome_label(o, quote_date=None, today=None, batch=False):
         return f"✅ Trúng · PO {safe_str(o.get('po_no'))}" + (f" (SL {to_float(o.get('qty')):g})" if to_float(o.get("qty")) else "")
     return "❌ Trượt" + (f" · {safe_str(o.get('reason'))}" if safe_str(o.get("reason")) else "") + (f" · {safe_str(o.get('note'))}" if safe_str(o.get("note")) else "")
 
-def filter_quote_hist(df, cust="", year="", month="", qno="", kw="", kho_rows=()):
+def filter_quote_hist(df, cust="", year="", month="", qno="", kw="", kho_rows=(), keep_import=False):
     """Lọc lịch sử báo giá (dòng log): khách, năm, tháng, số BG; kw = tên / specs / mã / HEV-IMV code (Kho) / mã nội bộ KH
     -> giữ TOÀN BỘ dòng của báo giá có ít nhất 1 item khớp."""
     if df is None or df.empty: return df
-    d = df[~df["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df.columns else df
+    d = df[~df["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df.columns and not keep_import else df
     dt = d["date"].astype(str)
     if cust: d = d[d["customer"].astype(str) == cust]
     if year: d = d[dt.loc[d.index].str[:4] == str(year)]
@@ -15883,8 +15883,12 @@ def render_po_follow():
         show = [r for g in order_groups for r in g["items"] if po_key(r.get("po_no")) == po_key(_ojf["po"])] or show
     if cust_f: show = [r for r in show if safe_str(r.get("customer")) in cust_f]
     if only_mine: show = [r for r in show if any(customer_match(c, r.get("customer")) for c in _mine)]
-    if q:
-        kw = norm_key(q); show = [r for r in show if kw in norm_key(" ".join(safe_str(r.get(c)) for c in ("po_no", "customer", "item_code", "item_name", "note")))]
+    if q:   # 28/11 anh Alex: gõ tìm thì tìm cả PO đã giao (không bị nút Chưa giao/nhóm hạn che mất), từng từ, có cả specs
+        words = [norm_key(w) for w in q.split() if norm_key(w)]
+        show = [r for g in order_groups for r in g["items"] if all(w in norm_key(" ".join(safe_str(r.get(c)) for c in ("po_no", "customer", "item_code", "item_name", "specs", "note"))) for w in words)]
+        if cust_f: show = [r for r in show if safe_str(r.get("customer")) in cust_f]
+        if only_mine: show = [r for r in show if any(customer_match(c, r.get("customer")) for c in _mine)]
+        chosen_groups = order_groups
     big = 10 ** 6
     show = sorted(show, key=lambda r: (r["_n"] if r["_n"] is not None and r["_lv"] not in ("done", "late") else big,
                                        safe_str(r.get("po_no")), safe_str(r.get("item_name"))))

@@ -280,7 +280,8 @@ def render(
                 else: render_partner_import(table, title, key)
 
         if q:
-            df_edit = df_edit[df_edit[data_cols].apply(lambda col: col.astype(str).str.contains(q, case=False, na=False, regex=False)).any(axis=1)]
+            _w = [norm_key(x) for x in q.split() if norm_key(x)]   # 28/11: không dấu, bỏ - . khoảng trắng ("cong ty" = "Công ty", "aptc" = "AP-TC")
+            df_edit = df_edit[df_edit[data_cols].astype(str).agg(" ".join, axis=1).map(norm_key).map(lambda t: all(x in t for x in _w))]
         df_edit.insert(0, "Chọn", ticks_all(f"ver_{key}"))
         if kind == "KH":                     # Sales đang phụ trách (chỉ xem – đổi ở ⋯ Công cụ › 👤 Gán Sales, có lưu lịch sử)
             _per = sales_periods(load_sales_assignments()[0]); _nm = sales_user_names()
@@ -943,13 +944,9 @@ def render(
                 
                     if search_term:
                         # Lọc dữ liệu trên các cột quan trọng
-                        mask = (
-                            df_i["name_in_forwarder"].astype(str).str.contains(search_term, case=False, na=False) |
-                            df_i["name_in_supplier"].astype(str).str.contains(search_term, case=False, na=False) |
-                            df_i["name_in_customer"].astype(str).str.contains(search_term, case=False, na=False) |
-                            df_i["hscode"].astype(str).str.contains(search_term, case=False, na=False)
-                        )
-                        df_i = df_i[mask]
+                        _w = [norm_key(x) for x in search_term.split() if norm_key(x)]   # 28/11: không dấu, không lỗi khi gõ ( ) [ ] +
+                        _cols = [c for c in ("name_in_forwarder", "name_in_supplier", "name_in_customer", "hscode") if c in df_i.columns]
+                        df_i = df_i[df_i[_cols].astype(str).agg(" ".join, axis=1).map(norm_key).map(lambda t: all(x in t for x in _w))]
 
                 # 4. Hiển thị bảng (Requirement: Tăng chiều cao > 20 dòng)
                 paged_df(df_i, "import_master", width="stretch", hide_index=True, height=800)   # PA1/P5: 1.500+ dòng -> 200 dòng/trang
