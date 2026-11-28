@@ -187,7 +187,7 @@ DATA_CHANGES_20261106 = {
     "_list_backups",
     "verify_master_password", "reset_center",   # 17/11 1 nút 🗑 Reset data dùng chung + Reset all mật khẩu tối thượng (tests/test_reset_center.py)
     "quote_autofit_sheet", "fill_entity_quote",   # 16/11 commit d874958 của anh Alex (bố cục báo giá) – duyệt để main xanh lại
-    "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",   # 16/11 commit 0d70de3/4233e3d (🔍 tìm mọi tab)
+    "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "gs_raw_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",   # 16/11 commit 0d70de3/4233e3d (🔍 tìm mọi tab)
     "recovery_generation_now", "_recovery_gen_fresh", "supplier_pay_rows", "receipt_rows", "decl_rows", "fx_ledger_rows",   # 16/11 tăng tốc mở trang (handoff/HANDOFF_20261116_tang-toc-tai-trang.md)
     # 14/11 chuông "Đã xem hết" (e2e tests-audit/e2e_trung_tam_cong_viec/)
     "_bell_seen", "_bell_mark_seen",
@@ -202,14 +202,14 @@ DATA_CHANGES_20261106 = {
     # 16/11 LƯU báo giá = Lịch sử + giá mua vào Kho, trùng hết -> hỏi ghi đè (tests-audit/e2e_luu_bg_kho)
     "quote_stock_plan", "quote_same_stock_rows",
     # 16/11 main đã đổi nhưng chưa khai báo (Excel báo giá số lượng / tìm chung thanh đầu) – thêm để test xanh lại
-    "fill_entity_quote", "quote_autofit_sheet", "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
+    "fill_entity_quote", "quote_autofit_sheet", "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "gs_raw_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     # 16/11 ô NCC bấm chọn / gõ lọc + English name for customs 1 bảng gốc (handoff/HANDOFF_20261116_chon-ncc-ten-hq.md)
     "supplier_options", "paste_col_box", "selection_bar", "move_rows", "move_tools", "drag_sort_box", "quote_log_rows", "quote_full_payload", "quote_calculate", "quote_content_sig", "quote_restore_costs", "quote_sell_price", "quote_nego_save", "quote_nego_load", "quote_vat_out", "xl_insert_col", "xl_insert_rows", "pick_col", "pick_index", "pick_match", "paste_pick", "paste_pick_note", "customs_key", "customs_names", "customs_name_of", "vat_name_of", "customs_fill", "customs_save", "render_payments",
     # 16/11 Giám đốc/Admin xem dữ liệu mọi user: 'Khách của tôi' mặc định tắt (handoff/HANDOFF_20261116_admin-xem-tat-ca.md)
     "mine_default", "render_po_profile",
     "po_flow_data", "po_flow_save", "po_kinds", "po_flow_of", "_flow_go", "po_flow_bar", "po_items_peek", "render_my_work",
     # 16/11 tìm chung dữ liệu nghiệp vụ mọi tab (tests/test_universal_search.py, test_global_search_wiring.py) + bố cục in báo giá (tests/test_quote_print_layout.py)
-    "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
+    "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "gs_raw_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     "fill_entity_quote", "quote_autofit_sheet",
     # 18/11 Báo giá cột Image + nút gạt (handoff/HANDOFF_20261118_cot-image-bao-gia.md)
     "quote_kho_image_link", "quote_kho_image_maps", "quote_fill_images", "quote_image_fetch", "quote_line_images", "quote_image_upload", "quote_image_kho_rows", "xl_put_image", "quote_table_geometry",

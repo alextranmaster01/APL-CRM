@@ -19,3 +19,8 @@
 - **Sửa:** `gsearch_record_dialog`: `if st.button(...): _gs_open_record(hit); st.rerun()` (rerun cả app, đóng popup).
 - **Test trình duyệt thật:** `serve.py` (DB RAM, `?gsrec=1` mở sẵn popup từ Kho hàng) + `robot.js`. Trước sửa FAIL (popup còn mở), sau sửa PASS (sang Báo giá, thấy VTN00001461 + Sửa nhanh). Ảnh /mnt/project-files/audit/mo_ket_qua_tim_20261128/.
 - **Bài học:** nút điều hướng trong `st.dialog`/fragment phải `st.rerun()` cả app; nghiệm thu bằng trình duyệt thật, không chỉ AppTest.
+
+## Lần 4 (28/11 chiều): popup 🔎 "ô siêu rộng" khi mở báo giá NHÁP
+- **Gốc:** popup in thô `projection(row)` thành bảng Thông tin/Giá trị; nháp (`crm_quote_drafts`) có cột `data` chứa cả bảng item → 1 ô khổng lồ, chỉ thấy `draft_key`, không có nút mở đúng nháp.
+- **Sửa:** `erp_search_card.card(table, row, raw)` (thuần) → nhãn tiếng Việt (Số BG, Khách, Ngày, Số item, Người soạn, Cập nhật…), cắt 140 ký tự, ≤5 dòng item, ẩn id/draft_key/history_id/config_data. `gsearch_record_dialog` vẽ thẻ gọn; `gs_raw_record` lấy bản ghi gốc của nháp. Nháp: nút "Mở nháp báo giá" → `_q_open_draft` → streamlit_tab_quote mở bằng `_open_draft` (chỉ nháp của chính mình; nháp người khác ghi chú, không có nút).
+- **Test:** apptest_mo_ket_qua.py thêm nháp + mọi loại kết quả (ĐẠT HẾT); tests/test_search_card.py; robot_nhap.js (popup cao 405px, mở đúng nháp) PASS. Ảnh /mnt/project-files/audit/mo_ket_qua_tim_20261128/nhap_*.png.
