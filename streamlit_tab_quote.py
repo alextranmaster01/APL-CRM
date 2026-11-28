@@ -358,6 +358,12 @@ def _render():
                                 "quote_mode": data["mode"]}
         return sorted(records.values(), key=lambda d: safe_str(d.get("updated_at")), reverse=True)
 
+    _gs_draft = state.pop("_q_open_draft", None)      # 28/11: bấm "Mở nháp báo giá" ở popup 🔎
+    if _gs_draft:
+        _gs_row = next((r for r in saved_drafts() if safe_str(r.get("draft_key")) == _gs_draft), None)
+        if _gs_row: _open_draft(_gs_row)
+        else: st.toast("Không mở được nháp: đã lưu, đã xoá hoặc của người khác.", icon="⚠️")
+
     def sync_quote_drafts():
         timer_key = "quote_draft_sync_timer"
         acks = []
