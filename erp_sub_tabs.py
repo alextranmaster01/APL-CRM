@@ -67,6 +67,11 @@ CSS = """<style>
 [class*="st-key-tabx_"]{position:absolute!important;top:-3px;right:-6px;z-index:2;width:auto!important}
 [class*="st-key-tabx_"] button{min-width:22px;width:22px;min-height:22px;height:22px;padding:0!important;border-radius:50%!important;
  font-size:14px;font-weight:700;line-height:1;background:var(--apl-bg)!important;border:1px solid var(--apl-acc)!important}
+/* trải đúng bề ngang vùng nội dung: neo theo stMain (Chrome/Edge/Brave/Safari 26); trình duyệt cũ dùng --apl-left */
+[data-testid="stMain"]{anchor-name:--apl-main}
+/* nút Manage app của Streamlit Cloud nằm ngoài app, đè góc phải đáy -> viên thuốc không chạy xuống dưới nó */
+@media (min-width:769px){.st-key-apl_tab_strip{padding-right:176px!important}}
+@supports (anchor-name:--a){.st-key-apl_tab_strip{position-anchor:--apl-main;left:anchor(--apl-main left)!important;right:anchor(--apl-main right)!important}}
 /* chừa chỗ menu trái máy tính (cùng bề rộng CSS menu trái của app) */
 .stApp:has([data-testid="stSidebar"][aria-expanded="true"]){--apl-left:248px}
 @media (min-width:1200px){.stApp:has([data-testid="stSidebar"][aria-expanded="true"]){--apl-left:clamp(220px,15.3vw,420px)}}
