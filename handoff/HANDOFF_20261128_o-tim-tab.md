@@ -1,4 +1,4 @@
-# HANDOFF 28/11 – Rà mọi ô tìm + sửa ô tab không ra kết quả (PR #469 staging / #470 main ĐÃ MERGE)
+# HANDOFF 28/11 – Ô tìm: sửa ô tab (#469/#470) + gọn 🔍 chung A+B+C (#471/#472) – ĐÃ MERGE
 
 ## Mục tiêu
 Anh Alex: "nhiều ô search của tab không ra kết quả, ô search chung ra quá nhiều, loạn".
@@ -16,11 +16,24 @@ Có 3 kiểu ô tìm chồng nhau: 🔍 chung (`render_gsearch`), ô tab ẩn nh
 ## Ô tab chạy đúng (không sửa)
 Quản lý PO (po_search_kw), Tracking Active (trk_q), Kho (search_pur), Trả NCC (suppay_q: chỉ tìm đợt CHỜ trả), Chứng từ (doc_q), Nhật ký (aud_q).
 
-## Đề xuất chờ anh duyệt (chưa làm)
-A. Trong tab: 🔍 chỉ lọc danh sách tab; kết quả nơi khác thu gọn 1 dòng "Có ở: Báo giá 3 · PO 2 · Kho 5 ▸".
-B. Tìm toàn hệ thống: khớp chính xác mã/PO/BG lên đầu (1 bản ghi → mở luôn); nhóm theo đối tượng (1 PO = 1 dòng); mỗi nhóm ≤5 dòng + "Xem tất cả N ▸"; bỏ kéo dòng "cùng mã" ra danh sách chính.
-C. Bỏ "Tìm nhanh" trùng ở hub, dùng 🔍.
+## A+B+C – anh duyệt 28/11, ĐÃ LÀM (PR #471 staging / #472 main ĐÃ MERGE) + 2 ảnh anh báo "trên/dưới mỗi chỗ 1 data"
+QUY TẮC: mỗi lúc chỉ 1 màn.
+- `gs_mode(nav, q, prev)` (streamlit_app.py): lượt trước có `search_box` của trang (session `_sb_cur`) → "tab"; còn lại → "full"; giữ trong `_gs_mode=(trang, chữ, mode)` tới khi đổi chữ/trang.
+  - tab: danh sách tab lọc + 1 dòng `gs_tab_line` ("có ở: Báo giá 3 ▸" → `gs_show_list`, 🔎 Toàn hệ thống).
+  - full: CHỈ màn kết quả, `_GS_ONLY` → `st.stop()` ngay sau `SUBT.setup` (menu trái + tab đáy vẫn còn, phần trang không vẽ). ✕ Xóa tìm (`gs_table_clear`, shortcut Esc).
+  - open: `_gs_open_record` (popup "Mở …") → chỉ trang đích + nút `gs_back_full` "← Kết quả tìm".
+- `erp_search_view.py` (thuần): `build(q, gsearch_hits)` → (khớp chính xác, nhóm theo đối tượng ≤5 dòng); `TABLE_TYPE`, `ID_FIELDS`; bỏ record `direct=False`. `other_pages`.
+- `GS_LIST`/`GS_LIST_GROUP` + `gs_show_list(page, q, group)`: mở đúng danh sách trang (BG lịch sử, Kho tồn kho, Chứng từ tra cứu, Tracking active, Master khách/NCC/SKU, PO list).
+- Khớp chính xác đúng 1 bản ghi (PO/record) → tự mở (`_gs_auto`).
+- C: bỏ form "Tìm nhanh" (`data_hub` hết tham số search; Kho `ondemand_inventory_search`).
+- Ảnh: /mnt/project-files/audit/gon_o_tim_20261128/ (1 BG đang mở → 2 gõ HANSOL chỉ còn kết quả → 3 Xóa tìm về BG; 4 Tracking lọc tại tab; 5 trang chính).
+
+## Lỗi test cũ (có sẵn, không do PR này)
+- tests-audit/e2e_mo_ket_qua_tim_20261128/apptest_mo_ket_qua.py: AppTest không bấm được nút trong st.dialog → FAIL cả trên staging trước khi sửa.
+- tests-audit/e2e_o_tim_chung/apptest_o_tim_chung.py: KeyError po_search_kw (Quản lý PO giờ có màn hub) → FAIL cả trước khi sửa.
 
 ## Test
 pytest tests tests-erp 3635 (staging) / 3638 (main) đạt. Backup: backup/staging-truoc-o-tim-tab-20261128, backup/main-truoc-o-tim-tab-20261128, /mnt/project-files/backup/20261128_o-tim-tab/.
 Lưu ý AppTest: rerun lỗi ButtonGroup `rc_tabs_*` (format_func) → vá `ET.ButtonGroup.indices` bắt ValueError/TypeError; đặt `gsearch` + `_gsearch_page` + `_gsearch_revision` trước run thay cho on_change.
+
+Kịch bản người dùng A+B+C (AppTest + Supabase staging, tài khoản claude_test): scratchpad flow.py – mở BG rồi tìm → chỉ kết quả; Xóa tìm → về BG; danh sách BG + tìm → lọc tại tab; Toàn hệ thống; tìm số PO → Khớp chính xác; mở kết quả → chỉ BG + ← Kết quả tìm; Kho Mở danh sách → tồn kho lọc 3510. ĐẠT HẾT.
