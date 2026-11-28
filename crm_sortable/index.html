@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<style>
+  body{margin:0;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--t,#1f2937)}
+  #box{max-height:420px;overflow-y:auto;padding:2px}
+  .r{display:flex;gap:8px;align-items:center;padding:6px 8px;margin:2px 0;border:1px solid #d1d5db;border-radius:8px;
+     background:#fff;cursor:grab;user-select:none;touch-action:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .r b{min-width:26px;text-align:right;color:#2563eb}
+  .r.drag{opacity:.85;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:grabbing;position:relative;z-index:2;border-color:#2563eb}
+  .gap{height:0;border-top:3px solid #2563eb;margin:-1px 0}
+</style>
+<div id="box"></div>
+<script>
+const send=(type,f)=>window.parent.postMessage({isStreamlitMessage:true,type,...f},"*");
+const box=document.getElementById("box");
+let sig="",items=[];
+function draw(){
+  box.innerHTML="";
+  items.forEach((t,i)=>{const d=document.createElement("div");d.className="r";d.dataset.i=i;
+    d.innerHTML="<span>⠿</span><b>"+(i+1)+"</b><span></span>";d.lastChild.textContent=t[1];box.appendChild(d);});
+  send("streamlit:setFrameHeight",{height:Math.min(424,items.length*36+8)});
+}
+let cur=null,startY=0,from=-1,to=-1,rows=[],scrollT=null;
+box.addEventListener("pointerdown",e=>{
+  const r=e.target.closest(".r");if(!r)return;
+  cur=r;from=+r.dataset.i;to=from;startY=e.clientY+box.scrollTop;rows=[...box.children];
+  r.setPointerCapture(e.pointerId);r.classList.add("drag");
+});
+box.addEventListener("pointermove",e=>{
+  if(!cur)return;
+  const h=cur.offsetHeight+4,y=e.clientY+box.scrollTop;
+  cur.style.transform="translateY("+(y-startY)+"px)";
+  to=Math.max(0,Math.min(items.length-1,from+Math.round((y-startY)/h)));
+  rows.forEach((d,i)=>{if(d===cur)return;let s=0;
+    if(from<to&&i>from&&i<=to)s=-h; if(from>to&&i<from&&i>=to)s=h; d.style.transform=s?"translateY("+s+"px)":"";});
+  const b=box.getBoundingClientRect();clearInterval(scrollT);
+  if(e.clientY<b.top+30)scrollT=setInterval(()=>box.scrollTop-=12,30);
+  else if(e.clientY>b.bottom-30)scrollT=setInterval(()=>box.scrollTop+=12,30);
+});
+const end=()=>{
+  if(!cur)return;clearInterval(scrollT);cur=null;
+  if(to!==from){const m=items.splice(from,1)[0];items.splice(to,0,m);draw();
+    send("streamlit:setComponentValue",{value:{sig,order:items.map(t=>t[0]),t:Date.now()},dataType:"json"});}
+  else draw();
+};
+box.addEventListener("pointerup",end);box.addEventListener("pointercancel",end);
+window.addEventListener("message",e=>{
+  if(e.data?.type!=="streamlit:render")return;
+  const a=e.data.args; if(a.sig===sig&&!cur)return;
+  sig=a.sig;items=a.items||[];if(!cur)draw();
+});
+send("streamlit:componentReady",{apiVersion:1});
+</script>
+</html>

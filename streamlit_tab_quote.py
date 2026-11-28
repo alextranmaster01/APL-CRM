@@ -2601,6 +2601,7 @@ def _render():
         _selected_count = int(sel.sum())
         _row_count = len(st.session_state.quote_df)
         with view:
+            drag_sort_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor(), rerun_local(st)), "q_drag")
             paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
                           _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select")
             if _selected_count:

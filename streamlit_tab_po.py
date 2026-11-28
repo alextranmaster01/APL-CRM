@@ -1176,6 +1176,8 @@ def _render():
             all_selected = bool(_po_sel.all())
             st.button("☐ Bỏ tất cả" if all_selected else "☑ Tất cả", key="sel_po_all",
                       on_click=clear_ticks, args=(not all_selected,))
+            drag_sort_box(lambda: st.session_state.po_main_df, lambda d: (st.session_state.__setitem__("po_main_df", d), bump_po_editor(), rerun_local(st)),
+                          "po_drag", cols=("Item code", "Item name", "SPECS"))
             paste_col_box(lambda: st.session_state.po_main_df,
                           lambda d: (st.session_state.__setitem__("po_main_df", d), bump_po_editor()),
                           _pick, "po_paste", tick="✅")
