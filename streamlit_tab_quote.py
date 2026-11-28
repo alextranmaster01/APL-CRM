@@ -826,7 +826,7 @@ def _render():
                             st.session_state["qh_sel"] = _family_choice
                             st.session_state.pop("_q_history_quick_edit", None)
                             rerun_local(st)
-                        st.caption("Mỗi phiên bản giữ riêng dữ liệu. Xóa bản đang mở bằng nút 🗑 ở phía trên; bản khác không bị xóa.")
+                        st.caption("Mỗi phiên bản giữ riêng dữ liệu. Xóa bản đang mở: ⋯ › 🗑 Xoá báo giá; bản khác không bị xóa.")
                     _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
                     hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
                     _qh_back_col, _qh_title_col, _qh_actions_col = _history_nav.columns([0.65, 5.35, 4], gap="small", vertical_alignment="center")
@@ -961,13 +961,14 @@ def _render():
                         _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
                         if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
                         return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
-                    _q_more_h = _qh_menu_slot.popover("⋯", help="Thao tác khác")
+                    _q_more_h = _qh_menu_slot.popover("⋯", help="↻ Nạp lại · 🗑 Xoá báo giá")
                     if full_data:
                         _reload_history = _q_more_h.button("↻ Nạp lại", key="btn_load_old_quote", help="Mở báo giá đã lưu trong bảng soạn thảo")
                     if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
                         _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
                                    and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
-                        if _qd_won:
+                        if _qd_won:   # 28/11: luôn hiện nút 🗑 (mờ) + lý do, để người dùng thấy chức năng xoá ở đâu và vì sao bị khoá
+                            _q_more_h.button("🗑 Xoá báo giá", key=f"qh_delete_locked_{sel_quote_hist}", disabled=True)
                             _q_more_h.caption("🔒 Không xoá được: báo giá đã có item TRÚNG (PO " + ", ".join(sorted({safe_str(o.get("po_no")) or "?" for o in _qd_won}))
                                               + "). Xoá / sửa PO ở Quản lý PO trước để không lệch doanh số, giá vốn.")
                         else:
@@ -979,8 +980,9 @@ def _render():
                                          note="Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào. "
                                               "Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá.",
                                          box=_q_more_h)
-                    elif _qd_role == "Sales":
-                        st.caption(f"ℹ️ Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
+                    else:
+                        _q_more_h.button("🗑 Xoá báo giá", key=f"qh_delete_locked_{sel_quote_hist}", disabled=True)
+                        _q_more_h.caption(f"🔒 Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
 
                     # Bảng chi tiết lấy thẳng từ DB (config_data.full_data) -> không phụ thuộc file trên Drive nữa
                     if full_data:
