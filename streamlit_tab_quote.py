@@ -1228,61 +1228,37 @@ def _render():
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
     _editor_info = st.container(border=True, key="q_editor_summary_card", horizontal=True, vertical_alignment="center", gap="small")
     _editor_summary = _editor_info.container(width="stretch")
+    # 28/11 anh Alex: bật/tắt khung NGAY TRÊN TRÌNH DUYỆT (lớp html.apl-q-open), KHÔNG chạy lại app.
+    # JS chặn click nút ở pha capture trước Streamlit; nút Python chỉ là dự phòng khi JS chưa nạp.
     if _editor_info.button("✏️ Sửa thông tin & Công thức", key="q_editor_settings_toggle"):
-        st.session_state["_q_editor_settings_open"] = not st.session_state.get("_q_editor_settings_open", False)
+        st.session_state["_q_settings_flip"] = st.session_state.get("_q_settings_flip", 0) + 1
     # Keep widgets mounted even when closed: no widget cleanup or calculation changes.
     _editor_settings = st.container(border=True, key="q_editor_full_settings")
-    if not st.session_state.get("_q_editor_settings_open", False):
-        st.markdown("<style>.st-key-q_editor_full_settings{display:none!important}</style>", unsafe_allow_html=True)
-    else:
-        import streamlit.components.v1 as _qh_settings_components
-        _qh_settings_components.html(r'''<script>
+    st.markdown("<style>html:not(.apl-q-open) .st-key-q_editor_full_settings{display:none!important}</style>", unsafe_allow_html=True)
+    import streamlit.components.v1 as _qh_settings_components
+    _qh_settings_components.html(r"""<script>
 (() => {
-  const w = window.parent, d = w.document;
-  const marker = "__aplQuoteSettingsDismiss";
+  const w = window.parent, d = w.document, root = d.documentElement, marker = "__aplQuoteSettingsToggle";
+  const flip = __FLIP__;
+  if (flip && w.__aplQFlip !== flip) { w.__aplQFlip = flip; root.classList.toggle("apl-q-open"); }
   if (w[marker]) w[marker]();
   const panel = () => d.querySelector(".st-key-q_editor_full_settings");
-  const toggle = () => d.querySelector(".st-key-q_editor_settings_toggle button");
-  let pending = false;
-  const active = () => {
-    const p = panel();
-    return p && p.isConnected && w.getComputedStyle(p).display !== "none";
-  };
-  const dispose = () => {
-    d.removeEventListener("click", onClick, true);
-    d.removeEventListener("keydown", onKey, true);
-    if (w[marker] === dispose) delete w[marker];
-  };
-  const close = () => {
-    if (pending || !active()) return;
-    pending = true;
-    // Let native input blur/change and the original pointer event finish first.
-    w.setTimeout(() => {
-      const b = toggle();
-      if (active() && b && !b.disabled) { dispose(); b.click(); }
-      else pending = false;
-    }, 80);
-  };
+  const isOpen = () => root.classList.contains("apl-q-open");
+  const onToggle = e => e.target && e.target.closest && e.target.closest(".st-key-q_editor_settings_toggle");
+  const portal = '[data-baseweb="popover"],[data-baseweb="menu"],[role="listbox"],[role="option"],[data-testid="stPopoverBody"]';
   const onClick = e => {
-    if (!active()) { dispose(); return; }
-    if (!e.isTrusted) return;
-    const target = e.target;
-    if (!target || !target.closest) return;
-    if (panel().contains(target) || target.closest(".st-key-q_editor_settings_toggle")) return;
-    // Streamlit selectbox menus and other floating input controls live in portals.
-    if (target.closest('[data-baseweb="popover"],[data-baseweb="menu"],[role="listbox"],[role="option"],[data-testid="stPopoverBody"]')) return;
-    close();
+    if (!e.isTrusted || !e.target || !e.target.closest) return;
+    if (onToggle(e)) { e.preventDefault(); e.stopImmediatePropagation(); root.classList.toggle("apl-q-open"); return; }
+    if (!isOpen() || !panel()) return;
+    if (panel().contains(e.target) || e.target.closest(portal)) return;
+    w.setTimeout(() => root.classList.remove("apl-q-open"), 80);   // để ô đang gõ blur/commit xong
   };
-  const onKey = e => {
-    if (!active()) { dispose(); return; }
-    if (e.key === "Escape" && !e.repeat) close();
-  };
-  d.addEventListener("click", onClick, true);
+  const onKey = e => { if (isOpen() && e.key === "Escape" && !e.repeat) root.classList.remove("apl-q-open"); };
+  w.addEventListener("click", onClick, true);
   d.addEventListener("keydown", onKey, true);
-  w[marker] = dispose;
-  window.addEventListener("pagehide", dispose, {once:true});
+  w[marker] = () => { w.removeEventListener("click", onClick, true); d.removeEventListener("keydown", onKey, true); };
 })();
-</script>''', height=0)
+</script>""".replace("__FLIP__", str(int(st.session_state.get("_q_settings_flip", 0)))), height=0)
 
     _q_has_cust = bool(safe_str(state.get("q_cust")))
     if _q_has_cust:
@@ -1400,8 +1376,9 @@ def _render():
     st.markdown("""<style>
     .st-key-q_editor_full_settings .st-key-q_cfg_box [data-testid="stWidgetLabel"],
     .st-key-q_editor_full_settings .st-key-q_cfg_box [data-testid="stWidgetLabel"] p {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
-    .st-key-q_editor_full_settings .st-key-q_cfg_box .stButton button p {white-space:normal!important;}
-    .st-key-q_editor_full_settings .st-key-q_cfg_box .stButton button {height:auto!important;}
+    .st-key-q_editor_full_settings .st-key-q_cfg_box :is(.stButton,.stFormSubmitButton) button p {white-space:normal!important;}
+    .st-key-q_editor_full_settings .st-key-q_cfg_box :is(.stButton,.stFormSubmitButton) button {height:auto!important;}
+    .st-key-q_editor_full_settings [data-testid="InputInstructions"] {display:none!important;}
     </style>""", unsafe_allow_html=True)
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
         # 16/11 V2 anh Alex: LƯỚI thẳng hàng – trái 8 ô đơn vị (chi phí), phải Công thức giá + nút Apply cùng hàng.
@@ -1409,12 +1386,15 @@ def _render():
         _qh_cost_left, _qh_formula_right = st.columns([7, 3], gap="medium")
         _qh_cost_left.html('<div class="q-zone-h q-zone-1">Chi phí</div>')
         _qh_formula_right.html('<div class="q-zone-h q-zone-2">Công thức giá</div>')
-        _r1 = list(_qh_cost_left.columns(4, gap="small", vertical_alignment="bottom")) + list(_qh_cost_left.columns(4, gap="small", vertical_alignment="bottom"))
-        _r2 = _qh_cost_left.columns([1.2, 1, 1.3, 2], gap="small", vertical_alignment="bottom")
-        _r3 = _qh_cost_left.columns([2, 1, 1], gap="small", vertical_alignment="bottom")
-        _qh_f1, _qh_a1 = _qh_formula_right.columns([3, 2], gap="small", vertical_alignment="bottom")
-        _qh_f2, _qh_a2 = _qh_formula_right.columns([3, 2], gap="small", vertical_alignment="bottom")
-        _qh_f3, _qh_a3 = _qh_formula_right.columns([3, 2], gap="small", vertical_alignment="bottom")
+        # 28/11 anh Alex: gõ End user, Buyer… / công thức KHÔNG chạy lại app -> 2 st.form; chỉ bấm Apply (hoặc Enter) mới gửi 1 lần
+        _qh_cost_form = _qh_cost_left.form("q_cost_form", border=False)
+        _qh_formula_form = _qh_formula_right.form("q_formula_form", border=False, enter_to_submit=False)
+        _r1 = list(_qh_cost_form.columns(4, gap="small", vertical_alignment="bottom")) + list(_qh_cost_form.columns(4, gap="small", vertical_alignment="bottom"))
+        _r2 = _qh_cost_form.columns([1.2, 1, 1.3, 2], gap="small", vertical_alignment="bottom")
+        _r3 = _qh_cost_form.columns([2, 1, 1], gap="small", vertical_alignment="bottom")
+        _qh_f1, _qh_a1 = _qh_formula_form.columns([3, 2], gap="small", vertical_alignment="bottom")
+        _qh_f2, _qh_a2 = _qh_formula_form.columns([3, 2], gap="small", vertical_alignment="bottom")
+        _qh_f3, _qh_a3 = _qh_formula_form.columns([3, 2], gap="small", vertical_alignment="bottom")
         _cfg_rows = [(_qh_f1.container(key="q_z2_r1"), _qh_a1), (_qh_f2.container(key="q_z2_r2"), _qh_a2),
                      (_qh_f3.container(key="q_z2_r3"), _qh_a3)]
         _cfg_left = _qh_cost_left.container()
@@ -1475,11 +1455,11 @@ def _render():
             lc1, lc2 = _r2[2], _r3[1]
             cat_default = lc1.selectbox("Loại hàng", PRODUCT_CATS, index=PRODUCT_CATS.index("Service" if is_service else "Spare part"),
                                         key=f"q_cat_default_{quote_mode}", help="Dùng cho dòng chưa chọn loại. Mặt hàng đã báo trước đây tự lấy loại cũ.")
-            if not qdf_.empty and lc2.button("↻ Áp mọi dòng", key="btn_cat_all", help=f"Đặt loại hàng '{cat_default}' cho tất cả dòng", width="stretch"):
+            if not qdf_.empty and lc2.form_submit_button("↻ Áp mọi dòng", key="btn_cat_all", help=f"Đặt loại hàng '{cat_default}' cho tất cả dòng", width="stretch"):
                 qdf_[CAT_COL] = cat_default
                 st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                 st.toast(f"Đã đặt loại hàng '{cat_default}' cho {len(qdf_)} dòng", icon="✅")
-            apply_all_costs = _r3[2].button("✓ Apply chi phí", width="stretch", key="q_apply_costs", type="primary",
+            apply_all_costs = _r3[2].form_submit_button("✓ Apply chi phí", width="stretch", key="q_apply_costs", type="primary",
                                         help="Tính lại tiền cho tất cả dòng trong bảng đang làm.")
             candidate_params = dict(params, round_step=round_step)
             profile_key = f"_quote_cost_profile_{quote_mode}"
@@ -1854,7 +1834,7 @@ def _render():
     with c_form1:
         _fi, _fb = _cfg_rows[0]
         ap_f = _fi.text_input("🧮 AP (mọi dòng)", key="f_ap", placeholder="vd BUY*1.1", help=FORMULA_HELP)
-        if _fb.button("Apply AP", width="stretch"):
+        if _fb.form_submit_button("Apply AP", width="stretch"):
             if "__formulas" not in st.session_state.quote_df: st.session_state.quote_df["__formulas"] = [{} for _ in range(len(st.session_state.quote_df))]
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
             elif not ap_f.strip(): st.warning("Chưa nhập công thức AP.")
@@ -1880,7 +1860,7 @@ def _render():
     with c_form2:
         _fi, _fb = _cfg_rows[1]
         unit_f = _fi.text_input("🧮 Giá bán (mọi dòng)", key="f_unit", placeholder="vd AP*1.2", help=FORMULA_HELP)
-        if _fb.button("Apply Unit", width="stretch"):
+        if _fb.form_submit_button("Apply Unit", width="stretch"):
             if "__formulas" not in st.session_state.quote_df: st.session_state.quote_df["__formulas"] = [{} for _ in range(len(st.session_state.quote_df))]
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
             elif not unit_f.strip(): st.warning("Chưa nhập công thức Unit.")
@@ -1911,7 +1891,7 @@ def _render():
         st.session_state.setdefault("target_pct", 15.0)
         target_pct = _fi.number_input("🎯 % lãi mục tiêu", min_value=0.0, max_value=90.0, step=1.0, key="target_pct",
                                       help="Tự tính giá để lãi trước thuế (đã gồm Payback) = % này. Dòng đã có giá bán: giữ giá bán, tính AP.")
-        if _fb.button("🎯 Theo % lãi", width="stretch", help="Tính giá theo % lãi mục tiêu cho mọi dòng"):
+        if _fb.form_submit_button("🎯 Theo % lãi", width="stretch", help="Tính giá theo % lãi mục tiêu cho mọi dòng"):
             if st.session_state.quote_df.empty: st.warning("Chưa có dòng nào trong bảng báo giá.")
             else:
                 if "__formulas" in st.session_state.quote_df:
