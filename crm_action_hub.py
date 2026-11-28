@@ -63,8 +63,8 @@ def data_surface(st, key):
     return st.container(border=True, key="ondemand_surface_"+key, gap="small")
 
 
-def data_hub(st, key, title, cards, search=None, count=None):
-    """Data-tab hub: function cards + one quick search. Cards are shown once (no duplicate menu/shortcuts)."""
+def data_hub(st, key, title, cards, count=None):
+    """Data-tab hub: function cards. Cards are shown once (no duplicate menu/shortcuts). Tìm = 🔍 chung."""
     with data_surface(st, key):
         st.markdown("### "+title)
         if count is not None: st.caption(count)
@@ -72,16 +72,7 @@ def data_hub(st, key, title, cards, search=None, count=None):
             for col,(view,label,primary) in zip(st.columns(2,gap="small"),cards[start:start+2]):
                 col.button(label,key=f"{key}_{view}",type="primary" if primary else "secondary",
                            width="stretch",on_click=set_view,args=(st,key,view))
-    if search is not None:
-        with data_surface(st,key+"_quick"):
-            options, callback = search
-            with st.form("ondemand_search_"+key,border=False):
-                target = st.selectbox("Tìm trong",list(options),key="ondemand_target_"+key) if len(options)>1 else next(iter(options))
-                query = st.text_input("Tìm nhanh",key="ondemand_query_"+key,placeholder="Nhập từ khóa…")
-                submitted = st.form_submit_button("Tìm nhanh",type="primary",width="stretch")
-            if submitted and query.strip():
-                if callback(options[target],query.strip()) is not False:
-                    st.rerun()
+    # 28/11 anh Alex (C): bỏ ô "Tìm nhanh" trùng – tìm bằng 🔍 chung (đang ở trang chính tab thì 🔍 hiện kết quả gọn + Xem tất cả mở danh sách)
 
 
 def data_detail_head(st, key, title, back_key):

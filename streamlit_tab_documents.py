@@ -89,12 +89,8 @@ def render(
         ]
         if supplier_access:
             cards.append(("supplier_pay", "Trả NCC", False))
-        def quick_search(target, query):
-            state["doc_q"] = query
-            state["_ondemand_doc_find"] = True
-            set_view(st, "docs_view_mode", "documents")
         data_hub(st, "docs_view_mode", "Hóa đơn & Chứng từ", cards,
-                 search=({"Chứng từ":"documents"},quick_search),count=f"{len(_live)} chứng từ · {_n_miss} PO còn thiếu")
+                 count=f"{len(_live)} chứng từ · {_n_miss} PO còn thiếu")
         return
     data_detail_head(st, "docs_view_mode", {"by_po":"Chứng từ theo PO","payment_invoice":"Thanh toán & xuất HĐ","documents":"Chứng từ","supplier_pay":"Trả NCC"}.get(mode,"Hóa đơn & Chứng từ"), "docs_back_to_hub")
     sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",

@@ -106,13 +106,7 @@ def render(
             ("old_prices", "Giá cũ", False),
             ("import", "Import", False),
         ]
-        def quick_search(target, query):
-            view, search_key = target
-            st.session_state[search_key] = query
-            set_view(st, "master_view_mode", view)
         data_hub(st, "master_view_mode", "Master data", cards,
-                 search=({"Khách hàng": ("customers","q_cust"), "Nhà cung cấp": ("suppliers","q_supp"),
-                          "Mã hàng": ("skus","q_sku")}, quick_search),
                  count=f"{count} khách hàng")
         return
     data_detail_head(st, "master_view_mode", {"customers":"Danh sách khách hàng","suppliers":"Danh sách nhà cung cấp","skus":"Mã hàng (SKU)","old_prices":"Giá cũ","import":"Import dữ liệu"}.get(mode,"Master data"), "master_back_to_hub")
