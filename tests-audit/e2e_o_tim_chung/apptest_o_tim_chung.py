@@ -1,5 +1,5 @@
 """Chạy: python tests-audit/e2e_o_tim_chung/apptest_o_tim_chung.py — APP THẬT (Supabase giả RAM), như người dùng:
-mọi tab không còn ô tìm riêng; 1 ô 🔍 chung thanh đầu: gõ → tab đang mở lọc ngay + chip ✕; kết quả chia nhóm, bấm → đúng tab/PO;
+mọi tab không còn ô tìm riêng; 1 ô 🔍 chung thanh đầu: gõ → tab đang mở lọc ngay + chip ✕; kết quả chia nhóm, bấm → đúng tab/PO (cập nhật 28/11 theo #471: màn chọn Quản lý PO, kết quả nhóm + Mở danh sách);
 ↻ chung; gõ ở 🔍 KHÔNG thêm lần gọi DB (đếm truy vấn trước/sau)."""
 import os, sys
 S = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(S)); sys.path[:0] = [os.path.dirname(S), R]; os.chdir(R)
@@ -41,36 +41,37 @@ for pg in PAGES:
     check(f"{pg}: mở không lỗi", not at.exception, [str(e.message)[:200] for e in at.exception])
     check(f"{pg}: có 🔍 chung + ↻", "gsearch" in keys and btn(at, "hdr_refresh") is not None, keys)
     check(f"{pg}: không còn ô tìm riêng", not (set(keys) & OLD), set(keys) & OLD)
-# 2) Quản lý PO: gõ ở 🔍 → danh sách lọc ngay, chip ✕, gợi ý chia nhóm; không thêm lần gọi DB
-at = new("Quản lý PO"); at.run(timeout=300)
+# 2) Quản lý PO (28/11: trang chính là màn chọn chức năng → vào danh sách PO khách như người dùng) → gõ 🔍 lọc ngay danh sách, không thêm lần gọi DB
+at = new("Quản lý PO"); btn(at, "po_hub_customer").click().run(timeout=300); at.run(timeout=300)
 n0 = N[0]; at.run(timeout=300); base = N[0] - n0
 at.text_input(key="gsearch").set_value("TIM").run(timeout=300)
 n1 = N[0]; at.run(timeout=300); typed = N[0] - n1
 check("Gõ 🔍 không thêm lần gọi DB mỗi lần bấm", typed <= base, f"trước {base} · sau {typed}")
-check("Quản lý PO lọc theo chữ ở 🔍", at.session_state["po_search_kw"] == "TIM")
-check("Có chip 🔍 TIM ✕", btn(at, "po_search_kw__x") is not None)
-labs = [b.label for b in at.button if (b.key or "").startswith("gs_")]
-for want in ("PO-TIM-001", "NCC-TIM-77", "HD-TIM-55", "SKU-AAA" if False else "PO-TIM-002"):
-    check(f"Gợi ý có {want}", any(want in l for l in labs), labs)
-check("Không gợi ý PO không khớp", not any("PO-KHAC-9" in l for l in labs))
-btn(at, "po_search_kw__x").click().run(timeout=300)
-check("Bấm ✕ bỏ lọc + xoá 🔍", not at.session_state["po_search_kw"] and not at.session_state["gsearch"])
-# 3) Bấm kết quả: khách → Quản lý PO lọc khách; mã hàng → Kho; serial → Giao nhận; PO → hồ sơ PO
-for q, kind, page, key, val in (("ACME", "cust", "Quản lý PO", "po_search_kw", "ACME"), ("SKU-AAA", "item", "Kho hàng", "search_pur", "SKU-AAA"),
-                                ("SER-TIM", "serial", "Giao nhận & sửa chữa", "repair_search", "SER-TIM-1")):
-    at = new("Việc hôm nay")
-    at.text_input(key="gsearch").set_value(q).run(timeout=300)
-    b = next((b for b in at.button if (b.key or "").startswith(f"gs_{kind}_")), None)
-    check(f"Gợi ý {kind} cho {q}", b is not None, [x.key for x in at.button if (x.key or "").startswith("gs_")])
-    if not b: continue
-    b.click().run(timeout=300)
-    check(f"Bấm {kind} → mở {page}", at.session_state["main_nav"] == page, at.session_state["main_nav"])
-    check(f"{page} đã lọc sẵn {val}", at.session_state[key] == val, at.session_state[key] if key in at.session_state else None)
-    check(f"{page}: không lỗi", not at.exception, [str(e.message)[:200] for e in at.exception])
+check("Quản lý PO lọc theo chữ ở 🔍", at.session_state["po_search_kw"] == "TIM" if "po_search_kw" in at.session_state else False,
+      at.session_state["po_search_kw"] if "po_search_kw" in at.session_state else None)
+shown = "\n".join(d.value.to_string() for d in at.dataframe)
+check("Danh sách có PO khớp, không có PO không khớp", "PO-TIM-001" in shown and "PO-KHAC-9" not in shown, shown[:300])
+check("Có chip 🔍 TIM ✕", btn(at, "po_search_kw__x") is not None, [x.key for x in at.button][:40])
+if btn(at, "po_search_kw__x"):
+    btn(at, "po_search_kw__x").click().run(timeout=300)
+    check("Bấm ✕ bỏ lọc + xoá 🔍", not at.session_state["po_search_kw"] and not at.session_state["gsearch"])
+# 3) Ở trang không có danh sách: gõ → màn kết quả. PO NCC khớp chính xác lên đầu → bấm Mở → hồ sơ PO khách gốc; mã hàng → 'Mở danh sách' Kho lọc sẵn
 at = new("Việc hôm nay")
 at.text_input(key="gsearch").set_value("NCC-TIM-77").run(timeout=300)
-next(b for b in at.button if (b.key or "").startswith("gs_po_")).click().run(timeout=300)
-check("Bấm PO NCC → mở hồ sơ PO khách gốc", not at.exception and any("PO-TIM-001" in m.value for m in at.markdown), [str(e.message)[:200] for e in at.exception])
+check("PO NCC khớp chính xác lên đầu (nút Mở)", btn(at, "gs_exact_0") is not None and "NCC-TIM-77" in btn(at, "gs_exact_0").label)
+if btn(at, "gs_exact_0"): btn(at, "gs_exact_0").click().run(timeout=300)
+check("Bấm Mở → hồ sơ PO khách gốc", not at.exception and any("PO-TIM-001" in m.value for m in at.markdown), [str(e.message)[:200] for e in at.exception])
+for q, page, key in (("SKU-AAA", "Kho hàng", "search_pur"), ("SER-TIM-1", "Giao nhận & sửa chữa", "repair_search")):
+    at = new("Việc hôm nay")
+    at.text_input(key="gsearch").set_value(q).run(timeout=300)
+    more = [b for b in at.button if (b.key or "").startswith(("gs_more_", "gs_exact_"))]
+    check(f"{q}: có kết quả để mở", bool(more), [x.key for x in at.button if (x.key or "").startswith("gs_")])
+    m = next((b for b in more if (b.key or "").startswith("gs_more_")), None) or (more[0] if more else None)
+    if not m: continue
+    m.click().run(timeout=300)
+    check(f"{q} → mở {page}", at.session_state["main_nav"] == page, at.session_state["main_nav"])
+    check(f"{page} đã lọc sẵn {q}", key in at.session_state and at.session_state[key] == q, at.session_state[key] if key in at.session_state else None)
+    check(f"{page}: không lỗi", not at.exception, [str(e.message)[:200] for e in at.exception])
 # 4) Sales chỉ thấy khách của mình (không lộ PO khách khác qua 🔍) – audit_sales không gán khách thì thấy hết: chỉ kiểm không lỗi
 at = new("Quản lý PO", "audit_sales"); at.text_input(key="gsearch").set_value("TIM").run(timeout=300)
 check("Sales gõ 🔍 không lỗi", not at.exception, [str(e.message)[:200] for e in at.exception])

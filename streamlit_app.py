@@ -10946,6 +10946,11 @@ def _gs_open_record(hit):
         st.session_state["_po_kw_next"] = query
         po = next((safe_str(row.get(f)) for f in ("po_number", "po_no", "customer_po") if safe_str(row.get(f))), "")
         if po: po_open(po)      # 28/11: mở thẳng hồ sơ PO như nút PO khách/PO NCC, không chỉ lọc danh sách
+    if page == "Tracking":      # 28/11: Tracking mở màn chọn (hub) -> vào thẳng màn của bản ghi; dòng Tracking KH -> tra cứu đúng PO
+        table = hit.get("table")
+        st.session_state["tracking_view_mode"] = {"crm_tracking": "active", "crm_po_follow": "countdown"}.get(table, "customs")
+        if table == "crm_tracking" and safe_str(row.get("po_no")) and safe_str(row.get("partner") or row.get("customer")):
+            st.session_state.update(_po_tracking_number=safe_str(row.get("po_no")), _po_tracking_customer=safe_str(row.get("partner") or row.get("customer")))
     if page == "Báo giá":
         st.session_state["_panel_q"] = "history"
         for k in ("qh_cust", "qh_year", "qh_month"): st.session_state[k] = "(Tất cả)"
@@ -10974,9 +10979,8 @@ def gsearch_record_dialog(hit):
     st.caption(hit["page"])
     st.dataframe(pd.DataFrame([{"Thông tin": k, "Giá trị": " · ".join(values(v))}
                               for k, v in hit["row"].items()]), hide_index=True, width="stretch")
-    # 28/11: dialog là fragment -> on_click chỉ vẽ lại popup, không chuyển trang; phải st.rerun() cả app
-    if st.button(f"Mở {hit['page']}", key="gs_record_open", type="primary"):
-        _gs_open_record(hit)
+    # 28/11: dialog là fragment -> on_click chỉ vẽ lại popup; ghi state trong on_click (trước khi ô gsearch vẽ) rồi st.rerun() cả app
+    if st.button(f"Mở {hit['page']}", key="gs_record_open", type="primary", on_click=_gs_open_record, args=(hit,)):
         st.rerun()
 
 
@@ -14767,7 +14771,8 @@ _sb_prev, st.session_state["_sb_cur"] = st.session_state.get("_sb_cur") or [], [
 _gs_q = safe_str(st.session_state.get("gsearch")).strip()
 with st.container(key="gs_results_slot"):   # 16/11: khung luôn có (rỗng khi không tìm) → bảng kết quả hiện/ẩn không đẩy lệch vị trí st.tabs bên dưới (trước: tìm ở tab con thì nhảy về tab đầu)
     _GS_ONLY = render_gsearch_results(_gs_q, gs_mode(_nav, _gs_q, _sb_prev) if _gs_q else "full")
-if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
+if st.session_state.get("_po_open"):   # 1 lần chỉ 1 popup: hồ sơ PO thắng popup 🔎 kết quả
+    st.session_state.pop("_gs_record", None); po_dialog(st.session_state.pop("_po_open"))
 if st.session_state.get("_gs_record"): gsearch_record_dialog(st.session_state.pop("_gs_record"))
 render_focus_bar()
 import erp_sub_tabs as SUBT   # 27/11 dải tab viên thuốc kiểu Brave/Chrome ở đáy
