@@ -1581,6 +1581,7 @@ def _render():
             _slot_q = sel_slot("q")
         _q_finance_slot = _q_finance.empty()
         _q_src_full = _q_rows.popover("☰ Thao tác dòng hàng", use_container_width=True)
+    _q_sel_slot = st.container(key="q_sel_slot")   # 28/11 anh Alex: tick dòng -> thanh 📋 / ↕ / 🗑 Xóa dòng hiện NGAY trên bảng (không giấu trong ☰)
     manual_source = q_input_source == "✍️ Nhập tay"
     workspace = (quote_mode, q_input_source)
     previous_workspace = st.session_state.get("_q_entry_context")
@@ -2068,7 +2069,7 @@ def _render():
         # Totals appear once in the summary, never as an editable data row.
         if manual_source:
             empty_rows = max(0, 3 - len(df_display)) if len(df_display) < 3 else 1
-            blank = [{**{c: None for c in df_display.columns}, "Select": False, "Q'ty": 1.0,
+            blank = [{**{c: None for c in df_display.columns}, "Select": False,   # 28/11: dòng trống để trống hẳn (không hiện sẵn Q'ty 1); gõ item rồi Q'ty bỏ trống vẫn tính = 1
                       "Mã khách hàng": customer_code} for _ in range(empty_rows)]
             df_display = pd.DataFrame(df_display.to_dict("records") + blank, columns=df_display.columns)
 
@@ -2492,13 +2493,15 @@ def _render():
             old_rows = st.session_state.quote_df
             commit_grid_delta(st.session_state[grid_widget], grid_base, draft_writer, grid_widget)
             new_rows = st.session_state.quote_df
+            def n_items(rows):   # số dòng có hàng thật (dòng trống mẫu không tính)
+                return sum(quote_row_active(r) for r in rows.to_dict("records")) if not rows.empty else 0
             def selected_ids(rows):
                 return set(rows.loc[rows["Select"].map(is_true), "__row_id"]) if {"Select", "__row_id"} <= set(rows) else set()
             # Selection changes expose different row actions. The first / last
             # line or a validation change affects the available quote actions.
             # Đang mở REVIEW: bảng review nằm ngoài fragment -> phải vẽ lại cả trang mới thấy giá vừa gõ.
             needs_page_refresh = (auth_due or st.session_state.get("show_review", False)
-                                  or old_rows.empty != new_rows.empty
+                                  or old_rows.empty != new_rows.empty or n_items(new_rows) < n_items(old_rows)   # 28/11: dòng vừa xoá hết dữ liệu -> vẽ lại, không còn số cũ (Thành tiền/Lãi)
                                   or selected_ids(old_rows) != selected_ids(new_rows)
                                   or quote_has_input_errors(old_rows) != quote_has_input_errors(new_rows))
             # Callback có thể thuộc lượt vẽ trước (bấm REVIEW khi ô còn đang gõ) -> biến nonlocal không tới fragment hiện tại; đánh dấu qua session.
@@ -2602,11 +2605,11 @@ def _render():
             drag_sort_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor(), rerun_local(st)), "q_drag")
             paste_col_box(lambda: st.session_state.quote_df, lambda d: (st.session_state.__setitem__("quote_df", d), bump_editor()),
                           _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select")
-            if _selected_count:
-                selection_bar(_selected_count, "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False,
-                              extra=_q_sup, total=_row_count, tools=_q_img, on_clear=_clear_ticks, on_move=_q_move)
-            elif _row_count:
+            if not _selected_count and _row_count:
                 st.button("☑ Tất cả", key="sel_q_all", on_click=_clear_ticks, args=(True,))
+        if _selected_count:
+            selection_bar(_selected_count, "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_q_sel_slot,
+                          extra=_q_sup, total=_row_count, tools=_q_img, on_clear=_clear_ticks, on_move=_q_move)
     # 6. TOOLBAR & SAVING
     CUSTOMER_COLS = (["No", "Item code", "Item name", "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
                      + ["Total price(VND)", "Leadtime"] + ([REMARK_COL] if params.get("remark") else []))
