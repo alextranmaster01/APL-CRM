@@ -1379,6 +1379,7 @@ def search_box(key, placeholder="Tìm…", width=240):
     """15/11 anh Alex: mọi tab dùng CHUNG 1 ô 🔍 ở thanh đầu. Ở tab không vẽ ô nhập nữa: gõ ở 🔍 thì chữ đổ vào đây,
     có chữ thì hiện chip "🔍 chữ ✕" (bấm ✕ bỏ lọc). Trả về chữ đang lọc như ô cũ."""
     st.session_state.setdefault("_page_search_keys", {}).setdefault(st.session_state.get("main_nav"), {})[key] = placeholder
+    st.session_state.setdefault("_sb_cur", []).append((st.session_state.get("main_nav"), key))   # 28/11: tab đang hiện danh sách lọc được -> 🔍 lọc tại tab (A)
     # Panels can register after the header search callback has already run.
     # Apply that search when the panel opens, including previously saved filters.
     revision = st.session_state.get("_gsearch_revision", 0)
@@ -10935,6 +10936,7 @@ def _gs_open_record(hit):
     st.session_state["gsearch"] = query
     st.session_state["_gsearch_page"] = page
     st.session_state["_gsearch_revision"] = st.session_state.get("_gsearch_revision", 0) + 1
+    st.session_state["_gs_mode"] = (page, query, "open")    # 28/11 anh Alex: bấm mở 1 kết quả -> CHỈ hiện báo giá/PO đó, ẩn kết quả tìm
     for k in (st.session_state.get("_page_search_keys") or {}).get(page, {}): st.session_state[k] = query
     if page == "Dự án":
         st.session_state.update(_prj_list_next=True, prj_q=query)
@@ -11115,33 +11117,85 @@ def _gs_table_pick(key, records):
         _gs_pick(kind, value)
 
 
-def render_gsearch_results(q):
-    """Full-width result tables below the header; the popover only accepts input."""
-    import hashlib
-    if not safe_str(q).strip(): return
+# 28/11 anh Alex (duyệt A+B+C): "Xem tất cả" / nút trang khác -> mở đúng DANH SÁCH của trang đó, lọc sẵn chữ đang tìm
+GS_LIST = {"Báo giá": {"quote_view_mode": "history"}, "Kho hàng": {"ondemand_stock_open": True, "_inv_workflow": "Tồn kho"},
+           "Hóa đơn & Chứng từ": {"docs_view_mode": "documents", "_ondemand_doc_find": True}, "Tracking": {"tracking_view_mode": "active"},
+           "Giao nhận & sửa chữa": {"repair_view_mode": "list", "_repair_list_next": True}, "Dự án": {"_prj_list_next": True},
+           "Quản lý PO": {"po_view_mode": "list_customer"}}
+GS_LIST_GROUP = {"PO NCC": {"_po_mode_next": "PO NCC"}, "PO khách": {"_po_mode_next": "PO khách"}, "Khách hàng": {"master_view_mode": "customers"},
+                 "Nhà cung cấp": {"master_view_mode": "suppliers"}, "Mã hàng": {"master_view_mode": "skus"}}
+
+def gs_show_list(page, q, group=""):
+    st.session_state.update(GS_LIST.get(page, {}), **GS_LIST_GROUP.get(group, {}))
+    if page == "Báo giá": clear_quote_history_selection()
+    if page == "Dự án": st.session_state["prj_q"] = q
+    if page == "Giao nhận & sửa chữa": st.session_state["repair_search"] = q
+    st.session_state.update(gsearch=q, _gsearch_page=page, _gsearch_revision=st.session_state.get("_gsearch_revision", 0) + 1, _gs_mode=(page, q, "tab"))
+    for k in (st.session_state.get("_page_search_keys") or {}).get(page, {}): st.session_state[k] = q
+    if page != st.session_state.get("main_nav"): st.session_state["_pending_nav"] = page
+
+def gs_mode(nav, q, prev):
+    """A/B: đang xem DANH SÁCH lọc được của tab (lượt trước có search_box) -> 'tab' (🔍 chỉ lọc tab + 1 dòng chỗ khác);
+    còn lại (trang chính tab, đang mở 1 hồ sơ/báo giá…) -> 'full' (CHỈ hiện kết quả tìm, ẩn phần đang mở; ✕/Esc quay lại). Giữ nguyên tới khi đổi chữ/trang."""
+    m = st.session_state.get("_gs_mode")
+    if m and tuple(m[:2]) == (nav, q): return m[2]
+    mode = "tab" if any(p == nav for p, _ in prev) else "full"
+    st.session_state["_gs_mode"] = (nav, q, mode)
+    return mode
+
+def _gs_view_row(entry):
+    label, kind, value = entry
+    r = value.get("row", {}) if kind == "record" else {}
+    return {"Kết quả": label if len(label) <= 70 else label[:68] + "…", "Khách / NCC": safe_str(r.get("customer") or r.get("partner") or r.get("supplier") or r.get("supplier_name")),
+            "Số PO / BG": safe_str(r.get("po_number") or r.get("po_no") or r.get("quote_no") or (value if kind == "po" else ""))}
+
+def render_gsearch_results(q, mode="full"):
+    """Trả True khi màn chỉ hiện kết quả tìm (B) -> phần trang bên dưới không vẽ."""
+    import hashlib, erp_search_view as SV
+    q = safe_str(q).strip()
+    if not q: return False
+    nav = st.session_state.get("main_nav")
+    keys = tuple((st.session_state.get("_page_search_keys") or {}).get(nav, {}))
+    exact, groups = SV.build(q, gsearch_hits(q))
+    if mode == "open":   # đang xem 1 kết quả vừa mở: chỉ 1 nút nhỏ quay lại danh sách kết quả
+        st.button(f"← Kết quả tìm “{q[:30]}”", key="gs_back_full", on_click=lambda: st.session_state.update(_gs_mode=(nav, q, "full")))
+        return False
+    if mode == "tab":
+        other = SV.other_pages(groups, nav)
+        with st.container(key="gs_tab_line", horizontal=True, vertical_alignment="center", gap="small"):
+            st.caption(f"🔍 Đang lọc tab theo “{_esc(q[:40])}”" + (" · có ở:" if other else " · không có ở trang khác"))
+            for p, ts in other.items():
+                n = sum(c for _, c in ts)
+                st.button(f"{NAV_LABELS.get(p, p)} · {n}", key=f"gs_other_{p}", help=", ".join(f"{t} {c}" for t, c in ts),
+                          on_click=gs_show_list, args=(p, q, ts[0][0]))
+            st.button("🔎 Toàn hệ thống", key="gs_go_full", on_click=lambda: st.session_state.update(_gs_mode=(nav, q, "full")))
+        return False
     with st.container(border=True, key="global_search_results"):
-        title, clear = st.columns([5, 1])
-        title.markdown(f"### Kết quả tìm kiếm: {_esc(q)}")
-        clear.button("✕ Xóa tìm", key="gs_table_clear", on_click=search_clear,
-                     args=tuple((st.session_state.get("_page_search_keys") or {}).get(st.session_state.get("main_nav"), {})))
-        has_items = render_item_history(q)
-        hits = gsearch_hits(q)
-        if not hits: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem."); return
-        records = [(group, record) for group, rows in hits.items() for record in rows]
-        with st.expander(f"Dữ liệu liên quan ({len(records)})", expanded=not has_items):
-            view=[]
-            choices=[]
-            for group, (label, kind, value) in records:
-                r = value.get("row", {}) if kind == "record" else {}
-                view.append({"Nguồn":group, "Thông tin":label, "Mã item":r.get("sku") or r.get("item_code") or r.get("alias_code") or "",
-                             "Tên item":r.get("item_name", ""), "Specs":r.get("specs", ""),
-                             "PO / báo giá":r.get("po_number") or r.get("po_no") or r.get("quote_no") or "",
-                             "Khách":r.get("customer") or r.get("partner") or ""})
-                choices.append((label, kind, value))
-            signature = hashlib.sha1((q+repr(records)).encode()).hexdigest()[:16]
-            table_key = f"gs_related_table_{signature}"
-            st.dataframe(po_stage_style(pd.DataFrame(view), ("PO / báo giá",)), hide_index=True, width="stretch", selection_mode=ROW_PICK,
-                         key=table_key, on_select=lambda k=table_key, r=choices: _gs_table_pick(k, r))
+        title, clear = st.columns([5, 1], vertical_alignment="center")
+        title.markdown(f"### Kết quả tìm: {_esc(q)}")
+        clear.button("✕ Xóa tìm", key="gs_table_clear", on_click=search_clear, args=keys, shortcut="Esc", help="Quay lại màn đang làm (phím Esc)")
+        if exact:
+            st.markdown("**🎯 Khớp chính xác**")
+            with st.container(horizontal=True, gap="small"):
+                for i, (label, kind, value) in enumerate(exact[:6]):
+                    st.button(f"Mở {label[:60]}", key=f"gs_exact_{i}", type="primary", on_click=_gs_pick, args=(kind, value))
+            if len(exact) == 1 and st.session_state.get("_gs_auto") != q:   # đúng 1 bản ghi khớp số/mã -> mở luôn
+                st.session_state["_gs_auto"] = q
+                if exact[0][1] in ("po", "record"): _gs_pick(exact[0][1], exact[0][2])
+        with st.expander("📦 Item & lịch sử giá", expanded=not exact):
+            if not render_item_history(q): st.caption("Không có item khớp.")
+        if not groups and not exact: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem.")
+        cols = st.columns(2, gap="medium")
+        for i, (t, page, n, top) in enumerate(groups):
+            with cols[i % 2]:
+                head, more = st.columns([3, 2], vertical_alignment="center")
+                head.markdown(f"**{_esc(t)}** · {n}")
+                if page and (n > len(top) or page == nav):
+                    more.button(f"Xem tất cả {n} ▸" if n > len(top) else "Mở danh sách ▸", key=f"gs_more_{i}", on_click=gs_show_list, args=(page, q, t))
+                tk = "gs_grp_" + hashlib.sha1((q + t + repr(top)).encode()).hexdigest()[:12]
+                st.dataframe(pd.DataFrame([_gs_view_row(e) for e in top]), hide_index=True, width="stretch", selection_mode=ROW_PICK,
+                             key=tk, on_select=lambda k=tk, r=top: _gs_table_pick(k, r), height=38 + 35 * len(top))
+    return True
 
 
 def render_gsearch():
@@ -14709,8 +14763,10 @@ with st.container(key="crm_header"):
                 st.session_state["_pending_nav"] = "Người dùng"; st.rerun()
             if st.button("Đăng xuất", key="btn_logout"): logout(); st.rerun()
 HELP.render(NAV_PAGES, NAV_LABELS, _nav)   # 16/11 nút nổi ✨ How to use góc dưới phải (erp_help_ai)
+_sb_prev, st.session_state["_sb_cur"] = st.session_state.get("_sb_cur") or [], []
+_gs_q = safe_str(st.session_state.get("gsearch")).strip()
 with st.container(key="gs_results_slot"):   # 16/11: khung luôn có (rỗng khi không tìm) → bảng kết quả hiện/ẩn không đẩy lệch vị trí st.tabs bên dưới (trước: tìm ở tab con thì nhảy về tab đầu)
-    render_gsearch_results(safe_str(st.session_state.get("gsearch")))
+    _GS_ONLY = render_gsearch_results(_gs_q, gs_mode(_nav, _gs_q, _sb_prev) if _gs_q else "full")
 if st.session_state.get("_po_open"): po_dialog(st.session_state.pop("_po_open"))
 if st.session_state.get("_gs_record"): gsearch_record_dialog(st.session_state.pop("_gs_record"))
 render_focus_bar()
@@ -14736,6 +14792,7 @@ with st.sidebar:
 # 27/11 Dải tab viên thuốc ở đáy (erp_sub_tabs): mỗi lần chạy CHỈ vẽ trang đang xem (main_nav); tab khác không chạy.
 # Mỗi khối trang dùng `for _ in _page_slot(trang):` (= `if trang == _nav:`).
 _page_slot = SUBT.setup(_nav, NAV_PAGES, NAV_LABELS, ALL_PAGES, UI["bg"], UI["accent"], "Việc hôm nay" if "Việc hôm nay" in NAV_PAGES else NAV_PAGES[0])
+if _GS_ONLY: st.stop()   # 28/11 anh Alex: đang tìm thì màn CHỈ hiện kết quả tìm, không lẫn báo giá/PO đang mở bên dưới (✕ Xóa tìm / Esc để quay lại)
 # Mỗi trang chỉ chạy khi đang mở VÀ vai trò được phép vào
 for _ in _page_slot("Chi phí"):
     from streamlit_tab_expenses import render as _render_expenses_tab

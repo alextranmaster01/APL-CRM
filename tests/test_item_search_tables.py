@@ -87,7 +87,7 @@ class TableWiringTests(unittest.TestCase):
  def test_tables_render_outside_header_popover(self):
   node=next(n for n in self.tree.body if isinstance(n,self.ast.FunctionDef) and n.name=='render_gsearch')
   self.assertNotIn('render_item_history',self.ast.unparse(node))
-  self.assertIn('render_gsearch_results(safe_str(st.session_state.get("gsearch")))',self.source)
+  self.assertIn('_GS_ONLY = render_gsearch_results(_gs_q, gs_mode(_nav, _gs_q, _sb_prev)',self.source)   # 28/11 A+B+C
  def test_item_selection_callback_scopes_and_clears_details(self):
   from types import SimpleNamespace
   node=next(n for n in self.tree.body if isinstance(n,self.ast.FunctionDef) and n.name=='_gs_item_pick')
