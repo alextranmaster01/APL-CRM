@@ -823,16 +823,16 @@ html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stAp
 .st-key-q_cfg_box [data-baseweb="select"] > div { padding-top: 0 !important; padding-bottom: 0 !important; padding-left: 6px !important; }
 .st-key-q_cfg_box [data-baseweb="select"] > div > div:first-child { flex-wrap: nowrap !important; overflow: hidden; padding-left: 0 !important; }
 .st-key-q_cfg_box [data-baseweb="select"] svg { width: 14px !important; height: 14px !important; }
-.st-key-q_cfg_box .stButton button p { white-space: nowrap !important; }
+.st-key-q_cfg_box :is(.stButton,.stFormSubmitButton) button p { white-space: nowrap !important; }
 .st-key-q_cfg_box [data-baseweb="tag"] span { max-width: none !important; }
 @media (max-width: 1250px) {
   .st-key-q_cfg_box [data-baseweb="tag"] { padding: 0 4px !important; margin: 1px !important; }
   .st-key-q_cfg_box [data-baseweb="tag"] [role="presentation"] { display: none !important; }
-  .st-key-q_cfg_box .stButton button { padding: 0 4px !important; }
+  .st-key-q_cfg_box :is(.stButton,.stFormSubmitButton) button { padding: 0 4px !important; }
 }
 .st-key-q_cfg_box [data-baseweb="select"] > div > div:last-child { padding-right: 2px !important; gap: 0 !important; }
 .st-key-q_cfg_box [data-baseweb="tag"] { height: 20px !important; font-size: 11px !important; margin: 1px 2px !important; }
-.st-key-q_cfg_box .stButton button, .st-key-q_cfg_box [data-testid="stNumberInput"] button { min-height: 30px !important; height: 30px !important; padding: 0 10px !important; font-size: 12px !important; }
+.st-key-q_cfg_box :is(.stButton,.stFormSubmitButton) button, .st-key-q_cfg_box [data-testid="stNumberInput"] button { min-height: 30px !important; height: 30px !important; padding: 0 10px !important; font-size: 12px !important; }
 .st-key-q_cfg_box [data-testid="stNumberInputContainer"] { height: 30px !important; }
 [class*="st-key-crm_bar_"] { flex-wrap: wrap !important; gap: 8px !important; align-items: center !important; }
 [class*="st-key-crm_barl_"] { flex-wrap: wrap !important; gap: 8px !important; }
