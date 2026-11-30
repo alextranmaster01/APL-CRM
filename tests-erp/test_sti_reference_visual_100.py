@@ -72,6 +72,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 # Hàm nghiệp vụ SỬA / THÊM CÓ CHỦ ĐÍCH (06/11 "một dữ liệu gốc", có test riêng ở tests-audit/test_f_one_source.py,
 # test_d_integrity.py FL*, test_e_po_debt.py SP09*). Mọi hàm khác vẫn phải giữ nguyên như mốc BACKUP_SHA.
 DATA_CHANGES_20261106 = {
+    # 30/11 đặt hàng NCC chạy trong _po_save_lock + đọc crm_tracking thẳng DB, chống ghi/báo 2 lần (tests-erp/test_fix_20261130.py)
+    "confirm_supplier_order",
     # Supplier PO references use an explicit customer link and are recognized in Tracking and bills.
     "pn_parse", "pn_find", "bill_candidates", "ncc_children", "is_ncc_of", "po_ncc_matching", "ncc_parent_po",
     # PA1/P5: paginate large read-only tables.
