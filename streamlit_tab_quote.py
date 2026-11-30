@@ -3101,14 +3101,19 @@ def _render():
                 _owb = st.container(horizontal=True, gap="small")
                 if _owb.button("✅ Ghi đè", type="primary", key="btn_q_overwrite_yes"):
                     _rows_ow = [r for r in st.session_state.quote_df.to_dict("records") if not quote_line_junk(r)]
-                    _hist = [h for h in _read_table("crm_quotations_log") if safe_str(h.get("quote_no")) == _ow["prev"] and h.get("id") is not None
+                    # 30/11 sửa lỗi: cột `id` của crm_quotations_log RỖNG ở mọi dòng (khóa thật = winrate_row_id, identity NOT NULL)
+                    # -> trước đây lọc theo `id` nên Ghi đè không cập nhật dòng nào mà vẫn báo thành công. Giờ dùng winrate_row_id (dự phòng id).
+                    _hist = [h for h in _read_table("crm_quotations_log") if safe_str(h.get("quote_no")) == _ow["prev"]
+                             and (h.get("winrate_row_id") is not None or h.get("id") is not None)
                              and safe_str(h.get("customer")).strip().lower() == cust_name.strip().lower() and not safe_str(h.get("history_id")).startswith("IMP-")]
                     _kids = quote_same_stock_rows(_rows_ow, _read_table("crm_purchases"), params.get("rate", 0))
                     _today, _now = vn_now().strftime("%Y-%m-%d"), vn_now().strftime("%Y-%m-%dT%H:%M:%S")
                     try:
-                        _hids = [h["id"] for h in _hist]
+                        _hkey = "winrate_row_id" if _hist and all(h.get("winrate_row_id") is not None for h in _hist) else "id"
+                        _hids = [h[_hkey] for h in _hist if h.get(_hkey) is not None]
+                        if not _hids: raise ValueError(f"không tìm thấy dòng lịch sử của báo giá {_ow['prev']} để ghi đè")
                         for a in range(0, len(_hids), 200):
-                            supabase.table("crm_quotations_log").update({"date": _today, "created_by": _me}).in_("id", _hids[a:a + 200]).execute()
+                            supabase.table("crm_quotations_log").update({"date": _today, "created_by": _me}).in_(_hkey, _hids[a:a + 200]).execute()
                         for a in range(0, len(_kids), 200):
                             supabase.table("crm_purchases").update({"created_at": _now, "note": f"Giá NCC mới {vn_now():%d/%m/%Y} – BG {_ow['prev']} ({_me}) · ghi đè"}).in_("id", _kids[a:a + 200]).execute()
                         _bump("crm_quotations_log"); _bump("crm_purchases"); clear_data_cache()
