@@ -12132,16 +12132,20 @@ def supplier_order_action(po_no, key):
         st.session_state["_pending_nav"] = "Quản lý PO"; po_open_saved(cus, cpo)
 
 def confirm_supplier_order(po_no):
-    """Xác nhận đã đặt hàng NCC – dùng chung cho Quản lý PO và Tracking."""
-    tracking = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po_no and r.get("order_type")=="NCC"),None)
-    if tracking and safe_str(tracking.get("ordered_at")): return False
-    orders = [] if tracking else [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == po_no]
-    if not tracking:
-        if not orders: raise ValueError("Không tìm thấy PO nhà cung cấp.")
-        upsert_tracking(po_no,orders[0].get("supplier"),"NCC",ORDER_WAIT,orders[0].get("eta",""))
-    payload = dict(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"),ordered_by=CURRENT_USER["username"],last_update=vn_now().strftime("%d/%m/%Y"))
-    if not tracking or safe_str(tracking.get("status")) in ("",ORDER_WAIT,"Waiting"): payload["status"]="Ordered"
-    supabase.table("crm_tracking").update(payload).eq("po_no",po_no).eq("order_type","NCC").execute()
+    """Xác nhận đã đặt hàng NCC – dùng chung cho Quản lý PO và Tracking.
+    30/11 sửa lỗi: chạy TUẦN TỰ trong khóa lưu PO + đọc thẳng DB. Trước đây đọc cache -> 2 người (hoặc bấm đúp) cùng lúc
+    đều thấy chưa đặt -> ghi 2 lần, báo Telegram 2 lần, có thể tạo lịch trả NCC 2 lần."""
+    with _po_save_lock():
+        _RUN_CACHE.clear()
+        tracking = next((r for r in (supabase.table("crm_tracking").select("*").eq("po_no",po_no).eq("order_type","NCC").execute().data or [])),None)
+        if tracking and safe_str(tracking.get("ordered_at")): return False
+        orders = [] if tracking else [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == po_no]
+        if not tracking:
+            if not orders: raise ValueError("Không tìm thấy PO nhà cung cấp.")
+            upsert_tracking(po_no,orders[0].get("supplier"),"NCC",ORDER_WAIT,orders[0].get("eta",""))
+        payload = dict(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"),ordered_by=CURRENT_USER["username"],last_update=vn_now().strftime("%d/%m/%Y"))
+        if not tracking or safe_str(tracking.get("status")) in ("",ORDER_WAIT,"Waiting"): payload["status"]="Ordered"
+        supabase.table("crm_tracking").update(payload).eq("po_no",po_no).eq("order_type","NCC").execute()
     _partner = (tracking or {}).get("partner") or (orders[0].get("supplier") if orders else "")
     tg_event(f"ordered:{po_no}", f"🛒 Đã đặt hàng NCC: PO <b>{tg_esc(po_no)}</b> · {tg_esc(_partner)} · {tg_esc(CURRENT_USER['full_name'])}", "po")
     try: supplier_pay_create([po_no])          # lịch trả NCC tự sinh theo điều khoản NCC
