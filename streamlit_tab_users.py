@@ -272,7 +272,7 @@ def render(
                      "db_supplier_orders", "crm_shared_history", "crm_tracking", "crm_payments", "crm_code_registry", "crm_sales_targets",
                      "crm_projects", "crm_project_tasks", "crm_project_costs", "crm_issues", "crm_sales_assignments", "crm_misa_stock",
                      "crm_templates", "crm_users", "crm_audit", "crm_project_items", "crm_project_logs", "crm_po_follow", "crm_quote_outcomes",
-                     "crm_notify_recipients", "crm_import_data", "crm_repair_jobs", "crm_po_files", "crm_po_archive", "crm_progress_events", "crm_shipments", "crm_shipment_lines"]
+                     "crm_notify_recipients", "crm_import_data", "crm_repair_jobs", "crm_po_files", "crm_po_archive", "crm_progress_events", "crm_shipments", "crm_shipment_lines", "crm_target_prices"]
         if st.button("📦 Tạo file sao lưu (Excel, mỗi bảng 1 sheet)", key="btn_backup", type="primary"):
             out, n_rows = io.BytesIO(), 0
             with pd.ExcelWriter(out) as xw:

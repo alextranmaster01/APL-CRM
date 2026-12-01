@@ -54,6 +54,7 @@ def render(
     plan_quote_save,
     po_customer_identity,
     price_history_records,
+    target_price_records,
     re,
     read_code_file,
     read_entity_quote_file,
@@ -104,12 +105,13 @@ def render(
             ("suppliers", "Nhà cung cấp", False),
             ("skus", "Mã hàng (SKU)", False),
             ("old_prices", "Giá cũ", False),
+            ("targets", "GIÁ TARGET", False),
             ("import", "Import", False),
         ]
         data_hub(st, "master_view_mode", "Master data", cards,
                  count=f"{count} khách hàng")
         return
-    data_detail_head(st, "master_view_mode", {"customers":"Danh sách khách hàng","suppliers":"Danh sách nhà cung cấp","skus":"Mã hàng (SKU)","old_prices":"Giá cũ","import":"Import dữ liệu"}.get(mode,"Master data"), "master_back_to_hub")
+    data_detail_head(st, "master_view_mode", {"customers":"Danh sách khách hàng","suppliers":"Danh sách nhà cung cấp","skus":"Mã hàng (SKU)","old_prices":"Giá cũ","targets":"Giá target","import":"Import dữ liệu"}.get(mode,"Master data"), "master_back_to_hub")
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
                     "phone", "fax", "tax_code", "destination", "payment_term"]
 
@@ -596,27 +598,33 @@ def render(
                                help="Kế toán đối chiếu cột với mẫu import 'Vật tư hàng hóa' của MISA AMIS rồi import. Xong thì tick 'Đã có trong MISA'.")
 
     # ------------------------------------------------------------------ GIÁ CŨ (Google Sheet / Excel)
-    def render_price_history_import():
-        sec("MASTER DATA · GIÁ CŨ", "Lịch sử giá đã báo", help="Nhập giá đã báo cũ (Google Sheet / Excel) để khi làm báo giá app tự hiện giá cũ + ngày báo và hỏi có dùng lại không. Nhập lại nhiều lần không bị trùng.")
-        if st.session_state.get("_msg_ph"): st.success(st.session_state.pop("_msg_ph"))
-        logs = fetch_all_rows("crm_quotations_log")
-        n_imp = sum(1 for r in logs if safe_str(r.get("history_id")).startswith("IMP-"))
-        note(f"Nhập giá đã báo cũ (lưu trên Google Sheet / Excel) để khi làm báo giá app tự hiện **giá cũ + ngày báo** và hỏi có dùng lại không. "
+    def render_price_history_import(target=False):
+        # 01/12 anh Alex: GIÁ TARGET dùng chung luồng nhập này (bảng riêng crm_target_prices, lô TGT-, không ghép khách = giá chung mọi khách)
+        kp, table, pre, word = ("tg", "crm_target_prices", "TGT-", "giá target") if target else ("ph", "crm_quotations_log", "IMP-", "giá cũ")
+        if target:
+            sec("MASTER DATA · GIÁ TARGET", "Giá mục tiêu khách đưa", help="Upload (Google Sheet / Excel) hoặc nhập tay giá target. Làm báo giá: RFQ nhiều item tự khớp giá target vào cột 'Giá target'. Nhập lại nhiều lần không bị trùng.")
+        else:
+            sec("MASTER DATA · GIÁ CŨ", "Lịch sử giá đã báo", help="Nhập giá đã báo cũ (Google Sheet / Excel) để khi làm báo giá app tự hiện giá cũ + ngày báo và hỏi có dùng lại không. Nhập lại nhiều lần không bị trùng.")
+        if st.session_state.get(f"_msg_{kp}"): st.success(st.session_state.pop(f"_msg_{kp}"))
+        logs = fetch_all_rows(table)
+        n_imp = sum(1 for r in logs if safe_str(r.get("history_id")).startswith(pre))
+        if target: note(f"Đang có **{len(logs):,} dòng giá target**. Upload file bên dưới hoặc nhập tay ở bảng cuối trang. Cột Khách để trống = giá chung mọi khách.")
+        else: note(f"Nhập giá đã báo cũ (lưu trên Google Sheet / Excel) để khi làm báo giá app tự hiện **giá cũ + ngày báo** và hỏi có dùng lại không. "
                    f"Đang có {n_imp:,} dòng giá cũ đã nhập. Nhập lại / đồng bộ lại nhiều lần **không bị trùng**.")
-        src = subtabs("Nguồn dữ liệu", ["🌐 Google Sheet (link)", "📄 File Excel"], "ph_src")
+        src = subtabs("Nguồn dữ liệu", ["🌐 Google Sheet (link)", "📄 File Excel"], f"{kp}_src")
         if src.startswith("🌐"):
             g1, g2 = st.columns([4, 1])
-            url = g1.text_input("Link Google Sheet", value=safe_str(st.secrets.get("price_history_sheet", "")), key="ph_url",
+            url = g1.text_input("Link Google Sheet", value="" if target else safe_str(st.secrets.get("price_history_sheet", "")), key=f"{kp}_url",
                                 placeholder="https://docs.google.com/spreadsheets/d/...", label_visibility="collapsed")
-            if g2.button("⬇️ Đọc Sheet", key="ph_fetch", width="stretch"):
+            if g2.button("⬇️ Đọc Sheet", key=f"{kp}_fetch", width="stretch"):
                 with st.spinner("Đang tải Google Sheet..."): data, err = fetch_google_sheet_xlsx(url)
                 if err: st.error(err)
-                else: st.session_state["_ph_data"] = (data, "Google Sheet")
+                else: st.session_state[f"_{kp}_data"] = (data, "Google Sheet")
         else:
-            f = st.file_uploader("File Excel lịch sử giá", type=["xlsx", "xlsm"], key="ph_file", label_visibility="collapsed")
-            if f: st.session_state["_ph_data"] = (f.getvalue(), f.name)
-        if "_ph_data" not in st.session_state: return
-        data, fname = st.session_state["_ph_data"]
+            f = st.file_uploader(f"File Excel {word}", type=["xlsx", "xlsm"], key=f"{kp}_file", label_visibility="collapsed")
+            if f: st.session_state[f"_{kp}_data"] = (f.getvalue(), f.name)
+        if f"_{kp}_data" not in st.session_state: return
+        data, fname = st.session_state[f"_{kp}_data"]
         try: sheets = read_price_history(data)
         except Exception as e: st.error(f"Không đọc được file: {e}"); return
         ok = [s for s in sheets if s["rows"]]
@@ -626,7 +634,7 @@ def render(
                 for s in bad: st.write(f"**{s['sheet']}** – tiêu đề: {', '.join(h for h in s['headers'] if h)[:300] or '(trống)'}")
                 note("Cần có cột giá (vd 'Giá bán', 'Unit price', 'Đơn giá') và cột 'Mã hàng'/'Item code' hoặc 'Tên hàng'/'Description'.")
         if not ok: st.warning("Không sheet nào có dữ liệu giá."); return
-        sel = st.multiselect("Sheet cần nhập", [s["sheet"] for s in ok], default=[s["sheet"] for s in ok], key="ph_sheets")
+        sel = st.multiselect("Sheet cần nhập", [s["sheet"] for s in ok], default=[s["sheet"] for s in ok], key=f"{kp}_sheets")
         use = [s for s in ok if s["sheet"] in sel]
         fld = {"customer": "Khách", "date": "Ngày", "quote_no": "Số BG", "code": "Mã", "name": "Tên", "specs": "Quy cách", "qty": "SL", "unit_price": "Giá"}
         st.dataframe(pd.DataFrame([{"Sheet": s["sheet"], "Số dòng giá": len(s["rows"]),
@@ -635,22 +643,68 @@ def render(
         # Ghép tên khách trong file -> khách trong CRM (tự đoán, sửa được)
         customers = fetch_all_rows("crm_customers")
         raw_names = sorted({r["customer"] or s["sheet"] for s in use for r in s["rows"]})
-        SKIP = "— bỏ qua —"
+        SKIP = "— giá chung (mọi khách) —" if target else "— bỏ qua —"
         shorts = sorted({safe_str(c.get("short_name")) for c in customers if safe_str(c.get("short_name"))})
         df_map = pd.DataFrame([{"Tên khách trong file": n, "Khách trong CRM": match_customer_name(n, customers) or SKIP} for n in raw_names])
         st.markdown(f"**Ghép khách hàng** ({sum(df_map['Khách trong CRM'] != SKIP)}/{len(df_map)} tự nhận ra – sửa ô nào sai/thiếu):")
-        ed_map = st.data_editor(df_map, hide_index=True, width="stretch", disabled=["Tên khách trong file"], key=f"ph_map_{hash(data) % 10**8}",
+        ed_map = st.data_editor(df_map, hide_index=True, width="stretch", disabled=["Tên khách trong file"], key=f"{kp}_map_{hash(data) % 10**8}",
                                 column_config={"Khách trong CRM": st.column_config.SelectboxColumn(options=[SKIP] + shorts)})
         cust_map = {r["Tên khách trong file"]: ("" if r["Khách trong CRM"] in (SKIP, None) else r["Khách trong CRM"]) for r in ed_map.to_dict("records")}
-        recs, n_dup, n_nocust = price_history_records(use, cust_map, logs, f"IMP-{datetime.now().strftime('%y%m%d%H%M%S')}")
-        st.write(f"Sẽ nhập **{len(recs):,}** dòng giá cũ" + (f" · bỏ {n_dup:,} dòng đã có" if n_dup else "") + (f" · bỏ {n_nocust:,} dòng chưa ghép khách" if n_nocust else ""))
+        recs, n_dup, n_nocust = (target_price_records if target else price_history_records)(use, cust_map, logs, f"{pre}{datetime.now().strftime('%y%m%d%H%M%S')}")
+        st.write(f"Sẽ nhập **{len(recs):,}** dòng {word}" + (f" · bỏ {n_dup:,} dòng đã có" if n_dup else "") + (f" · bỏ {n_nocust:,} dòng chưa ghép khách" if n_nocust else ""))
         if recs:
             with st.expander("Xem trước 50 dòng đầu"):
                 st.dataframe(pd.DataFrame(recs[:50])[["customer", "date", "quote_no", "item_code", "item_name", "specs", "qty", "unit_price"]], hide_index=True, width="stretch")
-            if st.button(f"✅ NHẬP {len(recs):,} DÒNG GIÁ CŨ", key="ph_import", type="primary"):
-                for k in range(0, len(recs), 500): db_insert("crm_quotations_log", recs[k:k + 500])
-                st.session_state["_msg_ph"] = f"✅ Đã nhập {len(recs):,} dòng giá cũ từ {fname} cho {len({r['customer'] for r in recs})} khách."
-                st.session_state.pop("_ph_data", None); rerun_local(st)
+            if st.button(f"✅ NHẬP {len(recs):,} DÒNG {word.upper()}", key=f"{kp}_import", type="primary"):
+                if target: recs = [dict(r, created_by=CURRENT_USER.get("username", "")) for r in recs]
+                for k in range(0, len(recs), 500): db_insert(table, recs[k:k + 500])
+                st.session_state[f"_msg_{kp}"] = f"✅ Đã nhập {len(recs):,} dòng {word} từ {fname} cho {len({r['customer'] for r in recs})} khách."
+                st.session_state.pop(f"_{kp}_data", None); rerun_local(st)
+
+    # ------------------------------------------------------------------ GIÁ TARGET: xem / tìm / nhập tay / sửa / xoá / xuất Excel (01/12)
+    def render_target_table():
+        TG = {"customer": "Khách", "item_code": "Mã hàng", "item_name": "Tên hàng", "specs": "Quy cách", "qty": "SL", "unit_price": "Giá target (VND)", "date": "Ngày", "quote_no": "Nguồn"}
+        rows = sorted(fetch_all_rows("crm_target_prices"), key=lambda r: (safe_str(r.get("date")), to_float(r.get("id"))), reverse=True)
+        q = search_box("md_tgt_q", "Tìm mã / tên / khách…")
+        if q: rows = [r for r in rows if norm_key(q) in norm_key(" ".join(safe_str(r.get(k)) for k in TG))]
+        shown = rows[:500]
+        st.caption(f"Nhập tay: gõ thêm dòng cuối bảng (Khách để trống = giá chung) → 💾 Lưu. {len(rows):,} dòng" + (" · hiện 500 dòng mới nhất, gõ 🔍 để tìm" if len(rows) > 500 else ""))
+        df = pd.DataFrame([{"id": r.get("id"), **{v: r.get(k) for k, v in TG.items()}} for r in shown], columns=["id", *TG.values()])
+        df["SL"] = pd.to_numeric(df["SL"], errors="coerce"); df["Giá target (VND)"] = pd.to_numeric(df["Giá target (VND)"], errors="coerce")
+        shorts = sorted({safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers") if safe_str(c.get("short_name"))})
+        ver = st.session_state.get("ver_tgt", 0)
+        ed = st.data_editor(df, hide_index=True, width="stretch", num_rows="dynamic", key=f"ed_tgt_{ver}", column_order=list(TG.values()),
+                            column_config={"Khách": st.column_config.SelectboxColumn(options=[""] + shorts),
+                                           "SL": st.column_config.NumberColumn(min_value=0, format="localized"),
+                                           "Giá target (VND)": st.column_config.NumberColumn(min_value=0, format="localized"),
+                                           "Nguồn": st.column_config.TextColumn(disabled=True)})
+        keep = {int(x) for x in ed["id"].dropna()}
+        gone = [int(x) for x in df["id"].dropna() if int(x) not in keep]
+        bar = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
+        ok = del_ok("tgt", len(gone), "dòng giá target")
+        if bar.button("💾 Lưu", key="tgt_save", type="primary") and del_pass(ok):
+            old = {int(r["id"]): r for r in df.to_dict("records") if pd.notna(r["id"])}
+            def rec(r):
+                qty = to_float(r.get("SL")) or 1.0
+                d = {k: (safe_str(r.get(v)) if k not in ("qty", "unit_price") else to_float(r.get(v))) for k, v in TG.items() if k != "quote_no"}
+                return dict(d, qty=qty, total_price_vnd=round(qty * d["unit_price"]))
+            new, n_upd, bad = [], 0, 0
+            for r in ed.to_dict("records"):
+                if not (safe_str(r.get("Mã hàng")) or safe_str(r.get("Tên hàng"))) or to_float(r.get("Giá target (VND)")) <= 0:
+                    bad += pd.isna(r.get("id")) and any(safe_str(r.get(v)) for v in TG.values()); continue
+                if pd.isna(r.get("id")):
+                    new.append(dict(rec(r), history_id="TGT-TAY", quote_no="NHẬP TAY", date=safe_str(r.get("Ngày")) or datetime.now().strftime("%Y-%m-%d"),
+                                    created_by=CURRENT_USER.get("username", "")))
+                elif any(safe_str(r.get(v)) != safe_str(old[int(r["id"])].get(v)) for v in TG.values()):
+                    db_update("crm_target_prices", rec(r), "id", int(r["id"])); n_upd += 1
+            if new: db_insert("crm_target_prices", new)
+            for k in range(0, len(gone), 200): supabase.table("crm_target_prices").delete().in_("id", gone[k:k + 200]).execute()
+            st.session_state["ver_tgt"] = ver + 1
+            st.session_state["_msg_tg"] = f"✅ Giá target: thêm {len(new)}, sửa {n_upd}, xoá {len(gone)} dòng" + (f" · bỏ {bad} dòng thiếu mã/tên hoặc giá" if bad else "") + "."
+            rerun_local(st)
+        if rows:
+            bar.download_button("⬇ Xuất Excel", lambda: xlsx_bytes({"GIA_TARGET": pd.DataFrame([{v: r.get(k) for k, v in TG.items()} for r in rows])}),
+                                "GIA_TARGET.xlsx", key="tgt_xlsx")
 
     # ------------------------------------------------------------------ BÁO GIÁ PHÁP NHÂN (file đã làm) -> LỊCH SỬ + FORM (user 25/10)
     def render_entity_quote_import():
@@ -837,6 +891,13 @@ def render(
             render_price_history_import()
             st.divider(); render_entity_quote_import()
         else: st.info("🔒 Tab này chứa giá bán đã báo – vai trò của bạn không được xem.")
+    elif mode == "targets":
+        if can("see_price"):
+            with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
+                reset_box("md_tgt", "toàn bộ giá target", [("crm_target_prices", None)])
+            render_price_history_import(target=True)
+            st.divider(); render_target_table()
+        else: st.info("🔒 Tab này chứa giá target – vai trò của bạn không được xem.")
     if mode != "import":
         return
     tmisa, tt, ti = st.tabs(["Tồn kho MISA", "Template báo giá", "Import data (forwarder/HS)"])
