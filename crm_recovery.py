@@ -12,9 +12,9 @@ ROOTS = {
     'documents': ('crm_documents','crm_payments','crm_supplier_payments'),
     'projects': ('crm_projects',),
     'delivery': ('crm_repair_jobs','crm_delivery_logs'),
-    'master': ('crm_customers','crm_suppliers','crm_items','crm_item_aliases','crm_misa_stock','crm_templates','crm_import_data'),
+    'master': ('crm_customers','crm_suppliers','crm_items','crm_item_aliases','crm_misa_stock','crm_templates','crm_import_data','crm_target_prices'),
     'md_sku': ('crm_items','crm_item_aliases'), 'md_misa': ('crm_misa_stock',),
-    'md_tmpl': ('crm_templates',), 'md_imp': ('crm_import_data',), 'md_gia': ('crm_quotations_log',),
+    'md_tmpl': ('crm_templates',), 'md_imp': ('crm_import_data',), 'md_gia': ('crm_quotations_log',), 'md_tgt': ('crm_target_prices',),
 }
 # (parent, child, paired fields, child-only discriminator). Names are literal,
 # punctuation is significant, and customer/partner is always part of PO identity.
