@@ -554,8 +554,9 @@ def _render():
         st.session_state.setdefault("_q_sim", {})[sim_line_key(code, name, specs)] = cands
         return (warning + " | " if warning else "") + f"🔎 Giống kho {cands[0]['score'] * 100:.0f}% – xác nhận"
 
-    def sim_line_key(code, name, specs):
-        return "|".join(norm_key(v) for v in (code, name, specs))
+    def sim_line_key(code, name, specs):   # 01/12: bỏ dòng tiếng Anh tự thêm -> quyết định đã chọn cho dòng vẫn khớp
+        from erp_item_en import split_bi
+        return "|".join(norm_key(v) for v in (code, split_bi(safe_str(name))[0], specs))
 
     def _cheapest(cands):
         def cost(c):
@@ -2017,6 +2018,12 @@ def _render():
         for col in QUOTE_SHEET_LABELS:
             if col not in _qd.columns: _qd[col] = None
         customs_fill(_qd)   # English name for customs: ô trống lấy từ bảng gốc theo mã hàng
+        import erp_item_en   # 01/12: Item name chỉ tiếng Việt (có mã) -> thêm dòng tiếng Anh (Kho/Lịch sử BG/tên HQ/từ điển, không trả phí)
+        _bm, _bi_v = _app_memo("item_en"), tuple(_shared()["ver"][t] for t in ("crm_purchases", "crm_quotations_log", "crm_items"))
+        if _bm.get("v") != _bi_v or time.time() - _bm.get("t", 0) > 600:
+            _bm.update(v=_bi_v, t=time.time(), idx=erp_item_en.index_names([*fetch_all_rows("crm_purchases"), *fetch_all_rows("crm_quotations_log"), *fetch_all_rows("crm_items")]))
+        erp_item_en.bilingual_fill(_qd, customs_of=customs_name_of, done=st.session_state.setdefault("_q_bi_done", set()),
+                                   learned=_bm["idx"][0], by_code=_bm["idx"][1])
         if "Leadtime" in st.session_state.quote_df.columns:      # ô trống (bản nháp / BG cũ) -> mặc định 2-4WKS
             st.session_state.quote_df["Leadtime"] = st.session_state.quote_df["Leadtime"].apply(lambda v: safe_str(v) if safe_str(v) not in ("", "None", "nan") else LEADTIME_DEFAULT)
         for _k, _col in _line_cost_inputs.items():
