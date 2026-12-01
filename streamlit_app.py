@@ -4289,6 +4289,40 @@ def price_history_index(logs, customer, exclude_quote=""):
     for k in idx: idx[k].sort(key=lambda v: (v["date"], v["quote_no"]), reverse=True)
     return idx
 
+TARGET_TABLE = "crm_target_prices"   # 01/12 Master data › GIÁ TARGET (upload / nhập tay)
+
+def target_price_records(sheets, cust_map, existing, batch_id):
+    """Như price_history_records (giữ nguyên hàm tài chính đó) cho GIÁ TARGET: tên không ghép khách = giá chung (customer '')."""
+    ALL = "\x00*"
+    recs, n_dup, _ = price_history_records(sheets, {k: v or ALL for k, v in cust_map.items()},
+                                           [dict(r, customer=safe_str(r.get("customer")) or ALL) for r in existing], batch_id)
+    for r in recs:
+        if r["customer"] == ALL: r["customer"] = ""
+        if r["quote_no"] == "GIÁ CŨ": r["quote_no"] = "GIÁ TARGET"
+    return recs, n_dup, 0
+
+def target_price_index(rows, customer):
+    """Giá target cho 1 khách: dòng của khách trước, rồi dòng chung (để trống khách). Khóa như giá cũ (SKU / mã / tên+quy cách)."""
+    c = safe_str(customer).lower()
+    idx = price_history_index([dict(r, customer=customer) for r in rows if not safe_str(r.get("customer"))], customer)
+    for k, v in price_history_index([r for r in rows if safe_str(r.get("customer")).lower() == c], customer).items():
+        idx[k] = v + idx.get(k, [])
+    return idx
+
+def fill_target_prices(df, customer, done):
+    """Điền ô 'Giá target (VND)' còn trống của báo giá theo GIÁ TARGET đã nhập. done: khóa đã điền 1 lần (xoá tay không tự điền lại). Trả số dòng."""
+    rows = fetch_all_rows(TARGET_TABLE) if customer and not df.empty else []
+    if not rows: return 0
+    idx, n = target_price_index(rows, customer), 0
+    for i, r in zip(df.index, df.to_dict("records")):
+        k, h = find_old_price(idx, r)
+        if not h or parse_number(r.get(TARGET_PRICE_COL), 0) > 0: continue
+        dk = (safe_str(customer).lower(), k, h[0]["price"])
+        if dk in done: continue
+        if TARGET_PRICE_COL not in df: df[TARGET_PRICE_COL] = None
+        df.at[i, TARGET_PRICE_COL] = h[0]["price"]; done.add(dk); n += 1
+    return n
+
 QUOTE_TOTAL_KEYS = ("total", "subtotal", "tongcong", "tong", "grandtotal", "tongtien", "cong")
 def quote_line_junk(r):
     """Dòng không phải hàng (Total cuối file RFQ / dòng trắng): không mã, tên, quy cách – hoặc nhãn Total mà không có giá."""
@@ -5106,7 +5140,7 @@ PREFETCH_SEED = {k: tuple(v.split()) for k, v in {
     'Hóa đơn & Chứng từ': 'crm_customers crm_customs_decl crm_documents crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
     'Chi phí': 'crm_customers crm_customs_decl crm_customs_valuation_lines crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
     'Kho hàng': 'crm_customs_decl crm_payments crm_po_follow crm_purchases crm_receipts crm_sales_assignments crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
-    'Master data': 'crm_code_registry crm_customers crm_customs_decl crm_import_data crm_item_aliases crm_items crm_payments crm_po_follow crm_purchases crm_quotations_log crm_receipts crm_sales_assignments crm_shared_history crm_stock_counts crm_stock_moves crm_supplier_payments crm_suppliers crm_templates crm_tracking db_customer_orders db_supplier_orders',
+    'Master data': 'crm_code_registry crm_customers crm_customs_decl crm_import_data crm_item_aliases crm_items crm_payments crm_po_follow crm_purchases crm_quotations_log crm_receipts crm_sales_assignments crm_shared_history crm_stock_counts crm_stock_moves crm_supplier_payments crm_suppliers crm_target_prices crm_templates crm_tracking db_customer_orders db_supplier_orders',
     'Issue': 'crm_cost_adjustments crm_cost_recognition crm_customers crm_customs_decl crm_customs_valuation_lines crm_issues crm_payments crm_po_archive crm_po_follow crm_purchases crm_quotations_log crm_quote_outcomes crm_receipts crm_sales_assignments crm_settings crm_shared_history crm_supplier_payments crm_tracking db_customer_orders db_supplier_orders',
     'Người dùng': 'crm_customs_decl crm_payments crm_po_follow crm_receipts crm_sales_assignments crm_settings crm_shared_history crm_supplier_payments crm_tracking db_supplier_orders'}.items()}
 
@@ -16343,6 +16377,7 @@ for _ in _page_slot("Master data"):
         plan_quote_save=plan_quote_save,
         po_customer_identity=po_customer_identity,
         price_history_records=price_history_records,
+        target_price_records=target_price_records,
         re=re,
         read_code_file=read_code_file,
         read_entity_quote_file=read_entity_quote_file,

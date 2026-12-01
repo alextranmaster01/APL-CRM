@@ -242,6 +242,8 @@ DATA_CHANGES_20261106 = {
     "filter_quote_hist",
     # 28/11 anh Alex duyệt A+B+C: 🔍 chung gọn, lọc tại tab, mỗi lúc 1 màn (erp_search_view.py, tests/test_search_view.py)
     "search_box", "_gs_open_record", "render_gsearch_results", "gs_show_list", "gs_mode", "_gs_view_row",
+    # 01/12 anh Alex: Master data › GIÁ TARGET (bảng crm_target_prices) + Báo giá tự khớp giá target (tests/test_gia_target.py)
+    "target_price_records", "target_price_index", "fill_target_prices",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
