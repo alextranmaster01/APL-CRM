@@ -3189,12 +3189,17 @@ def prj_next_code(existing, today):
     nums = [int(c[len(pre):]) for c in map(safe_str, existing) if c.upper().startswith(pre) and c[len(pre):].isdigit()]
     return f"{pre}{(max(nums) + 1) if nums else 1:02d}"
 
+def num_text(v):
+    """Số -> chữ đọc lại đúng bằng parse_number: 9500000 -> '9,500,000', 12.5 -> '12.5' (không bao giờ ra '9.5e+06')."""
+    f = parse_number(v, 0.0)
+    return f"{f:,.0f}" if f.is_integer() else f"{f:,.6f}".rstrip("0").rstrip(".")
+
 def diff_rows(old_rows, new_rows, cols, id_col="id"):
     """Bảng sửa kiểu Excel -> lưu TỪNG DÒNG: (thêm mới, [(id, payload)] sửa, [id] xoá). Dòng trống bỏ qua; số 1 và 1.0 coi là như nhau."""
     def norm(v):
         if v is None or (isinstance(v, float) and v != v): return ""
         if hasattr(v, "isoformat"): return v.isoformat()[:10]
-        if isinstance(v, (int, float)): return f"{float(v):g}"
+        if isinstance(v, (int, float)): return num_text(v)   # :g làm tròn 6 chữ số -> sửa 12,345,678 thành 12,345,679 không được lưu
         return safe_str(v)
     old = {r.get(id_col): r for r in old_rows if r.get(id_col) is not None}
     ins, upd, seen = [], [], set()
