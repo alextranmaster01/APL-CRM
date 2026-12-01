@@ -1518,8 +1518,12 @@ def _render():
                                 help="Bật: thêm cột Nego price (giá sau giảm) ngay sau Unit price. Thành tiền, lãi, PO tính theo Nego; dòng để trống Nego = theo Unit price.")
         target_on = False
         if "TARGET_TYPE_COL" in globals():
+            # 01/12 anh Alex: RFQ nhiều item -> tự khớp GIÁ TARGET (Master data) vào ô Giá target còn trống, khớp được thì tự bật cột
+            if cust_name and fill_target_prices(st.session_state.quote_df, cust_name, st.session_state.setdefault("_q_tgt_done", set())):
+                st.session_state["q_target_on"] = True
+                st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
             target_on = quote_options.toggle("Giá target", key="q_target_on",
-                                      help="Bật để nhập giá target nội bộ và lưu để tra trong Kho hàng. Tắt để ẩn cột, giá đã nhập vẫn được giữ.")
+                                      help="Bật để nhập giá target nội bộ và lưu để tra trong Kho hàng. Dòng khớp Master data › Giá target tự điền. Tắt để ẩn cột, giá đã nhập vẫn được giữ.")
         quote_options.toggle(PO_REPLACEMENT_COL, key="q_show_replacement",
                       help="Hiện cột mã thay thế dùng khi tạo PO nhà cung cấp. Tắt để ẩn cột và giữ mã đã nhập.")
         params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on), image=bool(image_on), target_on=target_on)
