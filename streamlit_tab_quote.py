@@ -1043,7 +1043,7 @@ def _render():
                             _cost_labels = {"AP price(VND)": "AP → GAP (VND)", "Ship/dòng": "Vận chuyển (VND)"}
                             # Text inputs accept VN separators/decimal commas; preview uses existing local_parse_money.
                             for _money_col in _cost_fields:
-                                _cost_grid[_money_col] = _cost_grid[_money_col].map(lambda v: f"{float(v):g}")
+                                _cost_grid[_money_col] = _cost_grid[_money_col].map(num_text)   # 01/12: KHÔNG dùng :g (9500000 -> "9.5e+06" -> đọc lại thành 9)
                             _cost_live = st.data_editor(_cost_grid, hide_index=True, width="stretch",
                                 key=f"qh_cost_{sel_quote_hist}", disabled=["No", "Item name"],
                                 column_config={c: st.column_config.TextColumn(_cost_labels.get(c, c), help="Nhập số / %, ví dụ 5 hoặc 1.500.000") for c in _cost_fields},
