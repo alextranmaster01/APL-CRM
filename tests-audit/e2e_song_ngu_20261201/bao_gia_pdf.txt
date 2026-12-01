@@ -1,0 +1,22 @@
+QUOTATION / BẢNG BÁO GIÁ
+Khách hAJAX
+Số báo gBG-SN-01
+Ngày: 01/12/2026
+Loại: Hàng mới
+
+No     Item code            Item name                           Specs             Q'ty       Unit price (VND)       Amount (VND)        Leadtime
+
+
+1      SN-01                Động cơ servo MR-J4 400W            400W                     1              1,500,000           1,500,000 2-4WKS
+                            Servo motor MR-J4 400W
+
+2      SN-02                Gioăng cao su                       VR-20                    1              1,500,000           1,500,000 2-4WKS
+                            V-ring
+
+3      SN-03                Router Vcut machine                 AP-500D                  1              1,500,000           1,500,000 2-4WKS
+
+                                                                          TOTAL          3                                  4,500,000
+
+Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT). / Prices exclude VAT.
+Bảo hành / Warranty: 12 tháng (12 months)
+
