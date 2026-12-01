@@ -16,7 +16,7 @@ def _env(rows):
     src = [ast.get_source_segment(APP, n) for n in tree.body
            if (isinstance(n, ast.FunctionDef) and n.name in NAMES)
            or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in consts for t in n.targets))]
-    g = {"re": re, "json": json, "pd": pd, "np": np, "_app_memo": lambda k: {}, "TARGET_PRICE_COL": "Giá target (VND)", "TARGET_TABLE": "crm_target_prices",
+    g = {"re": re, "json": json, "pd": pd, "np": np, "_app_memo": lambda k: {}, "TARGET_PRICE_COL": "Giá target (USD)", "TARGET_TABLE": "crm_target_prices",
          "fetch_all_rows": lambda t: [dict(r) for r in rows] if t == "crm_target_prices" else []}
     exec("\n\n".join(src), g)
     return g
@@ -43,11 +43,11 @@ def test_rfq_nhieu_item_tu_khop_gia_target():
     df = pd.DataFrame([{"Item code": "6ES7214", "Item name": "PLC", "Specs": ""},          # mã viết khác dấu vẫn khớp, giá của khách trước giá chung
                        {"Item code": "", "Item name": "Van điện từ", "Specs": "SY5120"},   # khớp tên + quy cách, giá chung
                        {"Item code": "ZZ9", "Item name": "", "Specs": ""},                 # giá của khách khác -> không khớp
-                       {"Item code": "Q1", "Item name": "Đã có", "Specs": "", "Giá target (VND)": 7}])
+                       {"Item code": "Q1", "Item name": "Đã có", "Specs": "", "Giá target (USD)": 7}])
     done = set()
     assert g["fill_target_prices"](df, "AN", done) == 2
-    assert list(df["Giá target (VND)"].iloc[:2]) == [900, 300] and pd.isna(df["Giá target (VND)"].iloc[2]) and df["Giá target (VND)"].iloc[3] == 7
-    df.at[0, "Giá target (VND)"] = None                     # người dùng xoá tay -> không tự điền lại
+    assert list(df["Giá target (USD)"].iloc[:2]) == [900, 300] and pd.isna(df["Giá target (USD)"].iloc[2]) and df["Giá target (USD)"].iloc[3] == 7
+    df.at[0, "Giá target (USD)"] = None                     # người dùng xoá tay -> không tự điền lại
     assert g["fill_target_prices"](df, "AN", done) == 0
 
 

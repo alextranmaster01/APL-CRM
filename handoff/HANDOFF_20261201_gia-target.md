@@ -21,4 +21,5 @@ tests/test_gia_target.py; full 4.356 (staging) / 4.362 (main) pass. App staging 
 ## Lưu ý
 - Excel: ô Khách trống lấy theo dòng trên (như Giá cũ, ô gộp). Muốn giá chung: bỏ cột Khách hoặc ghép "— giá chung —".
 - Ô Giá target trống hiện chữ "None" trên lưới Báo giá (có từ trước, không do thay đổi này).
+- 01/12 chiều: đổi đơn vị giá target VND -> USD (TARGET_PRICE_COL = "Giá target (USD)", định dạng $ 2 số lẻ; cột DB vẫn tên total_price_vnd nhưng giá trị USD). Master data: khách trống hiện "(giá chung)". PR #504 staging/#505 main.
 - Dữ liệu test TGT-CLAUDE-* (4 dòng crm_target_prices staging) chưa xoá được (SQL xoá cần anh xác nhận).
