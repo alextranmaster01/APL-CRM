@@ -4299,6 +4299,7 @@ def target_price_records(sheets, cust_map, existing, batch_id):
     for r in recs:
         if r["customer"] == ALL: r["customer"] = ""
         if r["quote_no"] == "GIÁ CŨ": r["quote_no"] = "GIÁ TARGET"
+        r["total_price_vnd"] = round(r["unit_price"] * r["qty"], 2)   # giá target là USD: giữ 2 số lẻ (cột tên cũ)
     return recs, n_dup, 0
 
 def target_price_index(rows, customer):
@@ -4310,7 +4311,7 @@ def target_price_index(rows, customer):
     return idx
 
 def fill_target_prices(df, customer, done):
-    """Điền ô 'Giá target (VND)' còn trống của báo giá theo GIÁ TARGET đã nhập. done: khóa đã điền 1 lần (xoá tay không tự điền lại). Trả số dòng."""
+    """Điền ô 'Giá target (USD)' còn trống của báo giá theo GIÁ TARGET đã nhập. done: khóa đã điền 1 lần (xoá tay không tự điền lại). Trả số dòng."""
     rows = fetch_all_rows(TARGET_TABLE) if customer and not df.empty else []
     if not rows: return 0
     idx, n = target_price_index(rows, customer), 0
@@ -6881,7 +6882,7 @@ def quote_item_key(code, name="", specs=""):
     return norm_key(code) or (norm_key(name) + "|" + norm_key(specs))
 
 TARGET_TYPE_COL = "Loại giá target"
-TARGET_PRICE_COL = "Giá target (VND)"
+TARGET_PRICE_COL = "Giá target (USD)"   # 01/12 anh Alex: giá target tính bằng USD (bản lưu không có giá target VND)
 TARGET_PRICE_TYPES = ("Giá mua mới", "Giá đang sửa")
 
 
@@ -6954,7 +6955,7 @@ def render_quote_target_prices(search):
                 prices.setdefault(kind, price)
         if not prices:
             prices = by_item.get((customer, specs, "name", norm_key(row.get("item_name"))), {})
-        return " · ".join(f"{kind}: {fmt_num(prices[kind])} VND" for kind in TARGET_PRICE_TYPES if kind in prices)
+        return " · ".join(f"{kind}: {prices[kind]:,.2f} USD" for kind in TARGET_PRICE_TYPES if kind in prices)
 
     return for_stock
 

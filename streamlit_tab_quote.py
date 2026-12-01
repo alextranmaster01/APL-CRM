@@ -2420,7 +2420,7 @@ def _render():
         if target_columns and params.get("target_on"):
             col_cfg[TARGET_TYPE_COL] = pick_col(TARGET_TYPE_COL, TARGET_PRICE_TYPES, width=150)
             df_display[TARGET_PRICE_COL] = df_display[TARGET_PRICE_COL].map(lambda v: parse_number(v, None)).astype(float)
-            col_cfg[TARGET_PRICE_COL] = st.column_config.NumberColumn(TARGET_PRICE_COL, width=150, min_value=1, format="localized")
+            col_cfg[TARGET_PRICE_COL] = st.column_config.NumberColumn(TARGET_PRICE_COL, width=150, min_value=0, step=0.01, format="dollar")
         col_cfg["Supplier"] = pick_col(table_labels.get("Supplier", "Supplier"), _sup_opts, width=widths.get("Supplier", 160),
                                        help="Tên Excel khác hoa thường / NCC mới: nút 📋 Dán cả cột. Gán nhiều dòng: tick dòng → ô 'NCC cho dòng đã chọn'")
         # All editable numeric cells are text-capable to accept Excel-like formulas.
