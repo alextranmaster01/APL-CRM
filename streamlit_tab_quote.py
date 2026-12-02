@@ -860,7 +860,7 @@ def _render():
                         import re
                         srv = get_drive_service()
                         if not srv:
-                            return None, [], "Chưa kết nối Google Drive."
+                            return None, [], "Chưa kết nối Google Drive.", None
                         def list_all(query, fields):
                             result, token = [], None
                             while True:
@@ -878,8 +878,10 @@ def _render():
                         try:
                             roots = child(ROOT_FOLDER_ID, "QUOTATION_HISTORY")
                             customers = {x["id"] for root in roots for x in child(root["id"], customer)}
-                            prefix = f"QUOTE_{safe_fname(number)}_{safe_fname(customer)}_"
-                            pattern = re.compile(re.escape(prefix) + r"[0-9]+[.](xlsx|pdf)$")
+                            prefix = f"QUOTE_{safe_fname(number)}_{safe_fname(customer)}"
+                            pattern = re.compile(re.escape(prefix) + r"(?:_[0-9]+)?[.](xlsx|pdf)$", re.IGNORECASE)
+                            related = re.compile(r"(?:QUOTE|HIST|CONFIG)_" + re.escape(f"{safe_fname(number)}_{safe_fname(customer)}") + r"(?:_[0-9]+)?[.][^.]+$", re.IGNORECASE)
+                            exact_folders = set()
                             matched = []
                             def folders(parent):
                                 return list_all(f"'{drive_q(parent)}' in parents and "
@@ -887,27 +889,31 @@ def _render():
                             for customer_id in customers:
                                 for year in folders(customer_id):
                                     for month in folders(year["id"]):
-                                        # Read both legacy monthly files and the new per-quotation folder.
-                                        parents = [month["id"]] + [f["id"] for f in child(month["id"], safe_fname(number))]
+                                        # Only exact quotation folders may be opened, never a month.
+                                        parents = [f["id"] for f in child(month["id"], safe_fname(number))]
                                         for parent in parents:
                                             files = list_all(f"'{drive_q(parent)}' in parents and trashed=false",
                                                              "id,name,webViewLink")
                                             for file in files:
+                                                if related.fullmatch(file.get("name", "")):
+                                                    exact_folders.add(parent)
                                                 if pattern.fullmatch(file.get("name", "")):
                                                     matched.append((parent, file))
-                            return customers, matched, ""
+                            if len(exact_folders) > 1:
+                                return customers, [], "Có nhiều folder chứa cùng số báo giá. Cần đối soát trước khi mở.", None
+                            return customers, matched, "", next(iter(exact_folders), None)
                         except Exception as exc:
                             import logging
                             logging.getLogger(__name__).exception("Quotation history Drive lookup failed")
                             status = getattr(getattr(exc, "resp", None), "status", None)
                             detail = f"HTTP {status}" if status else type(exc).__name__
-                            return None, [], f"Không đọc được Google Drive ({detail}). Kiểm tra kết nối rồi thử lại."
-                    _history_drive_key = ("_qh_drive_files_v3", sel_quote_hist)
+                            return None, [], f"Không đọc được Google Drive ({detail}). Kiểm tra kết nối rồi thử lại.", None
+                    _history_drive_key = ("_qh_drive_files_v4_exact", sel_quote_hist)
                     if st.session_state.get("_qh_drive_current") != _history_drive_key:
                         with st.spinner("Đang tìm file báo giá đã lưu…"):
                             st.session_state["_qh_drive_result"] = _history_drive_files(_sel_quote_customer, _sel_quote_no)
                         st.session_state["_qh_drive_current"] = _history_drive_key
-                    _drive_customers, _drive_matches, _drive_error = st.session_state["_qh_drive_result"]
+                    _drive_customers, _drive_matches, _drive_error, _exact_folder_id = st.session_state["_qh_drive_result"]
                     _qh_detail_info = st.container(border=True, key="qh_compact_summary")
                     _qh_info_left, _drive_bar = _qh_detail_info.columns(2, gap="medium", vertical_alignment="top")
                     _q_tl_box = _qh_info_left.container()
@@ -917,17 +923,24 @@ def _render():
                     if _drive_error:
                         _drive_bar.caption(_drive_error)
                     elif not _drive_matches:
-                        _drive_bar.caption("Chưa tìm thấy file Excel/PDF đã xuất của đúng báo giá này trên Google Drive." if _drive_customers else "Không tìm thấy thư mục khách hàng trong QUOTATION_HISTORY của môi trường này.")
+                        if _exact_folder_id:
+                            _drive_bar.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_exact_folder_id}", use_container_width=True)
+                            _drive_bar.caption("Folder báo giá có dữ liệu lịch sử nhưng chưa có file Excel/PDF xuất.")
+                        else:
+                            _drive_bar.caption("Chưa tìm thấy folder chứa đúng số báo giá này." if _drive_customers else "Không tìm thấy thư mục khách hàng trong QUOTATION_HISTORY của môi trường này.")
                     else:
                         _drive_batches = {}
                         for _drive_parent, _drive_file in _drive_matches:
                             _drive_batches.setdefault((_drive_parent, _drive_file["name"].rsplit(".", 1)[0]), {})[_drive_file["name"].rsplit(".", 1)[1]] = _drive_file
-                        _drive_options = sorted(_drive_batches, key=lambda v: int(v[1].rsplit("_", 1)[1]), reverse=True)
+                        def _export_timestamp(v):
+                            suffix = v[1].rsplit("_", 1)[-1]
+                            return int(suffix) if suffix.isdigit() else 0
+                        _drive_options = sorted(_drive_batches, key=_export_timestamp, reverse=True)
                         _drive_choice = _qh_drive_select.selectbox(
                             "File báo giá đã xuất", _drive_options, format_func=lambda v: v[1], label_visibility="collapsed",
                             key=f"qh_drive_export_{sel_quote_hist}")
                         _drive_folder, _drive_excel, _drive_pdf, _drive_refresh = _qh_drive_buttons.columns([2, 2, 2, 0.7], gap="small", vertical_alignment="center")
-                        _drive_folder.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_drive_choice[0]}", use_container_width=True)
+                        _drive_folder.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_exact_folder_id}", use_container_width=True)
                         for _drive_col, _drive_ext, _drive_label in ((_drive_excel, "xlsx", "📥 Excel"), (_drive_pdf, "pdf", "📄 PDF")):
                             _drive_doc = _drive_batches[_drive_choice].get(_drive_ext)
                             if _drive_doc:
