@@ -662,8 +662,200 @@ def _render():
         def _render_history_search():
             c_src1, c_src2 = st.columns(2)
             search_kw = c_src1.text_input("Nhập từ khóa", help="Tìm kiếm trong lịch sử")
+            def lookup_item_lines(raw_rows):
+                """raw_rows: list các dòng (list ô). Trả về (DataFrame chuẩn, thông tin header)."""
+                def code_cols(row, used):
+                    """Mọi cột mã khác: 'HEV CODE', 'IMV CODE', 'Customer P/N', 'Mã KH'... (giữ nguyên tên cột làm nhãn)."""
+                    out = []
+                    for i, c in enumerate(row):
+                        k = norm_key(c)
+                        if i in used or not k: continue
+                        if k.endswith(("code", "pn", "partno")) or k == "itemcode2" or safe_str(c).strip().lower().startswith("mã"):   # không bắt 'Maker', 'Material'
+                            out.append((i, safe_str(c).replace("\n", " ").strip()))
+                    return out
+                hdr_idx, hmap, extra = None, {}, []
+                for i, row in enumerate(raw_rows[:40]):
+                    m = _map_header_row(row)
+                    ex = code_cols(row, set(m.values()))
+                    if "code" not in m and ex: m["code"] = ex[0][0]                 # không có cột 'Item code' -> lấy cột mã đầu tiên (vd HEV CODE)
+                    if ("code" in m or "name" in m or "specs" in m):
+                        hdr_idx, hmap = i, m
+                        main_lbl = safe_str(row[m["code"]]).replace("\n", " ").strip() if "code" in m else ""
+                        extra = [(j, lbl) for j, lbl in code_cols(row, set(m.values()))]
+                        if main_lbl: extra = [(m["code"], main_lbl)] + extra
+                        break
+                if hdr_idx is None: return pd.DataFrame(), {}
+                # Specs = Part number (user 24/10): cột Part No / P/N chưa dùng làm Specs -> đưa vào Specs (vẫn giữ làm mã nếu không có cột mã khác)
+                PN_KEYS = ("partnumber", "partno", "partnum", "pn")
+                hrow = raw_rows[hdr_idx]
+                pn_col = None if "specs" in hmap else next((j for j, c in enumerate(hrow) if norm_key(c) in PN_KEYS or norm_key(re.sub(r"\(.*?\)", "", safe_str(c))) in PN_KEYS), None)
+                out = []
+                for row_number, row in enumerate(raw_rows[hdr_idx + 1:], hdr_idx + 2):
+                    get = lambda f: safe_str(row[hmap[f]]) if f in hmap and hmap[f] < len(row) else ""
+                    num = lambda f: to_float(row[hmap[f]]) if f in hmap and hmap[f] < len(row) else 0.0   # ô số Excel giữ nguyên (1.125 ≠ 1125)
+                    code, name, specs = get("code"), get("name"), get("specs")
+                    if pn_col is not None and pn_col < len(row) and not specs: specs = safe_str(row[pn_col])
+                    codes = {lbl: safe_str(row[j]) for j, lbl in extra if j < len(row) and safe_str(row[j])}
+                    if any(norm_key(x).startswith(("total", "grandtotal", "tongcong")) for x in row) and not num("qty") and not specs: break   # dòng TOTAL -> hết bảng hàng
+                    if not (code or name or specs or codes): continue          # dòng tổng / dòng trống / chữ ký
+                    if all(norm_key(x) in HDR_WORDS for x in (code, name, specs) if x): continue      # tiêu đề bảng lặp lại (sang trang)
+                    if any(_norm_header(x) in ("total", "tongcong", "tong", "subtotal", "grandtotal", "vat", "cong")
+                           or _norm_header(x).startswith(("grandtotal", "subtotal", "tongcong")) for x in (code, name, specs)): continue
+                    qty, price, amt = num("qty"), num("unit_price"), num("amount")
+                    if is_terms_line(code, name, specs): continue
+                    if price == 0 and amt > 0 and qty > 0: price = round(amt / qty, 2)     # PO chỉ ghi Thành tiền
+                    out.append({"code": code, "name": name, "specs": specs, "qty": qty,
+                                "unit_price": price, "po_no": re.sub(r"^(số|so|no)\s*[:.]\s*", "", get("po_no"), flags=re.I).strip(),
+                                "customer": get("customer"), "leadtime": get("leadtime"), "po_date": get("po_date"), "codes": codes, "excel_row": row_number})
+                return pd.DataFrame(out), hmap
+
+            def quote_lookup_excel(file):
+                sheets = []
+                with pd.ExcelFile(file, engine="openpyxl") as workbook:
+                    for sheet in workbook.book.worksheets:
+                        if sheet.sheet_state != "visible":
+                            continue
+                        raw = workbook.parse(sheet.title, header=None, dtype=str, keep_default_na=False)
+                        lines, _ = lookup_item_lines(raw.values.tolist())
+                        if not lines.empty:
+                            sheets.append(lines.assign(sheet=sheet.title))
+                return pd.concat(sheets, ignore_index=True) if sheets else pd.DataFrame()
+
+            def quote_lookup_results(lines, history, orders, purchases, see_cost, see_price):
+                """Expand each Excel line into its quotation and customer PO history."""
+                from collections import defaultdict
+
+                def keys(codes, name, specs):
+                    for code in dict.fromkeys(map(norm_key, codes)):
+                        if code:
+                            yield ("code", code)
+                    if norm_key(name):
+                        yield ("name", norm_key(name), norm_key(specs))
+
+                def index(rows):
+                    found = defaultdict(dict)
+                    for position, row in enumerate(rows):
+                        codes = [row.get(field) for field in ("item_code", "cust_item_code", "sku", "hev_code", "imv_code")]
+                        for key in keys(codes, row.get("item_name"), row.get("specs")):
+                            found[key][position] = row
+                    return found
+
+                def matches(source, lookup_keys):
+                    found = {}
+                    for key in lookup_keys:
+                        found.update(source.get(key, {}))
+                    return list(found.items())
+
+                quotes_by_item, orders_by_item, buys_by_item = map(index, (history, orders, purchases))
+                results = []
+                for item in lines:
+                    code, name, specs = (item.get(key, "") for key in ("code", "name", "specs"))
+                    lookup_keys = list(keys([code, *item.get("codes", {}).values()], name, specs))
+                    code_keys = [key for key in lookup_keys if key[0] == "code"]
+                    lookup_keys = code_keys or lookup_keys
+                    quotes = sorted(matches(quotes_by_item, lookup_keys),
+                                    key=lambda pair: parse_date(pair[1].get("date")) or datetime.min.date(), reverse=True)
+                    po_rows = [(i, row) for i, row in matches(orders_by_item, lookup_keys)
+                               if safe_str(row.get("po_number") or row.get("po_no")) and safe_str(row.get("customer"))]
+                    buy_rows = [r for _, r in matches(buys_by_item, lookup_keys)
+                                if kho_buy_vnd(r) > 0 or to_float(r.get("buying_price_rmb")) > 0]
+                    latest = pick_latest_buy(buy_rows) if see_cost and buy_rows else {}
+                    base = {"Sheet": item.get("sheet"), "Dòng Excel": item.get("excel_row"),
+                            "Mã hàng Excel": code, "Tên hàng Excel": name, "Quy cách Excel": specs}
+                    if see_cost:
+                        base.update({"Giá mua kho (VND)": kho_buy_vnd(latest) or None,
+                                     "Giá mua kho (RMB)": to_float(latest.get("buying_price_rmb")) or None,
+                                     "Ngày giá mua kho": str(kho_row_date(latest) or "")})
+
+                    def append_result(status, quote=None, order=None):
+                        quote, order = quote or {}, order or {}
+                        result = {**base, "Trạng thái": status, "Mã hàng khớp": safe_str((quote or order or latest).get("item_code")),
+                                  "Khách hàng": safe_str((quote or order).get("customer")),
+                                  "Số báo giá": safe_str(quote.get("quote_no") or order.get("quote_ref")),
+                                  "Ngày báo giá": safe_str(quote.get("date")),
+                                  "Số PO khách": safe_str(order.get("po_number") or order.get("po_no")),
+                                  "Ngày PO": safe_str(order.get("order_date") or order.get("po_date"))}
+                        if see_cost:
+                            result.update({"Giá mua lưu trong báo giá (VND)": to_float(quote.get("buying_price_vnd")) or None,
+                                           "Giá mua lưu trong báo giá (RMB)": to_float(quote.get("buying_price_rmb")) or None})
+                        if see_price:
+                            result.update({"Giá báo khách (VND)": to_float(quote.get("unit_price")) if safe_str(quote.get("unit_price")) else None,
+                                           "Giá bán theo PO (VND)": to_float(order.get("unit_price")) if safe_str(order.get("unit_price")) else None})
+                        results.append(result)
+
+                    linked = set()
+                    for _, quote in quotes:
+                        quote_no = safe_str(quote.get("quote_no")).casefold()
+                        hits = [(i, po) for i, po in po_rows
+                                if quote_no and safe_str(po.get("quote_ref")).casefold() == quote_no
+                                and norm_key(po.get("customer")) == norm_key(quote.get("customer"))]
+                        if not hits:
+                            append_result("Đã báo giá", quote)
+                        for i, po in hits:
+                            append_result("Đã báo giá · có PO", quote, po)
+                            linked.add(i)
+                    for i, po in po_rows:
+                        if i not in linked:
+                            append_result("Có PO theo mã hàng" if code_keys else "Có PO theo tên và quy cách", order=po)
+                    if not quotes and not po_rows:
+                        append_result("Chỉ có giá mua kho" if latest else "Chưa có lịch sử phù hợp")
+                return pd.DataFrame(results)
+
+            def quote_lookup_workbook(results):
+                wb = Workbook()
+                ws = wb.active
+                ws.title = "Tra cứu báo giá"
+                ws.append(list(results.columns))
+                for row in results.astype(object).where(results.notna(), None).itertuples(index=False, name=None):
+                    ws.append(row)
+                    for cell in ws[ws.max_row]:
+                        if isinstance(cell.value, str):
+                            cell.data_type = "s"
+                ws.freeze_panes = "A2"
+                ws.auto_filter.ref = ws.dimensions
+                out = io.BytesIO()
+                wb.save(out)
+                return out.getvalue()
+
+            def clear_excel_lookup():
+                st.session_state.pop("_quote_excel_lookup", None)
+
             with c_src2.popover("Thao tác khác"):
-                up_src = st.file_uploader("Hoặc Import Excel kiểm tra", type=["xlsx"], key="src_up")
+                up_src = st.file_uploader("Tải Excel để đối chiếu lịch sử", type=["xlsx"], key="src_up",
+                                             on_change=clear_excel_lookup,
+                                             help="Dùng cột Mã hàng, Item Code, Part Number hoặc Tên hàng. Có thể bỏ cột số lượng.")
+            see_cost, see_price = can("see_cost"), can("see_price")
+            lookup_user = (CURRENT_USER["username"], see_cost, see_price)
+            if up_src and st.button("Đối chiếu Excel", key="quote_excel_lookup"):
+                clear_excel_lookup()
+                try:
+                    with st.spinner("Đang đối chiếu lịch sử báo giá, PO và giá mua…"):
+                        lines = quote_lookup_excel(io.BytesIO(up_src.getvalue()))
+                        if lines.empty:
+                            st.warning("Không tìm thấy dòng hàng. Kiểm tra tiêu đề Mã hàng, Item Code, Part Number hoặc Tên hàng.")
+                        else:
+                            tables = ["crm_quotations_log", "db_customer_orders"]
+                            if see_cost:
+                                tables.append("crm_purchases")
+                            sources = {table: fetch_all_rows(table) for table in tables}
+                            if all(table in _RUN_CACHE for table in tables):
+                                preview = quote_lookup_results(
+                                    lines.to_dict("records"), sources["crm_quotations_log"],
+                                    sources["db_customer_orders"], sources.get("crm_purchases", []), see_cost, see_price,
+                                )
+                                st.session_state["_quote_excel_lookup"] = (lookup_user, len(lines), preview)
+                except Exception as exc:
+                    st.error(f"Không thể đối chiếu Excel: {exc}")
+
+            saved_lookup = st.session_state.get("_quote_excel_lookup")
+            if up_src and saved_lookup and saved_lookup[0] == lookup_user:
+                _, line_count, preview = saved_lookup
+                st.caption(f"{line_count} dòng Excel · {len(preview)} dòng kết quả. Giá theo đơn vị. PO ghép với báo giá khi có đúng số tham chiếu.")
+                st.dataframe(preview, hide_index=True, width="stretch")
+                st.download_button("Xuất kết quả ra Excel", quote_lookup_workbook(preview),
+                                   file_name="tra_cuu_lich_su_bao_gia.xlsx",
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                   key="quote_excel_export", on_click="ignore")
 
             if st.button("Kiểm tra trạng thái"):
                 df_hist = load_data("crm_quotations_log")
@@ -700,26 +892,6 @@ def _render():
                             "Item Code": r['item_code'], "Info": item_map.get(clean_key(r['item_code']), ""),
                             "Unit Price": local_fmt_vnd(r['unit_price']), "Quote No": r['quote_no'], "PO No": po_map.get(key, "---")
                         })
-                if up_src:
-                    try:
-                        df_check = pd.read_excel(up_src, dtype=str).fillna("")
-                        cols_check = {clean_key(c): c for c in df_check.columns}
-                        for i, r in df_check.iterrows():
-                            code = ""
-                            for k, col in cols_check.items():
-                                if "code" in k: code = safe_str(r[col])
-                            match = pd.DataFrame()
-                            if not df_hist.empty and code: match = df_hist[df_hist['item_code'].str.contains(code, case=False, na=False)]
-                            if not match.empty:
-                                for _, m in match.iterrows():
-                                    key = f"{clean_key(m['customer'])}_{clean_key(m['item_code'])}"
-                                    results.append({
-                                        "Trạng thái": "✅ Đã báo giá", "Customer": m['customer'], "Date": m['date'],
-                                        "Item Code": m['item_code'], "Info": item_map.get(clean_key(m['item_code']), ""),
-                                        "Unit Price": local_fmt_vnd(m['unit_price']), "Quote No": m['quote_no'], "PO No": po_map.get(key, "---")
-                                    })
-                            else: results.append({"Trạng thái": "❌ Chưa báo giá", "Item Code": code, "Customer": "---", "Date": "---", "Unit Price": "---", "Quote No": "---", "PO No": "---"})
-                    except Exception as e: st.error(f"Lỗi file: {e}")
                 if results: st.dataframe(pd.DataFrame(results), width="stretch")
                 else: st.caption("Không tìm thấy kết quả.")
 
