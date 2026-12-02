@@ -887,12 +887,14 @@ def _render():
                             for customer_id in customers:
                                 for year in folders(customer_id):
                                     for month in folders(year["id"]):
-                                        parent = month["id"]
-                                        files = list_all(f"'{drive_q(parent)}' in parents and trashed=false",
-                                                         "id,name,webViewLink")
-                                        for file in files:
-                                            if pattern.fullmatch(file.get("name", "")):
-                                                matched.append((parent, file))
+                                        # Read both legacy monthly files and the new per-quotation folder.
+                                        parents = [month["id"]] + [f["id"] for f in child(month["id"], safe_fname(number))]
+                                        for parent in parents:
+                                            files = list_all(f"'{drive_q(parent)}' in parents and trashed=false",
+                                                             "id,name,webViewLink")
+                                            for file in files:
+                                                if pattern.fullmatch(file.get("name", "")):
+                                                    matched.append((parent, file))
                             return customers, matched, ""
                         except Exception as exc:
                             import logging
@@ -900,7 +902,7 @@ def _render():
                             status = getattr(getattr(exc, "resp", None), "status", None)
                             detail = f"HTTP {status}" if status else type(exc).__name__
                             return None, [], f"Không đọc được Google Drive ({detail}). Kiểm tra kết nối rồi thử lại."
-                    _history_drive_key = ("_qh_drive_files_v2", sel_quote_hist)
+                    _history_drive_key = ("_qh_drive_files_v3", sel_quote_hist)
                     if st.session_state.get("_qh_drive_current") != _history_drive_key:
                         with st.spinner("Đang tìm file báo giá đã lưu…"):
                             st.session_state["_qh_drive_result"] = _history_drive_files(_sel_quote_customer, _sel_quote_no)
@@ -2831,7 +2833,7 @@ def _render():
                     wb, how = build_quote_workbook(st.session_state.quote_df)
                     out = io.BytesIO(); wb.save(out); data_bytes = out.getvalue()
                     fname = f"QUOTE_{safe_fname(quote_no or 'NO')}_{safe_fname(cust_name)}_{int(time.time())}.xlsx"
-                    path_list = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper()]
+                    path_list = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper(), safe_fname(quote_no)]
                     lnk, _ = upload_to_drive_structured(io.BytesIO(data_bytes), path_list, fname)
                     st.success(f"✅ Đã xuất báo giá: {fname} (dùng {how})")
                     if not lnk: st.warning("⚠️ CHƯA lưu được lên Google Drive – bấm 📥 Tải File để giữ bản báo giá.")
@@ -3069,7 +3071,7 @@ def _render():
                     for c in required_cols_order:
                         if c not in df_save.columns: df_save[c] = ""
                     xlsx_buffer = io.BytesIO(); df_save[required_cols_order].to_excel(xlsx_buffer, index=False); xlsx_buffer.seek(0)
-                    path_list_hist = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper()]
+                    path_list_hist = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper(), safe_fname(save_no)]
                     lnk, _ = upload_to_drive_structured(xlsx_buffer, path_list_hist, f"HIST_{safe_fname(save_no)}_{safe_fname(cust_name)}_{int(time.time())}.xlsx")
                     st.session_state["_q_match_msg"] = (f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + "!"
                                + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "") + _q_stock_msg(_n_kho, _no_ncc)
