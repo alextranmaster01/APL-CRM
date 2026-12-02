@@ -72,7 +72,7 @@ def flow():
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
         quote_no='APL-APL20261116-1-20261116', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
-        target_columns=("Loại giá target", "Giá target (VND)"),
+        target_columns=("Loại giá target", "Giá target (USD)"),
         _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q, **kw: copy.deepcopy(db), db_insert=insert,
         _bump=Mock(), clear_data_cache=Mock(),
         customs_save=Mock(), learn_aliases=Mock(return_value=0), upload_to_drive_structured=upload,

@@ -246,6 +246,8 @@ DATA_CHANGES_20261106 = {
     "search_box", "_gs_open_record", "render_gsearch_results", "gs_show_list", "gs_mode", "_gs_view_row",
     # 01/12 anh Alex: Master data › GIÁ TARGET (bảng crm_target_prices) + Báo giá tự khớp giá target (tests/test_gia_target.py)
     "target_price_records", "target_price_index", "fill_target_prices",
+    # 01/12 anh Alex: giá target đổi đơn vị VND -> USD (chữ hiển thị ở Kho)
+    "render_quote_target_prices",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
@@ -256,7 +258,7 @@ STAGING_REFERENCES = {
     "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
         "estimate_after_tax", "put_document_number", "quote_cit_rate",
         "quote_service_tax_addback", "quote_target_prices", "quote_target_stock_index",
-        "render_quote_target_prices", "resolve_partner_code", "save_repair_grid",
+        "resolve_partner_code", "save_repair_grid",
     ),
     # Released Tracking statuses and supplier PO replacement-part export.
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),

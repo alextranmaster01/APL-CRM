@@ -602,7 +602,7 @@ def render(
         # 01/12 anh Alex: GIÁ TARGET dùng chung luồng nhập này (bảng riêng crm_target_prices, lô TGT-, không ghép khách = giá chung mọi khách)
         kp, table, pre, word = ("tg", "crm_target_prices", "TGT-", "giá target") if target else ("ph", "crm_quotations_log", "IMP-", "giá cũ")
         if target:
-            sec("MASTER DATA · GIÁ TARGET", "Giá mục tiêu khách đưa", help="Upload (Google Sheet / Excel) hoặc nhập tay giá target. Làm báo giá: RFQ nhiều item tự khớp giá target vào cột 'Giá target'. Nhập lại nhiều lần không bị trùng.")
+            sec("MASTER DATA · GIÁ TARGET", "Giá mục tiêu khách đưa (USD)", help="Đơn vị USD. Upload (Google Sheet / Excel) hoặc nhập tay giá target. Làm báo giá: RFQ nhiều item tự khớp giá target vào cột 'Giá target'. Nhập lại nhiều lần không bị trùng.")
         else:
             sec("MASTER DATA · GIÁ CŨ", "Lịch sử giá đã báo", help="Nhập giá đã báo cũ (Google Sheet / Excel) để khi làm báo giá app tự hiện giá cũ + ngày báo và hỏi có dùng lại không. Nhập lại nhiều lần không bị trùng.")
         if st.session_state.get(f"_msg_{kp}"): st.success(st.session_state.pop(f"_msg_{kp}"))
@@ -663,20 +663,21 @@ def render(
 
     # ------------------------------------------------------------------ GIÁ TARGET: xem / tìm / nhập tay / sửa / xoá / xuất Excel (01/12)
     def render_target_table():
-        TG = {"customer": "Khách", "item_code": "Mã hàng", "item_name": "Tên hàng", "specs": "Quy cách", "qty": "SL", "unit_price": "Giá target (VND)", "date": "Ngày", "quote_no": "Nguồn"}
+        TG = {"customer": "Khách", "item_code": "Mã hàng", "item_name": "Tên hàng", "specs": "Quy cách", "qty": "SL", "unit_price": "Giá target (USD)", "date": "Ngày", "quote_no": "Nguồn"}
         rows = sorted(fetch_all_rows("crm_target_prices"), key=lambda r: (safe_str(r.get("date")), to_float(r.get("id"))), reverse=True)
         q = search_box("md_tgt_q", "Tìm mã / tên / khách…")
         if q: rows = [r for r in rows if norm_key(q) in norm_key(" ".join(safe_str(r.get(k)) for k in TG))]
         shown = rows[:500]
-        st.caption(f"Nhập tay: gõ thêm dòng cuối bảng (Khách để trống = giá chung) → 💾 Lưu. {len(rows):,} dòng" + (" · hiện 500 dòng mới nhất, gõ 🔍 để tìm" if len(rows) > 500 else ""))
-        df = pd.DataFrame([{"id": r.get("id"), **{v: r.get(k) for k, v in TG.items()}} for r in shown], columns=["id", *TG.values()])
-        df["SL"] = pd.to_numeric(df["SL"], errors="coerce"); df["Giá target (VND)"] = pd.to_numeric(df["Giá target (VND)"], errors="coerce")
+        st.caption(f"Nhập tay: gõ thêm dòng cuối bảng (Khách (giá chung) = mọi khách) → 💾 Lưu. {len(rows):,} dòng" + (" · hiện 500 dòng mới nhất, gõ 🔍 để tìm" if len(rows) > 500 else ""))
+        ALL = "(giá chung)"
+        df = pd.DataFrame([{"id": r.get("id"), **{v: r.get(k) for k, v in TG.items()}, "Khách": safe_str(r.get("customer")) or ALL} for r in shown], columns=["id", *TG.values()])
+        df["SL"] = pd.to_numeric(df["SL"], errors="coerce"); df["Giá target (USD)"] = pd.to_numeric(df["Giá target (USD)"], errors="coerce")
         shorts = sorted({safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers") if safe_str(c.get("short_name"))})
         ver = st.session_state.get("ver_tgt", 0)
         ed = st.data_editor(df, hide_index=True, width="stretch", num_rows="dynamic", key=f"ed_tgt_{ver}", column_order=list(TG.values()),
-                            column_config={"Khách": st.column_config.SelectboxColumn(options=[""] + shorts),
+                            column_config={"Khách": st.column_config.SelectboxColumn(options=[ALL] + shorts, default=ALL),
                                            "SL": st.column_config.NumberColumn(min_value=0, format="localized"),
-                                           "Giá target (VND)": st.column_config.NumberColumn(min_value=0, format="localized"),
+                                           "Giá target (USD)": st.column_config.NumberColumn(min_value=0, step=0.01, format="dollar"),
                                            "Nguồn": st.column_config.TextColumn(disabled=True)})
         keep = {int(x) for x in ed["id"].dropna()}
         gone = [int(x) for x in df["id"].dropna() if int(x) not in keep]
@@ -687,10 +688,10 @@ def render(
             def rec(r):
                 qty = to_float(r.get("SL")) or 1.0
                 d = {k: (safe_str(r.get(v)) if k not in ("qty", "unit_price") else to_float(r.get(v))) for k, v in TG.items() if k != "quote_no"}
-                return dict(d, qty=qty, total_price_vnd=round(qty * d["unit_price"]))
+                return dict(d, qty=qty, total_price_vnd=round(qty * d["unit_price"], 2), customer="" if d["customer"] == ALL else d["customer"])   # cột tên cũ, giá trị USD
             new, n_upd, bad = [], 0, 0
             for r in ed.to_dict("records"):
-                if not (safe_str(r.get("Mã hàng")) or safe_str(r.get("Tên hàng"))) or to_float(r.get("Giá target (VND)")) <= 0:
+                if not (safe_str(r.get("Mã hàng")) or safe_str(r.get("Tên hàng"))) or to_float(r.get("Giá target (USD)")) <= 0:
                     bad += pd.isna(r.get("id")) and any(safe_str(r.get(v)) for v in TG.values()); continue
                 if pd.isna(r.get("id")):
                     new.append(dict(rec(r), history_id="TGT-TAY", quote_no="NHẬP TAY", date=safe_str(r.get("Ngày")) or datetime.now().strftime("%Y-%m-%d"),
