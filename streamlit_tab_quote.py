@@ -1382,7 +1382,11 @@ def _render():
                             quote_restore_costs(config_loaded)
                             # Số BG + khách + pháp nhân + bảo hành của bản cũ -> lưu lại = bản sửa đổi của CHÍNH báo giá này (không thành báo giá mới)
                             _hc = safe_str(hist_row["customer"])
-                            st.session_state["_pending_q_no"] = "" if clone_history else safe_str(hist_row["quote_no"])
+                            saved_number = safe_str(hist_row["quote_no"])
+                            saved_prefix = f"QUOTE_{safe_fname(hist_row['customer'])}-"
+                            display_name = (quote_base(saved_number)[len(saved_prefix):]
+                                            if saved_number.startswith(saved_prefix) else saved_number)
+                            st.session_state["_pending_q_no"] = "" if clone_history else display_name
                             st.session_state["_pending_q_cust"] = _hc; st.session_state["_q_cfg_cust"] = _hc   # giữ cấu hình phí của bản này
                             st.session_state["_pending_q_entity"] = config_loaded.get("entity") if config_loaded.get("entity") in ENTITIES else ""
                             st.session_state["_pending_q_warranty"] = config_loaded.get("warranty") or WARRANTY_DEFAULT
@@ -1496,7 +1500,10 @@ def _render():
     def suggest_quote_no():
         prefix = f"BG{vn_now().strftime('%y%m%d')}-"
         used = [safe_str(r.get("quote_no")) for t in ("crm_quotations_log", "crm_quote_drafts") for r in fetch_all_rows(t)]   # cả số đang làm dở của người khác
-        nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
+        names = [quote_base(q) for q in used]
+        suffixes = [name.rsplit(prefix, 1)[-1] for name in names
+                    if name.startswith(prefix) or (name.startswith("QUOTE_") and f"-{prefix}" in name)]
+        nums = [int(suffix) for suffix in suffixes if suffix.isascii() and suffix.isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
 
     if _q_more.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
