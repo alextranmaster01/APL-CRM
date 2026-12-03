@@ -14,6 +14,7 @@ def render(app_globals):
 def _render():
     from crm_tab_fragment import crm_tab_fragment, rerun_local
     from crm_quote_draft import DraftQueue, apply_grid_edits, browser, edit_digest, recovery_status
+    from crm_nexga_category import infer_category as infer_nexga_category
     from hashlib import sha256
     from uuid import uuid4
     global CUSTOMER_COLS, FORMULA_HELP, PN_MATCH_TAG, QUOTE_MODES, ROUND_OPTS, _, _B, _F
@@ -2199,7 +2200,7 @@ def _render():
             for i, r in enumerate(_qd.to_dict("records")):
                 if safe_str(r.get(CAT_COL)): continue
                 learned = next((x["cat"] for x in find_old_price(_cidx, r)[1] if x.get("cat") in PRODUCT_CATS), "")
-                _qd.at[i, CAT_COL] = learned or guess_category(r, is_service) or cat_default
+                _qd.at[i, CAT_COL] = (infer_nexga_category(safe_str(r.get('Item name'))) if entity == 'NEXGA' and not is_service else '') or learned or guess_category(r, is_service) or cat_default
 
         ordered_cols = ["Select", *QUOTE_SHEET_LABELS, PO_REPLACEMENT_COL, "Cảnh báo", "__row_id"]
         if PO_REPLACEMENT_COL not in _qd.columns: _qd[PO_REPLACEMENT_COL] = ""
@@ -2654,6 +2655,20 @@ def _render():
             updated = quote_sync_editor(edited, canonical_base, grid_params, grid_customer_code, grid_category)
             if grid_line_costs:
                 updated = _merge_line_costs(updated, edited, grid_params)
+            if entity == "NEXGA" and not is_service:
+                previous = {safe_str(r.get("__row_id")): r for r in canonical_base.to_dict("records")}
+                edited_by_id = {safe_str(r.get("__row_id")): r for r in edited.to_dict("records")}
+                for idx, row in updated.iterrows():
+                    rid = safe_str(row.get("__row_id"))
+                    old = previous.get(rid, {})
+                    raw = edited_by_id.get(rid, {})
+                    name = safe_str(row.get("Item name"))
+                    explicit = safe_str(raw.get(CAT_COL)) != safe_str(old.get(CAT_COL)) and bool(safe_str(raw.get(CAT_COL)))
+                    if not explicit and name != safe_str(old.get("Item name")):
+                        inferred = infer_nexga_category(name)
+                        if inferred and inferred != safe_str(row.get(CAT_COL)):
+                            updated.at[idx, CAT_COL] = inferred
+                            st.session_state["_quote_grid_refresh"] = True
             st.session_state.quote_df = updated
             marker = {"writer": writer, "edit": edit_digest(widget, delta)}
             st.session_state[f"_quote_draft_grid_{grid_draft_key}"] = marker
