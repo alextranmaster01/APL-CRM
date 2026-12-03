@@ -6043,7 +6043,7 @@ QF_COLS = {          # cột bảng hàng trong form báo giá (đã chuẩn hó
     "note": ["note", "remark", "remarks", "ghichu"],
     "image": ["hinhanh", "image", "picture", "photo", "anh"],
     "currency": ["currency", "tiente"], "vat": ["vat", "thuevat"], "leadtime": ["leadtime", "thoigiangiao"],
-    "category": ["category", "loaihang"], "origin": ["countryoforigin", "xuatxu", "origin"],
+    "category": ["category", "catagory", "productcategory", "itemcategory", "producttype", "itemtype", "loaihang"], "origin": ["countryoforigin", "xuatxu", "origin"],
 }
 QF_LABELS = {        # nhãn ô thông tin (khớp TRỌN nhãn, bỏ dấu ':'); inline = nhãn và giá trị chung 1 ô "Quotation No.: 123"
     "quote_no": (["quoteno", "quotationno", "baogiaso", "sobaogia", "quotenumber"], True),
