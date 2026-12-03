@@ -14,6 +14,6 @@ def infer_category(name):
     # Parts take precedence over equipment references.
     if re.search(r"\b(spare parts?|replacement|accessor(?:y|ies)|motor|sensor|blade|spindle|bearing|belt|nozzle|filter|valve|pcb board|linh kien|phu tung|phu kien|cam bien|dong co|luoi dao|vong bi|day dai|truc chinh)\b", name):
         return "Spare part"
-    if re.search(r"\b(machine|machines|machinery|equipment|lathe|compressor|robot|cobot|may|thiet bi)\b", name):
+    if re.search(r"\b(machine|machines|machinery|lathe|compressor|robot|cobot|may|thiet bi)\b", name):
         return "Machine"
     return ""
