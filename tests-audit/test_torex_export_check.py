@@ -47,7 +47,7 @@ def flow():
             except (ValueError, TypeError): pass
     selected = {'safe_str','parse_number','to_float','norm_key','safe_fname','quote_line_junk',
         'quote_ap_missing','line_param','local_parse_money','clean_number_for_db','is_true',
-        'quote_base','quote_rev_num','quote_content_sig','plan_quote_save','filter_quote_hist',
+        'quote_base','quote_rev_num','quote_export_stem','quote_content_sig','plan_quote_save','filter_quote_hist',
         '_QuoteUnchanged','_QuoteNoTaken','quote_nego_save','quote_has_input_errors'}
     for node in ast.walk(TREE):
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in selected:
@@ -70,7 +70,7 @@ def flow():
         events.append('drive_history'); return ('test-folder', None)
     ns['rerun_local'] = lambda st: st.rerun()   # 20/11: app import rerun_local trong _render(); test chạy node rời nên phải nạp
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
-        quote_no='APL-APL20261116-1-20261116', _q_other_cust=[], _me='test', params={}, nondeduct=[],
+        quote_no='QUOTE_TOREX-Panel check-R1', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
         target_columns=("Loại giá target", "Giá target (USD)"),
         _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q, **kw: copy.deepcopy(db), db_insert=insert,
@@ -126,22 +126,20 @@ def test_export_unchanged_does_not_duplicate(flow):
     save(ns)
     assert len(db) == 1 and ns['st'].session_state['_q_export_go']
 
-def test_changed_price_requires_explicit_revision_number(flow):
+@pytest.mark.parametrize('field,value', [
+    ('Unit price(VND)', 110000), ('Leadtime', '6WKS'), ('Loại hàng', 'Machine'),
+])
+def test_changed_quote_creates_next_revision(flow, field, value):
     ns, db, events = flow
-    ns['quote_no'] = '0007/manual  a'
     save(ns)
-    assert db[0]['quote_no'] == ns['quote_no']
+    assert db[0]['quote_no'] == 'QUOTE_TOREX-Panel check-R1'
     ns['st'].session_state.pop('_q_export_go')
-    ns['st'].session_state.quote_df.loc[0, 'Unit price(VND)'] = 110000
-    save(ns)
-    assert len(db) == 1
-    assert not ns['st'].session_state.get('_q_export_go')
-    assert not ns['st'].session_state.get('_pending_q_no')
-
-    ns['quote_no'] = '0007/manual  a-R4'
+    ns['st'].session_state.quote_df.loc[0, field] = value
     save(ns)
     assert len(db) == 2
-    assert db[1]['quote_no'] == ns['quote_no']
+    assert db[1]['quote_no'] == 'QUOTE_TOREX-Panel check-R2'
+    assert ns['st'].session_state['_q_export_go'] == 'QUOTE_TOREX-Panel check-R2'
+
 
 def test_db_failure_blocks_export(flow):
     ns, db, events = flow
@@ -171,7 +169,9 @@ def test_pending_approval_still_blocks_customer_export(flow):
     ns.update(CURRENT_USER={'role':'Sales'}, qa_approvals=lambda: [],
         qa_cfg=lambda: {'enabled':True, 'min_pct':90, 'scope':'total'}, qa_block_msg=lambda *a:'approval required')
     ns['build_quote_workbook'] = Mock()
-    run(node_with("pop('_q_export_go', False)"), ns)
+    run(node_with("export_number = st.session_state.pop('_q_export_go', '')", ast.Assign), ns)
+    run(next(node for node in ast.walk(TREE) if isinstance(node, ast.If)
+             and isinstance(node.test, ast.Name) and node.test.id == 'export_number'), ns)
     ns['build_quote_workbook'].assert_not_called()
     assert events == ['db_saved','drive_history']
     assert ns['st'].error.called
@@ -182,12 +182,16 @@ def test_next_run_exports_file_only_after_saved_history(flow):
     ns.update(CURRENT_USER={'role':'Admin'}, qa_approvals=lambda: [], xlsx_to_pdf=lambda data: b'pdf')
     workbook = Mock()
     workbook.save.side_effect = lambda out: out.write(b'xlsx-test')
-    ns['build_quote_workbook'] = lambda df: (workbook, 'test template')
+    ns['build_quote_workbook'] = lambda df, number: (workbook, 'test template')
     ns['st'].spinner.return_value = nullcontext()
     ns['st'].columns.side_effect = lambda n, **kw: [ns['st']] * (n if isinstance(n, int) else len(n))   # 26/11 (#419-#421): 3 nút xuất chia 3 cột
-    run(node_with("pop('_q_export_go', False)"), ns)
+    run(node_with("export_number = st.session_state.pop('_q_export_go', '')", ast.Assign), ns)
+    run(next(node for node in ast.walk(TREE) if isinstance(node, ast.If)
+             and isinstance(node.test, ast.Name) and node.test.id == 'export_number'), ns)
     assert events == ['db_saved', 'drive_history', 'drive_history', 'drive_history'], ns['st'].error.call_args_list
-    assert ns['st'].download_button.call_count == 2
+    assert [call.kwargs['file_name'] for call in ns['st'].download_button.call_args_list] == [
+        'QUOTE_TOREX-Panel check-R1.xlsx', 'QUOTE_TOREX-Panel check-R1.pdf',
+    ]
     assert not ns['st'].session_state.get('_q_export_go')
 
 def test_open_history_preserves_toolbar_container():

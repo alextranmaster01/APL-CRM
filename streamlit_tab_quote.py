@@ -101,6 +101,13 @@ def _render():
     )
     _q_shadow = state.setdefault("_q_widget_keep", {})
 
+    def quote_export_stem(customer, number):
+        prefix = f"QUOTE_{safe_fname(customer)}-"
+        base = safe_fname(quote_base(number))
+        if not base.casefold().startswith(prefix.casefold()):
+            base = prefix + base
+        return f"{base}-R{quote_rev_num(number) or 1}"
+
     def go(view, editor_back=None):
         state.quote_view_mode = view
         if editor_back is not None:
@@ -1053,6 +1060,7 @@ def _render():
                             customers = {x["id"] for root in roots for x in child(root["id"], customer)}
                             prefix = f"QUOTE_{safe_fname(number)}_{safe_fname(customer)}"
                             pattern = re.compile(re.escape(prefix) + r"(?:_[0-9]+)?[.](xlsx|pdf)$", re.IGNORECASE)
+                            current_pattern = re.compile(re.escape(quote_export_stem(customer, number)) + r"[.](xlsx|pdf)$", re.IGNORECASE)
                             related = re.compile(r"(?:QUOTE|HIST|CONFIG)_" + re.escape(f"{safe_fname(number)}_{safe_fname(customer)}") + r"(?:_[0-9]+)?[.][^.]+$", re.IGNORECASE)
                             exact_folders = set()
                             matched = []
@@ -1070,7 +1078,8 @@ def _render():
                                             for file in files:
                                                 if related.fullmatch(file.get("name", "")):
                                                     exact_folders.add(parent)
-                                                if pattern.fullmatch(file.get("name", "")):
+                                                if current_pattern.fullmatch(file.get("name", "")) or pattern.fullmatch(file.get("name", "")):
+                                                    exact_folders.add(parent)
                                                     matched.append((parent, file))
                             if len(exact_folders) > 1:
                                 return customers, [], "Có nhiều folder chứa cùng số báo giá. Cần đối soát trước khi mở.", None
@@ -1375,7 +1384,11 @@ def _render():
                             quote_restore_costs(config_loaded)
                             # Số BG + khách + pháp nhân + bảo hành của bản cũ -> lưu lại = bản sửa đổi của CHÍNH báo giá này (không thành báo giá mới)
                             _hc = safe_str(hist_row["customer"])
-                            st.session_state["_pending_q_no"] = "" if clone_history else safe_str(hist_row["quote_no"])
+                            saved_number = safe_str(hist_row["quote_no"])
+                            saved_prefix = f"QUOTE_{safe_fname(hist_row['customer'])}-"
+                            display_name = (quote_base(saved_number)[len(saved_prefix):]
+                                            if saved_number.startswith(saved_prefix) else saved_number)
+                            st.session_state["_pending_q_no"] = "" if clone_history else display_name
                             st.session_state["_pending_q_cust"] = _hc; st.session_state["_q_cfg_cust"] = _hc   # giữ cấu hình phí của bản này
                             st.session_state["_pending_q_entity"] = config_loaded.get("entity") if config_loaded.get("entity") in ENTITIES else ""
                             st.session_state["_pending_q_warranty"] = config_loaded.get("warranty") or WARRANTY_DEFAULT
@@ -1481,14 +1494,18 @@ def _render():
                       unsafe_allow_html=True)
     if not st.session_state.quote_df.empty:
         st.session_state.quote_df["Mã khách hàng"] = customer_code
-    quote_no = c2.text_input("Số Báo Giá", key="q_no",
-                             help="Nhập đúng số cần lưu và xuất. Bấm Số tự động khi muốn app đề xuất số.")
+    typed_name = c2.text_input("Tên báo giá tự đặt", key="q_no",
+                              help="Nhập tên báo giá. App tự thêm tên khách hàng và phiên bản.").strip()
+    quote_no = quote_export_stem(cust_name, typed_name) if cust_name and typed_name else typed_name
     warranty = c_w.selectbox("🛡 Bảo hành", WARRANTY_OPTS, key="q_warranty", help="In trên báo giá gửi khách; lưu cùng lịch sử báo giá")
 
     def suggest_quote_no():
         prefix = f"BG{vn_now().strftime('%y%m%d')}-"
         used = [safe_str(r.get("quote_no")) for t in ("crm_quotations_log", "crm_quote_drafts") for r in fetch_all_rows(t)]   # cả số đang làm dở của người khác
-        nums = [int(q[len(prefix):]) for q in used if q.startswith(prefix) and q[len(prefix):].isdigit()]
+        names = [quote_base(q) for q in used]
+        suffixes = [name.rsplit(prefix, 1)[-1] for name in names
+                    if name.startswith(prefix) or (name.startswith("QUOTE_") and f"-{prefix}" in name)]
+        nums = [int(suffix) for suffix in suffixes if suffix.isascii() and suffix.isdigit()]
         return f"{prefix}{(max(nums) + 1) if nums else 1:02d}"
 
     if _q_more.button("🔢 Số tự động", help="Tạo số báo giá BGyymmdd-NN chưa dùng"):
@@ -2152,7 +2169,7 @@ def _render():
     draft_fields = {
         "params": dict(params), "nondeduct": nondeduct, "input_source": q_input_source,
         "inputs": {k: st.session_state[k] for k in _draft_inputs if k in st.session_state},
-        "customer": cust_name, "quote_no": quote_no, "mode": quote_mode,
+        "customer": cust_name, "quote_no": typed_name, "mode": quote_mode,
         "entity": entity, "warranty": warranty, "owner": draft_owner,
     }
 
@@ -2200,7 +2217,7 @@ def _render():
             for i, r in enumerate(_qd.to_dict("records")):
                 if safe_str(r.get(CAT_COL)): continue
                 learned = next((x["cat"] for x in find_old_price(_cidx, r)[1] if x.get("cat") in PRODUCT_CATS), "")
-                _qd.at[i, CAT_COL] = (infer_nexga_category(safe_str(r.get('Item name'))) if entity == 'NEXGA' and not is_service else '') or learned or guess_category(r, is_service) or cat_default
+                _qd.at[i, CAT_COL] = (infer_nexga_category(safe_str(r.get('Item name'))) if entity == 'NEXGA' else '') or learned or guess_category(r, is_service) or cat_default
 
         ordered_cols = ["Select", *QUOTE_SHEET_LABELS, PO_REPLACEMENT_COL, "Cảnh báo", "__row_id"]
         if PO_REPLACEMENT_COL not in _qd.columns: _qd[PO_REPLACEMENT_COL] = ""
@@ -2216,8 +2233,9 @@ def _render():
             _bm.update(v=_bi_v, t=time.time(), idx=erp_item_en.index_names([*fetch_all_rows("crm_purchases"), *fetch_all_rows("crm_quotations_log"), *fetch_all_rows("crm_items")]))
         erp_item_en.bilingual_fill(_qd, customs_of=customs_name_of, done=st.session_state.setdefault("_q_bi_done", set()),
                                    learned=_bm["idx"][0], by_code=_bm["idx"][1])
-        if "Leadtime" in st.session_state.quote_df.columns:      # ô trống (bản nháp / BG cũ) -> mặc định 2-4WKS
-            st.session_state.quote_df["Leadtime"] = st.session_state.quote_df["Leadtime"].apply(lambda v: safe_str(v) if safe_str(v) not in ("", "None", "nan") else LEADTIME_DEFAULT)
+        st.session_state.quote_df["Leadtime"] = st.session_state.quote_df["Leadtime"].map(
+            lambda value: safe_str(value) or LEADTIME_DEFAULT
+        )
         for _k, _col in _line_cost_inputs.items():
             if _col not in _qd.columns:
                 _qd[_col] = float(params.get(_k, 0))
@@ -2554,7 +2572,7 @@ def _render():
         else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Đơn vị: VND")   # 20/11 (duyệt): bỏ chữ công thức (đã có ở Cấu hình chi phí & Công thức giá)
         full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
         compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)", *target_columns,
-                   "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Total price(VND)", REMARK_COL,
+                   "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Leadtime", CAT_COL, "Total price(VND)", REMARK_COL,
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
         _show_line_costs = view.toggle("Sửa chi phí từng dòng", value=True, key="q_line_costs", help="Sửa tỷ lệ/chi phí đầu vào. GAP tự tính theo giá bán và AP.")
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
@@ -2655,7 +2673,7 @@ def _render():
             updated = quote_sync_editor(edited, canonical_base, grid_params, grid_customer_code, grid_category)
             if grid_line_costs:
                 updated = _merge_line_costs(updated, edited, grid_params)
-            if entity == "NEXGA" and not is_service:
+            if entity == "NEXGA":
                 previous = {safe_str(r.get("__row_id")): r for r in canonical_base.to_dict("records")}
                 edited_by_id = {safe_str(r.get("__row_id")): r for r in edited.to_dict("records")}
                 for idx, row in updated.iterrows():
@@ -2826,7 +2844,7 @@ def _render():
         clean = [quote_item_fields(*values) for values in data.itertuples(index=False, name=None)]
         return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
 
-    def build_quote_workbook(qdf):
+    def build_quote_workbook(qdf, export_number):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
         Đã chọn pháp nhân + có form QUOTE-<PN> -> điền form của pháp nhân (theo nhãn / tên cột).
         Chưa chọn pháp nhân: template 'AAA-QUOTATION' nếu có; không có thì tự tạo form chuẩn."""
@@ -2846,9 +2864,9 @@ def _render():
                 lines = [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("Specs"), "qty": local_parse_money(r.get("Q'ty")),
                           "unit": safe_str(r.get(UNIT_COL)) or "EA", "price": local_parse_money(r.get("Unit price(VND)")), "nego": local_parse_money(r.get(NEGO_COL)),
                           "note": safe_str(r.get(REMARK_COL)) if params.get("remark") else "",
-                          "leadtime": safe_str(r.get("Leadtime")), "category": safe_str(r.get(CAT_COL)), "image": imgs.get(i)}
+                          "leadtime": safe_str(r.get("Leadtime")) or LEADTIME_DEFAULT, "category": safe_str(r.get(CAT_COL)), "image": imgs.get(i)}
                          for i, r in enumerate(qdf.to_dict("records"))]
-                info = {"quote_no": quote_no, "date": vn_now().date(), "vat_out": vat_out, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
+                info = {"quote_no": export_number, "date": vn_now().date(), "vat_out": vat_out, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
@@ -2912,13 +2930,13 @@ def _render():
                 tc += 1
             put_warranty(ws, warranty, skip=(start, start + n - 1))
             quote_autofit_sheet(ws, start - 1, start + n - 1, tc)
-            put_document_number(ws, quote_no, header_row=start - 1)
+            put_document_number(ws, export_number, header_row=start - 1)
             excel_print_setup(ws, header_row=start - 1)
             return wb, "template AAA-QUOTATION"
         wb = Workbook(); ws = wb.active; ws.title = "QUOTATION"
         bold = Font(bold=True)
         ws.append(["QUOTATION / BẢNG BÁO GIÁ"]); ws["A1"].font = Font(bold=True, size=16)
-        ws.append(["Khách hàng:", cust_name]); ws.append(["Số báo giá:", quote_no])
+        ws.append(["Khách hàng:", cust_name]); ws.append(["Số báo giá:", export_number])
         ws.cell(ws.max_row, 2).data_type = "s"
         ws.append(["Ngày:", datetime.now().strftime("%d/%m/%Y")]); ws.append(["Loại:", "Sửa chữa & Dịch vụ" if is_service else "Hàng mới"])
         ws.append([])
@@ -3021,7 +3039,8 @@ def _render():
         if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", help="Tự lưu Lịch sử báo giá trước rồi mới xuất file + lưu Google Drive",
                         disabled=quote_input_errors) and not quote_input_errors:
             st.session_state.update(_q_autosave=True, _q_export_next=True)
-        if st.session_state.pop("_q_export_go", False):
+        export_number = st.session_state.pop("_q_export_go", "")
+        if export_number:
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
             _qa_rows = st.session_state.quote_df.to_dict("records"); _qa = qa_cfg()
@@ -3030,10 +3049,10 @@ def _render():
             elif not QA.can_send(_qa_rows, _qa, qa_approvals(), cust_name, role=CURRENT_USER.get("role", "")): st.error(qa_block_msg(_qa_rows, _qa))
             else:
                 try:
-                    wb, how = build_quote_workbook(st.session_state.quote_df)
+                    wb, how = build_quote_workbook(st.session_state.quote_df, export_number)
                     out = io.BytesIO(); wb.save(out); data_bytes = out.getvalue()
-                    fname = f"QUOTE_{safe_fname(quote_no or 'NO')}_{safe_fname(cust_name)}_{int(time.time())}.xlsx"
-                    path_list = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper(), safe_fname(quote_no)]
+                    fname = quote_export_stem(cust_name, export_number) + ".xlsx"
+                    path_list = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper(), safe_fname(export_number)]
                     lnk, _ = upload_to_drive_structured(io.BytesIO(data_bytes), path_list, fname)
                     st.success(f"✅ Đã xuất báo giá: {fname} (dùng {how})")
                     if not lnk: st.warning("⚠️ CHƯA lưu được lên Google Drive – bấm 📥 Tải File để giữ bản báo giá.")
@@ -3119,7 +3138,7 @@ def _render():
                                 and safe_str(h.get("created_by")) not in ("", _me)})
         if _same_q and not _q_other_cust:
             st.caption(f"ℹ️ Báo giá {quote_no.strip()} đã lưu trước đó" + (f" (bởi {', '.join(_q_other_user)})" if _q_other_user else "") +
-                       " – nếu sửa nội dung, nhập số riêng cho bản sửa đổi.")
+                       " – nếu sửa nội dung, app sẽ tạo phiên bản mới.")
         _q_auto, _q_then_export = st.session_state.pop("_q_autosave", False), st.session_state.pop("_q_export_next", False)
         def _q_save_stock(rows, qno):
             """16/11 anh Alex: LƯU báo giá = lưu luôn giá mua vào Kho (hàng mới / NCC mới / giá mới -> thêm dòng, giá cũ giữ lịch sử). -> (số dòng, No thiếu NCC)"""
@@ -3226,17 +3245,29 @@ def _render():
                 try:
                     # Lịch sử KHÔNG ghi đè: số đã có + nội dung đổi -> bản sửa đổi …-R1, -R2; giống hệt bản mới nhất -> không lưu thêm
                     with _quote_save_lock():     # đọc thẳng DB (không cache) trong khoá -> người lưu sau thấy ngay số người trước vừa lưu
-                        _fresh = quote_log_rows(quote_no, exact=True)
-                        _taken = sorted({safe_str(h.get("customer")) for h in _fresh if h.get("quote_no") == quote_no
-                                         and safe_str(h.get("customer")).strip().lower() != safe_str(cust_name).strip().lower() and not safe_str(h.get("history_id")).startswith("IMP-")})
+                        family = quote_base(quote_no)
+                        _fresh = [h for h in quote_log_rows(family)
+                                  if quote_base(h.get("quote_no")).casefold() == family.casefold()
+                                  and not safe_str(h.get("history_id")).startswith("IMP-")]
+                        _taken = sorted({safe_str(h.get("customer")) for h in _fresh
+                                         if safe_str(h.get("customer")).casefold() != cust_name.casefold()})
                         if _taken: raise _QuoteNoTaken(", ".join(_taken))
-                        save_no = quote_no
-                        same_number = [h for h in _fresh if h.get("quote_no") == quote_no
-                                       and not safe_str(h.get("history_id")).startswith("IMP-")]
-                        if same_number:
-                            if quote_content_sig(same_number) == quote_content_sig(recs):
-                                raise _QuoteUnchanged(quote_no)
-                            raise ValueError(f"Số báo giá {quote_no} đã tồn tại. Nhập số riêng cho bản sửa đổi.")
+                        latest = max(_fresh, key=lambda h: quote_rev_num(h.get("quote_no")), default=None)
+                        version = 1
+                        if latest:
+                            latest_no = latest["quote_no"]
+                            latest_rows = [h for h in _fresh if h.get("history_id") == latest.get("history_id")]
+                            delivery = lambda rows: sorted(
+                                (safe_str(h.get("item_code")), safe_str(h.get("item_name")),
+                                 safe_str(h.get("specs")), safe_str(h.get("leadtime")) or LEADTIME_DEFAULT,
+                                 safe_str(h.get("category"))) for h in rows
+                            )
+                            if (quote_content_sig(latest_rows) == quote_content_sig(recs)
+                                    and delivery(latest_rows) == delivery(recs)):
+                                raise _QuoteUnchanged(latest_no)
+                            version = (quote_rev_num(latest_no) or 1) + 1
+                            family = quote_base(latest_no)
+                        save_no = f"{family}-R{version}"
                         for rr in recs: rr["quote_no"] = save_no
                         for _i in range(0, len(recs), 100): db_insert("crm_quotations_log", recs[_i:_i + 100])
                     customs_save(_q_rows)   # tên khai HQ -> bảng gốc, PO / Kho / Invoice(HQ) dùng lại
@@ -3285,7 +3316,7 @@ def _render():
                     if QA.needs_approval(_q_rows, _qa):
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
-                    if _q_then_export: st.session_state["_q_export_go"] = True   # lần chạy sau xuất đúng số BG vừa lưu (-R1… nếu có)
+                    if _q_then_export: st.session_state["_q_export_go"] = save_no
                     if not _q_then_export:
                         # 27/11 anh Alex: lưu xong Ở LẠI màn soạn (thấy ngay nút XUẤT Excel), không nhảy sang Lịch sử; Lịch sử vẫn chọn sẵn bản vừa lưu.
                         st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
@@ -3294,7 +3325,7 @@ def _render():
                 except _QuoteUnchanged as e:
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))
                     st.session_state["_q_newbuy_open"] = bool(_no_ncc)
-                    if _q_then_export: st.session_state["_q_export_go"] = True   # đã có trong lịch sử -> xuất luôn, không hỏi
+                    if _q_then_export: st.session_state["_q_export_go"] = str(e)
                     elif _n_kho or _no_ncc: st.session_state["_q_match_msg"] = f"ℹ️ Lịch sử báo giá không đổi (bản {e})." + _q_stock_msg(_n_kho, _no_ncc)
                     else:   # 16/11 anh Alex: giá mua + NCC giữ nguyên, lịch sử y hệt -> HỎI có ghi đè không
                         st.session_state["_q_overwrite_ask"] = {"prev": str(e), "cust": cust_name, "sig": hash(st.session_state.quote_df.to_json())}
