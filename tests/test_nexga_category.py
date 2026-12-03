@@ -14,3 +14,8 @@ def test_parts():
 def test_unknown():
     for name in ("", "CXJ3235", "NX-3235", "Equipment"):
         assert infer_category(name) == ""
+
+
+def test_services():
+    for name in ("Maintenance of CNC machine", "Installation of motor", "Dịch vụ bảo trì máy nén"):
+        assert infer_category(name) == "Service"
