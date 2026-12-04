@@ -35,4 +35,18 @@ class T(unittest.TestCase):
         groups = [("Báo giá", "Báo giá", 3, []), ("Kho hàng", "Kho hàng", 2, []), ("Mã hàng", "Master data", 1, [])]
         self.assertEqual(SV.other_pages(groups, "Báo giá"), {"Kho hàng": [("Kho hàng", 2)], "Master data": [("Mã hàng", 1)]})
 
+    def test_flow_order(self):   # 04/12: xếp dọc theo luồng BG → PO khách → PO NCC → Tracking → Hóa đơn
+        order = [t for t, _ in SV.TYPES]
+        self.assertEqual(order[:5], ["Báo giá", "PO khách", "PO NCC", "Tracking & kiện hàng", "Hóa đơn & chứng từ"])
+
+    def test_view_table_no_repeat_no_empty_col(self):   # 04/12 ca HEL-3R9GS: dòng 'HANA' = File PO / Trả NCC, không lặp chữ
+        f = ("HANA", "record", {"table": "crm_po_files", "row": {"customer": "HANA", "supplier": "06 APL-HELLER", "customer_po": "HMV2-1", "file_name": "HEL-1.xlsx"}})
+        p = ("HEL-1 · 06 APL-HELLER (PO khách HMV2-1)", "po", "HEL-1")
+        rows, entries, cols = SV.view_table([f, f, p], "PO khách")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0], {"Số / mã": "HMV2-1", "Khách / NCC": "HANA → 06 APL-HELLER", "Nội dung": "File PO · HEL-1.xlsx"})
+        self.assertEqual(rows[1], {"Số / mã": "HEL-1", "Khách / NCC": "06 APL-HELLER", "Nội dung": "PO khách HMV2-1"})
+        rows, _, cols = SV.view_table([("HMV2 · HANA", "po", "HMV2")])
+        self.assertEqual(cols, ["Số / mã", "Khách / NCC"])   # cột Nội dung trống -> ẩn
+
 if __name__ == "__main__": unittest.main()
