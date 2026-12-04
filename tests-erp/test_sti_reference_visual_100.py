@@ -248,6 +248,10 @@ DATA_CHANGES_20261106 = {
     "target_price_records", "target_price_index", "fill_target_prices",
     # 01/12 anh Alex: giá target đổi đơn vị VND -> USD (chữ hiển thị ở Kho)
     "render_quote_target_prices",
+    # 04/12 anh Alex duyệt (PR #520): chống ghi đè khi 100 người dùng đồng thời – khóa lưu tự gia hạn, khóa cấp mã, chặn lưu đè PO,
+    # phiên bản bảng dùng chung nhiều tiến trình (CLAUDE/concurrency/BAO_CAO_100_USER.md). Không đổi công thức / chức năng.
+    "_TableVersions", "_shared", "_db_lease_acquire", "_SaveLock", "_master_lock", "changed_fields", "prefetch_tables",
+    "quote_full_payload", "_po_ident", "po_doc_version", "po_base_note", "po_guard", "reset_po_workspace", "po_open_saved",
 }
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
