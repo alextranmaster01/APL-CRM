@@ -480,6 +480,7 @@ def _wrap_rows(fn):
         cost_slots=kw.pop("_crm_cost_slots",None)
         edit_costs=kw.pop("_crm_edit_costs",False)
         pct_editor=kw.pop("_crm_cost_pct",None)
+        fit=kw.pop("_crm_fit",False)   # 04/12: bảng cao ĐÚNG số dòng (không thêm dòng trống) – bảng kết quả 🔍
         owner = getattr(fn, "__self__", None) or st._main
         path = owner._get_delta_path_str() if hasattr(owner, "_get_delta_path_str") else st._main._get_delta_path_str()
         identity = hashlib.sha1((re.sub(r"_\d+$", "", str(kw.get("key") or path)) + '|'+str(st.session_state.get('main_nav', ''))).encode()).hexdigest()[:12]
@@ -519,7 +520,10 @@ def _wrap_rows(fn):
                 image_height=64 if any((cfg.get(c,{}).get("type_config") or {}).get("type")=="image" for c in visible) else 0
                 # Keep the existing row sizing of all other tabs untouched.
                 kw["row_height"] = max(68 if rh>36 else 34,image_height,rh)
-            if isinstance(kw.get("height"), int) and len(df):      # chiều cao người gọi tính theo 36px/dòng -> nâng theo row_height thật
+            if fit and len(df):   # 1 dòng/ô (chữ đã cắt gọn ≤90 ký tự), cao = tiêu đề + đúng số dòng
+                kw["row_height"] = 36
+                kw["height"] = min(720, (min(len(df), 10) + 1) * 36 + 3)
+            elif isinstance(kw.get("height"), int) and len(df):      # chiều cao người gọi tính theo 36px/dòng -> nâng theo row_height thật
                 kw["height"] = max(kw["height"], min(720, 76 + kw["row_height"] * min(len(df), 10)))
             elif kw.get("height") in (None, "auto") and len(df):
                 # 15/11 anh Alex: auto-height của Streamlit không trừ thanh cuộn ngang 14px (CSS ở trên) -> dòng cuối bị cắt chữ.
@@ -11192,7 +11196,7 @@ def render_item_history(q):
     columns = [c for c in ("Mã item", "Tên item", "Specs", "Giá mua gần nhất (VND)", "Số PO bán", "Số khách", "Ngày PO gần nhất") if c in summary[0]]
     table_key = "gs_item_summary_" + hashlib.sha1((q+repr(items)).encode()).hexdigest()[:16]
     ids = [r["_item"] for r in summary]
-    st.dataframe(pd.DataFrame(summary)[columns], hide_index=True, width="stretch", height=min(520, 38+35*len(summary)),
+    st.dataframe(pd.DataFrame(summary)[columns], hide_index=True, width="stretch", _crm_fit=True,
                  column_config=config, selection_mode=ROW_PICK, key=table_key,
                  on_select=lambda k=table_key, values=ids, query=q: _gs_item_pick(k, values, query))
     selected = st.session_state.get("_gs_item_selected") or {}
@@ -11257,12 +11261,6 @@ def gs_mode(nav, q, prev):
     st.session_state["_gs_mode"] = (nav, q, mode)
     return mode
 
-def _gs_view_row(entry):
-    label, kind, value = entry
-    r = value.get("row", {}) if kind == "record" else {}
-    return {"Kết quả": label if len(label) <= 70 else label[:68] + "…", "Khách / NCC": safe_str(r.get("customer") or r.get("partner") or r.get("supplier") or r.get("supplier_name")),
-            "Số PO / BG": safe_str(r.get("po_number") or r.get("po_no") or r.get("quote_no") or (value if kind == "po" else ""))}
-
 def render_gsearch_results(q, mode="full"):
     """Trả True khi màn chỉ hiện kết quả tìm (B) -> phần trang bên dưới không vẽ."""
     import hashlib, erp_search_view as SV
@@ -11299,16 +11297,16 @@ def render_gsearch_results(q, mode="full"):
         with st.expander("📦 Item & lịch sử giá", expanded=not exact):
             if not render_item_history(q): st.caption("Không có item khớp.")
         if not groups and not exact: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem.")
-        cols = st.columns(2, gap="medium")
+        # 04/12 anh Alex: 1 cột dọc theo luồng (thứ tự SV.TYPES), tiêu đề + nút cùng 1 hàng, bảng vừa số dòng, ẩn cột trống, gộp dòng trùng
         for i, (t, page, n, top) in enumerate(groups):
-            with cols[i % 2]:
-                head, more = st.columns([3, 2], vertical_alignment="center")
-                head.markdown(f"**{_esc(t)}** · {n}")
+            rows, top, cols = SV.view_table(top, t)
+            with st.container(key=f"gs_head_{i}", horizontal=True, vertical_alignment="center", gap="small"):
+                st.markdown(f"<div style='font-size:1.02rem;padding:2px 0 14px'><b>{_esc(t)}</b> · {n}</div>", unsafe_allow_html=True, width="content")
                 if page and (n > len(top) or page == nav):
-                    more.button(f"Xem tất cả {n} ▸" if n > len(top) else "Mở danh sách ▸", key=f"gs_more_{i}", on_click=gs_show_list, args=(page, q, t))
-                tk = "gs_grp_" + hashlib.sha1((q + t + repr(top)).encode()).hexdigest()[:12]
-                st.dataframe(pd.DataFrame([_gs_view_row(e) for e in top]), hide_index=True, width="stretch", selection_mode=ROW_PICK,
-                             key=tk, on_select=lambda k=tk, r=top: _gs_table_pick(k, r), height=38 + 35 * len(top))
+                    st.button(f"Xem tất cả {n} ▸" if n > len(top) else "Mở danh sách ▸", key=f"gs_more_{i}", on_click=gs_show_list, args=(page, q, t), type="tertiary")
+            tk = "gs_grp_" + hashlib.sha1((q + t + repr(top)).encode()).hexdigest()[:12]
+            st.dataframe(pd.DataFrame(rows)[cols], hide_index=True, width="stretch", selection_mode=ROW_PICK, _crm_fit=True,
+                         key=tk, on_select=lambda k=tk, r=top: _gs_table_pick(k, r))
     return True
 
 

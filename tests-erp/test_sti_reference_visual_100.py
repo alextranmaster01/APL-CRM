@@ -243,7 +243,7 @@ DATA_CHANGES_20261106 = {
     # 28/11 anh Alex: ô tìm tab phải ra kết quả – Lịch sử BG tìm cả BG import (keep_import)
     "filter_quote_hist",
     # 28/11 anh Alex duyệt A+B+C: 🔍 chung gọn, lọc tại tab, mỗi lúc 1 màn (erp_search_view.py, tests/test_search_view.py)
-    "search_box", "_gs_open_record", "render_gsearch_results", "gs_show_list", "gs_mode", "_gs_view_row",
+    "search_box", "_gs_open_record", "render_gsearch_results", "gs_show_list", "gs_mode",
     # 01/12 anh Alex: Master data › GIÁ TARGET (bảng crm_target_prices) + Báo giá tự khớp giá target (tests/test_gia_target.py)
     "target_price_records", "target_price_index", "fill_target_prices",
     # 01/12 anh Alex: giá target đổi đơn vị VND -> USD (chữ hiển thị ở Kho)
