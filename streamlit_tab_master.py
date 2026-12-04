@@ -92,6 +92,9 @@ def render(
     vat_opt,
     verify_password,
     xlsx_bytes,
+    _master_lock=None,      # 04/12 chống ghi đè đồng thời
+    changed_fields=None,
+    _read_table=None,
 ):
     # Reset TOÀN BỘ Master data (khách, NCC, mã hàng + bí danh, giá cũ import, tồn kho MISA, template, import data) – không đụng
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
@@ -145,13 +148,14 @@ def render(
             st.write(f"Sẽ ghi **{len(todo)}** mục (giữ nguyên {sum(p['action'] == 'giữ nguyên' for p in plan)}, "
                      f"bỏ qua {sum(p['action'].startswith('bỏ qua') for p in plan)}).")
             if todo and st.button(f"✅ ÁP DỤNG MÃ ({len(todo)} mục)", key=f"apply_codes_{key}"):
-                reg_have = {safe_str(r.get("code")).upper() for r in fetch_all_rows("crm_code_registry") if safe_str(r.get("kind")) == kind}
-                new_reg = [{"code": p["new"], "kind": kind, "owner": p["short_name"]} for p in todo if p["new"] not in reg_have]
-                for k in range(0, len(new_reg), 200): db_insert("crm_code_registry", new_reg[k:k + 200])
-                creates = [{"short_name": p["short_name"], "eng_name": p["company"], "vn_name": p["company"], code_col: p["new"]} for p in todo if p["id"] is None]
-                if creates: db_insert(table, creates)
-                for p in todo:
-                    if p["id"] is not None: db_update(table, {code_col: p["new"]}, "id", p["id"])
+                with _master_lock():   # 04/12: sổ mã đọc thẳng DB trong khóa (cùng khóa với cấp mã / thêm mới)
+                    reg_have = {safe_str(r.get("code")).upper() for r in _read_table("crm_code_registry") if safe_str(r.get("kind")) == kind}
+                    new_reg = [{"code": p["new"], "kind": kind, "owner": p["short_name"]} for p in todo if p["new"] not in reg_have]
+                    for k in range(0, len(new_reg), 200): db_insert("crm_code_registry", new_reg[k:k + 200])
+                    creates = [{"short_name": p["short_name"], "eng_name": p["company"], "vn_name": p["company"], code_col: p["new"]} for p in todo if p["id"] is None]
+                    if creates: db_insert(table, creates)
+                    for p in todo:
+                        if p["id"] is not None: db_update(table, {code_col: p["new"]}, "id", p["id"])
                 st.session_state[f"_msg_{key}"] = (f"✅ Đã áp dụng mã kín cho {len(todo)} mục (tạo mới {len(creates)}). "
                                                    "Từ giờ chứng từ gửi NCC dùng mã này thay tên thật.")
                 st.session_state.pop(f"_codeplan_{key}", None)
@@ -190,8 +194,13 @@ def render(
                 f"{len(df_edit)} {who}" + (f" · {n_nocode} chưa có mã kín" if n_nocode else ""),
                 help="Nhập mã kín trực tiếp trên bảng rồi bấm Lưu. Chọn ô đầu dòng để sao chép hoặc xóa.")
         def _add_partner(rec, code):
-            db_insert(table, [rec])
-            if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
+            with _master_lock():   # 04/12: kiểm trùng tên / mã trên dữ liệu đọc thẳng DB trong khóa rồi mới ghi (10 người bấm Thêm cùng lúc -> 1 dòng)
+                if rec["short_name"].upper() in {safe_str(r.get("short_name")).upper() for r in _read_table(table)}:
+                    st.error(f"'{rec['short_name']}' vừa được người khác thêm."); return
+                if code and code.upper() in {safe_str(r.get("code")).upper() for r in _read_table("crm_code_registry") if safe_str(r.get("kind")) == kind}:
+                    st.error(f"Mã {code} vừa được người khác dùng."); return
+                db_insert(table, [rec])
+                if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
             st.session_state[f"_msg_{key}"] = f"Đã thêm {rec['short_name']}" + (f" (mã kín {code})" if code else "")
             st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; rerun_local(st)
 
@@ -284,7 +293,14 @@ def render(
             df_edit.insert(3 if len(df_edit.columns) > 3 else len(df_edit.columns), "_sales",
                            [_nm.get(sales_of(_per, s, datetime.now().date()), sales_of(_per, s, datetime.now().date())) for s in df_edit["short_name"]])
         _slot_m = sel_slot(key)
-        ed = st.data_editor(df_edit, num_rows="fixed", width="stretch", hide_index=True, key=f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}",
+        # 04/12 chống mất bản sửa dở: đang có ô sửa chưa lưu -> giữ nguyên bảng lúc bắt đầu sửa. Trước: người khác lưu (hoặc tiến trình
+        # khác làm mới cache) -> dữ liệu bảng đổi -> Streamlit coi là ô sửa MỚI, bỏ âm thầm các ô đang sửa (bấm Lưu: "sửa 0").
+        _k_ed = f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}"
+        _pend, _pin = st.session_state.get(_k_ed) or {}, st.session_state.get(f"_pin_{key}")
+        if _pin and _pin[0] == (_k_ed, q) and any(_pend.get(x) for x in ("edited_rows", "added_rows", "deleted_rows")):
+            df_edit = _pin[1]
+        else: st.session_state[f"_pin_{key}"] = ((_k_ed, q), df_edit)
+        ed = st.data_editor(df_edit, num_rows="fixed", width="stretch", hide_index=True, key=_k_ed,
                             height=min(560, max(260, 38 + 35 * (len(df_edit) + 1))),
                             column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small", help="Tick để sao chép / xóa"),
                                            "_sales": st.column_config.TextColumn("👤 Sales phụ trách", disabled=True,
@@ -355,14 +371,20 @@ def render(
                 st.error("❌ Chưa lưu – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errors))
                 st.stop()
             try:
-                if new_codes: db_insert("crm_code_registry", [{"code": cd, "kind": kind, "owner": w} for cd, w in new_codes])
+              with _master_lock():   # 04/12: kiểm mã kín trên sổ đọc thẳng DB trong khóa (2 người cùng cấp 1 mã không lọt)
+                if new_codes:
+                    _fresh = {safe_str(x.get("code")).upper() for x in _read_table("crm_code_registry") if safe_str(x.get("kind")) == kind} | \
+                             {safe_str(x.get(code_col)).upper() for x in _read_table(table) if x.get("id") not in before}
+                    _clash = [f"{w}: mã {cd} vừa được người khác dùng" for cd, w in new_codes if cd.upper() in _fresh]
+                    if _clash: raise ValueError("Chưa lưu – " + "; ".join(_clash))
+                    db_insert("crm_code_registry", [{"code": cd, "kind": kind, "owner": w} for cd, w in new_codes])
                 for r, rec in recs_all:
                     rid = r.get("id")
                     if rid is not None and pd.notna(rid) and rid in before:
                         old = dict(before[rid])
                         if "is_epe" in old: old["is_epe"] = "Y" if is_true(old["is_epe"]) else ""
                         if any(rec[c] != safe_str(old.get(c)) for c in data_cols):
-                            db_update(table, rec, "id", rid); n_up += 1
+                            db_update(table, changed_fields(rec, old, data_cols), "id", rid); n_up += 1   # 04/12: chỉ cột đã sửa
                     else:
                         db_insert(table, [rec]); n_ins += 1
                 st.session_state[f"_msg_{key}"] = f"Đã lưu: sửa {n_up}, thêm {n_ins} dòng." + \
@@ -511,9 +533,12 @@ def render(
                 if not n_name.strip(): st.error("Nhập tên hàng!")
                 elif similar and not force: st.error("Có mã gần giống – tick 'Vẫn là hàng KHÁC' nếu chắc chắn.")
                 else:
-                    db_insert("crm_items", [{"sku": code_preview, "item_name": n_name.strip(), "specs": n_specs.strip(), "unit": n_unit.strip(),
-                                             "item_type": n_type, "vat_pct": to_float(n_vat), "source": "CRM", "misa_synced": ""}])
-                    db_insert("crm_code_registry", [{"code": code_preview, "kind": "SKU", "owner": n_name.strip()}])
+                    with _master_lock():   # 04/12: cấp mã tiếp theo trên dữ liệu đọc thẳng DB trong khóa -> 2 người tạo cùng lúc không trùng mã
+                        code_preview = next_sku(SKU_PREFIX[n_type], [i.get("sku") for i in _read_table("crm_items")]
+                                                + [r.get("code") for r in _read_table("crm_code_registry") if r.get("kind") == "SKU"])
+                        db_insert("crm_items", [{"sku": code_preview, "item_name": n_name.strip(), "specs": n_specs.strip(), "unit": n_unit.strip(),
+                                                 "item_type": n_type, "vat_pct": to_float(n_vat), "source": "CRM", "misa_synced": ""}])
+                        db_insert("crm_code_registry", [{"code": code_preview, "kind": "SKU", "owner": n_name.strip()}])
                     st.session_state["_msg_sku"] = f"✅ Đã tạo mã {code_preview}. Nhớ xuất file 'Mã mới cho MISA' gửi kế toán."
                     rerun_local(st)
 

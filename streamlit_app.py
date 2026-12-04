@@ -1728,14 +1728,62 @@ def _execute_with_retry(fn, is_write, a, k, tries=3):
 CACHE_TTL = int(st.secrets.get("cache_ttl", 90))
 AUDIT_SKIP = {"crm_audit", "crm_sessions", "crm_quote_drafts"}   # không ghi nhật ký (quá nhiều / chính nó)
 
+class _TableVersions:
+    """04/12 (100 người dùng, nhiều tiến trình): phiên bản bảng DÙNG CHUNG MỌI TIẾN TRÌNH server trên cùng máy.
+    Trước: phiên bản chỉ trong 1 tiến trình -> chạy 2+ tiến trình Streamlit thì người ở tiến trình B đọc cache cũ tới CACHE_TTL giây
+    sau khi người ở tiến trình A ghi (kiểm trùng / đọc-sửa-ghi trên dữ liệu cũ). Nay mỗi lần ghi đặt 1 dấu duy nhất vào ô của bảng
+    trong file ánh xạ bộ nhớ (mmap) mọi tiến trình đọc chung (~1 µs/lần đọc). Không mở được file -> đếm trong tiến trình như cũ.
+    Giá trị chỉ dùng để SO BẰNG (khác = có người ghi -> đọc lại); cùng giao diện dict cũ: ver[t], ver[t] += 1, dict(ver), ver.get(t)."""
+    SLOTS = 8192
+
+    def __init__(self, path=None):
+        import threading
+        self._local, self._lock, self._n, self._mm = collections.defaultdict(int), threading.Lock(), 0, None
+        try:
+            import mmap, os, tempfile, hashlib
+            path = path or os.environ.get("CRM_TABLE_VER_FILE") or os.path.join(
+                tempfile.gettempdir(), "apl_crm_tablever_" + hashlib.md5(str(st.secrets["supabase"]["url"]).encode()).hexdigest()[:12] + ".bin")
+            size = self.SLOTS * 16
+            if not os.path.exists(path) or os.path.getsize(path) < size:
+                with open(path, "ab") as f: f.truncate(size)
+            self._f = open(path, "r+b"); self._mm = mmap.mmap(self._f.fileno(), size); self.path = path
+        except Exception:
+            self._mm = None
+
+    def _slot(self, table):
+        import zlib
+        return (zlib.crc32(str(table).encode()) % self.SLOTS) * 16
+
+    def __getitem__(self, table):
+        if self._mm is None: return self._local[table]
+        import struct
+        hi, lo = struct.unpack_from("<QQ", self._mm, self._slot(table))
+        self._local.setdefault(table, 0)
+        return (hi << 64) | lo
+
+    def get(self, table, default=0): return self[table]
+    def __setitem__(self, table, _value): self.bump(table)        # ver[t] += 1 (cách cũ) = đánh dấu bảng vừa bị ghi
+    def __iter__(self): return iter(list(self._local))
+    def __contains__(self, table): return True
+    def keys(self): return list(self._local)
+    def items(self): return [(t, self[t]) for t in list(self._local)]
+
+    def bump(self, table):
+        import os, struct, time as _t
+        with self._lock:
+            self._local[table] += 1; self._n += 1
+            if self._mm is not None:
+                struct.pack_into("<QQ", self._mm, self._slot(table), _t.time_ns() & (2**64 - 1), ((os.getpid() & 0xFFFFFF) << 32) | (self._n & 0xFFFFFFFF))
+
+
 @st.cache_resource(show_spinner=False)
 def _shared():
     import threading, queue
-    return {"ver": collections.defaultdict(int), "lock": threading.Lock(), "audit_q": queue.Queue(), "audit_thread": None}
+    return {"ver": _TableVersions(), "lock": threading.Lock(), "audit_q": queue.Queue(), "audit_thread": None}
 
 SAVE_LOCK_TABLE = "crm_save_locks"
 
-def _db_lease_acquire(key, ttl=90, wait=30):
+def _db_lease_acquire(key, ttl=90, wait=180):
     """Giữ 1 dòng crm_save_locks (khóa có hạn) trên DATABASE -> 2 máy chủ / 2 tiến trình app cùng lưu cũng phải xếp hàng (08/11).
     Bảng chưa tạo (sql/20261108_khoa_luu.sql) -> None: chỉ còn khóa trong tiến trình như cũ. Quá `wait` giây -> báo người dùng thử lại."""
     import time, uuid
@@ -1744,7 +1792,9 @@ def _db_lease_acquire(key, ttl=90, wait=30):
         if not table_has_col(SAVE_LOCK_TABLE, "lock_key"): return None
     except Exception: return None
     owner, end = uuid.uuid4().hex, time.time() + wait
-    holder = safe_str((CURRENT_USER or {}).get("username")) if isinstance(CURRENT_USER, dict) else ""
+    # 04/12: tên người giữ khóa lấy theo PHIÊN đang chạy (trước: CURRENT_USER của phiên đầu tiên tạo khóa dùng chung -> báo sai người)
+    try: holder = safe_str((st.session_state.get("auth_user") or {}).get("username"))
+    except Exception: holder = ""
     while True:
         now = datetime.now(timezone.utc)
         try:
@@ -1780,13 +1830,31 @@ class _SaveLock:
             try: self._owner = _db_lease_acquire(self.key)
             except BaseException:
                 self._depth -= 1; self._t.release(); raise
+            if self._owner: self._renew_start()
         return self
     def __exit__(self, *exc):
         self._depth -= 1
         if self._depth == 0 and self._owner:
+            self._renew_stop()
             _db_lease_release(self.key, self._owner); self._owner = None
         self._t.release()
         return False
+    # 04/12: lưu lâu (upload Drive, PO nhiều NCC) quá 90 s thì khóa DB hết hạn -> tiến trình khác chiếm khóa giữa chừng.
+    # Gia hạn nền mỗi 30 s khi còn giữ khóa; tiến trình chết thì ngừng gia hạn -> khóa tự hết hạn như cũ.
+    def _renew_start(self, every=30, ttl=90):
+        import threading
+        from datetime import timezone
+        stop, key, owner, client = threading.Event(), self.key, self._owner, _raw_supabase
+        def run():
+            while not stop.wait(every):
+                try: client.table(SAVE_LOCK_TABLE).update({"expires_at": (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat()}) \
+                        .eq("lock_key", key).eq("owner", owner).execute()
+                except Exception: pass
+        self._renew = stop
+        threading.Thread(target=run, daemon=True, name=f"crm-lease-{key}").start()
+    def _renew_stop(self):
+        stop = getattr(self, "_renew", None)
+        if stop: stop.set(); self._renew = None
 
 @st.cache_resource(show_spinner=False)
 def _quote_save_lock():
@@ -1799,6 +1867,17 @@ def _po_save_lock():
     """Khóa chung khi LƯU PO (khách / NCC / chi phí): 2 người lưu cùng lúc không tạo 2 bộ dòng (kiểm toán 06/11, DBW-007).
     Trong khóa luôn đọc thẳng DB (không cache) để thấy ngay bản người trước vừa lưu. 08/11: thêm khóa trên DB (nhiều tiến trình)."""
     return _SaveLock("po")
+
+@st.cache_resource(show_spinner=False)
+def _master_lock():
+    """04/12: khóa chung khi CẤP MÃ / THÊM MỚI danh mục (mã hàng SKU, mã kín KH/NCC, thêm khách/NCC): kiểm trùng + chọn mã + ghi
+    lần lượt từng người trên dữ liệu đọc thẳng DB. Trước: 10 người bấm cùng lúc -> 1 mã SKU cấp cho 10 hàng, 1 khách thêm 7-9 lần."""
+    return _SaveLock("master")
+
+def changed_fields(new, old, cols=None):
+    """04/12 chống ghi đè: chỉ các cột NGƯỜI DÙNG ĐÃ SỬA (khác bản họ thấy lúc mở). Ghi cả dòng thì người lưu sau đè mất cột
+    người khác vừa sửa ở dòng đó (đo: 10 người sửa 10 cột khác nhau của 1 khách -> mất 9). Kết quả 1 người dùng giữ nguyên."""
+    return {c: v for c, v in new.items() if (cols is None or c in cols) and safe_str(v) != safe_str((old or {}).get(c))}
 
 def _bump(table):
     sh = _shared()
@@ -5160,7 +5239,7 @@ def prefetch_tables(key):
         t in _TABLE_STORE and _TABLE_STORE[t][0] == _v[t] and _TABLE_STORE[t][3] == _ep and time.time() - _TABLE_STORE[t][1] < STALE_MAX))
     if len(todo) < 2: return
     from concurrent.futures import ThreadPoolExecutor
-    ver = dict(_shared()["ver"])
+    ver = {t: _v[t] for t in todo}   # 04/12: phiên bản thật (chung mọi tiến trình) của đúng các bảng cần tải
     def one(t):
         try: return t, _read_table_shared(t, ver.get(t, 0))
         except Exception: return t, None
@@ -7031,7 +7110,9 @@ def quote_full_payload(history_id):
             if isinstance(c, dict) and c.get("full_data"): found = c; break
         if len(_QUOTE_FULL) > 500: _QUOTE_FULL.clear()
         _QUOTE_FULL[hid] = found
-    return _QUOTE_FULL[hid]
+        return found      # 04/12: không đọc lại từ memo – phiên khác có thể vừa clear() (KeyError khi nhiều người dùng)
+    out = _QUOTE_FULL.get(hid, _QUOTE_FULL)
+    return quote_full_payload(hid) if out is _QUOTE_FULL else out   # vừa bị clear() giữa lúc kiểm và lúc đọc -> đọc lại
 
 def plan_quote_save(quote_no, customer, new_recs, logs):
     """-> (số BG sẽ lưu, lý do). Chưa có -> số gõ; đã có và nội dung khác bản mới nhất -> base-R(n+1); giống hệt -> (None, 'same')."""
@@ -12053,6 +12134,37 @@ def supplier_po_path(supplier, customer_po, today=None):
     today = today or vn_now().date()
     return ["PO_NCC",str(today.year),safe_fname(supplier),f"{today.month:02d}",safe_fname(customer_po)]
 
+# ---- 04/12 CHỐNG GHI ĐÈ PO (nhiều người cùng mở 1 PO): lưu PO = thay cả bộ dòng -> người lưu sau đè mất bản người trước vừa lưu.
+# Ghi nhận "phiên bản" PO lúc mở (id các dòng PO khách / chi phí / PO NCC – mỗi lần lưu tạo id mới); lúc lưu (trong khóa PO, đọc thẳng DB)
+# phiên bản khác -> chặn, chưa ghi gì, báo mở lại PO. PO mới / 1 người dùng: không đổi gì.
+def _po_ident(customer, po_no):
+    return (safe_str(customer).lower(), safe_str(po_no).upper())
+
+def po_doc_version(customer, po_no, fresh=False):
+    read = _read_table if fresh else fetch_all_rows
+    c, p, ids = safe_str(customer).lower(), safe_str(po_no).upper(), []
+    for t, pcol in (("db_customer_orders", "po_number"), ("crm_shared_history", "quote_no"), ("db_supplier_orders", "customer_po")):
+        ids += sorted(f"{t}:{safe_str(r.get('id'))}" for r in read(t)
+                      if safe_str(r.get(pcol)).upper() == p and safe_str(r.get("customer")).lower() == c)
+    import hashlib
+    return hashlib.sha1("|".join(ids).encode()).hexdigest()[:20] if ids else ""
+
+def po_base_note(customer, po_no, version=None, force=False):
+    """Ghi nhận phiên bản PO người dùng đang sửa (lúc mở / sau khi chính họ lưu)."""
+    ident = _po_ident(customer, po_no)
+    if force or (st.session_state.get("_po_base_ver") or (None,))[0] != ident:
+        st.session_state["_po_base_ver"] = (ident, po_doc_version(customer, po_no) if version is None else version)
+
+def po_guard(customer, po_no):
+    """Gọi TRONG _po_save_lock trước khi ghi. Có người khác lưu PO này sau lúc mình mở -> ValueError (chưa ghi gì)."""
+    base = st.session_state.get("_po_base_ver")
+    if not base or base[0] != _po_ident(customer, po_no): return
+    if po_doc_version(customer, po_no, fresh=True) != base[1]:
+        who = sorted({safe_str(r.get("created_by")) for r in _read_table("db_customer_orders")
+                      if _po_ident(r.get("customer"), r.get("po_number")) == base[0] and safe_str(r.get("created_by"))})
+        raise ValueError(f"⛔ PO {po_no} vừa được {', '.join(who) or 'người khác'} lưu sau lúc bạn mở – bản trên màn hình đã cũ, lưu sẽ đè mất "
+                         "thay đổi của họ. CHƯA GHI GÌ. Mở lại PO này (danh sách PO) để lấy bản mới nhất rồi sửa lại.")
+
 def clear_po_outputs():
     for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig"):
         st.session_state.pop(key, None)
@@ -12060,6 +12172,7 @@ def clear_po_outputs():
 def reset_po_workspace():
     clear_po_outputs()
     st.session_state.pop("_po_edit_identity",None)
+    st.session_state.pop("_po_base_ver", None)   # 04/12: bảng mới / mở PO khác -> ghi nhận lại phiên bản
     for key in list(st.session_state):
         if key.startswith(("_pending_po_", "_po_load_")) or key in ("po_no_input", "po_no_input_val", "po_cust_sel", "po_date_val", "po_overwrite", "_po_from_quote", "_po_action_panel"):
             st.session_state.pop(key, None)
@@ -14268,6 +14381,7 @@ def po_open_saved(customer, number):
             saved = cfg.get("full_data", []) or saved
         except (ValueError, TypeError, AttributeError): pass
     reset_po_workspace()
+    po_base_note(customer, number, force=True)   # 04/12: phiên bản PO đúng lúc mở (cùng bản dữ liệu vừa đọc)
     st.session_state.update(_pending_po_no=number, _pending_po_cust=customer,
                             _pending_po_date=parse_date(chosen[0].get("order_date")) or vn_now().date())
     st.session_state["_po_from_quote"] = dict(customer=customer, po_no=number, quote_no="", saved_full=saved,
@@ -16418,6 +16532,9 @@ for _ in _page_slot("Master data"):
         vat_opt=vat_opt,
         verify_password=verify_password,
         xlsx_bytes=xlsx_bytes,
+        _master_lock=_master_lock,
+        changed_fields=changed_fields,
+        _read_table=_read_table,
     )
 # =============================================================================
 # --- TAB 7: PROJECT MANAGEMENT (FINAL FIX - NO MORE ERROR) ---

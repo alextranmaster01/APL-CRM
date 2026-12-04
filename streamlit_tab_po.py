@@ -1477,6 +1477,8 @@ def _render():
 
         # --- 5. XÁC NHẬN PO (1 NÚT – ĐÚNG WORKFLOW) ---
         saved_before = bool(st.session_state.get("po_no_input")) and bool(cust_name) and po_already_saved()
+        if cust_name and st.session_state.get("po_no_input"):   # 04/12 chống ghi đè: phiên bản PO lúc mở ("" = PO mới)
+            po_base_note(cust_name, st.session_state["po_no_input"], version=None if saved_before else "")
         saved_group = next(
             (group for group in cached_po_groups()
              if group["key"] == po_register_key(cust_name, po_state["po_no_input"])),
@@ -1515,10 +1517,12 @@ def _render():
             if check_ready(need_supplier=True) and not _blocked():
                 try:
                     with _po_save_lock():
+                        po_guard(cust_name, po_state["po_no_input"])
                         check_customer_payment()
                         supplier_plan = prepare_supplier_pos()
                         lnk, _ = save_customer_po()
                         supps = create_supplier_pos(*supplier_plan)
+                        po_base_note(cust_name, po_state["po_no_input"], version=po_doc_version(cust_name, po_state["po_no_input"], fresh=True), force=True)
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     po_state["_po_standard_file_owner"] = (cust_name, po_state["po_no_input"])
                     po_state["_po_save_feedback"] = (
@@ -1533,7 +1537,7 @@ def _render():
                 try:
                     _df = st.session_state.po_main_df
                     n0 = int((_df["Unit price(VND)"].apply(to_float) <= 0).sum())
-                    with _po_save_lock(): check_customer_payment(); lnk, _ = save_customer_po(track=False)
+                    with _po_save_lock(): po_guard(cust_name, po_state["po_no_input"]); check_customer_payment(); lnk, _ = save_customer_po(track=False); po_base_note(cust_name, po_state["po_no_input"], version=po_doc_version(cust_name, po_state["po_no_input"], fresh=True), force=True)
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     po_state["_po_save_feedback"] = (
                         f"Đã lưu PO {po_state['po_no_input']} vào doanh số: {len(_df)} dòng · "
@@ -1551,7 +1555,7 @@ def _render():
                 try:
                     _cur = st.session_state["po_no_input"]; _df = st.session_state.po_main_df
                     _old = sum(to_float(r.get("profit_vnd")) for r in _read_table("crm_shared_history") if _same_po(r, "quote_no"))
-                    with _po_save_lock(): save_cost()
+                    with _po_save_lock(): po_guard(cust_name, po_state["po_no_input"]); save_cost(); po_base_note(cust_name, po_state["po_no_input"], version=po_doc_version(cust_name, po_state["po_no_input"], fresh=True), force=True)
                     _new = _df["Profit(VND)"].apply(to_float).sum()
                     audit("Cập nhật chi phí PO", "crm_shared_history", f"{cust_name} · {_cur}", before={"profit_vnd": _old}, after={"profit_vnd": _new})
                     st.session_state["_po_clean_sig"] = po_editor_sig(_df)
@@ -1562,7 +1566,9 @@ def _render():
             if check_ready(need_supplier=True):
                 try:
                     with _po_save_lock():
+                        po_guard(cust_name, po_state["po_no_input"])
                         supps = create_supplier_pos(*prepare_supplier_pos())
+                        po_base_note(cust_name, po_state["po_no_input"], version=po_doc_version(cust_name, po_state["po_no_input"], fresh=True), force=True)
                     st.toast(f"Đã đặt {len(supps)} PO NCC ({', '.join(supps)}) + lưu chi phí.", icon="✅")
                 except Exception as e: st.error(f"Lỗi đặt NCC: {e}")
         if po_state.get("_po_std_file") and po_state.get("_po_standard_file_owner") == (cust_name, po_state["po_no_input"]):
