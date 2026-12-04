@@ -1,13 +1,14 @@
 """28/11 anh Alex (duyệt A+B+C): gọn kết quả 🔍 chung. Thuần, không gọi DB/Streamlit.
 Nhận kết quả gsearch_hits {nhóm: [(nhãn, kind, value)]} -> nhóm theo ĐỐI TƯỢNG, 1 đối tượng = 1 dòng,
 khớp chính xác mã/PO/BG lên đầu, chỉ kết quả khớp trực tiếp (không kéo dòng "cùng mã"), mỗi nhóm ≤ LIMIT dòng."""
-from erp_global_search import key
+import re
+from erp_global_search import key, SOURCES
 
 LIMIT = 5
-# (tên nhóm, trang mở khi "Xem tất cả") theo thứ tự hiện
-TYPES = (("Báo giá", "Báo giá"), ("PO khách", "Quản lý PO"), ("PO NCC", "Quản lý PO"), ("Hóa đơn & chứng từ", "Hóa đơn & Chứng từ"),
-         ("Kho hàng", "Kho hàng"), ("Mã hàng", "Master data"), ("Khách hàng", "Master data"), ("Nhà cung cấp", "Master data"),
-         ("Tracking & kiện hàng", "Tracking"), ("Sửa chữa / serial", "Giao nhận & sửa chữa"), ("Dự án", "Dự án"), ("Chi phí", "Chi phí"))
+# (tên nhóm, trang mở khi "Xem tất cả") – 04/12 anh Alex: xếp DỌC theo luồng nghiệp vụ BG → PO khách → PO NCC → Tracking → Hóa đơn/chứng từ → Kho…
+TYPES = (("Báo giá", "Báo giá"), ("PO khách", "Quản lý PO"), ("PO NCC", "Quản lý PO"), ("Tracking & kiện hàng", "Tracking"),
+         ("Hóa đơn & chứng từ", "Hóa đơn & Chứng từ"), ("Kho hàng", "Kho hàng"), ("Sửa chữa / serial", "Giao nhận & sửa chữa"),
+         ("Dự án", "Dự án"), ("Chi phí", "Chi phí"), ("Mã hàng", "Master data"), ("Khách hàng", "Master data"), ("Nhà cung cấp", "Master data"))
 PAGE = dict(TYPES)
 TABLE_TYPE = {
     "crm_quotations_log": "Báo giá", "crm_shared_history": "Báo giá", "crm_quote_outcomes": "Báo giá", "crm_quote_drafts": "Báo giá",
@@ -90,3 +91,46 @@ def other_pages(groups, page):
     for t, p, n, _ in groups:
         if p and p != page: out.setdefault(p, []).append((t, n))
     return out
+
+
+# 04/12 anh Alex: bảng kết quả gọn – cột Số / Khách·NCC / Nội dung, không lặp chữ giữa các cột, bỏ cột trống, gộp dòng trùng
+SRC_LABEL = {t: l for t, l, _ in SOURCES}
+NUM_FIELDS = ("po_number", "po_no", "customer_po", "quote_no", "invoice_no", "supplier_po", "doc_no") + ID_FIELDS
+COLS = ("Số / mã", "Khách / NCC", "Nội dung")
+
+
+def _s(v): return re.sub(r"\s+", " ", str(v)).strip() if v not in (None, "") else ""
+
+
+def view_row(entry, group=""):
+    label, kind, value = entry
+    parts = [p for p in (_s(x) for x in label.split(" · ")) if p]
+    if kind == "record":
+        row = value.get("row") or {}
+        num = next((_s(row[f]) for f in NUM_FIELDS if _s(row.get(f))), "")
+        cus, sup = _s(row.get("customer") or row.get("customer_name") or row.get("partner")), _s(row.get("supplier") or row.get("supplier_name"))
+        party = cus + (f" → {sup}" if sup and key(sup) != key(cus) else "") if cus else sup
+        src = SRC_LABEL.get(value.get("table"), "")
+        extra = [src if key(src) != key(group) else "", _s(row.get("doc_type")), _s(row.get("status")), _s(row.get("file_name")), _s(row.get("note"))]
+    else:
+        num = _s(value) if kind in ("po", "item", "serial") else ""
+        m = re.match(r"(.*?)\s*\((PO khách .*)\)$", parts[-1]) if parts else None   # PO NCC: "số · NCC (PO khách X)"
+        if m: parts[-1:] = [m.group(1), m.group(2)]
+        party = parts[1] if kind == "po" and len(parts) > 1 else ""
+        extra = []
+    shown = {key(num), key(party), key(cus) if kind == "record" else "", key(sup) if kind == "record" else ""} - {""}
+    body = list(dict.fromkeys(p for p in extra + parts if p and key(p) not in shown))
+    text = " · ".join(body)
+    return {"Số / mã": num, "Khách / NCC": party, "Nội dung": text if len(text) <= 90 else text[:88] + "…"}
+
+
+def view_table(top, group=""):
+    """-> (dòng hiện, entry tương ứng, cột còn dữ liệu). Dòng giống hệt nhau gộp 1; cột trống ở mọi dòng thì ẩn."""
+    rows, entries, seen = [], [], set()
+    for e in top:
+        r = view_row(e, group)
+        sig = tuple(key(r[c]) for c in COLS)
+        if sig in seen: continue
+        seen.add(sig); rows.append(r); entries.append(e)
+    cols = [c for c in COLS if any(r[c] for r in rows)] or ["Nội dung"]
+    return rows, entries, cols
