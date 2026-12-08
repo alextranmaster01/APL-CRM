@@ -1360,6 +1360,8 @@ def search_clear(*keys):
     """✕ trên chip lọc: bỏ chữ ở ô lọc của tab + ô 🔍 chung."""
     for k in keys: st.session_state[k] = ""
     st.session_state["gsearch"] = ""
+    st.session_state.pop("gs_legal_entity", None)
+    st.session_state.pop("_gs_entity_limit", None)
 
 OPEN_NEW_W = 420
 def open_or_new(key, placeholder):
@@ -11058,8 +11060,10 @@ def _gs_business_hits(q):
         if table in shared: return True
         # Customer-less rows cannot safely be attributed by a potentially reused PO.
         return False
+    entity = st.session_state.get("gs_legal_entity", "")
+    scope = dict(entity=entity, entity_names=ENTITIES) if entity else {}
     return search(q, fetch_all_rows, NAV_PAGES, visible=visible, pay_supplier=can("pay_supplier"),
-                  see_price=can("see_price"), see_cost=can("see_cost"))
+                  see_price=can("see_price"), see_cost=can("see_cost"), **scope)
 
 
 def _gs_open_record(hit):
@@ -11130,7 +11134,10 @@ def gsearch_record_dialog(hit):
         if lines:
             st.caption("Item: " + " | ".join(_esc(x) for x in lines) + (" | …" if len(lines) >= 5 else ""))
     label, can_open = f"Mở {hit['page']}", True
-    if hit.get("table") == "crm_quote_drafts":
+    if hit.get("entity_filter"):
+        st.caption(f"Pháp nhân: {_esc(hit['entity_filter'])} · Xem nhanh")
+        can_open = False  # Older detail routes can open by PO number alone.
+    elif hit.get("table") == "crm_quote_drafts":
         data = (raw or {}).get("data")
         try: data = json.loads(data) if isinstance(data, str) else data
         except ValueError: data = {}
@@ -11146,6 +11153,10 @@ def gsearch_record_dialog(hit):
 def gsearch_hits(q, per=6):
     """Kết quả mọi nguồn được cấp quyền, dùng cache phân trang của fetch_all_rows."""
     Q, out = norm_key(q), {}
+    if st.session_state.get("gs_legal_entity"):
+        # No legacy shortcuts while scoped: their sources don't carry entity.
+        return {f"🔎 {label}": [(h["label"], "record", h) for h in records]
+                for label, records in _gs_business_hits(q).items() if records}
     if not Q: return out
     gs = _gs_groups(); allowed = {po_key(g["number"]) for g in gs}
     U = safe_str(q).upper()
@@ -11310,11 +11321,18 @@ def render_gsearch_results(q, mode="full"):
     """Trả True khi màn chỉ hiện kết quả tìm (B) -> phần trang bên dưới không vẽ."""
     import hashlib, erp_search_view as SV
     q = safe_str(q).strip()
-    if not q: return False
+    entity = st.session_state.get("gs_legal_entity", "")
+    if not q and not entity: return False
     nav = st.session_state.get("main_nav")
     keys = tuple((st.session_state.get("_page_search_keys") or {}).get(nav, {}))
     hits = gsearch_hits(q)
-    exact, groups = SV.build(q, hits)
+    if entity:
+        mode = "full"
+        cap = st.session_state.get("_gs_entity_limit", 20)
+        _, groups = SV.build(q, hits, limit=cap)
+        exact = []
+    else:
+        exact, groups = SV.build(q, hits)
     if mode == "open":   # đang xem 1 kết quả vừa mở: chỉ 1 nút nhỏ quay lại danh sách kết quả
         st.button(f"← Kết quả tìm “{q[:30]}”", key="gs_back_full", on_click=lambda: st.session_state.update(_gs_mode=(nav, q, "full")))
         return False
@@ -11338,7 +11356,7 @@ def render_gsearch_results(q, mode="full"):
         return False
     with st.container(border=True, key="global_search_results"):
         title, clear = st.columns([5, 1], vertical_alignment="center")
-        title.markdown(f"### Kết quả tìm: {_esc(q)}")
+        title.markdown(f"### Kết quả tìm: {_esc(q or entity)}" + (f" · Pháp nhân: {_esc(entity)}" if entity and q else ""))
         clear.button("✕ Xóa tìm", key="gs_table_clear", on_click=search_clear, args=keys, shortcut="Esc", help="Quay lại màn đang làm (phím Esc)")
         if exact:
             st.markdown("**🎯 Khớp chính xác**")
@@ -11363,19 +11381,23 @@ def render_gsearch_results(q, mode="full"):
             render_buy_preview(st, pd, buys)
             if not buys and can("see_price") and sales:
                 st.caption("Chưa có giá mua lưu trong PO NCC hoặc kho khớp kết quả này.")
-        with st.expander("📦 Item & lịch sử giá", expanded=not exact):
-            if not render_item_history(q): st.caption("Không có item khớp.")
+        if not entity:
+            with st.expander("📦 Item & lịch sử giá", expanded=not exact):
+                if not render_item_history(q): st.caption("Không có item khớp.")
         if not groups and not exact: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem.")
         # 04/12 anh Alex: 1 cột dọc theo luồng (thứ tự SV.TYPES), tiêu đề + nút cùng 1 hàng, bảng vừa số dòng, ẩn cột trống, gộp dòng trùng
         for i, (t, page, n, top) in enumerate(groups):
             rows, top, cols = SV.view_table(top, t)
             with st.container(key=f"gs_head_{i}", horizontal=True, vertical_alignment="center", gap="small"):
                 st.markdown(f"<div style='font-size:1.02rem;padding:2px 0 14px'><b>{_esc(t)}</b> · {n}</div>", unsafe_allow_html=True, width="content")
-                if page and (n > len(top) or page == nav):
+                if not entity and page and (n > len(top) or page == nav):
                     st.button(f"Xem tất cả {n} ▸" if n > len(top) else "Mở danh sách ▸", key=f"gs_more_{i}", on_click=gs_show_list, args=(page, q, t), type="tertiary")
             tk = "gs_grp_" + hashlib.sha1((q + t + repr(top)).encode()).hexdigest()[:12]
             st.dataframe(pd.DataFrame(rows)[cols], hide_index=True, width="stretch", selection_mode=ROW_PICK, _crm_fit=True,
                          key=tk, on_select=lambda k=tk, r=top: _gs_table_pick(k, r))
+        if entity and any(n > len(top) for _, _, n, top in groups):
+            st.button("Hiện thêm kết quả", key="gs_entity_more",
+                      on_click=lambda: st.session_state.update(_gs_entity_limit=cap + 20))
     return True
 
 
@@ -11384,7 +11406,12 @@ def render_gsearch():
     q = safe_str(st.session_state.get("gsearch"))
     with st.popover(f"🔍 {q[:14]}" if q else "🔍"):
         st.text_input("Tìm", key="gsearch", placeholder="Tên, item, specs, code, PO, khách, serial…", label_visibility="collapsed", on_change=_gsearch_go)
-        if q: ihint(st, "Kết quả dạng bảng ở bên dưới thanh đầu trang.")
+        from erp_global_search import ENTITY_UNKNOWN
+        st.selectbox("Pháp nhân", ["", *ENTITIES, ENTITY_UNKNOWN], key="gs_legal_entity",
+                     format_func=lambda entity: entity or "Tất cả pháp nhân",
+                     on_change=lambda: st.session_state.pop("_gs_entity_limit", None))
+        if q or st.session_state.get("gs_legal_entity"):
+            ihint(st, "Kết quả dạng bảng ở bên dưới thanh đầu trang.")
 # UX 06/11: thanh "Việc cần làm" – vào từ cảnh báo chỉ thấy 1 việc + 3 bước, không nhiễu
 FOCUS_STEPS = {
     "tracking": ("Trang Tracking › tab 📦 THEO DÕI", ["Tìm số PO ở ô lọc", "Đổi trạng thái / ETA (Delivered cần ảnh)", "Bấm Lưu"]),
