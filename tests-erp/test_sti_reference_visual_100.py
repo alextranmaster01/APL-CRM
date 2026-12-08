@@ -253,6 +253,8 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
+    # Dossier release: pin the approved payment renderers, not financial or storage logic.
+    "674e778d9b7a1cb9a1601e64bfc7c56b232badd7": ("render_payments", "render_supplier_payments", "render_receipts"),
     "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
         "estimate_after_tax", "put_document_number", "quote_cit_rate",
         "quote_service_tax_addback", "quote_target_prices", "quote_target_stock_index",
