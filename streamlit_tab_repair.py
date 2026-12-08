@@ -1,7 +1,7 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import hub_back, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
-from erp_repair_folders import render_attachment_menu
+from erp_repair_folders import render_attachment_menu, repair_qa_drive_preflight
 
 @crm_tab_fragment
 def render(
@@ -35,6 +35,7 @@ def render(
     upload_to_drive_structured,
     vn_now,
     get_drive_service=None,
+    repair_drive_target=('', ''),
 ):
     def repair_warranty(row, today=None):
         import calendar
@@ -417,11 +418,17 @@ def render(
                 for fid,d in known.items():
                     st.link_button("📄 "+safe_str(d.get("file_name") or fid),"https://drive.google.com/file/d/"+fid+"/view")
                 if editable:
+                    qa_status = repair_qa_drive_preflight(project_key, *repair_drive_target)
+                    if qa_status == "ok":
+                        st.caption("QA: đã xác nhận đích Drive TEST và DB Staging.")
+                    elif qa_status:
+                        st.warning("QA: chưa xác nhận đích Drive TEST và DB Staging. Không lưu tệp.")
                     with st.form("repair_project_docs_"+project_key):
                         uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","pdf"],accept_multiple_files=True)
-                        do_upload=st.form_submit_button("Lưu chứng từ dự án")
+                        do_upload=st.form_submit_button("Lưu chứng từ dự án", disabled=qa_status == "blocked")
                     if do_upload:
                         try:
+                            if qa_status == "blocked": raise ValueError("Đích QA không hợp lệ.")
                             if not uploads: raise ValueError("Chọn file.")
                             if len(uploads)>10 or any(f.size>20*1024*1024 for f in uploads): raise ValueError("Tối đa 10 file, mỗi file 20 MB.")
                             new=list(docs); hashes={d.get("sha256") for d in known.values()}

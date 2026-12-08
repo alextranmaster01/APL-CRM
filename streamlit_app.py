@@ -12117,6 +12117,7 @@ def render_repair_jobs():
         upload_to_drive_structured=upload_to_drive_structured,
         vn_now=vn_now,
         get_drive_service=get_drive_service,
+        repair_drive_target=(SUPABASE_URL, ROOT_FOLDER_ID),
     )
 
 def supplier_po_path(supplier, customer_po, today=None):
