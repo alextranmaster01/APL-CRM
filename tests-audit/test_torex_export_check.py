@@ -72,7 +72,7 @@ def flow():
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
         quote_no='QUOTE_TOREX-Panel check-R1', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
-        target_columns=("Loại giá target", "Giá target (USD)"),
+        can=lambda _: False, audit=Mock(), _q_block_msg='', HANG_G_ON='__hang_g', HANG_G_AMT='__hang_g_amt', HANG_G_REASON='__hang_g_reason', target_columns=("Loại giá target", "Giá target (USD)"),
         _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q, **kw: copy.deepcopy(db), db_insert=insert,
         _bump=Mock(), clear_data_cache=Mock(),
         customs_save=Mock(), learn_aliases=Mock(return_value=0), upload_to_drive_structured=upload,
@@ -80,8 +80,8 @@ def flow():
         _q_save_stock=lambda rows, qno: (0, []), _q_stock_msg=lambda n, miss: '')   # 16/11: lưu giá Kho test riêng ở e2e_luu_bg_kho
     return ns, db, events
 
-SAVE = node_with('LƯU LỊCH SỬ (QUAN TRỌNG)')
-EXPORT = node_with('XUẤT BÁO GIÁ (Excel)')
+SAVE = node_with("key='q_btn_save'")
+EXPORT = node_with("key='q_btn_export'")
 INPUT_ERRORS = node_with('quote_input_errors = quote_has_input_errors(', ast.Assign)
 
 def run_quote_action(node, ns):
@@ -124,7 +124,7 @@ def test_export_unchanged_does_not_duplicate(flow):
     save(ns)
     ns['st'].session_state.pop('_q_export_go', None)
     save(ns)
-    assert len(db) == 1 and ns['st'].session_state['_q_export_go']
+    assert len(db) == 1 and ns['st'].session_state.get('_q_export_go'), ns['st'].error.call_args_list
 
 @pytest.mark.parametrize('field,value', [
     ('Unit price(VND)', 110000), ('Leadtime', '6WKS'), ('Loại hàng', 'Machine'),
@@ -136,7 +136,7 @@ def test_changed_quote_creates_next_revision(flow, field, value):
     ns['st'].session_state.pop('_q_export_go')
     ns['st'].session_state.quote_df.loc[0, field] = value
     save(ns)
-    assert len(db) == 2
+    assert len(db) == 2, ns['st'].error.call_args_list
     assert db[1]['quote_no'] == 'QUOTE_TOREX-Panel check-R2'
     assert ns['st'].session_state['_q_export_go'] == 'QUOTE_TOREX-Panel check-R2'
 
@@ -195,22 +195,22 @@ def test_next_run_exports_file_only_after_saved_history(flow):
     assert not ns['st'].session_state.get('_q_export_go')
 
 def test_open_history_preserves_toolbar_container():
-    # 20/11 (0b44267): thanh công cụ soạn BG = popover `_q_more` ("⋯ Thao tác khác"); mở Lịch sử thì return sớm,
-    # nên tên thanh không được bị gán lại (lỗi cũ: _qa = qa_cfg() đè container) và nút phải gắn đúng popover.
-    tree = TREE
-    header = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
-        and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Attribute)
-        and n.value.func.attr == 'popover' and any(isinstance(t, ast.Name) and t.id == '_q_more' for t in n.targets))
-    assigns = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_q_more' for t in n.targets)]
-    assert assigns == [header], 'thanh công cụ _q_more bị gán lại'
-    button = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
-        and isinstance(n.test, ast.Call) and isinstance(n.test.func, ast.Attribute)
-        and n.test.func.attr == 'button' and n.test.args and isinstance(n.test.args[0],ast.Constant)
-        and n.test.args[0].value == '🔢 Số tự động')
-    assert isinstance(n := button.test.func.value, ast.Name) and n.id == '_q_more'
-    toolbar = Mock(); toolbar.button.return_value = False
-    ns = {'st': Mock()}
-    ns['st'].popover.return_value = toolbar
+    def binds(node, name):
+        return isinstance(node, ast.Assign) and any(isinstance(x, ast.Name) and isinstance(x.ctx,ast.Store) and x.id==name
+                                                  for target in node.targets for x in ast.walk(target))
+    headers=[n for n in ast.walk(TREE) if binds(n,"_q_more")]
+    assert len(headers)==1
+    header=headers[0]
+    assert isinstance(header.value,ast.Tuple)
+    toolbar=Mock()
+    toolbar.button.return_value=False
+    menu=Mock()
+    menu.container.return_value=toolbar
+    button=next(n for n in ast.walk(TREE) if isinstance(n,ast.If) and isinstance(n.test,ast.Call)
+                and isinstance(n.test.func,ast.Attribute) and n.test.func.attr=="button"
+                and isinstance(n.test.func.value,ast.Name) and n.test.func.value.id=="_q_more"
+                and n.test.args and isinstance(n.test.args[0],ast.Constant) and "Số tự động" in n.test.args[0].value)
+    ns={"_q_menu":menu}
     run(header,ns); run(button,ns)
     toolbar.button.assert_called_once()
 
@@ -221,4 +221,3 @@ def test_invalid_identity_blocks_export(flow, field, value):
     save(ns)
     assert not db and not events and not ns['st'].session_state.get('_q_export_go')
     assert ns['st'].error.called
-
