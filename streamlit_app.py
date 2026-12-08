@@ -15703,7 +15703,11 @@ def render_payments(one=False):
 def render_bbgh():
     """🚚 Tạo biên bản giao (15/11: chuyển từ Hóa đơn › Chứng từ về Tracking › Đếm ngược – biên bản là bước GIAO HÀNG).
     Chỉ chạy khi mở mục xổ xuống → không thêm đọc DB khi bấm tab; các bảng đọc qua cache."""
-    if (_m := st.session_state.pop("_bb_msg", None)): st.success(_m)
+    _bb_owner = safe_str((st.session_state.get("auth_user") or {}).get("username"))
+    if st.session_state.get("_bb_out_owner") != _bb_owner:
+        st.session_state.pop("_bb_out", None)
+        st.session_state.pop("_bb_msg", None)
+    _bb_result = st.container()
     try: _docs, _docs_ok = read_table_cached(DOC_TABLE), True
     except Exception: _docs, _docs_ok = [], False
     _custs = load_data("crm_customers")
@@ -15767,6 +15771,8 @@ def render_bbgh():
                                           "Tên hàng": st.column_config.TextColumn("Tên hàng", width="large")})
     _qc_ok = qc_confirm([bb_po], f"bb_qc_override_{bb_po}") if bb_po else True
     if st.button("🚚 Tạo biên bản giao hàng", key="btn_bbgh", type="primary", disabled=not _docs_ok or not _qc_ok):
+        st.session_state.pop("_bb_out", None)
+        st.session_state.pop("_bb_msg", None)
         lines = [r for r in ed_bb.to_dict("records") if (safe_str(r.get("Tên hàng")) or safe_str(r.get("Mã hàng"))) and to_float(r.get("SL")) > 0]
         miss = [x for x, v in (("pháp nhân", bb_ent), ("khách hàng", bb_cus), ("dòng hàng có SL > 0", lines)) if not v]
         if bb_mode == "Khách mới" and not bb_new.get("vn_name"): miss.append("tên công ty")
@@ -15789,12 +15795,31 @@ def render_bbgh():
             else:
                 audit("tạo biên bản giao hàng", DOC_TABLE, f"{no} · {bb_cus} · PO {bb_po or '-'}")
                 st.session_state["_bb_out"] = (no, xb, pdf)
-                st.session_state["_bb_msg"] = f"Đã tạo {no} và lưu vào kho chứng từ (bản in chưa ký)."; st.rerun()
-    if st.session_state.get("_bb_out"):
-        no, xb, pdf = st.session_state["_bb_out"]
-        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-            if pdf: st.download_button(f"📄 Tải {no}.pdf (in ký)", pdf, file_name=f"{no}.pdf", key="dl_bb_pdf", type="primary")
-            st.download_button(f"📊 Tải {no}.xlsx", xb, file_name=f"{no}.xlsx", key="dl_bb_xlsx")
+                st.session_state["_bb_out_owner"] = _bb_owner
+                st.session_state["_bb_msg"] = f"Đã tạo {no} và lưu vào kho chứng từ (bản in chưa ký)."
+                try: _docs = [dict(r) for r in _read_table(DOC_TABLE)]
+                except Exception: _docs = []
+    with _bb_result:
+        if st.session_state.get("_bb_out"):
+            no, xb, pdf = st.session_state["_bb_out"]
+            st.success(st.session_state["_bb_msg"])
+            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+                if pdf: st.download_button(f"📄 Tải {no}.pdf (in ký)", pdf, file_name=f"{no}.pdf", mime="application/pdf", key="dl_bb_pdf", type="primary", on_click="ignore")
+                st.download_button(f"📊 Tải {no}.xlsx", xb, file_name=f"{no}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_bb_xlsx", on_click="ignore")
+            if not pdf: st.caption("Chưa có bản PDF; tải Excel để in.")
+        if bb_cus:
+            _history = [r for r in _docs if r.get("doc_type") == "Biên bản giao hàng (bản in)"
+                        and not is_true(r.get("deleted")) and not is_true(r.get("purged"))
+                        and safe_str(r.get("customer")).strip().casefold() == bb_cus.strip().casefold()
+                        and (po_key(bb_po) in doc_pos(r) if bb_po else not doc_pos(r))]
+            if _history:
+                with st.expander("📁 File biên bản đã lưu", expanded=True):
+                    for _doc in doc_filter(_history):
+                        _fid, _folder = safe_str(_doc.get("file_id")), safe_str(_doc.get("folder_id"))
+                        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+                            st.caption(safe_str(_doc.get("file_name")))
+                            if _fid: st.link_button("Mở file", f"https://drive.google.com/file/d/{_fid}/view")
+                            if _folder: st.link_button("Mở folder", f"https://drive.google.com/drive/folders/{_folder}")
 
 
 def render_paid_done(df_pay):
