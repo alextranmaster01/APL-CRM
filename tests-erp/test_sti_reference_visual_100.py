@@ -259,6 +259,7 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
     "16a19e780527a0d56de185859cd7a49331e090c2": ("render_po_follow", "render_delivery_batch_preview"),
+    "a8de6f9ad6efd9f423266fee9b117e8b354839eb": ("render_delivery_batch_preview",),
     "599d90d552b999e83c1e7ced97acaf033a9b6d93": ("doc_link_po", "doc_save", "save_declaration"),
     "06078ae36af705881626f8c279fc02dfabf59994": ("doc_link_po",),
     # Compare the stage-approved search UI without changing transaction functions.
