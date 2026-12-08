@@ -829,19 +829,22 @@ def _render():
             def clear_excel_lookup():
                 st.session_state.pop("_quote_excel_lookup", None)
 
-            with c_src2.popover("Thao tác khác"):
-                up_src = st.file_uploader("Tải Excel để đối chiếu lịch sử", type=["xlsx"], key="src_up",
-                                             on_change=clear_excel_lookup,
-                                             help="Dùng cột Mã hàng, Item Code, Part Number hoặc Tên hàng. Có thể bỏ cột số lượng.")
+            from quote_lookup_import import UPLOAD_TYPES, read_lookup_file
+            with c_src2.popover("Đối chiếu tệp", icon="📎"):
+                up_src = st.file_uploader("Chọn Excel, PDF, Word hoặc ảnh", type=UPLOAD_TYPES, key="src_up",
+                                         on_change=clear_excel_lookup, help="Tối đa 15 MB. Tệp scan có thể cần OCR; hãy kiểm tra lại mã nhận dạng.")
+                import_clicked = st.button("Đối chiếu", key="quote_excel_lookup", type="primary", disabled=not up_src)
+            status_clicked = st.button("Kiểm tra trạng thái", key="quote_lookup_status", disabled=not search_kw)
             see_cost, see_price = can("see_cost"), can("see_price")
             lookup_user = (CURRENT_USER["username"], see_cost, see_price)
-            if up_src and st.button("Đối chiếu Excel", key="quote_excel_lookup"):
+            if up_src and import_clicked:
                 clear_excel_lookup()
                 try:
-                    with st.spinner("Đang đối chiếu lịch sử báo giá, PO và giá mua…"):
-                        lines = quote_lookup_excel(io.BytesIO(up_src.getvalue()))
-                        if lines.empty:
-                            st.warning("Không tìm thấy dòng hàng. Kiểm tra tiêu đề Mã hàng, Item Code, Part Number hoặc Tên hàng.")
+                    with st.spinner("Đang đối chiếu lịch sử báo giá và PO…"):
+                        lines, note = read_lookup_file(up_src, read_excel=quote_lookup_excel, parse_table=lookup_item_lines,
+                                                       read_ocr=read_po_file, pdf_words=_pdf_words_rows, convert_word=office_po_pdf)
+                        if not lines:
+                            st.warning(note or "Không tìm thấy dòng hàng. Cần tiêu đề Mã hàng, Item Code, Part Number hoặc Tên hàng.")
                         else:
                             tables = ["crm_quotations_log", "db_customer_orders"]
                             if see_cost:
@@ -849,24 +852,35 @@ def _render():
                             sources = {table: fetch_all_rows(table) for table in tables}
                             if all(table in _RUN_CACHE for table in tables):
                                 preview = quote_lookup_results(
-                                    lines.to_dict("records"), sources["crm_quotations_log"],
-                                    sources["db_customer_orders"], sources.get("crm_purchases", []), see_cost, see_price,
+                                    lines, sources["crm_quotations_log"], sources["db_customer_orders"],
+                                    sources.get("crm_purchases", []), see_cost, see_price,
                                 )
-                                st.session_state["_quote_excel_lookup"] = (lookup_user, len(lines), preview)
-                except Exception as exc:
-                    st.error(f"Không thể đối chiếu Excel: {exc}")
+                                is_excel = up_src.name.lower().endswith(".xlsx")
+                                if not is_excel:
+                                    preview = preview.rename(columns={"Sheet":"Nguồn", "Dòng Excel":"Dòng nhận dạng",
+                                        "Mã hàng Excel":"Mã hàng trong tệp", "Tên hàng Excel":"Tên hàng trong tệp",
+                                        "Quy cách Excel":"Quy cách trong tệp"})
+                                st.session_state["_quote_excel_lookup"] = (lookup_user, len(lines), preview, is_excel, note)
+                except (ValueError, OSError) as exc:
+                    st.error(f"Không thể đọc tệp: {exc}")
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("Quote lookup input failed")
+                    st.error("Không thể đối chiếu tệp này. Hãy kiểm tra định dạng hoặc thử tệp khác.")
 
             saved_lookup = st.session_state.get("_quote_excel_lookup")
-            if up_src and saved_lookup and saved_lookup[0] == lookup_user:
-                _, line_count, preview = saved_lookup
-                st.caption(f"{line_count} dòng Excel · {len(preview)} dòng kết quả. Giá theo đơn vị. PO ghép với báo giá khi có đúng số tham chiếu.")
+            if up_src and saved_lookup and len(saved_lookup) == 5 and saved_lookup[0] == lookup_user:
+                _, line_count, preview, is_excel, note = saved_lookup
+                if note:
+                    st.warning(note)
+                st.caption(f"{line_count} dòng {'Excel' if is_excel else 'trong tệp'} · {len(preview)} dòng kết quả. Giá theo đơn vị. PO ghép với báo giá khi có đúng số tham chiếu.")
                 st.dataframe(preview, hide_index=True, width="stretch")
                 st.download_button("Xuất kết quả ra Excel", quote_lookup_workbook(preview),
                                    file_name="tra_cuu_lich_su_bao_gia.xlsx",
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                    key="quote_excel_export", on_click="ignore")
 
-            if st.button("Kiểm tra trạng thái"):
+            if status_clicked:
                 df_hist = load_data("crm_quotations_log")
                 df_po = load_data("db_customer_orders")
                 df_items = load_data("crm_purchases")
