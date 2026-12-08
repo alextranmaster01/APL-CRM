@@ -16013,6 +16013,17 @@ def render_delivery_batch_preview(rows):
                 st.dataframe(pd.DataFrame([{'Mã đợt':b.get('proof_doc'),'Khách':b.get('customer'),'Ngày giao':b.get('delivered_on'),
                     'Người giao':b.get('actor'),'Số dòng':len(b.get('details') or []),'Tình trạng':'Đã hoàn tác' if b.get('reversed_at') else 'Đã giao'}
                     for b in sorted(batches,key=lambda b:safe_str(b.get('created_at')),reverse=True)]),hide_index=True,width='stretch')
+                if CURRENT_USER.get('role') in ("Giám đốc", "Kế toán"):
+                    from erp_misa_offline import misa_sku_suggestion, render_delivery_handoff
+                    def offline_context():
+                        docs = fetch_all_rows(DOC_TABLE)
+                        idx = build_alias_index()
+                        verified = {safe_str(r.get("sku")).strip().upper() for r in fetch_all_rows("crm_items")
+                                    if safe_str(r.get("misa_synced")).strip().upper() == "Y"}
+                        if any(_RUN_CACHE.get(f"_err_{t}") for t in ("crm_delivery_batches", DOC_TABLE, "crm_item_aliases", "crm_items")):
+                            raise RuntimeError("Incomplete ERP data")
+                        return docs, lambda code, customer: misa_sku_suggestion(idx.get(norm_key(code), ()), verified, customer)
+                    render_delivery_handoff(st, pd, batches, vn_now().date(), offline_context)
                 if CURRENT_USER.get('role') == 'Giám đốc':
                     active = {b['id']:b for b in batches if not b.get('reversed_at')}
                     if active:
