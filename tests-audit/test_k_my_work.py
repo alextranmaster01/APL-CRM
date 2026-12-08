@@ -58,10 +58,13 @@ def test_mw04_unordered_ncc_past_eta_is_order_task_not_ask_supplier():
     assert {(r["PO"], r["Làm"], r["lv"]) for r in rows} == {("TRNA-5", "Đặt NCC", "bad"), ("TRNB-6", "Đặt NCC", "bad")}
 
 
-def test_mw05_same_invoice_file_for_second_po_links_po_not_silently_skipped():
+def test_mw05_same_invoice_file_for_second_po_links_po_not_silently_skipped(monkeypatch):
     """HĐ đã lưu cho PO A, xuất HĐ cùng số + cùng file cho PO B: chứng từ gắn thêm PO B (trước: bỏ qua -> thu tiền PO B đòi file lại)."""
     fn = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == "doc_link_po")
-    ns, upd = {}, []
+    import erp_document_dossier as dossiers
+    ns, upd, verified = {}, [], []
+    monkeypatch.setattr(dossiers, "ensure_document_po_folders",
+                        lambda srv, root, row, positions, *args: verified.append((row["file_id"], positions)))
     old = {"id": 7, "sha256": "H", "doc_type": "Hóa đơn GTGT", "doc_no": "HD1", "po_no": "PO-A", "customer": "K", "deleted": False, "file_name": "f",
            "entity": "STI", "doc_date": "08/12/2026", "file_id": "file-1", "folder_id": "folder-1"}
     from datetime import datetime
@@ -71,10 +74,13 @@ def test_mw05_same_invoice_file_for_second_po_links_po_not_silently_skipped():
     ns.update(safe_str=lambda v: "" if v is None else str(v).strip(), po_key=lambda v: str(v).strip().upper(), is_true=lambda v: v is True,
               _read_table=lambda t: [old], DOC_TABLE="crm_documents", ENTITIES=["STI"], vn_now=lambda: datetime(2026, 12, 8),
               fetch_all_rows=lambda t: [{"po_number":"PO-B", "customer":"K", "quote_ref":"STI-Q2"}],
+              get_drive_service=lambda: object(), drive_q=lambda s:s, ROOT_FOLDER_ID="root", re=__import__("re"),
+              doc_folder=lambda *args:list(args), get_or_create_folder_hierarchy=lambda *args, **kw:"folder",
               doc_save=lambda files, meta, ex: ([], [("HD1.pdf", "dup")], []), doc_sha=lambda d: "H",
               db_update=lambda t, d, c, v: upd.append((d, v)), audit=lambda *a: None)
     exec(compile(ast.Module([fn], []), "x", "exec"), ns)
     ok, err = ns["doc_link_po"](["PO-B"], [_F()], "Hóa đơn GTGT", "K", "HD1")
     assert ok and upd == [({"po_no": "PO-A; PO-B"}, 7)]
+    assert verified == [("file-1", ["PO-A", "PO-B"])]
     upd.clear(); ok, err = ns["doc_link_po"](["PO-B"], [_F()], "Biên bản giao hàng", "K", "BB1")   # file trùng nhưng là chứng từ khác
     assert not ok and "không tự liên kết" in err and not upd
