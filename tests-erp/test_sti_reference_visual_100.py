@@ -251,12 +251,14 @@ DATA_CHANGES_20261106 = {
 DATA_CHANGES_20261106 -= {"render_payments", "render_supplier_payments", "render_receipts"}
 DATA_CHANGES_20261106 -= {"_gs_business_hits", "render_gsearch_results", "render_po_register"}
 DATA_CHANGES_20261106 -= {"doc_link_po", "doc_save", "save_declaration"}
+DATA_CHANGES_20261106 -= {"render_po_follow", "render_delivery_batch_preview"}
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
 
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
+    "16a19e780527a0d56de185859cd7a49331e090c2": ("render_po_follow", "render_delivery_batch_preview"),
     "599d90d552b999e83c1e7ced97acaf033a9b6d93": ("doc_link_po", "doc_save", "save_declaration"),
     "06078ae36af705881626f8c279fc02dfabf59994": ("doc_link_po",),
     # Compare the stage-approved search UI without changing transaction functions.

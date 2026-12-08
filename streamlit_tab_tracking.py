@@ -65,6 +65,7 @@ def render(
     qc_confirm,
     render_bbgh,
     render_customs_decl,
+    render_delivery_batch_preview,
     render_po_follow,
     render_po_follow_sync,
     render_qc,
@@ -398,6 +399,11 @@ def render(
                         st.info("PO này đã chia kiện: nhận từng item ở tab 🚛 KIỆN HÀNG & HQ › 📦 Kiện hàng để giữ đúng số lượng.")
                     else:
                         _trk_receive(pn)
+                if otype == "KH" and st_now != "Delivered":
+                    with st.popover("🚚 Giao hàng", help="Giao đủ hoặc giao một phần theo số lượng thực tế"):
+                        render_delivery_batch_preview(po_follow_rows()[0], selected=(safe_str(curr.get("partner")).strip(), sel_po))
+                if otype == "KH" and st_now != "Delivered":
+                    ops = [v for v in ops if v != "Delivered"]
                 _fc1, _fc2, _fc3 = st.columns(3)
                 new_st = _fc1.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
                                       format_func=lambda v: f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"
@@ -424,8 +430,8 @@ def render(
                     has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                     if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
                         st.error("PO đã chia kiện: cập nhật nhận item trong Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ, không chốt toàn PO tại đây.")
-                    elif otype == "KH" and new_st == "Delivered" and table_has_col("crm_delivery_batches", "id"):
-                        st.error("Dùng Tạo đợt giao hàng trong Đếm ngược giao hàng để xác nhận giao thực tế.")
+                    elif otype == "KH" and new_st == "Delivered":
+                        st.error("Giao khách chỉ ghi từ nút Giao hàng theo số lượng thực tế.")
                     elif otype == "KH" and new_st == "Delivered" and not has_proof:
                         st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
                     else:
