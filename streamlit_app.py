@@ -12128,6 +12128,7 @@ def render_repair_jobs():
         to_float=to_float,
         upload_to_drive_structured=upload_to_drive_structured,
         vn_now=vn_now,
+        get_drive_service=get_drive_service,
     )
 
 def supplier_po_path(supplier, customer_po, today=None):
