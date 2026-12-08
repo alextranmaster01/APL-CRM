@@ -1,5 +1,6 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
-from crm_action_hub import route_focus, set_view, show_hub, data_hub, data_detail_head
+from crm_action_hub import route_focus, set_view
+from erp_document_dossier import build_dossiers, dossier_key, folder_url, search_dossiers
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -51,51 +52,56 @@ def render(
     urgent_waiting,
     vn_now,
 ):
-    _focus_fin = st.session_state.get("_workflow_focus") or {}
     state = st.session_state
-    state.setdefault("docs_view_mode", "hub")
+    focus = state.get("_workflow_focus") or {}
     supplier_access = can("pay_supplier")
-    focus_target = ("supplier_pay" if _focus_fin.get("kind") == "supplier_payment" and supplier_access else
-                    "by_po" if _focus_fin.get("group") == "doc_review" else
-                    "payment_invoice" if _focus_fin.get("kind") == "payment" else None)
-    route_focus(st, "docs_view_mode", _focus_fin, focus_target)
-    if state.docs_view_mode == "supplier_pay" and not supplier_access:
-        state.docs_view_mode = "hub"
-    mode = state.docs_view_mode
+    if focus.get("po") and (focus.get("group") == "doc_review" or focus.get("kind") == "payment"):
+        if state.get("_dossier_seen_source") is not focus:
+            state["_dossier_pending_focus"] = dict(focus)
+            state["_dossier_seen_source"] = focus
+    target = ("supplier_pay" if focus.get("kind") == "supplier_payment" and supplier_access else
+              "documents" if focus.get("group") == "doc_review" else
+              "payment_invoice" if focus.get("kind") == "payment" else None)
+    route_focus(st, "docs_view_mode", focus, target)
+    if state.pop("_ondemand_doc_find", False):
+        state.pop("_dossier_selected", None)
+    mode = state.get("docs_view_mode")
+    if mode not in {"documents", "add", "admin", "invoice", "collect", "supplier_pay", "payment_invoice"} or (mode == "supplier_pay" and not supplier_access):
+        mode = "documents"
 
+    title, action = st.columns([4, 1], vertical_alignment="center")
+    title.subheader("Hồ sơ chứng từ")
+    def navigate(view, clear=False):
+        if clear:
+            state.pop("_dossier_selected", None)
+            state.pop("_dossier_pending_focus", None)
+        state.pop("_doc_dl", None)
+        state.pop("_dossier_file", None)
+        set_view(st, "docs_view_mode", view)
+    action.button("＋ Thêm chứng từ", key="dossier_add", type="primary", on_click=navigate,
+                  args=("add", mode != "documents"), width="stretch")
+    if mode == "documents":
+        with st.container(horizontal=True, gap="small"):
+            st.button("Xuất hóa đơn", key="dossier_invoice", on_click=navigate, args=("invoice",))
+            st.button("Thu khách", key="dossier_collect", on_click=navigate, args=("collect",))
+            if supplier_access:
+                st.button("Trả NCC", key="dossier_supplier", on_click=navigate, args=("supplier_pay",))
+    else:
+        st.button("← Về Hồ sơ chứng từ", key="dossier_home", on_click=navigate, args=("documents",))
+    if mode in {"payment_invoice", "invoice", "collect"}:
+        render_payments(section=mode)
+        return
+    if mode == "supplier_pay":
+        render_supplier_payments()
+        if st.toggle("💱 Quỹ ngoại tệ (tỷ giá xuất quỹ bình quân)", key="fx_show"):
+            render_fx_fund()
+        return
     try:
         _docs = read_table_cached(DOC_TABLE); _docs_ok = True
-    except Exception as e:
+    except Exception:
         _docs, _docs_ok = [], False
-        st.warning(f"Chưa có bảng `{DOC_TABLE}` – chạy **CRM_DOCUMENTS.sql** (hoặc SUPABASE_MIGRATION.sql) trong Supabase SQL Editor rồi tải lại trang. "
-                   f"Chi tiết: {str(e)[:150]}")
-    _live = [r for r in _docs if not is_true(r.get("deleted"))]
-    _pays = fetch_all_rows("crm_payments")
-    _inv_by_po = {po_key(p.get("po_no")): p for p in _pays if safe_str(p.get("po_no"))}
-    _by_po = docs_by_po(_docs)
-    _po_chk = []                       # PO đã giao (có phiếu thanh toán): đủ biên bản giao hàng + file hoá đơn chưa?
-    for p in _pays:
-        k = po_key(p.get("po_no")); ds = _by_po.get(k, [])
-        bb, hd, miss = po_doc_missing(p, ds); inv_no = safe_str(p.get("invoice_no")).strip()
-        _po_chk.append({"PO": safe_str(p.get("po_no")), "Khách": safe_str(p.get("partner")), "Ngày giao": safe_str(p.get("delivered_date")),
-                        "Thanh toán": "⚡ Giao gấp – chờ hàng NK" if urgent_waiting(p) else safe_str(p.get("payment_status")), "Số HĐ": inv_no, "🚚 BB giao": bb, "🧾 File HĐ": hd,
-                        "Chứng từ khác": len(ds) - bb - hd, "Còn thiếu": ", ".join(miss) or "✅ Đủ"})
-    _n_miss = sum(r["Còn thiếu"] != "✅ Đủ" for r in _po_chk)
-    if mode == "hub":
-        cards = [
-            ("by_po", f"Theo PO · `{_n_miss} thiếu`", True),
-            ("payment_invoice", "Thanh toán & xuất HĐ", False),
-            ("documents", f"Chứng từ · `{len(_live)}`", False),
-        ]
-        if supplier_access:
-            cards.append(("supplier_pay", "Trả NCC", False))
-        data_hub(st, "docs_view_mode", "Hóa đơn & Chứng từ", cards,
-                 count=f"{len(_live)} chứng từ · {_n_miss} PO còn thiếu")
-        return
-    data_detail_head(st, "docs_view_mode", {"by_po":"Chứng từ theo PO","payment_invoice":"Thanh toán & xuất HĐ","documents":"Chứng từ","supplier_pay":"Trả NCC"}.get(mode,"Hóa đơn & Chứng từ"), "docs_back_to_hub")
-    sec("HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & chứng từ",
-        f"File gốc ở Google Drive › {DOC_ROOT}/Pháp nhân/Năm/Khách/PO (riêng tư, không ghi đè). Xoá = vào 🗑 Thùng rác, khôi phục được.",
-        help="Hoá đơn GTGT, biên bản nghiệm thu, biên bản giao hàng, hợp đồng… Mỗi file có mã SHA-256 để chặn tải trùng và kiểm bản sao lưu.", page=True)
+        st.error("Không đọc được kho chứng từ. Thử tải lại trang trước khi thao tác.")
+    _live = [r for r in _docs if not is_true(r.get("deleted")) and not is_true(r.get("purged"))]
     if _drive_err:
         st.error("Không thể xác thực Google Drive. **KHÔNG** đánh dấu chứng từ đã lưu; việc tải lên/tải xuống đang bị chặn.")
         with st.expander("Cách khắc phục Google Drive TEST", expanded=False):
@@ -104,7 +110,181 @@ def render(
             st.caption(f"Thông tin chẩn đoán: {_drive_err}")
             if st.button("Kiểm tra lại kết nối Google Drive", key="docs_drive_recheck"):
                 drive_health.clear(); rerun_local(st)
-    if st.session_state.get("_doc_msg"): st.success(st.session_state.pop("_doc_msg"))
+    if (_m := state.pop("_doc_msg", None)):
+        st.success(_m)
+        _render_links(st, state.pop("_dossier_saved_links", []))
+    _pays = fetch_all_rows("crm_payments") if mode != "admin" else []
+    orders = fetch_all_rows("db_customer_orders") if mode != "admin" else []
+    entries = build_dossiers(orders, _pays, _live, ENTITIES)
+    by_key = {e["key"]: e for e in entries}
+    entries_by_po = {}
+    for e in entries:
+        entries_by_po.setdefault(e["po"], []).append(e)
+    def stage(e):
+        if not e["po"]:
+            return "Chưa gắn PO"
+        p = next(iter(e["payments"]), {})
+        # Only consider the documents attached to the exact customer/entity dossier.
+        if p:
+            _, _, missing = po_doc_missing(p, e["docs"])
+            return "Thiếu " + ", ".join(missing) if missing else ("Đủ chứng từ" if e["invoices"] else "Chờ xuất hóa đơn")
+        return "Chưa có chứng từ" if not e["docs"] else "Có chứng từ"
+
+    if mode == "add":
+        k = state.get("_dossier_selected")
+        selected = by_key.get(k)
+        po_context = selected if selected and selected["po"] else None
+        _po_opts = [""] + sorted({e["po"] for e in entries if e["po"]})
+        _custs = load_data("crm_customers")
+        _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
+        with st.form("f_doc_add", clear_on_submit=True):
+            a1, a2, a3 = grid_row(n=3)
+            n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
+            n_no = a2.text_input("Số chứng từ / số hoá đơn", help="Hoá đơn: bỏ trống -> lấy số HĐ đã nhập ở Hóa đơn & Chứng từ › Thanh toán của PO")
+            n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY")
+            b1, b2, b3 = grid_row(n=3)
+            fixed_entity = po_context["entity"] if po_context and po_context["entity"] in ENTITIES else ""
+            n_ent = b1.selectbox("Pháp nhân *", [""] + ENTITIES, index=([""] + ENTITIES).index(fixed_entity), disabled=bool(fixed_entity))
+            if po_context:
+                n_cus = b2.text_input("Khách hàng *", value=po_context["customer"], disabled=bool(po_context["customer"]))
+                n_po = b3.text_input("PO", value=po_context["po"], disabled=True)
+            else:
+                n_cus = b2.selectbox("Khách hàng *", _cust_opts, accept_new_options=True, help="Nếu bỏ trống, nhập số PO có đúng một khách.")
+                n_po = b3.selectbox("PO", _po_opts, accept_new_options=True)
+            c1, c2 = grid_row(1, 2, n=3)
+            n_amt = c1.number_input("Số tiền (VND)", min_value=0.0, step=1000.0, format="%.0f")
+            n_note = c2.text_input("Ghi chú")
+            n_files = st.file_uploader("File (PDF, ảnh, Word, Excel, XML hoá đơn điện tử…) *", accept_multiple_files=True, key="doc_up")
+            if st.form_submit_button("💾 Lưu chứng từ", type="primary", disabled=not _docs_ok):
+                possible = entries_by_po.get(po_key(n_po), ())
+                owners = {r["customer"] for r in possible if r["customer"] and r["entity"] == n_ent}
+                cus = safe_str(n_cus).strip() or (next(iter(owners)) if len(owners) == 1 else "")
+                exact = by_key.get(dossier_key(n_po, cus, n_ent))
+                invoices = exact["invoices"] if exact else set()
+                no = n_no.strip() or (next(iter(invoices)) if n_type == "Hóa đơn GTGT" and len(invoices) == 1 else "")
+                miss = [x for x, v in (("file", n_files), ("pháp nhân", n_ent), ("khách hàng", cus)) if not v]
+                if n_type == "Hóa đơn GTGT" and not no: miss.append("số hoá đơn")
+                if miss: st.error("Thiếu: " + ", ".join(miss) + ". Chưa lưu gì.")
+                else:
+                    meta = {"doc_type": n_type, "doc_no": no, "doc_date": n_date.strftime("%d/%m/%Y"), "entity": n_ent, "customer": cus,
+                            "po_no": safe_str(n_po).strip(), "amount": float(n_amt or 0), "note": n_note.strip()}
+                    saved, dups, errs = doc_save(n_files, meta, _docs)
+                    if dups: st.warning("Đã có sẵn, không lưu lại: " + "; ".join(f"**{n}** = {w}" for n, w in dups))
+                    if errs: st.error(f"Không tải lên Drive được: {', '.join(errs)} – chưa lưu các file này, thử lại.")
+                    if saved:
+                        st.session_state["_doc_msg"] = f"Đã lưu {len(saved)} file vào {'/'.join(doc_folder(n_ent, cus, n_po, meta['doc_date']))}."
+                        urls = sorted({u for r in saved if (u := folder_url(r))})
+                        if not dups and not errs:
+                            state["_dossier_saved_links"] = urls
+                            state["_dossier_selected"] = dossier_key(n_po, cus, n_ent)
+                            state["docs_view_mode"] = "documents"
+                            rerun_local(st)
+                        st.success(st.session_state.pop("_doc_msg"))
+                        _render_links(st, urls)
+        return
+
+    if mode == "documents":
+        pending_focus = state.pop("_dossier_pending_focus", None)
+        if pending_focus:
+            choices = [e for e in entries_by_po.get(po_key(pending_focus["po"]), ())
+                       if (not pending_focus.get("customer") or dossier_key("", pending_focus["customer"], "")[1] == e["key"][1])
+                       and (not pending_focus.get("entity") or dossier_key("", "", pending_focus["entity"])[2] == e["key"][2])]
+            state.pop("_dossier_selected", None)
+            if len(choices) == 1:
+                state["_dossier_selected"] = choices[0]["key"]
+            elif choices:
+                st.info("PO này có nhiều hồ sơ. Chọn đúng khách và pháp nhân ở danh sách.")
+        selected = by_key.get(state.get("_dossier_selected"))
+        def open_dossier(k):
+            state["_dossier_selected"] = k
+            state.pop("_doc_dl", None)
+            state.pop("_dossier_file", None)
+        if selected is None:
+            st.caption("Tìm chứng từ theo PO, số hóa đơn hoặc tên khách.")
+            with toolbar():
+                f_q = search_box("doc_q", "Số PO, số hóa đơn, khách…", width=320)
+                f_e = st.selectbox("Pháp nhân", [""] + ENTITIES, key="doc_f_ent", format_func=lambda v: v or "Mọi pháp nhân", width=160)
+                years = sorted(set().union(*(e["years"] for e in entries)), reverse=True) if entries else []
+                f_y = st.selectbox("Năm", [""] + years, key="doc_f_year", format_func=lambda v: v or "Tất cả năm", width=150)
+                only = st.toggle("Chỉ PO còn thiếu", key="dossier_missing")
+            rows = search_dossiers(entries, f_q, f_e, f_y)
+            rows = [(e, stage(e)) for e in rows]
+            if only:
+                rows = [(e, label) for e, label in rows if label.startswith("Thiếu") or label == "Chưa có chứng từ"]
+            st.caption(f"{len(rows)} hồ sơ")
+            if not rows:
+                st.info("Không có hồ sơ khớp bộ lọc.")
+            else:
+                max_page = (len(rows) - 1) // 15 + 1
+                if state.get("dossier_page", 1) > max_page:
+                    state["dossier_page"] = 1
+                page = st.number_input("Trang", min_value=1, max_value=max_page, step=1, key="dossier_page") if max_page > 1 else 1
+                widths = [1.2, 1.7, 1.1, .8, 1.6, 1.1]
+                for c, label in zip(st.columns(widths), ("Số PO", "Khách / pháp nhân", "Hóa đơn", "Chứng từ", "Tình trạng", "")):
+                    c.caption(label)
+                for e, status in rows[(page-1)*15:page*15]:
+                    c = st.columns(widths, vertical_alignment="center")
+                    c[0].text(e["po"] or "Không có PO")
+                    c[1].text(e["customer"] or "Chưa rõ khách"); c[1].caption(e["entity"] or "Chưa rõ pháp nhân")
+                    c[2].text(", ".join(sorted(e["invoices"])) or "—")
+                    c[3].text(str(len(e["docs"])))
+                    c[4].text(status)
+                    c[5].button("Mở hồ sơ", key="dossier_open_" + repr(e["key"]), on_click=open_dossier, args=(e["key"],), width="stretch")
+            st.button("⋯ Thùng rác & sao lưu", key="dossier_admin", on_click=navigate, args=("admin",))
+            return
+        st.button("← Tất cả hồ sơ", key="dossier_all", on_click=navigate, args=("documents", True))
+        st.subheader(selected["po"] or "Chứng từ chưa gắn PO")
+        st.caption(f'{selected["customer"] or "Chưa rõ khách"} · {selected["entity"] or "Chưa rõ pháp nhân"} · {stage(selected)}')
+        p = next(iter(selected["payments"]), {})
+        if p and selected["po"] and selected["customer"] and selected["entity"] in ENTITIES and _docs_ok and not _drive_err:
+            _, _, missing = po_doc_missing(p, selected["docs"])
+            need = [kind for label, kind in (("biên bản giao hàng", "Biên bản giao hàng"), ("file hoá đơn", "Hóa đơn GTGT")) if label in missing]
+            if need:
+                with st.expander("Bổ sung chứng từ còn thiếu cho PO này", expanded=True):
+                    with st.form("f_dossier_missing_add", clear_on_submit=True):
+                        c1, c2 = st.columns([1, 2])
+                        kind = c1.selectbox("Loại chứng từ cần bổ sung", need, key="dossier_missing_kind")
+                        files = c2.file_uploader("Tệp chứng từ", accept_multiple_files=True, key="dossier_missing_files")
+                        if st.form_submit_button("Lưu vào đúng hồ sơ PO này", type="primary"):
+                            no = safe_str(p.get("invoice_no")).strip() if kind == "Hóa đơn GTGT" else ""
+                            if not files or (kind == "Hóa đơn GTGT" and not no):
+                                st.error("Chưa đủ tệp hoặc số hóa đơn. Chưa lưu gì.")
+                            else:
+                                ok, error = doc_link_po([selected["po"]], files, kind, selected["customer"],
+                                                        no, entity=selected["entity"])
+                                if ok:
+                                    state["_doc_msg"] = f'Đã lưu {kind} cho PO {selected["po"]}.'
+                                    rerun_local(st)
+                                else:
+                                    st.error(error)
+        _view = doc_filter(selected["docs"])
+        if not _view:
+            st.info("Chưa có tệp. Dùng Thêm chứng từ để bổ sung cho hồ sơ này.")
+            return
+        f_t = st.multiselect("Loại chứng từ", list(DOC_TYPES), key="dossier_type", placeholder="Mọi loại")
+        if f_t:
+            _view = doc_filter(_view, types=f_t)
+        if not _view:
+            st.info("Không có tệp khớp loại đã chọn.")
+            return
+        st.write("**Chứng từ của PO**" if selected["po"] else "**Chứng từ**")
+        for idx, r in enumerate(_view, 1):
+            name, kind, date, link, download = st.columns([3, 2, 1, 1.4, 1.15], vertical_alignment="center")
+            name.text(safe_str(r.get("file_name"))); name.caption(safe_str(r.get("doc_no")))
+            kind.text(safe_str(r.get("doc_type"))); date.text(safe_str(r.get("doc_date")))
+            if (link_url := folder_url(r)):
+                link.link_button(f"Mở thư mục · {idx}", link_url, width="stretch")
+            if download.button("Tải tệp", key=f'dossier_file_{r["id"]}', width="stretch"):
+                data, check = doc_get(r)
+                state["_dossier_file"] = (r["id"], data, check)
+            pending = state.get("_dossier_file")
+            if pending and pending[0] == r["id"]:
+                if pending[1] is None:
+                    st.error("Không tải được tệp từ Drive.")
+                else:
+                    if pending[2] == "SAI MÃ": st.warning("Tệp không khớp mã SHA-256 lúc tải lên.")
+                    st.download_button("Tải về " + safe_str(r.get("file_name")), pending[1], file_name=r["file_name"], key=f'dossier_download_{r["id"]}')
+
     try:
         # chỉ để HIỂN THỊ thùng rác: chứng từ bị khoá chỉ đổi khi xoá/khôi phục (= đổi phiên bản dữ liệu) -> nhớ theo phiên bản.
         # Thao tác khôi phục/xoá hẳn vẫn kiểm lại thật qua protect_recovery_documents().
@@ -118,129 +298,8 @@ def render(
     if _recovery_locked_docs:
         note("Chứng từ thuộc bản chụp xoá PO/Reset được giữ riêng. Dùng Khôi phục từ backup để khôi phục toàn bộ; không khôi phục hay xoá hẳn riêng lẻ.")
     _docs_kept = [r for r in _docs if not is_true(r.get("purged"))]
-    if mode == "payment_invoice":
-        render_payments()
-        return
-    if mode == "supplier_pay":
-        render_supplier_payments()
-        if st.toggle("💱 Quỹ ngoại tệ (tỷ giá xuất quỹ bình quân)", key="fx_show"):
-            render_fx_fund()
-        return
-    if mode == "by_po":
-        note("Luồng PO: hàng về → GIAO (file bằng chứng tự lưu thành 🚚 Biên bản giao hàng) → XUẤT HOÁ ĐƠN ở Hóa đơn & Chứng từ › Thanh toán "
-                   "(bắt buộc file HĐ, tự lưu 🧾) → thu tiền. Bảng dưới kiểm từng PO đã đủ chứng từ chưa; thiếu thì thêm ở 📁 Chứng từ › 📤 Thêm.")
-        if not _po_chk: st.caption("Chưa có PO nào giao xong.")
-        else:
-            def _doc_fill(_fr, fkey):
-                """XỬ LÝ TẠI CHỖ: nộp ngay file còn thiếu cho đúng PO, không phải sang tab Thêm điền lại (dùng cho thanh việc + tick PO 15/11)."""
-                _need = [n for n, lbl in (("Biên bản giao hàng", "biên bản giao hàng"), ("Hóa đơn GTGT", "file hoá đơn")) if lbl in _fr["Còn thiếu"]]
-                if not (_need and _docs_ok): return
-                with st.form(fkey, clear_on_submit=True):
-                    f1, f2 = st.columns([1, 2])
-                    _ft = f1.selectbox("Bổ sung", _need, key=fkey + "_type")
-                    _ff = f2.file_uploader("File đã ký / hoá đơn (PDF, ảnh, XML)", accept_multiple_files=True, key=fkey + "_files")
-                    if st.form_submit_button("💾 Lưu vào hồ sơ PO này", type="primary"):
-                        _inv = safe_str(_fr.get("Số HĐ")) if _ft == "Hóa đơn GTGT" else ""
-                        if not _ff: st.error("Chưa chọn file. Chưa lưu gì.")
-                        else:
-                            _ok, _err = doc_link_po([_fr["PO"]], _ff, _ft, _fr["Khách"], _inv)
-                            if _ok: st.session_state["_doc_msg"] = f"Đã lưu {_ft} cho PO {_fr['PO']}."; rerun_local(st)
-                            st.error(_err)
-            if st.session_state.get("doc_po_tbl__pick") is not None:   # 22/11 anh Alex: đang bổ sung chứng từ 1 PO -> ẩn bộ lọc (vẫn vẽ -> giữ key/state)
-                st.markdown("<style>.st-key-doc_po_miss{display:none!important}</style>", unsafe_allow_html=True)
-            _only = st.toggle(f"Chỉ PO còn thiếu ({_n_miss})", value=False, key="doc_po_miss", help="16/11: mặc định hiện ĐỦ mọi PO; bật để chỉ xem PO còn thiếu chứng từ")
-            # Giữ PO đang xử lý (render_payments đã pop _workflow_focus ở tab Thanh toán) cho tới khi bấm "Xem toàn bộ"
-            if _focus_fin.get("po") and (_focus_fin.get("group") == "doc_review" or _focus_fin.get("kind") == "payment"):
-                st.session_state["_doc_po_focus"] = dict(_focus_fin)
-            elif not st.session_state.get("_focus_bar"):      # đã đóng thanh việc / rời trang → bỏ lọc
-                st.session_state.pop("_doc_po_focus", None)
-            _doc_focus = st.session_state.get("_doc_po_focus") or {}
-            _focus_po = po_key(_doc_focus.get("po"))
-            if _focus_po:
-                _focused_doc_rows = [r for r in _po_chk if po_key(r.get("PO")) == _focus_po]
-                if _focused_doc_rows and all(r["Còn thiếu"] == "✅ Đủ" for r in _focused_doc_rows):
-                    st.success(f"✅ PO **{_doc_focus.get('po')}** đã đủ chứng từ (biên bản giao + file hoá đơn). Bấm ✅ Xong ở thanh trên để sang việc kế.")
-                elif _focused_doc_rows:
-                    st.warning(f"PO **{_doc_focus.get('po')}** đang cần kiểm tra chứng từ: " +
-                               "; ".join(str(r["Còn thiếu"]) for r in _focused_doc_rows if r["Còn thiếu"] != "✅ Đủ"))
-                    _fr = _focused_doc_rows[0]
-                    _doc_fill(_fr, "f_doc_focus_add")
-                else:
-                    st.warning("Chưa có phiếu thanh toán/biên bản giao liên kết để kiểm tra PO này; đừng đánh dấu đã đủ.")
-                if st.button("← Xem toàn bộ PO cần chứng từ", key="doc_focus_clear"):
-                    st.session_state.pop("_workflow_focus", None); st.session_state.pop("_doc_po_focus", None)
-                    rerun_local(st)
-            _po_display = ([r for r in _po_chk if po_key(r.get("PO")) == _focus_po] if _focus_po else    # đang xử lý 1 PO: luôn hiện PO đó, kể cả đã đủ
-                           [r for r in _po_chk if not _only or r["Còn thiếu"] != "✅ Đủ"])
-            if _po_display:
-                # 15/11: PO còn thiếu lên đầu; tick 1 PO -> tự mở mục "Chứng từ còn thiếu" của đúng PO đó (bỏ tick ẩn)
-                _po_display = sorted(_po_display, key=lambda r: r["Còn thiếu"] == "✅ Đủ")
-                _po_display = [{"PO": r["PO"], "Còn thiếu": r["Còn thiếu"], **{k: v for k, v in r.items() if k not in ("PO", "Còn thiếu")}} for r in _po_display]
-                from erp_expenses import _picked
-                _pi = _picked(st, pd, pd.DataFrame(_po_display), "doc_po_tbl", [], "Tick 1 PO để bổ sung chứng từ còn thiếu ngay tại đây.",
-                              style=lambda v: po_stage_style(v, ("PO",)), back=True)   # 22/11 Master-Detail · 16/11: màu dòng theo công đoạn như Quản lý PO
-                if _pi is not None and not _focus_po:
-                    _fr = _po_display[_pi]
-                    with st.expander(f"📎 Chứng từ còn thiếu · PO {_fr['PO']}", expanded=True):
-                        if _fr["Còn thiếu"] == "✅ Đủ": st.success("PO này đã đủ biên bản giao + file hoá đơn.")
-                        elif not _docs_ok: st.warning("Chưa lưu được chứng từ (Google Drive / bảng chứng từ chưa sẵn sàng).")
-                        else: st.caption(f"Còn thiếu: {_fr['Còn thiếu']}"); _doc_fill(_fr, "f_doc_pick_add")
-            else:
-                st.info("Không có chứng từ liên kết phù hợp bộ lọc. Mở Chứng từ → Thêm để bổ sung file thực tế.")
-
-        return
-
-    _po_opts = [""] + sorted({safe_str(p.get("po_no")).strip() for p in _pays} | {safe_str(o.get("po_number")).strip() for o in fetch_all_rows("db_customer_orders")} - {""})
-    _custs = load_data("crm_customers")
-    _cust_opts = [""] + (sorted(_custs["short_name"].dropna().astype(str).unique().tolist()) if not _custs.empty and "short_name" in _custs.columns else [])
-    # Each section is gated, rather than executing every native tab on each rerun.
-    _doc_sections = ["📤 Thêm", "🔎 Tra cứu & tải về", f"🗑 Thùng rác ({len(_bin)}) & sao lưu"]
-    if state.pop("_ondemand_doc_find", False):
-        state["ondemand_doc_section"] = 1
-    _doc_section = st.radio("Chức năng chứng từ", range(3), key="ondemand_doc_section",
-                            format_func=lambda i: _doc_sections[i], horizontal=True, label_visibility="collapsed")
-    if _doc_section == 0:
-        with st.form("f_doc_add", clear_on_submit=True):
-            a1, a2, a3 = grid_row(n=3)
-            n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
-            n_no = a2.text_input("Số chứng từ / số hoá đơn", help="Hoá đơn: bỏ trống -> lấy số HĐ đã nhập ở Hóa đơn & Chứng từ › Thanh toán của PO")
-            n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY")
-            b1, b2, b3 = grid_row(n=3)
-            n_ent = b1.selectbox("Pháp nhân *", [""] + ENTITIES)
-            n_cus = b2.selectbox("Khách hàng *", _cust_opts, accept_new_options=True, help="Bỏ trống -> lấy khách của PO")
-            n_po = b3.selectbox("PO", _po_opts, accept_new_options=True)
-            c1, c2 = grid_row(1, 2, n=3)
-            n_amt = c1.number_input("Số tiền (VND)", min_value=0.0, step=1000.0, format="%.0f")
-            n_note = c2.text_input("Ghi chú")
-            n_files = st.file_uploader("File (PDF, ảnh, Word, Excel, XML hoá đơn điện tử…) *", accept_multiple_files=True, key="doc_up")
-            if st.form_submit_button("💾 Lưu chứng từ", type="primary", disabled=not _docs_ok):
-                _p = _inv_by_po.get(po_key(n_po), {})
-                cus = safe_str(n_cus) or safe_str(_p.get("partner"))
-                no = n_no.strip() or (safe_str(_p.get("invoice_no")) if n_type == "Hóa đơn GTGT" else "")
-                miss = [x for x, v in (("file", n_files), ("pháp nhân", n_ent), ("khách hàng", cus)) if not v]
-                if n_type == "Hóa đơn GTGT" and not no: miss.append("số hoá đơn")
-                if miss: st.error("Thiếu: " + ", ".join(miss) + ". Chưa lưu gì.")
-                else:
-                    meta = {"doc_type": n_type, "doc_no": no, "doc_date": n_date.strftime("%d/%m/%Y"), "entity": n_ent, "customer": cus,
-                            "po_no": safe_str(n_po).strip(), "amount": float(n_amt or 0), "note": n_note.strip()}
-                    saved, dups, errs = doc_save(n_files, meta, _docs)
-                    if dups: st.warning("Đã có sẵn, không lưu lại: " + "; ".join(f"**{n}** = {w}" for n, w in dups))
-                    if errs: st.error(f"Không tải lên Drive được: {', '.join(errs)} – chưa lưu các file này, thử lại.")
-                    if saved:
-                        st.session_state["_doc_msg"] = f"Đã lưu {len(saved)} file vào {'/'.join(doc_folder(n_ent, cus, n_po, meta['doc_date']))}."
-                        if not dups and not errs: rerun_local(st)
-                        st.success(st.session_state.pop("_doc_msg"))
-
-    if _doc_section == 1:
-        with toolbar():
-            f_q = search_box("doc_q", "Số HĐ, PO, khách, ghi chú…", width=260)
-            f_t = st.multiselect("Loại", list(DOC_TYPES), key="doc_f_type", placeholder="Mọi loại", label_visibility="collapsed", width=260)
-            f_e = st.selectbox("Pháp nhân", [""] + ENTITIES, key="doc_f_ent", format_func=lambda x: x or "Mọi pháp nhân", label_visibility="collapsed", width=160)
-            _years = sorted({str(d.year) for d in (parse_date(r.get("doc_date")) for r in _live) if d}, reverse=True)
-            f_y = st.selectbox("Năm", [""] + _years, key="doc_f_year", format_func=lambda x: x or "Năm: Tất cả", label_visibility="collapsed", width=130)
-        _view = doc_filter(_live, f_q, f_t, f_e, f_y)
-        if not _view: st.caption("Chưa có chứng từ nào khớp." if _live else "Chưa có chứng từ. Thêm ở 📁 Chứng từ › 📤 Thêm.")
-        else:
+    if mode == "documents":
+        with st.expander("Sửa thông tin, tải nhiều tệp hoặc chuyển vào thùng rác", expanded=False):
             _ec = ["doc_type", "doc_no", "doc_date", "entity", "customer", "po_no", "amount", "note"]
             df_d = pd.DataFrame([{"id": r["id"], "pick": False, **{c: r.get(c) for c in _ec},
                                   "file_name": r.get("file_name"), "size_kb": r.get("size_kb"), "uploaded_by": r.get("uploaded_by"), "uploaded_at": r.get("uploaded_at")}
@@ -288,7 +347,7 @@ def render(
                             z, nbad = doc_zip(_pick)
                             st.session_state["_doc_dl"] = (z, f"CHUNG_TU_{vn_now():%Y%m%d_%H%M}.zip")
                             if nbad: st.warning(f"{nbad} file thiếu / sai mã – xem cột Kiểm tra trong DANH_MUC.xlsx")
-                        if not st.session_state["_doc_dl"]: st.error("Không tải được file từ Drive.")
+                        if not st.session_state.get("_doc_dl"): st.error("Không tải được file từ Drive.")
                     if pw_button(f"🗑 Cho {len(_pick)} chứng từ vào thùng rác", "btn_doc_trash"):
                         doc_trash(_pick); st.session_state["_doc_msg"] = f"Đã cho {len(_pick)} chứng từ vào 🗑 Thùng rác (khôi phục được)."
                         st.session_state["doc_ed_ver"] = _ver + 1; rerun_local(st)
@@ -296,7 +355,7 @@ def render(
                     _b, _n = st.session_state["_doc_dl"]
                     st.download_button(f"💾 Tải về: {_n}", _b, file_name=_n, key="btn_doc_dl_get", type="primary")
 
-    if _doc_section == 2:
+    if mode == "admin":
         note("Chứng từ ở đây vẫn còn nguyên file trên Drive, khôi phục được. Xoá hẳn: chỉ Giám đốc, BẮT BUỘC tải ZIP sao lưu trước; "
                    "bản trên Mega không bị xoá.")
         if _bin:
@@ -327,7 +386,7 @@ def render(
                             st.session_state["doc_ed_ver"] = st.session_state.get("doc_ed_ver", 0) + 1; rerun_local(st)
                     else: ihint(st, "Bấm Bước 1 để tạo bản sao lưu đúng các chứng từ đang tick.")
 
-    if _doc_section == 2:
+    if mode == "admin":
         _kb = sum(to_float(r.get("size_kb")) for r in _docs_kept)
         st.markdown(f"**{len(_live)}** chứng từ đang dùng · **{len(_bin)}** trong thùng rác · tổng **{_kb / 1024:,.1f} MB**")
         note(f"Sao lưu: ① file gốc Google Drive › {DOC_ROOT} (thùng rác 30 ngày + lịch sử phiên bản) · ② Mega: máy văn phòng chạy DONG_BO_MEGA.bat "
@@ -345,3 +404,11 @@ def render(
             z, n, cnt, nbad = st.session_state["_doc_bak"]
             (st.error if nbad else st.success)(f"{cnt} file · {len(z) / 1048576:,.1f} MB · " + (f"⚠️ {nbad} file thiếu / sai mã (xem DANH_MUC.xlsx)" if nbad else "tất cả khớp SHA-256 ✅"))
             st.download_button(f"💾 Tải {n}", z, file_name=n, key="btn_doc_bak_get", type="primary")
+
+def _render_links(st, urls):
+    if not urls:
+        return
+    for i, url in enumerate(urls, 1):
+        label = "Mở thư mục chứng từ" + (f" {i}" if len(urls) > 1 else "")
+        st.link_button(label, url, type="primary")
+
