@@ -22,7 +22,7 @@ TABLE_TYPE = {
     "crm_tracking": "Tracking & kiện hàng", "crm_shipments": "Tracking & kiện hàng", "crm_shipment_lines": "Tracking & kiện hàng",
     "crm_customs_decl": "Tracking & kiện hàng", "crm_customs_lines": "Tracking & kiện hàng", "crm_bill_inbox": "Tracking & kiện hàng",
     "crm_customs_valuation_lines": "Tracking & kiện hàng", "crm_customs_valuation_batches": "Tracking & kiện hàng",
-    "crm_repair_jobs": "Sửa chữa / serial", "crm_delivery_logs": "Sửa chữa / serial",
+    "crm_repair_projects": "Sửa chữa / serial", "crm_repair_jobs": "Sửa chữa / serial", "crm_delivery_logs": "Sửa chữa / serial",
     "crm_projects": "Dự án", "crm_project_items": "Dự án", "crm_project_tasks": "Dự án", "crm_project_logs": "Dự án",
     "crm_project_costs": "Dự án", "crm_issues": "Dự án", "crm_company_expenses": "Chi phí",
 }
@@ -31,7 +31,7 @@ KIND_TYPE = {"📄 PO khách": "PO khách", "🏭 PO NCC": "PO NCC", "🧾 Hóa 
 # Trường "số/mã" dùng để nhận đối tượng + khớp chính xác (không dùng tên/specs)
 ID_FIELDS = ("quote_no", "po_number", "po_no", "customer_po", "supplier_po", "invoice_no", "doc_no", "sku", "item_code", "alias_code",
              "part_number", "hev_code", "imv_code", "serial_no", "job_key", "decl_no", "declaration_no", "awb", "awb_no", "bill_no",
-             "tracking_no", "project_code", "short_name")
+             "tracking_no", "project_code", "project_key", "short_name")
 
 
 def _identity(kind_type, value, row):
@@ -79,7 +79,9 @@ def build(q, hits, limit=LIMIT):
         rows = buckets.get(t)
         if not rows: continue
         rows = sorted(rows, key=lambda e: not e[3])
-        page = PAGE.get(t) or next((e[2].get("page") for e in rows if e[1] == "record"), "")
+        source_pages = {e[2].get("page") for e in rows if e[1] == "record" and e[2].get("page")}
+        page = (next(iter(source_pages)) if len(source_pages) == 1 and all(e[1] == "record" for e in rows)
+                else PAGE.get(t) or next((e[2].get("page") for e in rows if e[1] == "record"), ""))
         groups.append((t, page, len(rows), [tuple(e[:3]) for e in rows[:limit]]))
     uniq = list({id(e[2]) if isinstance(e[2], dict) else (e[1], e[2]): tuple(e) for e in exact}.values())
     return uniq, groups

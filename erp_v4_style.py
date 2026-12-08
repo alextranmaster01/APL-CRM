@@ -2149,11 +2149,11 @@ html body .stApp [data-testid=stStatusWidget] button{order:3 !important}
 html body .stApp [data-testid=stStatusWidget]::after{order:2}
 html body .stApp [data-testid=stStatusWidget] svg{color:rgb(27,19,0) !important;opacity:1 !important}
 html body .stApp [data-testid=stStatusWidget] :is(label,span,p,button){color:rgb(27,19,0) !important;font-weight:700 !important}
-@media (max-width:768px){
+@media (max-width:900px){
 html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock]{flex-wrap:wrap !important;row-gap:4px !important}
 html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]{flex:1 1 calc(50% - 6px) !important;width:calc(50% - 6px) !important;min-width:calc(50% - 6px) !important}
-html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]:has(:is([class*=st-key-q_z2_],.st-key-q_cfg_invoice)){flex:1 1 100% !important;width:100% !important;min-width:100% !important}
-html body .stApp .st-key-q_cfg_box [data-testid=stElementContainer]:has(.q-zone-h){display:none !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]:has(:is(.q-zone-h,.st-key-q_cfg_invoice)){flex:1 1 100% !important;width:100% !important;min-width:100% !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stColumn]:has(.q-zone-2){margin-block-start:8px}
 html body .stApp .st-key-q_cfg_box [class*=st-key-q_z2_]{border-left:0 !important;padding-left:0 !important}
 html body .stApp .st-key-q_cfg_box [data-testid=stWidgetLabel] p{white-space:normal !important}
 }
@@ -2245,5 +2245,96 @@ html body .stApp.stApp .block-container:has(.st-key-subtab_today_queue):not(:has
   font-weight:700 !important;
   opacity:1 !important;
 }
+</style>
+"""
+
+# ---- T0 05/12 (anh Alex duyệt demo/tab-khung-chung.html + tab-loi-vao.html): KHUNG CHUNG mọi tab ----
+# Thanh đầu app 40px · tiêu đề tab nằm đầu thanh hành động · nút thanh 32px · ⋯ gọn · nhóm nút phải không xuống hàng · màn lối vào.
+# Tab riêng muốn khác: scope .st-key-<tab>_* trong file tab, đừng sửa ở đây (chỉ thread T0 sửa khối này).
+V4_STYLE += r"""
+<style>
+/* Thanh đầu app: 49 → 40px, nút 28px */
+html body .stApp.stApp .st-key-crm_header{min-height:40px !important;padding:2px 12px !important}
+html body .stApp.stApp .block-container .st-key-crm_header :is(.stButton,[data-testid=stPopover]) button{height:28px !important;min-height:28px !important;max-height:28px !important;border-radius:8px !important;padding:0 9px !important}
+html body .stApp.stApp .st-key-crm_header :is(button p,.v4-app-brand small){font-size:13px !important}
+html body .stApp.stApp .st-key-crm_header .v4-app-brand small{font-size:11px !important}
+/* Thanh hành động = 1 thanh mỏng: [←] tiêu đề · tab con/lọc (trái) … nút (phải) */
+html body .stApp.stApp [class*="st-key-crm_bar_"]{min-height:52px;align-items:center !important;column-gap:12px !important;row-gap:8px !important}
+html body .stApp.stApp [class*="st-key-crm_barl_"]{flex:0 1 auto !important;align-items:center !important;gap:8px 12px !important}
+html body .stApp.stApp [class*="st-key-crm_barr_"]{flex:1 0 auto !important;flex-wrap:nowrap !important;min-width:fit-content !important;justify-content:flex-end !important;gap:8px !important}
+@media (max-width:700px){html body .stApp.stApp [class*="st-key-crm_barr_"]{flex-wrap:wrap !important;min-width:0 !important}}
+html body .stApp.stApp .block-container [class*="st-key-crm_bar_"] :is(.stButton,.stDownloadButton,[data-testid=stPopover]) button{height:32px !important;min-height:32px !important;border-radius:8px !important;padding:0 12px !important;white-space:nowrap !important}
+html body .stApp.stApp [class*="st-key-crm_bar_"] :is(.stButton,.stDownloadButton,[data-testid=stPopover]) button p{font-size:13px !important;font-weight:500 !important}
+html body .stApp.stApp [class*="st-key-crm_bar_"] [data-testid=stBaseButton-primary] p{font-weight:600 !important}
+/* ⋯ ở nhóm phải: ô vuông 32px, không mũi tên */
+html body .stApp.stApp [class*="st-key-crm_barr_"] [data-testid=stPopover] button{min-width:32px !important;padding:0 10px !important}
+html body .stApp.stApp [class*="st-key-crm_barr_"] [data-testid=stPopover] button :is(svg,[data-testid=stIconMaterial]){display:none !important}
+html body .stApp.stApp [class*="st-key-hub_back_"] button{width:32px !important;min-width:32px !important;padding:0 !important;font-size:15px !important}
+/* Menu ⋯ (khung nổi): dòng 30px, chữ 13px */
+html body [data-testid=stPopoverBody] :is(.stButton,.stDownloadButton) button{min-height:30px !important;padding:4px 10px !important;border-radius:6px !important}
+html body [data-testid=stPopoverBody] :is(.stButton,.stDownloadButton) button p{font-size:13px !important}
+/* Tiêu đề tab trong thanh: nhãn 10.5px mono trên, tên 16px dưới (đè kiểu .crm-page 30px) */
+html body .stApp.stApp [data-testid=stMain] :is([class*="st-key-crm_ttl_"],[class*="st-key-crm_hubhead_"]) .crm-sec{display:flex !important;flex-flow:row wrap !important;align-items:baseline !important;column-gap:8px !important;row-gap:3px !important;margin:0 !important;min-height:0 !important}
+html body .stApp.stApp [data-testid=stMain] :is([class*="st-key-crm_ttl_"],[class*="st-key-crm_hubhead_"]) .crm-sec .crm-eyebrow{order:0 !important;flex:0 0 100% !important;font:600 10.5px/1 "IBM Plex Mono",Consolas,monospace !important;letter-spacing:.8px !important;color:#7FB6EA !important;opacity:1 !important}
+html body .stApp.stApp [data-testid=stMain] :is([class*="st-key-crm_ttl_"],[class*="st-key-crm_hubhead_"]) .crm-sec .crm-eyebrow:empty{display:none !important}
+html body .stApp.stApp [data-testid=stMain] :is([class*="st-key-crm_ttl_"],[class*="st-key-crm_hubhead_"]) .crm-sec :is(h2,.crm-page h2){order:1 !important;font-size:16px !important;font-weight:600 !important;line-height:20px !important;margin:0 !important;padding:0 !important;white-space:nowrap !important;letter-spacing:0 !important}
+html body .stApp.stApp [data-testid=stMain] :is([class*="st-key-crm_ttl_"],[class*="st-key-crm_hubhead_"]) .crm-sec>div{order:1 !important}
+html body .stApp.stApp [data-testid=stMain] :is([class*="st-key-crm_ttl_"],[class*="st-key-crm_hubhead_"]) .crm-sec .crm-sub{order:2 !important;font:400 12px/20px Inter,system-ui,sans-serif !important;color:rgb(159,180,203) !important;opacity:1 !important;white-space:nowrap}
+html body .stApp.stApp [class*="st-key-crm_ttl_"]{padding-right:12px;border-right:1px solid rgba(187,231,255,.14)}
+html body .stApp.stApp [class*="st-key-crm_hubhead_"]{min-height:52px;justify-content:center;padding:8px 12px}
+/* Màn lối vào: khung giữa ≤880px · Tạo mới 56px · ô 76px · Gần đây 34px/dòng */
+html body .stApp.stApp [class*="st-key-crm_hub_"]{max-width:880px;margin:14px auto 0 !important;width:100%;gap:12px !important}
+html body .stApp.stApp [class*="st-key-crm_hubrow_"]{min-height:34px}
+html body .stApp.stApp [class*="st-key-hub_"][class*="_new"] button{height:56px !important;min-height:56px !important;border-radius:12px !important;background:linear-gradient(150deg,#3A8DFF,#2F6FE0) !important;border:0 !important;box-shadow:0 8px 24px rgba(47,111,224,.30) !important}
+html body .stApp.stApp [class*="st-key-hub_"][class*="_new"] button p{font-size:15px !important;font-weight:600 !important;color:#fff !important}
+html body .stApp.stApp :is([class*="st-key-crm_hubtile_"],[class*="st-key-crm_hubrow_"]){
+    position:relative;display:grid!important;grid-template-columns:minmax(0,1fr);gap:0!important;
+}
+html body .stApp.stApp [class*="st-key-crm_hubtile_"]{min-height:76px!important}
+html body .stApp.stApp [class*="st-key-crm_hubrow_"]{min-height:34px!important}
+html body .stApp.stApp :is([class*="st-key-crm_hubtile_"],[class*="st-key-crm_hubrow_"])
+    > [data-testid="stElementContainer"] {grid-area:1/1;margin:0!important;padding:0!important;transform:none!important}
+html body .stApp.stApp :is([class*="st-key-crm_hubtile_"],[class*="st-key-crm_hubrow_"])
+    :is([data-testid="stMarkdown"],[data-testid="stMarkdownContainer"],.crm-tile,.crm-rrow) {
+    margin:0!important;transform:none!important;pointer-events:none
+}
+html body .stApp.stApp :is([class*="st-key-crm_hubtile_"],[class*="st-key-crm_hubrow_"])
+    > [data-testid="stElementContainer"]:has(.stButton) {position:relative!important;inset:auto!important;z-index:3;width:100%!important;height:100%!important}
+html body .stApp.stApp :is([class*="st-key-crm_hubtile_"],[class*="st-key-crm_hubrow_"]) :is(.stButton,.stButton button) {
+    position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-height:0!important;
+    max-height:none!important;transform:none!important;pointer-events:auto!important
+}
+html body .stApp.stApp :is([class*="st-key-crm_hubtile_"],[class*="st-key-crm_hubrow_"]) .stButton button{opacity:0!important;cursor:pointer}
+html body .stApp.stApp :is([class*="st-key-crm_hubtile_"],[class*="st-key-crm_hubrow_"]):focus-within {
+    outline:2px solid #8fc4ff;outline-offset:2px;border-radius:12px
+}
+html body .stApp .crm-tile{height:76px;padding:12px 14px;border-radius:12px;background:rgba(16,30,48,.78);border:1px solid rgba(187,231,255,.14);display:grid;grid-template-columns:32px 1fr auto;grid-template-rows:auto auto;column-gap:10px;align-items:center;transition:border-color .15s,background .15s}
+html body .stApp [class*="st-key-crm_hubtile_"]:hover .crm-tile{border-color:rgba(47,155,255,.55);background:rgba(20,40,64,.88)}
+html body .stApp .crm-tile i{grid-row:1/3;width:32px;height:32px;border-radius:8px;background:rgba(47,155,255,.12);display:grid;place-items:center;font-size:16px;font-style:normal}
+html body .stApp .crm-tile b{font-size:14px;font-weight:600;color:#EAF2FB;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body .stApp .crm-tile span{grid-column:2;font-size:12px;color:#9FB4CB;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body .stApp .crm-tile em{grid-row:1/3;grid-column:3;display:flex;align-items:center;gap:8px;color:#9FB4CB;font-style:normal}
+html body .stApp .crm-tile code{font:600 12px Inter,system-ui,sans-serif;color:#8FC4FF;background:rgba(56,118,210,.18);padding:3px 9px;border-radius:999px}
+html body .stApp .crm-tile code.w{color:#FFD08A;background:rgba(255,181,71,.14)}
+html body .stApp.stApp [class*="st-key-crm_hubrecent_"]{position:relative;border-radius:12px;background:rgba(16,30,48,.78);border:1px solid rgba(187,231,255,.14);padding:6px}
+html body .stApp .crm-recent-h{margin:6px 8px;font:600 10.5px Inter,system-ui,sans-serif;letter-spacing:.7px;color:#6F8AA8;text-transform:uppercase}
+html body .stApp.stApp [class*="st-key-crm_hubrecent_"]>[class*="st-key-hub_"][class*="_all"]{position:absolute !important;top:4px;right:8px;width:auto !important;z-index:3}
+html body .stApp.stApp [class*="st-key-crm_hubrecent_"]>[class*="st-key-hub_"][class*="_all"] button{background:transparent !important;border:0 !important;min-height:24px !important;height:24px !important;padding:0 4px !important}
+html body .stApp.stApp [class*="st-key-crm_hubrecent_"]>[class*="st-key-hub_"][class*="_all"] button p{color:#8FC4FF !important;font-size:12px !important}
+html body .stApp .crm-rrow{display:grid;grid-template-columns:minmax(120px,1.2fr) 2fr 110px 110px 12px;gap:12px;align-items:center;height:34px;padding:0 8px;border-radius:6px;font-size:13px;color:#EAF2FB}
+html body .stApp [class*="st-key-crm_hubrow_"]:hover .crm-rrow{background:rgba(47,155,255,.10)}
+html body .stApp .crm-rrow i{font-style:normal;color:#9FB4CB;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html body .stApp .crm-rrow b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html body .stApp .crm-rrow em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+html body .stApp .crm-rrow span{justify-self:start;font-size:11.5px;padding:2px 8px;border-radius:999px;background:rgba(38,217,145,.12);color:#5EE6AE}
+html body .stApp .crm-rrow span:empty{background:none}
+html body .stApp .crm-rrow span.w{background:rgba(255,181,71,.13);color:#FFC46B}
+</style>
+"""
+V4_STYLE += r"""
+<style>
+/* T0: ô chọn trong thanh hành động cao 32px cho thẳng hàng nút */
+html body .stApp.stApp [class*="st-key-crm_bar_"] [data-baseweb=select]>div{min-height:32px !important;height:32px !important;border-radius:8px !important}
+html body .stApp.stApp [class*="st-key-crm_bar_"] [data-baseweb=select]>div>div{padding-top:0 !important;padding-bottom:0 !important}
 </style>
 """

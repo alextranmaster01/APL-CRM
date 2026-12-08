@@ -7,6 +7,7 @@ def cache_errors(cache):
 
 @crm_tab_fragment
 def render(
+    entry_hub,
     CURRENT_USER,
     MY_CUSTOMERS,
     NAV_PAGES,
@@ -136,7 +137,7 @@ def render(
         my_customers=MY_CUSTOMERS, see_price=can("see_price"),
         see_cost=can("see_cost"), can_pay_supplier=can("pay_supplier"),
         today=vn_now().date(), tracking_rows=_v4_tracking,
-        fetch_related=_v4_fetch_related,
+        fetch_related=_v4_fetch_related, entry_hub=entry_hub,
     )
     # Preserve the proven warning→row→owner flow, without making the home screen
     # another giant form. Never nest expanders (unsupported by Streamlit).

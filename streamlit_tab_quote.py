@@ -16,6 +16,7 @@ def _render():
     from erp_quote_history_entity import ENTITY_ALL, ENTITY_COLUMN, quote_history_entities
     from crm_quote_draft import DraftQueue, apply_grid_edits, browser, edit_digest, recovery_status
     from crm_nexga_category import infer_category as infer_nexga_category
+    from crm_quote_history_drive import find_history_files
     from hashlib import sha256
     from uuid import uuid4
     global CUSTOMER_COLS, FORMULA_HELP, PN_MATCH_TAG, QUOTE_MODES, ROUND_OPTS, _, _B, _F
@@ -30,12 +31,12 @@ def _render():
     global _n, _n_img, _n_kho, _n_link, _nb_aliases, _nb_orders, _nb_purchases, _new
     global _new_p, _nl, _no_ncc, _now, _nw, _oc_all, _oc_idx, _ocs
     global _off, _open_draft, _open_history_selection, _opts_h, _ow, _owb, _pb, _pc1
-    global _pc2, _pick, _pick_ed, _po_no_q, _pq, _preview_apply, _px, _q_actions_bar
+    global _pc2, _pick, _pick_ed, _po_no_q, _pq, _px, _q_actions_bar
     global _q_auto, _q_copy, _q_del, _q_img, _q_more, _q_other_cust, _q_other_user, _q_panel
     global _q_rows, _q_save_stock, _q_shadow, _q_src_cap, _q_src_full, _q_stock_msg, _q_sup, _q_then_export
     global _q_title, _qa, _qa_d, _qa_lock, _qa_rows, _qa_st, _qb, _qc
     global _qd, _qh_one, _qh_unpick, _qp, _r, _r1, _r2, _r3
-    global _reload_history, _rows_ow, _rows_sel, _same_cust, _same_q, _sel_lines, _selr, _slot_drafts
+    global _rows_ow, _rows_sel, _same_cust, _same_q, _sel_lines, _selr, _slot_drafts
     global _slot_q, _sold, _stock_origin, _sts, _sub, _sum, _sup_opts, _t
     global _taken, _today, _unk, _vat_amt, _vo, _warehouse_quote, _wd, _years
     global _z, a, after, age, already_stored
@@ -97,7 +98,7 @@ def _render():
     editor_widgets = (
         "q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_full_cols", "input_vat",
         "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales",
-        "q_target_on", "q_show_replacement", "rfq_append", "nk_short", "nk_name", "nk_term",
+        "q_target_on", "q_show_replacement", "q_hang_g_on", "rfq_append", "nk_short", "nk_name", "nk_term",
         *(f"q_cat_default_{mode}" for mode in QUOTE_MODES), *_draft_inputs,
     )
     _q_shadow = state.setdefault("_q_widget_keep", {})
@@ -165,7 +166,7 @@ def _render():
                       "_q_cfg_cust", "_q_costs_active", "_q_tax_seen", "_q_restore_costs", "_q_reset_source",
                       "_q_entry_context", "_draft_saved_hash", "_skip_draft_once", "_quote_browser_recovery",
                       "_quote_project", "_quote_kho_origin", "quote_code_labels", "loaded_quote_id",
-                      "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg")
+                      "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log")
         for key in reset_keys:
             state.pop(key, None)
             _q_shadow.pop(key, None)
@@ -394,51 +395,102 @@ def _render():
         if view_mode != "editor":
             return
         key = st.session_state.get(draft_slot)
+        box = st.container(key="q_sync_status")   # FOCUS 2: chữ nhỏ căn phải dưới bảng (lỗi đồng bộ vẫn nổi bật)
         if key in draft_queue.errors:
-            st.caption(draft_queue.errors[key])
+            box.caption(draft_queue.errors[key])
         elif key in draft_queue.pending:
-            st.caption("Đang chờ đồng bộ bản nháp…")
+            box.caption("Đang chờ đồng bộ bản nháp…")
         elif key in draft_queue.saved:
-            st.caption("💾 Đã đồng bộ bản nháp")
+            box.caption("💾 Đã đồng bộ bản nháp")
 
     if view_mode != "editor" and draft_queue.pending:
         st.fragment(sync_quote_drafts)()
 
-    if view_mode in ("hub", "select_type"):
-        st.markdown("""
+    if view_mode == "hub":
+        history = load_data("crm_quotations_log", order_by="date", ascending=False)
+        if "history_id" in history:
+            history = history[~history["history_id"].astype(str).str.startswith("IMP-")]
+        history = history.reindex(columns=["date", "customer", "quote_no"], fill_value="")
+        history = history[history["quote_no"].map(safe_str).ne("")].drop_duplicates()
+
+        def open_recent_quote(display):
+            hub_go("quote", None)
+            clear_quote_history_selection()
+            state["qh_sel"] = display
+            go("history")
+
+        recent = [
+            dict(label=safe_str(row.quote_no), sub=safe_str(row.customer), value=safe_str(row.date),
+                 on_click=open_recent_quote, args=(f"{row.date} | {row.customer} | Quote: {row.quote_no}",))
+            for row in history.head(5).itertuples(index=False)
+        ]
+        target = entry_hub(
+            "quote", "BÁO GIÁ", "Quản lý báo giá",
+            new=dict(label="Tạo mới báo giá", on_click=go, args=("select_type",)),
+            tiles=[
+                dict(id="drafts", icon="📝", label="Nháp đang lưu",
+                     hint="Tiếp tục báo giá đang soạn", count=len(saved_drafts())),
+                dict(id="history", icon="📁", label="Lịch sử báo giá",
+                     hint="Tra cứu và mở lại báo giá đã lưu", count=len(history)),
+            ],
+            recent=recent, recent_empty="Chưa có báo giá đã lưu.",
+            recent_card=True,
+        )
+        if target:
+            hub_go("quote", None)
+            go(target)
+            st.rerun()
+        return
+
+    if view_mode == "select_type":
+        st.html("""
         <style>
-        .st-key-quote_hub, .st-key-quote_type_picker { max-width: 880px; margin-inline: auto; }
-        .st-key-quote_hub_create button, .st-key-quote_hub_drafts button,
-        .st-key-quote_hub_history button, .st-key-quote_new_type button,
-        .st-key-quote_service_type button {
-            min-height: 96px; border-radius: 16px; font-weight: 650;
-            background: var(--crm-glass); border: 1px solid var(--crm-edge);
-            backdrop-filter: blur(18px) saturate(160%);
+        html body .stApp.stApp .st-key-quote_type_picker {
+            width: min(100%, 720px); max-width: 720px; margin-inline: auto;
+            gap: 12px; padding-block-start: 8px;
         }
-        .st-key-quote_hub_create button {
-            min-height: 70px; padding-inline: 3rem;
-            background: linear-gradient(150deg, #306cec, #2056d6) !important;
-            color: white !important; box-shadow: 0 12px 32px #2056d655;
+        html body .stApp.stApp .st-key-quote_type_head {
+            min-height: 48px; align-items: center; gap: 12px;
+            padding: 6px 8px; border-radius: 12px; background: #192234;
+            border: 1px solid rgba(130,170,255,.17); flex-wrap: wrap;
         }
-        .st-key-quote_hub_drafts code {
-            color: #7ab4ff; background: #3876d22e; border-radius: 8px; padding: 4px 12px;
+        html body .stApp.stApp .st-key-quote_type_head .quote-type-title {
+            margin: 0; color: #EAF2FB; font-size: 16px; line-height: 1.35; font-weight: 650;
+        }
+        html body .stApp.stApp .st-key-quote_type_picker
+        :is(.st-key-quote_new_type, .st-key-quote_service_type) button {
+            box-sizing: border-box; min-height: 64px !important; height: 64px !important;
+            max-height: none !important; border-radius: 12px !important; padding: 8px 12px !important;
+            width: 100% !important; background: #192234 !important;
+            border: 1px solid rgba(130,170,255,.25) !important;
+            color: #EAF2FB !important; font-weight: 650;
+        }
+        html body .stApp.stApp .st-key-quote_type_picker
+        :is(.st-key-quote_new_type, .st-key-quote_service_type) button p {
+            white-space: normal !important; line-height: 1.3;
+        }
+        html body .stApp.stApp .st-key-quote_type_picker
+        :is(.st-key-quote_new_type, .st-key-quote_service_type) button:is(:hover,:focus-visible) {
+            border-color: #2F9BFF !important; background: #203D56 !important;
+        }
+        html body .stApp.stApp .st-key-quote_type_picker button:focus-visible {
+            outline: 2px solid #2F9BFF; outline-offset: -2px;
+        }
+        @media (max-width: 700px) {
+            html body .stApp.stApp .st-key-quote_type_choices [data-testid="stHorizontalBlock"] {
+                flex-direction: column; align-items: stretch;
+            }
+            html body .stApp.stApp .st-key-quote_type_choices [data-testid="stColumn"] {
+                width: 100% !important; min-width: 0; flex: auto !important;
+            }
         }
         </style>
-        """, unsafe_allow_html=True)
-        if view_mode == "hub":
-            with st.container(key="quote_hub", gap="large"):
-                with st.container(horizontal=True, horizontal_alignment="center"):
-                    st.button("+ Tạo mới báo giá", key="quote_hub_create", type="primary",
-                              on_click=go, args=("select_type",))
-                left, right = st.columns(2)
-                left.button(f"📝 Nháp đang lưu   `{len(saved_drafts())}`", key="quote_hub_drafts",
-                            on_click=go, args=("drafts",), width="stretch")
-                right.button("📁 Lịch sử báo giá   →", key="quote_hub_history",
-                             on_click=go, args=("history",), width="stretch")
-        else:
-            with st.container(key="quote_type_picker"):
+        """)
+        with st.container(key="quote_type_picker"):
+            with st.container(key="quote_type_head", horizontal=True, vertical_alignment="center", gap="small"):
                 st.button("← Quay lại", key="quote_type_back", on_click=go, args=("hub",))
-                st.subheader("Chọn loại báo giá muốn tạo")
+                st.html('<h2 class="quote-type-title">Chọn loại báo giá muốn tạo</h2>')
+            with st.container(key="quote_type_choices", gap="small"):
                 left, right = st.columns(2)
                 left.button("🆕 Báo giá hàng mới", key="quote_new_type", on_click=start_new,
                             args=(QUOTE_MODES[0],), width="stretch")
@@ -491,19 +543,140 @@ def _render():
                                  "data": json.dumps(entry["payload"])}, recovery=entry)
         return
 
+    _q_edit_cm = None
     if view_mode == "editor":
-        qh_l, qh_r = action_bar("quote")
+        # FOCUS (04/12, anh Alex duyệt): 1 thanh trên duy nhất. Trái: ← · tên báo giá · chip thông tin · ⚙.
+        # Giữa: chế độ xem + nguồn + Matching. Phải: ⋯ (việc ít dùng) · Review · Lưu · Xuất. Chỉ đổi CHỖ đặt nút, thứ tự chạy giữ nguyên.
+        with st.container(key="q_focus_top", horizontal=True, vertical_alignment="center", gap="small"):
+            qh_l = st.container(key="q_focus_l", horizontal=True, vertical_alignment="center", gap="small", width="content")
+            _q_focus_mid = st.container(key="q_focus_mid", horizontal=True, vertical_alignment="center", gap="small", width="content")
+            qh_r = st.container(key="q_focus_r", horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
         with qh_l:
             st.button("←", key="quote_editor_back_button", on_click=go,
-                      args=(state.get("quote_editor_back", "hub"),))
-            sec(f"BÁO GIÁ · {re.sub(r'^[^A-Za-zÀ-ỹ]+', '', quote_mode)}", "Soạn thảo báo giá", page=True,
-                help=("Thêm hạng mục sửa chữa, vật tư hoặc dịch vụ và tự nhập giá vốn (VND)." if is_service else
-                      "Chọn khách, nhập hạng mục, đặt giá rồi lưu hoặc xuất báo giá."))
+                      args=(state.get("quote_editor_back", "hub"),), help="Quay lại")
+            _q_top_title = st.container(key="q_focus_title", width="content")
+            _q_top_info = st.container(key="q_focus_info", horizontal=True, vertical_alignment="center", gap="small", width="content")
+        with _q_focus_mid:
+            _q_top_src = st.container(key="q_focus_src", width="content")
+            _q_top_match = st.container(key="q_focus_match", width="content")
+            _q_top_warn = st.container(key="q_focus_warn", width="content")
         with qh_r:
-            st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
-                      help="Tìm, mở lại, sửa báo giá đã lưu")
-            st.button("📝 Nháp", key="tool_q_drafts", on_click=go, args=("drafts",))
-            _q_more = st.popover("⋯ Thao tác khác")
+            _q_pop = st.popover("⋯", help="Lịch sử · Nháp · Số tự động · KH mới · Thao tác dòng · Xoá bảng")
+            _q_menu = _q_pop.container(key="q_more_menu", gap="small")   # 05/12: khung có tên để CSS làm menu dạng danh sách gọn
+            _q_more, _q_more_rows, _q_more_end = _q_menu.container(key="q_more_a"), _q_menu.container(key="q_more_rows"), _q_menu.container(key="q_more_end")
+            _q_top_actions = st.container(key="q_focus_actions", horizontal=True, vertical_alignment="center", gap="small", width="content")
+        st.markdown("""<style>
+/* FOCUS (04/12): trang Soạn thảo báo giá. Giữ màu theme (#0A1626 / #2F9BFF / Inter); chỉ bố cục. */
+.st-key-q_focus_top { position: sticky; top: 0; z-index: 50; flex-wrap: nowrap !important; row-gap: 8px !important;
+  padding: 8px 10px !important; margin: 0 0 4px !important; border-radius: 14px; background: var(--crm-glass-solid);
+  border: 1px solid var(--crm-edge, rgba(130,170,255,.17)); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.st-key-q_focus_top button, .st-key-q_focus_top [data-testid="stPopover"] button { min-height: 34px !important; height: 34px !important;
+  border-radius: 9px !important; padding: 0 12px !important; white-space: nowrap !important; transform: none !important; }
+.st-key-q_focus_top .stButton p, .st-key-q_focus_top [data-testid="stPopover"] p { white-space: nowrap !important; font-size: 13px !important; }
+.st-key-q_focus_l, .st-key-q_focus_mid { flex: 0 1 auto !important; flex-wrap: nowrap !important; min-width: 0 !important; }
+/* 05/12 anh Alex: màn hẹp thì ⋯ · Review · Lưu · Xuất bị xếp dọc (thanh trên cao ~200px, Lưu tụt xuống). Nay nhóm phải KHÔNG co,
+   nhóm giữa co lại và dòng cảnh báo tự cắt "…" (di chuột vào ⓘ vẫn xem đủ). */
+.st-key-q_focus_r { flex: 0 0 auto !important; margin-left: auto !important; flex-wrap: nowrap !important; width: auto !important; }
+.st-key-q_focus_actions { flex-wrap: nowrap !important; }
+/* khối con nằm trong lớp bọc của Streamlit -> lớp bọc mới là phần tử flex: đặt co/giãn cho lớp bọc */
+.st-key-q_focus_top > div:has(> .st-key-q_focus_r) { flex: 0 0 auto !important; width: auto !important; min-width: max-content !important; margin-left: auto !important; }
+.st-key-q_focus_top > div:has(> .st-key-q_focus_mid) { flex: 0 3 auto !important; min-width: 0 !important; overflow: hidden; }
+.st-key-q_focus_top > div:has(> .st-key-q_focus_l) { flex: 0 0 auto !important; min-width: max-content !important; }
+.st-key-q_focus_rows_menu { flex-direction: column !important; align-items: stretch !important; gap: 2px !important; }
+.st-key-q_focus_rows_menu > * { width: 100% !important; }
+.st-key-q_more_menu [data-testid="stPopover"] button > div { justify-content: space-between !important; width: 100%; }
+.st-key-q_more_menu [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] { flex: 1 1 auto !important; width: auto !important; text-align: left !important; }
+.st-key-q_more_menu [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] p { text-align: left !important; }
+.st-key-q_more_menu [data-testid="stPopover"] button > div > div:first-child { justify-content: flex-start !important; flex: 1 1 auto !important; }
+.st-key-q_more_menu [data-testid="stExpander"], .st-key-q_more_menu [data-testid="stExpander"] > * { border: 0 !important; box-shadow: none !important; background: transparent !important; }
+.st-key-q_focus_mid > div:has(> .st-key-q_focus_warn) { flex: 0 1 auto !important; min-width: 0 !important; overflow: hidden; }
+.st-key-q_focus_r > div:has(> .st-key-q_focus_actions) { flex: 0 0 auto !important; }
+.st-key-q_focus_mid { flex: 0 1 auto !important; }
+.st-key-q_focus_warn { flex: 0 1 auto !important; min-width: 0 !important; overflow: hidden; }
+.st-key-q_focus_warn [data-testid="stCaptionContainer"] p { overflow: hidden; text-overflow: ellipsis; }
+.st-key-q_focus_title { min-width: 0 !important; flex: 0 1 auto !important; }
+.q-focus-title { max-width: 230px !important; min-width: 0; }
+.q-focus-title b { font-size: 15px !important; }
+/* ⋯: menu dạng danh sách – mọi mục cùng cao 32px, canh trái, rộng bằng nhau; mục xoá màu đỏ ở cuối */
+[data-testid="stPopoverBody"]:has(.st-key-q_more_menu) { width: 250px !important; min-width: 250px !important; padding: 6px !important; }
+.st-key-q_more_menu, .st-key-q_more_menu [data-testid="stVerticalBlock"] { gap: 2px !important; }
+.st-key-q_more_menu .stElementContainer, .st-key-q_more_menu .stButton, .st-key-q_more_menu [data-testid="stPopover"],
+.st-key-q_more_menu [data-testid="stExpander"] { width: 100% !important; }
+.st-key-q_more_menu button:not([data-testid="stExpanderDetails"] button) { width: 100% !important; min-height: 32px !important; height: 32px !important; padding: 0 10px !important;
+  justify-content: flex-start !important; background: transparent !important; border: 0 !important; box-shadow: none !important; border-radius: 7px !important; }
+.st-key-q_more_menu button:not([data-testid="stExpanderDetails"] button) > div, .st-key-q_more_menu button:not([data-testid="stExpanderDetails"] button) [data-testid="stMarkdownContainer"] { justify-content: flex-start !important; text-align: left !important; width: 100%; }
+.st-key-q_more_menu button:not([data-testid="stExpanderDetails"] button) p { font-size: 13px !important; font-weight: 500 !important; text-align: left !important; }
+.st-key-q_more_menu button:not([data-testid="stExpanderDetails"] button):hover { background: rgba(47,155,255,.13) !important; }
+.st-key-q_more_menu [data-testid="stExpander"] details { border: 0 !important; background: transparent !important; }
+.st-key-q_more_menu [data-testid="stExpander"] summary { min-height: 32px; padding: 0 10px !important; border-radius: 7px; }
+.st-key-q_more_menu [data-testid="stExpander"] summary:hover { background: rgba(47,155,255,.13); }
+.st-key-q_more_menu [data-testid="stExpander"] summary p { font-size: 13px !important; font-weight: 500 !important; }
+.st-key-q_more_rows [data-testid="stCaptionContainer"] p { font-size: 10.5px !important; letter-spacing: .08em; color: #8FA6C1 !important; margin: 6px 10px 2px !important; }
+.st-key-q_more_rows { border-top: 1px solid rgba(130,170,255,.14); padding-top: 4px; margin-top: 4px; }
+.st-key-q_more_end { border-top: 1px solid rgba(130,170,255,.14); padding-top: 4px; margin-top: 2px; }
+.st-key-q_more_end button p { color: #FF8A8A !important; }
+.st-key-q_focus_mid { padding-left: 10px; border-left: 1px solid rgba(130,170,255,.17); }
+.q-focus-title { display: flex; flex-direction: column; line-height: 1.15; max-width: 300px; }
+.q-focus-title span { font: 600 10.5px/1.2 'IBM Plex Mono', Consolas, monospace; letter-spacing: .06em; color: #8FA6C1; }
+.q-focus-title b { font-size: 16px; font-weight: 700; color: #EAF2FB; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-chips { display: flex; gap: 6px; flex-wrap: nowrap; }
+.q-chip { display: inline-flex; gap: 5px; align-items: baseline; padding: 4px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap;
+  color: #EAF2FB; background: rgba(47,155,255,.07); border: 1px solid rgba(130,170,255,.16); max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.q-chip i { font-style: normal; color: #8FA6C1; }
+.q-chip-w { border-color: rgba(255,181,71,.45); color: #FFB547; }
+.st-key-q_editor_settings_toggle button { background: transparent !important; }
+.st-key-q_focus_top [data-testid="stSegmentedControl"] button, .st-key-q_focus_top [data-testid="stButtonGroup"] button { padding: 0 11px !important; }
+.st-key-q_focus_src [data-testid="stRadio"] [role="radiogroup"] { gap: 2px !important; padding: 2px; border-radius: 9px; border: 1px solid rgba(130,170,255,.17); flex-wrap: nowrap !important; }
+.st-key-q_focus_src [data-testid="stRadio"] label { padding: 4px 10px; border-radius: 7px; margin: 0 !important; }
+.st-key-q_focus_src [data-testid="stRadio"] label:has(input:checked) { background: rgba(47,155,255,.18); }
+.st-key-q_focus_src [data-testid="stRadio"] label > div:first-child { display: none !important; }
+.st-key-q_focus_src [data-testid="stRadio"] p { font-size: 13px !important; white-space: nowrap; }
+.st-key-q_focus_warn [data-testid="stCaptionContainer"] p { color: #FFB547 !important; white-space: nowrap; margin: 0; }
+.st-key-q_focus_match:empty, .st-key-q_focus_warn:empty { display: none; }
+.st-key-q_focus_srccap { display: none !important; }
+.st-key-q_focus_actions .st-key-q_btn_save { order: 1; } .st-key-q_focus_actions .st-key-q_btn_export { order: 2; }
+[data-testid="stMainBlockContainer"]:has(.st-key-q_focus_top) [data-testid="stAlert"] > div { padding: 6px 12px !important; min-height: 0 !important; }
+/* Gọn / Chi phí / Đủ cột: đè lên phần trái thanh fx của lưới (lưới chừa 250px bên trái thanh) */
+.st-key-q_focus_view { position: relative; z-index: 5; height: 32px; margin-bottom: calc(-32px - 1rem) !important; }
+.st-key-q_focus_view [data-testid="stButtonGroup"] button { min-height: 28px !important; height: 28px !important; padding: 0 12px !important; font-size: 12.5px !important; }
+.st-key-q_cost_legacy { display: none !important; }
+.st-key-q_sync_status { margin-top: -6px !important; } .st-key-q_sync_status p { font-size: 11.5px !important; text-align: right; opacity: .65; margin: 0; }
+/* Review = 1 màn hình: ẩn vùng soạn + nút soạn; chỉ còn ← · tên · Quay lại sửa (Esc) · Lưu · Xuất */
+[data-testid="stMain"]:has(.q-review-on) :is(.st-key-q_edit_area, .st-key-q_focus_info, .st-key-q_focus_mid, .st-key-q_btn_review, .st-key-q_focus_r [data-testid="stPopover"]) { display: none !important; }
+[data-testid="stMain"]:has(.q-review-on) .st-key-q_close_review button { color: #8FD0FF !important; }
+/* tick dòng -> thanh thao tác NỔI giữa đáy màn hình (Xoá · Nhân bản · Vị trí · NCC · Ảnh) */
+.st-key-selbar_sel_q { position: fixed !important; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 999; width: max-content !important; max-width: calc(100vw - 40px);
+  flex-wrap: nowrap !important; background: #152740 !important; border: 1px solid rgba(47,155,255,.45) !important; border-radius: 14px !important;
+  box-shadow: 0 14px 44px rgba(0,0,0,.55); padding: 8px 12px !important; }
+.st-key-selidle_sel_q { display: none !important; }
+/* 05/12: nút 📎 Upload RFQ nằm cùng hàng với Nhập tay | Import Excel */
+.st-key-q_focus_src { flex-direction: row !important; flex-wrap: nowrap !important; align-items: center !important; gap: 6px !important; }
+.st-key-q_focus_src > div { width: auto !important; }
+/* 05/12 anh Alex: khoảng trống dưới thanh trên quá rộng – các khối ẩn (style / iframe 0px / ô trống / Cấu hình đang đóng) cao 0 nhưng vẫn ăn 6px khoảng cách mỗi khối */
+.st-key-q_edit_area > :is(.stElementContainer:has(> .stMarkdown style), .stElementContainer:has(> [data-testid="stEmpty"]),
+  .stElementContainer:has(iframe[height="0"]), :has(> .st-key-q_focus_srccap), :has(> .st-key-q_editor_full_settings)) { margin-bottom: -6px !important; }
+.st-key-q_undo_bar { position: fixed !important; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 999; width: max-content !important;
+  flex-wrap: nowrap !important; background: #152740 !important; border: 1px solid rgba(47,155,255,.45) !important; border-radius: 14px !important;
+  box-shadow: 0 14px 44px rgba(0,0,0,.55); padding: 8px 12px !important; }
+/* ⚙ Cấu hình: khung nổi đè lên bảng ngay dưới thanh trên (không đẩy bảng xuống); Esc / bấm ra ngoài để đóng như cũ */
+html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
+  position: absolute !important; inset-inline: 0; margin-inline: auto;
+  width: calc(100% - 24px) !important; max-width: 64rem !important; min-width: 0 !important;
+  max-height: 68dvh; overflow: auto; box-sizing: border-box;
+  z-index: 60; background: #0D182A !important;
+  border: 1px solid rgba(47,155,255,.35) !important; border-radius: 14px !important; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+/* khung ẩn (script/nháp trình duyệt cao 0px) không chiếm khoảng trống giữa thanh trên và bảng */
+[data-testid="stMainBlockContainer"]:has(.st-key-q_focus_top) .stElementContainer:has(> iframe[height="0"], > div > iframe[height="0"], iframe[title="st.iframe"][height="0"]),
+[data-testid="stMainBlockContainer"]:has(.st-key-q_focus_top) .stElementContainer:has(iframe[height="0"]) { position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden !important; margin: 0 !important; }
+[data-testid="stMainBlockContainer"]:has(.st-key-selbar_sel_q) { padding-bottom: 150px !important; }
+.st-key-q_sel_slot:has(.st-key-selidle_sel_q), .st-key-q_sel_slot:empty { display: none !important; }
+</style>""", unsafe_allow_html=True)
+        _q_more.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
+                       help="Tìm, mở lại, sửa báo giá đã lưu", width="stretch")
+        _q_more.button("📝 Nháp", key="tool_q_drafts", on_click=go, args=("drafts",), width="stretch")
+        # FOCUS 2: mỗi lúc 1 việc. Mọi phần SOẠN (cấu hình, bảng, thẻ gợi ý…) vào 1 vùng; mở Review thì vùng này ẩn hẳn, Esc quay lại.
+        _q_edit_cm = st.container(key="q_edit_area")
+        _q_edit_cm.__enter__()
         if browser_result and browser_result.get("unavailable"):
             st.warning("Lưu nháp trên trình duyệt chưa khả dụng. Hãy đợi đồng bộ trước khi tải lại trang.")
         if state.pop("_quote_draft_delete_failed", False):
@@ -652,7 +825,6 @@ def _render():
         st.session_state.pop("qh_sel", None)
         st.session_state.pop("_qh_sel_seen", None)
         st.session_state.pop("_qh_autoload", None)
-        st.session_state.pop("_q_history_quick_edit", None)
 
     def _close_quote_history():
         _back_to_quote_history()
@@ -660,7 +832,7 @@ def _render():
 
     if _q_panel:
         with st.container(key="card_panel_q"):
-            _history_nav = st.container(horizontal=True, vertical_alignment="center", gap="small")
+            _history_nav = st.container(key="qh_history_nav", horizontal=True, vertical_alignment="center", gap="small")
             if not st.session_state.get("qh_sel"):
                 _history_nav.button("← Quay lại", key="toggle_panel_q", on_click=_close_quote_history)
             _history_view = st.container()
@@ -669,8 +841,10 @@ def _render():
     if _q_panel and not st.session_state.get("qh_sel"):
         @crm_tab_fragment(enabled_by_default=True)
         def _render_history_search():
-            c_src1, c_src2 = st.columns(2)
-            search_kw = c_src1.text_input("Nhập từ khóa", help="Tìm kiếm trong lịch sử")
+            from quote_lookup_import import UPLOAD_TYPES, apply_ocr_review, read_lookup_file
+            search_kw = search_box("qh_history_lookup_q", "Tìm kiếm trong lịch sử")
+            lookup_info, lookup_actions = action_bar("quote_lookup")
+            lookup_info.caption("Tìm từ khóa bằng 🔍 trên cùng, hoặc đối chiếu danh sách hàng từ tệp.")
             def lookup_item_lines(raw_rows):
                 """raw_rows: list các dòng (list ô). Trả về (DataFrame chuẩn, thông tin header)."""
                 def code_cols(row, used):
@@ -830,12 +1004,11 @@ def _render():
                 st.session_state.pop("_quote_excel_lookup", None)
                 st.session_state.pop("_quote_ocr_review", None)
 
-            from quote_lookup_import import UPLOAD_TYPES, apply_ocr_review, read_lookup_file
-            with c_src2.popover("Đối chiếu tệp", icon="📎"):
+            with lookup_actions.popover("Đối chiếu tệp", icon="📎"):
                 up_src = st.file_uploader("Chọn Excel, PDF, Word hoặc ảnh", type=UPLOAD_TYPES, key="src_up",
                                          on_change=clear_excel_lookup, help="Tối đa 15 MB. Tệp scan có thể cần OCR; hãy kiểm tra lại mã nhận dạng.")
                 import_clicked = st.button("Đối chiếu", key="quote_excel_lookup", type="primary", disabled=not up_src)
-            status_clicked = st.button("Kiểm tra trạng thái", key="quote_lookup_status", disabled=not search_kw)
+            status_clicked = lookup_actions.button("Kiểm tra trạng thái", key="quote_lookup_status", disabled=not search_kw)
             see_cost, see_price = can("see_cost"), can("see_price")
             lookup_user = (CURRENT_USER["username"], see_cost, see_price)
             def finish_file_lookup(lines, is_excel):
@@ -1025,7 +1198,6 @@ def _render():
                                 selected = displays[selected_row]
                                 st.session_state["_qh_sel_seen"] = selected
                                 st.session_state["qh_sel"] = selected
-                                st.session_state.pop("_q_history_quick_edit", None)
 
                         st.dataframe(_sum.rename(columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}), hide_index=True, width="stretch",
                                      height=min(260, 38 + 35 * (len(_sum) + 1)), on_select=_open_history_selection,
@@ -1034,6 +1206,13 @@ def _render():
                         st.caption("Không tìm thấy báo giá phù hợp.")
                 else:
                     hist_rows = df_hist_idx[df_hist_idx['display'] == sel_quote_hist]
+                    _qh_detail_info = st.container(border=True, key="qh_compact_summary")
+                    _qh_info_left, _drive_bar = _qh_detail_info.columns([1, 1], gap="small", vertical_alignment="top")
+                    _q_tl_box = _qh_info_left.container()
+                    _history_summary_bar = _qh_info_left.container(key="qh_status_summary", horizontal=True, vertical_alignment="center", gap="small")
+                    _qh_file_group = _drive_bar.container(key="qh_file_group", gap="small")
+                    _qh_revision_slot = _qh_file_group.container(key="qh_revision", gap="small")
+                    _qh_drive_buttons = _qh_file_group.container()
                     # Every saved revision is an independent choice; never merge or mutate historical rows.
                     _sel_quote_no = safe_str(hist_rows.iloc[0]["quote_no"])
                     _sel_quote_customer = safe_str(hist_rows.iloc[0]["customer"])
@@ -1045,23 +1224,55 @@ def _render():
                         _family = _family.sort_values(["date", "quote_no"], ascending=[False, False])
                         _family_displays = _family["display"].tolist()
                         if sel_quote_hist not in _family_displays: _family_displays.insert(0, sel_quote_hist)
-                        _family_choice = st.selectbox(
-                            f"📑 {len(_family)} phiên bản báo giá · chọn bản cần xem / giữ / xóa",
+                        _family_choice = _qh_revision_slot.selectbox(
+                            "Phiên bản báo giá",
                             _family_displays, index=_family_displays.index(sel_quote_hist),
                             format_func=lambda disp: ("Bản gốc" if safe_str(disp.split(" | Quote: ")[-1]).lower() == quote_base(_sel_quote_no).lower()
                                 else safe_str(disp.split(" | Quote: ")[-1])[len(quote_base(_sel_quote_no)):].lstrip("-"))
                                 + " · " + disp,
-                            key=f"qh_family_version_{sel_quote_hist}")
+                            key=f"qh_family_version_{sel_quote_hist}", label_visibility="collapsed")
                         if _family_choice != sel_quote_hist:
                             st.session_state["qh_sel"] = _family_choice
-                            st.session_state.pop("_q_history_quick_edit", None)
                             rerun_local(st)
-                        st.caption("Mỗi phiên bản giữ riêng dữ liệu. Xóa bản đang mở: ⋯ › 🗑 Xoá báo giá; bản khác không bị xóa.")
+                        _qh_revision_slot.caption("Mỗi phiên bản giữ riêng dữ liệu. Xóa bản đang mở: ⋯ › 🗑 Xoá báo giá; bản khác không bị xóa.")
                     _hfd = hist_rows["config_data"].astype(str).str.contains("full_data", regex=False) if "config_data" in hist_rows else None
                     hist_row = (hist_rows[_hfd] if _hfd is not None and _hfd.any() else hist_rows).iloc[0]   # 17/11: full_data chỉ ở 1 dòng
-                    _qh_back_col, _qh_title_col, _qh_actions_col = _history_nav.columns([0.65, 5.35, 4], gap="small", vertical_alignment="center")
-                    _qh_back_col.button("←", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc", help="Quay lại danh sách")
-                    st.markdown("<style>.st-key-qh_sum_one{display:none!important}</style>", unsafe_allow_html=True)
+                    _qh_back_col, _qh_title_col, _qh_actions_col = _history_nav.columns([1, 5, 4], gap="small", vertical_alignment="center")
+                    _qh_back_col.button("← Lịch sử", key="pickv_qh", on_click=_back_to_quote_history, shortcut="Esc", help="Quay lại danh sách")
+                    st.html("""
+                    <style>
+                    .st-key-qh_sum_one {display:none!important}
+                    html body .stApp .st-key-qh_history_nav {
+                        min-height:48px; padding:6px 8px; border-radius:10px;
+                        border:1px solid rgba(130,170,255,.18); background:#192234;
+                    }
+                    html body .stApp .st-key-qh_history_nav :is(button, [data-testid="stPopoverButton"]) {
+                        min-height:32px!important; height:auto!important;
+                        padding:4px 8px!important; line-height:1.2!important;
+                    }
+                    html body .stApp .st-key-qh_history_nav h4 {font-size:16px; padding:0; overflow-wrap:anywhere}
+                    html body .stApp .st-key-qh_top_actions button {white-space:nowrap}
+                    html body .stApp .st-key-qh_status_summary {margin-top:10px!important}
+                    html body .stApp .st-key-qh_compact_summary {background:#101c2c}
+                    html body .stApp .st-key-qh_compact_summary .apl-tl.h li small {display:block; margin-left:0}
+                    html body .stApp .st-key-qh_file_group [data-testid="stCaptionContainer"] p {margin:0; font-size:12px}
+                    html body .stApp .st-key-qh_footer_actions {
+                        gap:8px!important; min-height:40px; flex-wrap:wrap!important;
+                        align-items:center; padding-block:4px;
+                    }
+                    html body .stApp .st-key-qh_footer_actions button:focus-visible {
+                        outline:2px solid #2f9bff; outline-offset:2px;
+                    }
+                    @media(max-width:760px) {
+                        html body .stApp :is(.st-key-qh_history_nav,.st-key-qh_compact_summary) [data-testid="stHorizontalBlock"] {
+                            flex-wrap:wrap; gap:6px;
+                        }
+                        html body .stApp :is(.st-key-qh_history_nav,.st-key-qh_compact_summary) [data-testid="stColumn"] {
+                            min-width:min(140px, 100%);
+                        }
+                    }
+                    </style>
+                    """)
                     st.dataframe(hist_rows[["date", "customer", "quote_no"]].head(1).rename(
                         columns={"date": "Ngày", "customer": "Khách", "quote_no": "Số BG"}),
                         hide_index=True, width="stretch", height=75, key="qh_sum_one", on_select=_back_to_quote_history,
@@ -1076,81 +1287,27 @@ def _render():
                     else: clean_config_for_ui = config_loaded if any(k in config_loaded for k in ("end", "buy", "tax", "pay", "mgmt")) else {}
                     full_data = config_loaded.get("full_data", []) or quote_log_full_data(hist_rows.to_dict("records"))   # 28/11: BG nhập từ Kho/Sheet (IMP-) sửa được như BG thường
                     history_kind, history_categories = history_metadata(hist_rows.to_dict("records"))
-                    _qh_title_row = _qh_title_col.container(horizontal=True, vertical_alignment="center", gap="small")
+                    _qh_title_row = _qh_title_col.container(horizontal=True, horizontal_alignment="left", vertical_alignment="center", gap="small")
                     _qh_title_row.markdown(f"#### {_esc(_sel_quote_no)}")
                     _qh_title_row.caption(f"{history_kind} · {history_categories}")
-                    _qh_edit_col, _qh_clone_col, _qh_menu_col = _qh_actions_col.columns([1.25, 1.15, 0.55], gap="small", vertical_alignment="center")
-                    _qh_menu_slot = _qh_menu_col.container()
+                    _qh_top_actions = _qh_actions_col.container(key="qh_top_actions", horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
+                    _qh_edit_col = _qh_top_actions.container(width="content")
+                    _qh_clone_col = _qh_top_actions.container(width="content")
+                    _qh_menu_slot = _qh_top_actions.container(width="content")
 
                     # Read existing Drive files only; never regenerate or save a quotation here.
-                    def _history_drive_files(customer, number):
-                        import re
-                        srv = get_drive_service()
-                        if not srv:
-                            return None, [], "Chưa kết nối Google Drive.", None
-                        def list_all(query, fields):
-                            result, token = [], None
-                            while True:
-                                args = {"q": query, "fields": f"nextPageToken,files({fields})", "pageSize": 100}
-                                if token:
-                                    args["pageToken"] = token
-                                page = srv.files().list(**args).execute()
-                                result.extend(page.get("files", []))
-                                token = page.get("nextPageToken")
-                                if not token:
-                                    return result
-                        def child(parent, name):
-                            return list_all(f"'{drive_q(parent)}' in parents and name='{drive_q(name)}' "
-                                            "and mimeType='application/vnd.google-apps.folder' and trashed=false", "id")
-                        try:
-                            roots = child(ROOT_FOLDER_ID, "QUOTATION_HISTORY")
-                            customers = {x["id"] for root in roots for x in child(root["id"], customer)}
-                            prefix = f"QUOTE_{safe_fname(number)}_{safe_fname(customer)}"
-                            pattern = re.compile(re.escape(prefix) + r"(?:_[0-9]+)?[.](xlsx|pdf)$", re.IGNORECASE)
-                            current_pattern = re.compile(re.escape(quote_export_stem(customer, number)) + r"[.](xlsx|pdf)$", re.IGNORECASE)
-                            related = re.compile(r"(?:QUOTE|HIST|CONFIG)_" + re.escape(f"{safe_fname(number)}_{safe_fname(customer)}") + r"(?:_[0-9]+)?[.][^.]+$", re.IGNORECASE)
-                            exact_folders = set()
-                            matched = []
-                            def folders(parent):
-                                return list_all(f"'{drive_q(parent)}' in parents and "
-                                                "mimeType='application/vnd.google-apps.folder' and trashed=false", "id,name")
-                            for customer_id in customers:
-                                for year in folders(customer_id):
-                                    for month in folders(year["id"]):
-                                        # Only exact quotation folders may be opened, never a month.
-                                        parents = [f["id"] for f in child(month["id"], safe_fname(number))]
-                                        for parent in parents:
-                                            files = list_all(f"'{drive_q(parent)}' in parents and trashed=false",
-                                                             "id,name,webViewLink")
-                                            for file in files:
-                                                if related.fullmatch(file.get("name", "")):
-                                                    exact_folders.add(parent)
-                                                if current_pattern.fullmatch(file.get("name", "")) or pattern.fullmatch(file.get("name", "")):
-                                                    exact_folders.add(parent)
-                                                    matched.append((parent, file))
-                            if len(exact_folders) > 1:
-                                return customers, [], "Có nhiều folder chứa cùng số báo giá. Cần đối soát trước khi mở.", None
-                            return customers, matched, "", next(iter(exact_folders), None)
-                        except Exception as exc:
-                            import logging
-                            logging.getLogger(__name__).exception("Quotation history Drive lookup failed")
-                            status = getattr(getattr(exc, "resp", None), "status", None)
-                            detail = f"HTTP {status}" if status else type(exc).__name__
-                            return None, [], f"Không đọc được Google Drive ({detail}). Kiểm tra kết nối rồi thử lại.", None
                     _history_drive_key = ("_qh_drive_files_v4_exact", sel_quote_hist)
                     if st.session_state.get("_qh_drive_current") != _history_drive_key:
                         with st.spinner("Đang tìm file báo giá đã lưu…"):
-                            st.session_state["_qh_drive_result"] = _history_drive_files(_sel_quote_customer, _sel_quote_no)
+                            st.session_state["_qh_drive_result"] = find_history_files(
+                                _sel_quote_customer, _sel_quote_no, get_service=get_drive_service,
+                                root_folder_id=ROOT_FOLDER_ID, escape_query=drive_q, sanitize_name=safe_fname,
+                                export_stem=quote_export_stem,
+                            )
                         st.session_state["_qh_drive_current"] = _history_drive_key
                     _drive_customers, _drive_matches, _drive_error, _exact_folder_id = st.session_state["_qh_drive_result"]
-                    _qh_detail_info = st.container(border=True, key="qh_compact_summary")
-                    _qh_info_left, _drive_bar = _qh_detail_info.columns(2, gap="medium", vertical_alignment="top")
-                    _q_tl_box = _qh_info_left.container()
-                    _history_summary_bar = _qh_info_left.container(horizontal=True, vertical_alignment="center", gap="small")
-                    _qh_drive_select = _drive_bar.container()
-                    _qh_drive_buttons = _drive_bar.container()
                     if _drive_error:
-                        _drive_bar.caption(_drive_error)
+                        _qh_file_group.caption(_drive_error)
                     elif not _drive_matches:
                         if _exact_folder_id:
                             _drive_bar.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_exact_folder_id}", use_container_width=True)
@@ -1164,10 +1321,9 @@ def _render():
                         def _export_timestamp(v):
                             suffix = v[1].rsplit("_", 1)[-1]
                             return int(suffix) if suffix.isdigit() else 0
-                        _drive_options = sorted(_drive_batches, key=_export_timestamp, reverse=True)
-                        _drive_choice = _qh_drive_select.selectbox(
-                            "File báo giá đã xuất", _drive_options, format_func=lambda v: v[1], label_visibility="collapsed",
-                            key=f"qh_drive_export_{sel_quote_hist}")
+                        # Use the previous default export batch for the selected revision.
+                        # Do not mix Excel/PDF files from different export batches.
+                        _drive_choice = max(_drive_batches, key=_export_timestamp)
                         _drive_folder, _drive_excel, _drive_pdf, _drive_refresh = _qh_drive_buttons.columns([2, 2, 2, 0.7], gap="small", vertical_alignment="center")
                         _drive_folder.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_exact_folder_id}", use_container_width=True)
                         for _drive_col, _drive_ext, _drive_label in ((_drive_excel, "xlsx", "📥 Excel"), (_drive_pdf, "pdf", "📄 PDF")):
@@ -1177,7 +1333,7 @@ def _render():
                             else:
                                 _drive_col.caption(f"Chưa có {_drive_ext.upper()}")
                     if _drive_error or not _drive_matches:
-                        _drive_refresh = _drive_bar
+                        _drive_refresh = _qh_file_group
                     if _drive_refresh.button("↻", key="qh_drive_refresh", help="Tìm lại file đã lưu", use_container_width=True):
                         st.session_state.pop("_qh_drive_current", None)
                         rerun_local(st)
@@ -1186,9 +1342,9 @@ def _render():
                     st.markdown("""<style>
                     .st-key-qh_compact_summary .apl-tl.h {padding: 0 !important; margin: 0 !important; border: 0 !important; background: transparent !important;}
                     .st-key-qh_compact_summary .apl-tl.h h4 {display:none;}
-                    .st-key-qh_compact_summary .apl-tl.h ol {margin:0 !important; padding-top:10px !important;}
+                    .st-key-qh_compact_summary .apl-tl.h ol {margin:0 !important; padding-top:4px !important;}
                     .st-key-qh_compact_summary .apl-tl.h li {margin-bottom:0 !important;}
-                    .st-key-qh_compact_summary .apl-tl.h li small {display:inline; margin-left:3px;}
+
                     </style>""", unsafe_allow_html=True)
                     if clean_config_for_ui:
                         _saved_cost_summary = " · ".join(f"{label} {clean_config_for_ui.get(key, 0)}"
@@ -1206,9 +1362,7 @@ def _render():
                         _per = sales_periods(fetch_all_rows("crm_sales_assignments"))
                         if _per.get(norm_key(_qd_c)): return sales_of(_per, _qd_c, _qd_d) == _qd_me
                         return any(norm_key(c.get("short_name")) == norm_key(_qd_c) and safe_str(c.get("sales_owner")) == _qd_me for c in fetch_all_rows("crm_customers"))
-                    _q_more_h = _qh_menu_slot.popover("⋯", help="↻ Nạp lại · 🗑 Xoá báo giá")
-                    if full_data:
-                        _reload_history = _q_more_h.button("↻ Nạp lại", key="btn_load_old_quote", help="Mở báo giá đã lưu trong bảng soạn thảo")
+                    _q_more_h = _qh_menu_slot.popover("⋯", help="🗑 Xoá báo giá")
                     if _qd_role == "Giám đốc" or (_qd_role == "Sales" and _quote_owned()):
                         _qd_won = [o for o in fetch_all_rows("crm_quote_outcomes") if safe_str(o.get("status")) == "won" and norm_key(o.get("customer")) == norm_key(_qd_c)
                                    and quote_base(o.get("quote_no")).lower() == quote_base(_qd_q).lower() and (not safe_str(o.get("quote_rev")) or safe_str(o.get("quote_rev")).lower() == _qd_q.lower())]
@@ -1218,29 +1372,37 @@ def _render():
                                               + "). Xoá / sửa PO ở Quản lý PO trước để không lệch doanh số, giá vốn.")
                         else:
                             from crm_recovery_ui import quick_delete
+                            st.html("""<style>
+                            [data-testid="stPopoverBody"]:has(.st-key-qh_delete_compact) {
+                                box-sizing: border-box;
+                                width: min(228px, calc(100vw - 32px)) !important;
+                                max-width: calc(100vw - 32px) !important;
+                                min-width: 0 !important;
+                                max-height: 75vh;
+                                overflow: auto;
+                                padding: 8px !important;
+                            }
+                            .st-key-qh_delete_compact { gap: 4px !important; }
+                            .st-key-qh_delete_compact p { overflow-wrap: anywhere; }
+                            .st-key-qh_delete_compact [data-testid="stMarkdownContainer"] p { margin: 0; }
+                            </style>""")
+                            _q_delete_box = _q_more_h.container(key="qh_delete_compact")
                             quick_delete(st, _raw_supabase, _qd_me, verify_password,
                                          lambda c=_qd_c, q=_qd_q: (recovery_invalidate(), clear_deleted_quote_cache(c, q)),
                                          f"qh_delete_{sel_quote_hist}", "quote", f"báo giá {_qd_q} · {_qd_c}",
                                          {"quotes": [{"customer": _qd_c, "quote_no": _qd_q, "date": _qd_d}]},
                                          note="Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào. "
                                               "Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá.",
-                                         box=_q_more_h)
+                                         box=_q_delete_box, compact=True)
                     else:
                         _q_more_h.button("🗑 Xoá báo giá", key=f"qh_delete_locked_{sel_quote_hist}", disabled=True)
                         _q_more_h.caption(f"🔒 Chỉ Sales phụ trách khách {_qd_c} hoặc Giám đốc được xoá báo giá này.")
 
                     # Bảng chi tiết lấy thẳng từ DB (config_data.full_data) -> không phụ thuộc file trên Drive nữa
                     if full_data:
-                        _quick_edit = st.session_state.get("_q_history_quick_edit") == sel_quote_hist
-                        if _qh_edit_col.button("Đóng sửa nhanh" if _quick_edit else "✏️ Sửa nhanh", key="qh_quick_edit", use_container_width=True):
-                            if _quick_edit:
-                                st.session_state.pop("_q_history_quick_edit", None)
-                                st.session_state.pop(f"qh_pick_{sel_quote_hist}", None)
-                                st.session_state.pop(f"qh_cost_{sel_quote_hist}", None)
-                            else:
-                                st.session_state["_q_history_quick_edit"] = sel_quote_hist
-                            rerun_local(st)
-                        clone_history = _qh_clone_col.button("📋 Nhân bản", key="btn_clone_old_quote", use_container_width=True)
+                        _quick_open = _qh_edit_col.button("✏️ Sửa nhanh", key="qh_quick_edit", width="content",
+                                                         help="Mở bảng tính để sửa ngay. Bấm Lưu để tạo phiên bản mới.")
+                        clone_history = _qh_clone_col.button("📋 Nhân bản", key="btn_clone_old_quote", width="content")
                         df_full = pd.DataFrame(full_data)
                         show_cols = [c for c in ["No", "Item code", "Item name", "Specs", CAT_COL, "Q'ty", "Buying price(VND)", "AP price(VND)",
                                                  LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
@@ -1249,8 +1411,6 @@ def _render():
                         except Exception: _oc_idx = {}
                         _qb, _qc = quote_base(hist_row["quote_no"]), safe_str(hist_row["customer"]).lower()
                         _ocs = [_oc_idx.get((_qc, _qb, quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs")))) for it in full_data]
-                        if _quick_edit:
-                            show_cols = [c for c in show_cols if c not in ("AP price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)")]
                         _pick = df_full[show_cols].copy()
  
                         _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
@@ -1270,69 +1430,11 @@ def _render():
                                                                            if isinstance(v, (int, float)) and not isinstance(v, bool) else safe_str(v))
                         _history_money_cfg = {c: st.column_config.NumberColumn(c, format="localized") for c in _history_money_cols}
                         _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
-                                                  height=min(680, max(300, 80 + 68 * len(_pick))),
-                                                  disabled=[c for c in _pick.columns if c not in
-                                                            (("Chọn", "Q'ty", "Buying price(VND)", "Unit price(VND)", "Supplier") if _quick_edit else ("Chọn",))],
+                                                  disabled=[c for c in _pick.columns if c != "Chọn"],
                                                   column_config={**_history_money_cfg, "Supplier": st.column_config.SelectboxColumn("Supplier", options=supplier_options(_pick["Supplier"])),
                                                                  "Chọn": st.column_config.CheckboxColumn("☐ Chọn", help="Item trúng PO (hoặc để đánh dấu trượt)"),
                                                                  "Trạng thái": st.column_config.TextColumn("Trạng thái", width="medium"),
                                                                  "Q'ty": st.column_config.TextColumn("Q'ty PO", help="Sửa nếu SL trên PO khác báo giá")})
-                        _preview_dirty = False
-                        _preview_price_dirty = False
-                        if _quick_edit:
-                            st.markdown("**8 khoản chi phí · sửa trực tiếp từng dòng**")
-                            ihint(st, "GAP điều chỉnh qua giá AP; các khoản còn lại sửa tỷ lệ % hoặc tiền vận chuyển. Thành tiền và lợi nhuận tự tính bên dưới.")
-                            _cost_fields = ("AP price(VND)", *_line_cost_inputs.values())
-                            _cost_grid = pd.DataFrame([{"No": safe_str(row.get("No")) or str(i+1), "Item name": safe_str(row.get("Item name")),
-                                "AP price(VND)": local_parse_money(row.get("AP price(VND)")),
-                                **{col: _line_cost_value(row, k, clean_config_for_ui) for k, col in _line_cost_inputs.items()}}
-                                for i, row in enumerate(full_data)])
-                            _cost_labels = {"AP price(VND)": "AP → GAP (VND)", "Ship/dòng": "Vận chuyển (VND)"}
-                            # Text inputs accept VN separators/decimal commas; preview uses existing local_parse_money.
-                            for _money_col in _cost_fields:
-                                _cost_grid[_money_col] = _cost_grid[_money_col].map(num_text)   # 01/12: KHÔNG dùng :g (9500000 -> "9.5e+06" -> đọc lại thành 9)
-                            _cost_live = st.data_editor(_cost_grid, hide_index=True, width="stretch",
-                                key=f"qh_cost_{sel_quote_hist}", disabled=["No", "Item name"],
-                                column_config={c: st.column_config.TextColumn(_cost_labels.get(c, c), help="Nhập số / %, ví dụ 5 hoặc 1.500.000") for c in _cost_fields},
-                                height=min(340, max(110, 45+36*len(_cost_grid))))
-                            _pick_ed = _pick_ed.copy()
-                            for _col in _cost_fields:
-                                _pick_ed[_col] = _cost_live[_col].to_numpy()
-                            _preview_df = df_full.copy(deep=True)
-                            if "Supplier" in _pick_ed:
-                                for _idx in range(len(df_full)):
-                                    _new_supplier = safe_str(_pick_ed.iloc[_idx]["Supplier"]).strip()
-                                    if _new_supplier != safe_str(df_full.iloc[_idx].get("Supplier")).strip():
-                                        _preview_dirty = True
-                                        _preview_df.at[_preview_df.index[_idx], "Supplier"] = _new_supplier
-                            for _field in ("Q'ty", "Buying price(VND)", "AP price(VND)", "Unit price(VND)", *_line_cost_inputs.values()):
-                                if _field in _pick_ed:
-                                    for _idx in range(len(df_full)):
-                                        _new = local_parse_money(_pick_ed.iloc[_idx][_field])
-                                        _cost_key = next((k for k, c in _line_cost_inputs.items() if c == _field), None)
-                                        _old = (_line_cost_value(df_full.iloc[_idx], _cost_key, clean_config_for_ui) if _cost_key else local_parse_money(df_full.iloc[_idx].get(_field)))
-                                        if _new != _old:
-                                            _preview_dirty = True
-                                            _preview_price_dirty = True
-                                            _preview_df.at[_preview_df.index[_idx], _field] = _new
-                                            _formulas = _preview_df.iloc[_idx].get("__formulas")
-                                            if isinstance(_formulas, dict):
-                                                _preview_df.at[_preview_df.index[_idx], "__formulas"] = {k: v for k, v in _formulas.items() if k != _field}
-                            if _preview_price_dirty:
-                                _preview_df = quote_calculate(_preview_df, dict(clean_config_for_ui, nego=False))
-                            _preview_total = _preview_df["Total price(VND)"].apply(local_parse_money).sum()
-                            st.metric("Tổng tiền báo giá (VND) · xem trước", local_fmt_vnd(_preview_total))
-                            _preview_cols = [c for c in ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)", "GAP", "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)", "Profit(%)") if c in _preview_df.columns]
-                            _preview_show = _preview_df[_preview_cols].copy()
-                            for _c in ("Unit price(VND)", "Total price(VND)", "GAP", "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)"):
-                                if _c in _preview_show: _preview_show[_c] = _preview_show[_c].apply(lambda v: local_fmt_vnd(local_parse_money(v)))
-                            st.dataframe(_preview_show, hide_index=True, width="stretch", height=min(260, 38 + 35 * (len(_preview_show) + 1)))
-                            if _preview_dirty:
-                                st.info("NCC, giá hoặc chi phí đã thay đổi. Áp dụng vào bảng tính và lưu bản mới trước khi chuyển PO.")
-                        _preview_apply = _quick_edit and st.button("✏️ Áp dụng sửa preview vào bảng tính", key="qh_apply_preview")
-                        if _preview_apply:
-                            df_full = _preview_df
-
                         _sel_lines = [i for i, v in enumerate(_pick_ed["Chọn"].tolist()) if is_true(v)]
                         _qa = qa_cfg(); _qa_st = QA.status(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]))
                         _qa_lock = bool(_qa_st) and not QA.can_send(full_data, _qa, qa_approvals(), safe_str(hist_row["customer"]), safe_str(hist_row["quote_no"]), CURRENT_USER.get("role", ""))
@@ -1351,13 +1453,13 @@ def _render():
                              {QA.PENDING: "doing", QA.APPROVED: "done", QA.REJECTED: "bad"}.get(_qa_st, "na")),
                             ("Trúng / Trượt", f"Trúng {_nw} · trượt {_nl} · chờ {_q_wait}", "done" if not _q_wait else "doing" if _nw or _nl else "todo"),
                             ("Thành PO", ", ".join(_q_pos), "done" if _q_pos else "todo")], horizontal=True)
-                        _pb = st.container(horizontal=True, vertical_alignment="center", gap="small")
+                        _pb = st.container(key="qh_footer_actions", horizontal=True, vertical_alignment="center", gap="small")
                         _can_decide = bool(_sel_lines) and all(_sts[i] in ("pending", "expired") for i in _sel_lines)
                         _can_order = bool(_sel_lines) and all(_sts[i] != "lost" for i in _sel_lines)
-                        _go_po = _can_decide and not _qa_lock and _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary", disabled=_preview_dirty,
+                        _go_po = _can_decide and not _qa_lock and _pb.button(f"📤 ĐƠN BÁN: chuyển {len(_sel_lines)} item sang PO khách", key="btn_qh_to_po", type="primary", 
                                             help="Đơn bán (PO khách) cho công đoạn sau: giá bán theo báo giá này, "
                                                                           "giá mua gần nhất trong Kho; lưu PO -> item TRÚNG")
-                        _go_ncc = _can_order and _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", disabled=_preview_dirty,
+                        _go_ncc = _can_order and _pb.button(f"🏭 ĐƠN MUA: đặt NCC {len(_sel_lines)} item", key="btn_qh_to_ncc", 
                                              help="Đơn mua (order cho nhà cung cấp): giá mua gần nhất trong Kho, tách theo từng NCC")
                         _can_reset = can("danger") and any(_ocs[i] for i in _sel_lines)
                         _po_no_q = ""
@@ -1366,7 +1468,7 @@ def _render():
                             if _can_order:
                                 _po_no_q = _more_history.text_input("Số PO khách (nếu có)", key=f"qh_pono_{sel_quote_hist}")
                         # Ghi TRÚNG ngay theo số PO khách, không cần tạo đơn (PR #45)
-                        if _can_decide and not _qa_lock and _more_history.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=_preview_dirty or not _po_no_q.strip(),
+                        if _can_decide and not _qa_lock and _more_history.button(f"✅ Ghi TRÚNG ({len(_sel_lines)})", key="btn_qh_won", disabled=not _po_no_q.strip(),
                                       help="Nhập Số PO khách rồi bấm: item đã chọn -> trạng thái TRÚNG"):
                             _wd = pd.DataFrame([{"_quote_no": safe_str(hist_row["quote_no"]), "Item code": safe_str(full_data[i].get("Item code")),
                                                  "Item name": safe_str(full_data[i].get("Item name")), "SPECS": safe_str(full_data[i].get("Specs")),
@@ -1411,7 +1513,7 @@ def _render():
                                                                   "po_no": _po_no_q.strip(), "lines": _lines, "open_parts": bool(_go_ncc)}
                             st.session_state["_pending_nav"] = "Quản lý PO"
                             st.rerun()
-                        if _reload_history or _preview_apply or clone_history:
+                        if _quick_open or clone_history:
                             reset_editor(record_mode(config_loaded.get("quote_type") or hist_row.get("quote_type")))
                             if clean_config_for_ui:
                                 if sel_quote_hist != st.session_state.get('loaded_quote_id') or 'params' not in config_loaded:
@@ -1485,11 +1587,12 @@ def _render():
     for _k in ("q_entity", "q_warranty"):        # nạp báo giá cũ / bản nháp -> pháp nhân + bảo hành của bản đó
         if f"_pending_{_k}" in st.session_state: st.session_state[_k] = st.session_state.pop(f"_pending_{_k}")
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
-    _editor_info = st.container(border=True, key="q_editor_summary_card", horizontal=True, vertical_alignment="center", gap="small")
-    _editor_summary = _editor_info.container(width="stretch")
+    # FOCUS: dòng thông tin cũ (khung viền riêng) -> chip gọn trên thanh trên; nút ⚙ mở khung Thông tin & Công thức như cũ
+    _editor_info = _q_top_info
+    _editor_summary = _editor_info.container(width="content", key="q_focus_chips")
     # 28/11 anh Alex: bật/tắt khung NGAY TRÊN TRÌNH DUYỆT (lớp html.apl-q-open), KHÔNG chạy lại app.
     # JS chặn click nút ở pha capture trước Streamlit; nút Python chỉ là dự phòng khi JS chưa nạp.
-    if _editor_info.button("✏️ Sửa thông tin & Công thức", key="q_editor_settings_toggle"):
+    if _editor_info.button("⚙ Cấu hình", key="q_editor_settings_toggle", help="Sửa thông tin & Công thức: pháp nhân, khách, tên báo giá, bảo hành, chi phí, công thức giá"):
         st.session_state["_q_settings_flip"] = st.session_state.get("_q_settings_flip", 0) + 1
     # Keep widgets mounted even when closed: no widget cleanup or calculation changes.
     _editor_settings = st.container(border=True, key="q_editor_full_settings")
@@ -1503,7 +1606,7 @@ def _render():
   if (w[marker]) w[marker]();
   const panel = () => d.querySelector(".st-key-q_editor_full_settings");
   const isOpen = () => root.classList.contains("apl-q-open");
-  const onToggle = e => e.target && e.target.closest && e.target.closest(".st-key-q_editor_settings_toggle");
+  const onToggle = e => e.target && e.target.closest && e.target.closest(".st-key-q_editor_settings_toggle, .st-key-q_focus_chips");
   const portal = '[data-baseweb="popover"],[data-baseweb="menu"],[role="listbox"],[role="option"],[data-testid="stPopoverBody"]';
   const onClick = e => {
     if (!e.isTrusted || !e.target || !e.target.closest) return;
@@ -1513,9 +1616,17 @@ def _render():
     w.setTimeout(() => root.classList.remove("apl-q-open"), 80);   // để ô đang gõ blur/commit xong
   };
   const onKey = e => { if (isOpen() && e.key === "Escape" && !e.repeat) root.classList.remove("apl-q-open"); };
+  // FOCUS 2: đang xem trước (Review) -> Esc = "Quay lại sửa" (chặn Esc khác, vd bỏ tick dòng)
+  const onReviewKey = e => {
+    if (e.key !== "Escape" || e.repeat || !d.querySelector(".q-review-on")) return;
+    if (e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable=true]")) return;
+    const b = d.querySelector(".st-key-q_close_review button");
+    if (b) { e.preventDefault(); e.stopImmediatePropagation(); b.click(); }
+  };
   w.addEventListener("click", onClick, true);
   d.addEventListener("keydown", onKey, true);
-  w[marker] = () => { w.removeEventListener("click", onClick, true); d.removeEventListener("keydown", onKey, true); };
+  w.addEventListener("keydown", onReviewKey, true);
+  w[marker] = () => { w.removeEventListener("click", onClick, true); d.removeEventListener("keydown", onKey, true); w.removeEventListener("keydown", onReviewKey, true); };
 })();
 </script>""".replace("__FLIP__", str(int(st.session_state.get("_q_settings_flip", 0)))), height=0)
 
@@ -1579,7 +1690,7 @@ def _render():
         state.q_input_source = source
         clear_quote_history_selection()
 
-    _q_more.button("🗑 Xoá bảng đang làm",
+    _q_more_end.button("🗑 Xoá bảng đang làm",
                    help="Xóa các dòng, pháp nhân, khách hàng và số báo giá để bắt đầu lại",
                    on_click=clear_working_quote)
 
@@ -1633,14 +1744,25 @@ def _render():
     _cost_summary = f"Thuế NK {_cost_value('tax'):g}% · VAT {_cost_value('vat'):g}%"
     _rate_summary = _cost_value("rate")
     _cost_summary += f" · RMB {_rate_summary:g}" if _rate_summary else " · Tỷ giá theo kho"
-    _editor_summary.caption(f"🏢 {entity or 'Chưa chọn pháp nhân'} · 👤 {cust_name or 'Chưa chọn khách'} ({customer_code or '—'}) · 📄 {quote_no or 'Chưa có số BG'} · 🛡 BH: {warranty} · ⚙️ {_cost_summary}")
+    # FOCUS: cùng nội dung dòng tóm tắt cũ, hiện thành tên báo giá + chip (rê chuột xem đủ)
+    _q_top_title.html(f'<div class="q-focus-title" title="{_esc(quote_no or "Chưa có số BG")}"><span>BÁO GIÁ · {_esc(re.sub(r"^[^A-Za-zÀ-ỹ]+", "", quote_mode).upper())}</span>'
+                      f'<b>{_esc(quote_no or "Báo giá mới")}</b></div>')
+    _q_chip = lambda label, value, tip="", warn=False: (f'<span class="q-chip{" q-chip-w" if warn else ""}" title="{_esc(tip or label)}">'
+                                                         f'<i>{_esc(label)}</i>{_esc(value)}</span>')
+    _q_rate_txt = f"{_rate_summary:g}" if _rate_summary else "theo kho"
+    _editor_summary.html('<div class="q-chips">'
+                         + _q_chip("Khách", cust_name or "Chưa chọn", f"Khách hàng · mã {customer_code or '—'} · Pháp nhân {entity or 'chưa chọn'} · Bảo hành {warranty}", warn=not cust_name)
+                         + _q_chip("VAT", f"{_cost_value('vat'):g}%", f"Thuế NK {_cost_value('tax'):g}% · VAT {_cost_value('vat'):g}%")
+                         + _q_chip("RMB", _q_rate_txt, "Tỷ giá RMB")
+                         + '</div>')
     _cfg_bar = _editor_settings.container()
-    _cfg_bar.markdown("**⚙️ Cấu hình chi phí & Công thức giá**")
+    # FOCUS 2: bỏ tiêu đề "Cấu hình chi phí & Công thức giá" (đè lên nhãn vùng "Chi phí"); 2 nhãn vùng Chi phí / Công thức giá đã đủ
     st.markdown("""<style>
     .st-key-q_editor_full_settings .st-key-q_cfg_box [data-testid="stWidgetLabel"],
     .st-key-q_editor_full_settings .st-key-q_cfg_box [data-testid="stWidgetLabel"] p {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
     .st-key-q_editor_full_settings .st-key-q_cfg_box :is(.stButton,.stFormSubmitButton) button p {white-space:normal!important;}
     .st-key-q_editor_full_settings .st-key-q_cfg_box :is(.stButton,.stFormSubmitButton) button {height:auto!important;}
+    .st-key-q_editor_full_settings .st-key-q_cfg_box [data-testid="stColumn"]:has(.q-zone-2) .stFormSubmitButton button {padding-inline:5px!important;}
     .st-key-q_editor_full_settings [data-testid="InputInstructions"] {display:none!important;}
     </style>""", unsafe_allow_html=True)
     with _cfg_bar, st.container(key="q_cfg_box"):   # 16/11 lần 2: anh Alex "giảm 50%" -> CSS gọn riêng khối này (.st-key-q_cfg_box)
@@ -1778,6 +1900,10 @@ def _render():
                                       help="Bật để nhập giá target nội bộ và lưu để tra trong Kho hàng. Dòng khớp Master data › Giá target tự điền. Tắt để ẩn cột, giá đã nhập vẫn được giữ.")
         quote_options.toggle(PO_REPLACEMENT_COL, key="q_show_replacement",
                       help="Hiện cột mã thay thế dùng khi tạo PO nhà cung cấp. Tắt để ẩn cột và giữ mã đã nhập.")
+        if can("see_cost"):   # 04/12 Hàng G: chỉ HIỆN/ẨN cột (cuối bảng); không áp cho mọi dòng, ẩn đi vẫn giữ số và tổng tiền
+            quote_options.toggle("Hàng G", key="q_hang_g_on",
+                                 help="Hiện cột Hàng G ở cuối bảng: bật riêng từng dòng + nhập tiền mua điều chỉnh cho cả dòng (VND). "
+                                      "Tắt chỉ ẩn cột, dữ liệu từng dòng và tổng tiền giữ nguyên.")
         params = dict(params, vat_out=float(vat_rate) if vat_on else 0.0, nego=bool(nego_on), remark=bool(remark_on), image=bool(image_on), target_on=target_on)
         if image_on and not st.session_state.quote_df.empty:   # Image bật: dòng MỚI (chưa thử) tự lấy ảnh Kho 1 lần; ảnh đã gắn/đã bỏ giữ nguyên
             _qd = st.session_state.quote_df
@@ -1815,20 +1941,25 @@ def _render():
     .st-key-q_src_row [data-testid="stColumn"] {min-width:0!important;}
     .st-key-q_src_row button p, .st-key-q_src_row [data-testid="stMarkdownContainer"] p {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
     </style>""", unsafe_allow_html=True)
-    with st.container(key="q_src_row", border=True, gap="small"):
-        # One radio retains the original workspace key; its column spans the first two requested proportions.
-        _q_source, _q_count, _q_cost, _q_margin, _q_match, _q_finance, _q_rows = st.columns(
-            [2.6, 1.8, 1.4, 1.1, 2.2, 1.1, 1.4], gap="small", vertical_alignment="center")
-        q_input_source = _q_source.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
-                                         key="q_input_source", label_visibility="collapsed", width="stretch")
-        _q_src_cap = _q_count.container()
-        _q_cost_slot = _q_cost.empty()
-        _q_margin_slot = _q_margin.container()
-        with _q_match:
-            _slot_q = sel_slot("q")
-        _q_finance_slot = _q_finance.empty()
-        _q_src_full = _q_rows.popover("☰ Thao tác dòng hàng", use_container_width=True)
-    _q_sel_slot = st.container(key="q_sel_slot")   # 28/11 anh Alex: tick dòng -> thanh 📋 / ↕ / 🗑 Xóa dòng hiện NGAY trên bảng (không giấu trong ☰)
+    # FOCUS: hàng "Nhập tay | Import · N hạng mục · Chi phí · Matching · Tài chính · ☰" (khung viền riêng) -> rải lên thanh trên.
+    # Chế độ xem Gọn / Chi phí / Đủ cột = 2 công tắc cũ (Đủ cột, Sửa chi phí từng dòng) gộp 1 nút chọn.
+    _q_view_modes = {"Gọn": (False, False), "Chi phí": (False, True), "Đủ cột": (True, True)}
+    st.session_state.setdefault("q_line_costs", False)
+    def _q_set_view():
+        st.session_state["q_full_cols"], st.session_state["q_line_costs"] = _q_view_modes.get(st.session_state.get("q_view_mode") or "Gọn", (False, False))
+    st.session_state["q_view_mode"] = ("Đủ cột" if st.session_state.get("q_full_cols")
+                                       else "Chi phí" if st.session_state.get("q_line_costs") else "Gọn")
+    q_input_source = _q_top_src.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
+                                      key="q_input_source", label_visibility="collapsed",
+                                      format_func=lambda o: "Nhập tay" if o.startswith("✍️") else "Import Excel")
+    _q_src_cap = st.container(key="q_focus_srccap")   # dòng "N hạng mục · Đơn vị" cũ: tổng nay ở thanh tổng dưới bảng
+    _q_cost_slot = None   # FOCUS: "N khoản chi phí" + "Tài chính" nay nằm ở thanh tổng dưới bảng (tạo trong render_quote_grid)
+    _q_margin_slot = _q_top_warn
+    _slot_q = _q_top_match
+    _q_finance_slot = None
+    _q_more_rows.caption("THAO TÁC DÒNG")
+    _q_src_full = _q_more_rows.container(key="q_focus_rows_menu")
+    _q_sel_slot = st.container(key="q_sel_slot")   # 28/11 anh Alex: tick dòng -> thanh 📋 / ↕ / 🗑 Xóa dòng (FOCUS: nổi giữa đáy màn hình)
     manual_source = q_input_source == "✍️ Nhập tay"
     workspace = (quote_mode, q_input_source)
     previous_workspace = st.session_state.get("_q_entry_context")
@@ -1843,8 +1974,15 @@ def _render():
         bump_editor(); st.rerun()
     st.session_state["_q_entry_context"] = workspace
     st.session_state[f"_q_entry_source_{quote_mode}"] = q_input_source
+    # 05/12 anh Alex: bảng đã có hàng -> ô Upload RFQ tự thu gọn (đỡ chiếm chỗ); mở lại bằng nút "📎 Upload RFQ" cố định trên thanh trên
+    _q_rfq_has_rows = not manual_source and not st.session_state.quote_df.empty
+    _q_rfq_open = (not manual_source) and bool(st.session_state.get("q_rfq_open", not _q_rfq_has_rows))
     if not manual_source:
-        cf2 = st.container()   # 20/11 (duyệt): chế độ Import -> ô tải RFQ hiện thẳng, không giấu trong menu
+        _q_top_src.button("📎 Upload RFQ" if not _q_rfq_open else "▴ Thu gọn RFQ", key="q_rfq_toggle",
+                          help="Mở lại ô tải file RFQ (Excel / CSV / PDF / Ảnh)" if not _q_rfq_open else "Ẩn ô tải RFQ cho bảng rộng chỗ",
+                          on_click=lambda v=not _q_rfq_open: st.session_state.__setitem__("q_rfq_open", v))
+    if _q_rfq_open:
+        cf2 = st.container(key="q_rfq_box")   # 20/11 (duyệt): chế độ Import -> ô tải RFQ hiện thẳng, không giấu trong menu
         _rfq_key = f"rfq_file_{st.session_state.get('rfq_upload_ver',0)}"
 
         def _remember_rfq():
@@ -1924,6 +2062,7 @@ def _render():
                 st.session_state["_q_match_msg"] = f"✅ Đọc {len(res)} dòng RFQ – khớp kho {len(res) - n_miss}/{len(res)}" + (f" ({n_miss} dòng chưa có giá mua)" if n_miss else "") + \
                     (f" · tự điền giá đã báo cho {n_old} dòng" if n_old else "") + (f" · khách {cust_name} (theo form)" if _auto.get("customer") else "") + \
                     (f" · 🔗 mã nội bộ KH / SKU / NCC: {n_link} dòng" if n_link else "")
+                st.session_state.pop("q_rfq_open", None)   # matching xong -> ô Upload RFQ tự thu gọn (mở lại bằng 📎 Upload RFQ)
                 bump_editor()
                 st.rerun()
 
@@ -2226,6 +2365,7 @@ def _render():
 
     def quote_has_input_errors(frame):
         return any(is_true(r.get("__formula_error")) or to_float(r.get("Q'ty")) <= 0
+                   or (is_true(r.get(HANG_G_ON)) and bool(hang_g_state(r)[2]))   # Hàng G bật mà thiếu / sai số hoặc lý do
                    for r in frame.to_dict("records"))
 
     def save_quote_draft():
@@ -2328,7 +2468,8 @@ def _render():
             df_display = pd.DataFrame(df_display.to_dict("records") + blank, columns=df_display.columns)
 
         bad_ap = ap_over_rows(st.session_state.quote_df)
-        if bad_ap: st.error(f"🔴 Dòng {', '.join(bad_ap)}: AP price > Unit price (GAP âm) → lãi đang bị tính cao hơn thực tế. Kiểm tra lại AP.")
+        if bad_ap: _q_margin_slot.caption(f"🔴 AP > giá bán: dòng {', '.join(bad_ap[:6])}{'…' if len(bad_ap) > 6 else ''}",   # FOCUS 2: banner đỏ to -> chip
+                                          help=f"Dòng {', '.join(bad_ap)}: AP price > Unit price (GAP âm) → lãi đang bị tính cao hơn thực tế. Kiểm tra lại AP.")
         low_margin=quote_low_margin_rows(st.session_state.quote_df,target_pct)
         if low_margin:
             _q_margin_slot.caption(f"⚠️ Lãi thấp ({len(low_margin)})", help=f"Dòng {', '.join(low_margin)}: lãi % thấp hơn mục tiêu {target_pct:g}% trong Công thức giá.")
@@ -2617,11 +2758,11 @@ def _render():
             title.caption(f"{len(st.session_state.quote_df)} hạng mục · Tiền hàng {local_fmt_vnd(_sub)} + VAT {_vo:g}% {local_fmt_vnd(round(_sub * _vo / 100))} = "
                           f"**Tổng gồm VAT {local_fmt_vnd(_sub + round(_sub * _vo / 100))}** VND")
         else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Đơn vị: VND")   # 20/11 (duyệt): bỏ chữ công thức (đã có ở Cấu hình chi phí & Công thức giá)
-        full_cols = view.toggle("Đủ cột", key="q_full_cols", help="Tắt để xem các cột chính vừa màn hình; bật để xem đủ cột theo mẫu Profit.")
+        full_cols = bool(st.session_state.get("q_full_cols"))   # FOCUS: chọn ở nút Gọn / Chi phí / Đủ cột trên thanh trên
         compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)", *target_columns,
                    "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Leadtime", CAT_COL, "Total price(VND)", REMARK_COL,
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
-        _show_line_costs = view.toggle("Sửa chi phí từng dòng", value=True, key="q_line_costs", help="Sửa tỷ lệ/chi phí đầu vào. GAP tự tính theo giá bán và AP.")
+        _show_line_costs = bool(st.session_state.get("q_line_costs"))   # FOCUS: chế độ "Chi phí" / "Đủ cột" = sửa chi phí từng dòng
         visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
         if _show_line_costs:
             visible += [c for c in _line_cost_inputs.values() if c not in visible]
@@ -2684,9 +2825,15 @@ def _render():
         if "No" in df_display: df_display["No"] = df_display["No"].map(lambda v: str(int(parse_number(v, 0))) if safe_str(v) else "")
         if manual_source:
             def request_match(): st.session_state["_q_pending_match"] = True
-            _slot_q.button("🔗 Matching & tính giá tại bảng này", key="btn_q_man_add", type="primary", on_click=request_match)
+            _slot_q.button("🔗 Matching", key="btn_q_man_add", help="Matching & tính giá tại bảng này (khớp kho cho các dòng đang nhập)", on_click=request_match)
         if target_columns and not params.get("target_on"):
             df_display = df_display.drop(columns=list(target_columns))
+        import crm_hang_g as HG
+        hang_g_cols = bool(st.session_state.get("q_hang_g_on")) and can("see_cost")
+        if hang_g_cols:   # 04/12 Hàng G: 3 cột ở CUỐI bảng, giá trị lấy từ khoá ẩn của đúng dòng (sửa được khi có quyền sửa chi phí)
+            HG.add_display(df_display, st.session_state.quote_df, hang_g_parse)
+            col_cfg.update(HG.column_config(st, True))
+            visible = [c for c in visible if c not in HG.COLS] + list(HG.COLS)
         # Streamlit hashes the input frame into the native widget identity.
         # Keep one ordered baseline per render and consume native deltas in the
         # callback, including when a toolbar click causes a full rerun.
@@ -2701,6 +2848,8 @@ def _render():
         grid_customer_code, grid_category = customer_code, cat_default
         grid_line_costs = _show_line_costs
         grid_access = {"Select", *QUOTE_EDIT_FIELDS}
+        if hang_g_cols:   # quyền kiểm ở server: không có quyền -> ô Hàng G không bao giờ được áp
+            grid_access.update(HG.COLS)
         if grid_line_costs:
             grid_access.update(_line_cost_inputs.values())
         grid_height = min(690, max(190, 45 + row_height * (len(grid_base) + 1)))
@@ -2720,6 +2869,9 @@ def _render():
             updated = quote_sync_editor(edited, canonical_base, grid_params, grid_customer_code, grid_category)
             if grid_line_costs:
                 updated = _merge_line_costs(updated, edited, grid_params)
+            if hang_g_cols:   # chỉ dòng có ô Hàng G vừa đổi; dòng khác giữ nguyên cờ + số
+                updated = HG.merge(updated, edited, grid_params, quote_calculate, hang_g_parse, quote_row_active,
+                                   can("see_cost"), CURRENT_USER.get("username", ""), st.session_state)
             if entity == "NEXGA":
                 previous = {safe_str(r.get("__row_id")): r for r in canonical_base.to_dict("records")}
                 edited_by_id = {safe_str(r.get("__row_id")): r for r in edited.to_dict("records")}
@@ -2782,43 +2934,148 @@ def _render():
                 "grid": json.loads(grid_base.to_json(orient="split", index=False)),
             }, key="quote_browser_editor")
 
+        # SPEED-UI: lưới Focus (crm_speed_grid) thay st.data_editor – CHỈ đổi lớp hiển thị. Lưới gửi đúng delta kiểu data_editor
+        # (cộng dồn so với grid_base) -> vẫn chạy nguyên on_grid_change / commit_grid_delta. Khoá component cố định = không vẽ lại
+        # khung mỗi lượt (gõ liên tục như Excel); grid_widget (đổi mỗi lượt) vẫn dùng cho mã dòng mới & nháp như cũ.
+        speed_key = "quote_speed_grid"
+
+        def on_speed_change():
+            value = st.session_state.get(speed_key) or {}
+            if value.get("widget") != grid_widget or not isinstance(value.get("delta"), dict):
+                return   # thay đổi của lượt vẽ cũ: lưới tự gửi lại trên bảng mới (theo ack), không áp 2 lần
+            st.session_state[grid_widget] = value["delta"]
+            try:
+                on_grid_change()
+            finally:
+                st.session_state.pop(grid_widget, None)
+                st.session_state["_quote_speed_ack"] = value.get("seq")
+            # mã dòng vừa cấp cho dòng trống / dòng mới (sha của grid_widget + vị trí, đúng như commit_grid_delta) ->
+            # lưới đặt lại được ô gõ dở vào đúng dòng nếu trang vẽ lại cả bảng ngay sau đó.
+            n_add = len(value["delta"].get("added_rows") or [])
+            blank = [i for i, rid in enumerate(grid_base["__row_id"].tolist()) if not safe_str(rid)] if "__row_id" in grid_base else []
+            have = set(st.session_state.quote_df["__row_id"].astype(str)) if "__row_id" in st.session_state.quote_df else set()
+            ids = {str(p): sha256(f"{grid_widget}:{p}".encode()).hexdigest()[:32] for p in [*blank, *range(len(grid_base), len(grid_base) + n_add)]}
+            st.session_state["_quote_speed_prev"] = {"widget": grid_widget, "ids": {p: rid for p, rid in ids.items() if rid in have}}
+
+        def speed_live():
+            """Ô tự tính (Thành tiền, Lãi, GAP...) mới nhất từ quote_df, định dạng y như df_display – để lưới hiện ngay sau mỗi lần gõ."""
+            q = st.session_state.quote_df
+            calc = [c for c in grid_columns if c not in grid_access and c in q.columns and c not in (IMAGE_COL, "Select", "__row_id")]
+            if "__row_id" not in q.columns:
+                return {}, {}, {}
+            vnd, rmb = set(cols_vnd_fmt), set(cols_rmb_fmt)
+            def shown(c, v):
+                if c in vnd: return local_fmt_vnd(v) if safe_str(v) else ""
+                if c in rmb: return local_fmt_rmb(v) if safe_str(v) else ""
+                if c == "No": return str(int(parse_number(v, 0))) if safe_str(v) else ""
+                return v if safe_str(v) else ""
+            records = q.to_dict("records")
+            live = {safe_str(r.get("__row_id")): {c: shown(c, r.get(c)) for c in calc} for r in records}
+            # công thức của ô (=AP/0.8 ...) chỉ để HIỆN ở thanh fx / bảng chi tiết – ô sửa vẫn nhận đúng giá trị như data_editor
+            fx = {safe_str(r.get("__row_id")): {c: f for c, f in r["__formulas"].items() if c in grid_columns}
+                  for r in records if isinstance(r.get("__formulas"), dict) and r["__formulas"]}
+            current = st.session_state.get(speed_key) or {}
+            n_add = len((current.get("delta") or {}).get("added_rows") or []) if current.get("widget") == grid_widget else 0
+            blank = [i for i, rid in enumerate(grid_base["__row_id"].tolist()) if not safe_str(rid)] if "__row_id" in grid_base else []
+            ids = {str(p): sha256(f"{grid_widget}:{p}".encode()).hexdigest()[:32] for p in [*blank, *range(len(grid_base), len(grid_base) + n_add)]}
+            return live, {p: rid for p, rid in ids.items() if rid in live}, fx
+
+        speed_draft_grid = json.loads(grid_base.to_json(orient="split", index=False))
+
+        def quote_fin_panel(qdf, cfg, gparams, finance):
+            """FOCUS 2: nội dung nút Tài chính / Chi phí trong lưới: từng dòng (theo __row_id) + cả báo giá.
+            Chỉ cộng các cột đã tính sẵn + gọi estimate_after_tax có sẵn (y như popover Tài chính cũ). Không quyền xem chi phí -> chỉ doanh số / tổng."""
+            if qdf is None or qdf.empty or "__row_id" not in qdf:
+                return {}
+            see = can("see_cost") and can("see_price")
+            rows, costs, _ = cost_overview_data(qdf, cfg)
+            recs = [r for r in rows.to_dict("records") if quote_row_active(r)]
+            if not recs:
+                return {}
+            num = lambda r, c: parse_number(r.get(c), 0)
+            vat = quote_vat_out(gparams)
+            money = lambda v: local_fmt_vnd(v)
+            pct = lambda a, b: f"{(a / b * 100) if b else 0:.2f}%"
+            def fin(rs, whole):
+                sales = sum(num(r, "Total price(VND)") for r in rs)
+                out = [["Doanh số", money(sales), ""]]
+                if see and "Profit(VND)" in qdf:
+                    tax = estimate_after_tax(rs, finance.get("cit", CIT_DEFAULT), finance.get("nondeduct", NONDEDUCT_DEFAULT),
+                                             finance.get("cit_on_sales", False), finance.get("cit_on_profit", False))
+                    good = lambda v: "bad" if v < 0 else "good"
+                    out += [["Giá vốn", money(HG.cost_total(rs, hang_g_state, lambda v: parse_number(v, 0))), ""],   # Hàng G: tiền mua đã chọn
+                            ["GAP", money(sum(num(r, "GAP") for r in rs)), ""],
+                            ["Lãi trước thuế", money(tax["pre"]), good(tax["pre"])],
+                            ["Lãi trước thuế (%)", pct(tax["pre"], sales), good(tax["pre"])],
+                            ["Thuế TNDN ước tính", money(tax["cit"]), ""],
+                            ["Lãi sau thuế", money(tax["after"]), good(tax["after"])],
+                            ["Lãi sau thuế (%)", pct(tax["after"], sales), good(tax["after"])]]
+                if whole:
+                    if vat:
+                        out += [[f"VAT {vat:g}%", money(round(sales * vat / 100)), ""]]
+                    out += [["Tổng gồm VAT" if vat else "Tổng báo giá", money(sales + round(sales * vat / 100)), "main"]]
+                return out
+            def cost(rs):
+                return [[COST_OVERVIEW[c], money(sum(num(r, c) for r in rs))] for c in costs] if see else []
+            per = {}
+            for r in recs:
+                rid = safe_str(r.get("__row_id"))
+                if rid:
+                    per[rid] = {"name": " · ".join(v for v in (safe_str(r.get("Item code")), safe_str(r.get("Item name"))) if v)[:60],
+                                "no": safe_str(r.get("No")), "fin": fin([r], False), "cost": cost([r])}
+            return {"rows": per, "all": {"name": f"Cả báo giá · {len(recs)} hạng mục", "fin": fin(recs, True), "cost": cost(recs)},
+                    "cost_label": f"Chi phí · {len(costs)} khoản" if see and costs else ""}
+
         @st.fragment
         def render_quote_grid():
             if st.session_state.pop("_quote_grid_refresh", False) or needs_page_refresh:
                 st.rerun()
-            st.data_editor(grid_base, column_config=grid_config, column_order=grid_columns,
-                           _crm_finance={"cit": grid_params.get("cit", CIT_DEFAULT),
-                                         "nondeduct": draft_fields["nondeduct"],
-                                         "cit_on_sales": grid_params.get("cit_on_sales", False),
-                                         "cit_on_profit": grid_params.get("cit_on_profit", False)},
-                           _crm_live_costs=st.session_state.quote_df,
-                           _crm_cost_slots=(_q_cost_slot, _q_finance_slot),
-                           num_rows="dynamic" if grid_dynamic else "fixed", width="stretch",
-                           row_height=grid_row_height, height=grid_height, key=grid_widget,
-                           hide_index=True, on_change=on_grid_change)
+            from crm_speed_grid import speed_editor
+            live, live_ids, live_fx = speed_live()
+            # FOCUS 2: "N khoản chi phí" + "Tài chính" cũ chuyển vào lưới (theo dòng đang chọn). Khung cũ vẫn vẽ nhưng ẩn hẳn (giữ nguyên hàm cũ).
+            _legacy = st.container(key="q_cost_legacy")
+            _foot_cost, _foot_fin = _legacy.empty(), _legacy.empty()
+            _finance = {"cit": grid_params.get("cit", CIT_DEFAULT), "nondeduct": draft_fields["nondeduct"],
+                        "cit_on_sales": grid_params.get("cit_on_sales", False), "cit_on_profit": grid_params.get("cit_on_profit", False)}
+            speed = _typed_editor(_wrap_rows(speed_editor(
+                speed_key, grid_widget, on_speed_change, ack=st.session_state.get("_quote_speed_ack"), live=live, pos_ids=live_ids, fx=live_fx, prev=st.session_state.get("_quote_speed_prev"), bar_pad=262,
+                fin=quote_fin_panel(st.session_state.quote_df, grid_config, grid_params, _finance),
+                scope=draft_scope, editor={"widget": grid_widget, "writer": draft_writer, "draft": grid_draft_key,
+                                           "revision": draft_queue.revisions.get(grid_draft_key), "payload": quote_draft_payload(),
+                                           "grid": speed_draft_grid})))
+            speed(grid_base, column_config=grid_config, column_order=grid_columns,
+                  _crm_finance=_finance,
+                  _crm_live_costs=st.session_state.quote_df,
+                  _crm_cost_slots=(_foot_cost, _foot_fin),
+                  num_rows="dynamic" if grid_dynamic else "fixed", width="stretch",
+                  row_height=grid_row_height, height=grid_height, key=speed_key,
+                  hide_index=True, on_change=on_speed_change)
             paste_pick_note(grid_unknown, {"Supplier": "NCC", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]},
                             strict=(CAT_COL,), opts=grid_picks)
-            priced = st.session_state.quote_df.get("Total price(VND)", pd.Series(dtype=float))
-            subtotal = priced.apply(local_parse_money).sum()
-            tax = quote_vat_out(grid_params)
-            total = subtotal + round(subtotal * tax / 100)
-            st.caption(f"{len(st.session_state.quote_df)} hạng mục · Tổng {'gồm VAT ' if tax else ''}{local_fmt_vnd(total)} VND")
             sync_quote_drafts()
 
         save_quote_draft()
         if not needs_page_refresh: st.session_state.pop("_quote_grid_refresh", None)   # lượt vẽ cả trang: đã mới, khỏi chạy lại
+        # FOCUS: Gọn / Chi phí / Đủ cột nằm cùng hàng thanh fx của lưới (CSS kéo đè lên phần trái thanh fx)
+        st.container(key="q_focus_view", width="content").segmented_control(
+            "Chế độ xem", list(_q_view_modes), key="q_view_mode", on_change=_q_set_view, label_visibility="collapsed",
+            help="Gọn: cột chính · Chi phí: thêm cột chi phí từng dòng (sửa được) · Đủ cột: đủ cột theo mẫu Profit")
         render_quote_grid()
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
 
         sel = st.session_state.quote_df["Select"].apply(is_true) if "Select" in st.session_state.quote_df.columns else pd.Series(dtype=bool)
         def _q_del():
+            _q_before = st.session_state.quote_df.copy()   # 05/12 anh Alex: giữ bản trước khi xoá để ↩ Hoàn tác nếu xoá nhầm
             q = st.session_state.quote_df[~sel].reset_index(drop=True)
             q["No"] = range(1, len(q) + 1)
             st.session_state.quote_df = q
+            st.session_state["_q_undo_del"] = {"before": _q_before, "after": q.copy(), "n": int(sel.sum())}
             bump_editor(); rerun_local(st)
         def _q_copy():
             dup = st.session_state.quote_df[sel].copy(); dup["Select"] = False
+            import uuid as _uuid, crm_hang_g as _HG
+            dup = _HG.reset_copies(dup, lambda: _uuid.uuid4().hex)   # dòng sao chép = dòng mới: mã dòng mới, Hàng G tắt
             q = pd.concat([st.session_state.quote_df.assign(Select=False), dup], ignore_index=True)
             q["No"] = range(1, len(q) + 1)
             st.session_state.quote_df = q
@@ -2875,9 +3132,24 @@ def _render():
                           _pick, "q_paste", {"Supplier": "Nhà cung cấp", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]}, tick="Select")
             if not _selected_count and _row_count:
                 st.button("☑ Tất cả", key="sel_q_all", on_click=_clear_ticks, args=(True,))
+        _q_undo = st.session_state.get("_q_undo_del")
+        if _q_undo and not st.session_state.quote_df.equals(_q_undo["after"]):
+            st.session_state.pop("_q_undo_del", None); _q_undo = None   # đã sửa bảng sau khi xoá -> không hoàn tác nữa (tránh mất chỗ vừa sửa)
+        if _q_undo and not _selected_count:
+            def _q_undo_do():
+                u = st.session_state.pop("_q_undo_del", None)
+                if u is not None:
+                    st.session_state.quote_df = u["before"].assign(Select=False) if "Select" in u["before"].columns else u["before"]
+                    bump_editor(); st.toast(f"Đã khôi phục {u['n']} dòng vừa xoá", icon="↩")
+            with _q_sel_slot, st.container(horizontal=True, vertical_alignment="center", gap="small", key="q_undo_bar"):
+                st.markdown(f'<span class="crm-selcount">Đã xoá <b>{_q_undo["n"]}</b> dòng</span>', unsafe_allow_html=True, width="content")
+                st.button("↩ Hoàn tác", key="q_undo_btn", type="primary", on_click=_q_undo_do, shortcut="Ctrl+Z", help="Khôi phục các dòng vừa xoá (Ctrl+Z)")
+                st.button("✕", key="q_undo_x", help="Ẩn", on_click=lambda: st.session_state.pop("_q_undo_del", None))
         if _selected_count:
             selection_bar(_selected_count, "sel_q", on_delete=_q_del, on_copy=_q_copy, what="dòng", need_pw=False, slot=_q_sel_slot,
                           extra=_q_sup, total=_row_count, tools=_q_img, on_clear=_clear_ticks, on_move=_q_move)
+    if view_mode == "editor" and _q_edit_cm is not None:
+        _q_edit_cm.__exit__(None, None, None)   # FOCUS 2: hết vùng SOẠN; Review / kết quả xuất / lưu hiện ở dưới
     # 6. TOOLBAR & SAVING
     CUSTOMER_COLS = (["No", "Item code", "Item name", "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
                      + ["Total price(VND)", "Leadtime"] + ([REMARK_COL] if params.get("remark") else []))
@@ -3045,16 +3317,17 @@ def _render():
         return wb, ("form mặc định – ⚠️ KHÔNG tải được template AAA-QUOTATION từ Drive" if tmpl_id else "form mặc định (chưa có template AAA-QUOTATION)")
 
     if not st.session_state.quote_df.empty:
-        st.divider()
-        c_rev = c_sv = st.container(horizontal=True, vertical_alignment="center", gap="small")
-        if c_rev.button("🔍 REVIEW BÁO GIÁ"):
+        # FOCUS: REVIEW · XUẤT · LƯU lên thanh trên (cùng thứ tự chạy, chỉ đổi chỗ hiện); bản xem trước / kết quả xuất vẫn hiện dưới bảng
+        c_rev = c_sv = _q_top_actions
+        if c_rev.button("Review", key="q_btn_review", help="Xem bản khách hàng nhìn thấy"):
             st.session_state.show_review = True
         # 20/11 (duyệt): 1 hàng 3 nút chính REVIEW · XUẤT · LƯU, không còn popover thứ 3; "Đóng bản xem trước" chỉ hiện khi đang xem trước
         c_exp = c_rev
-        if st.session_state.get("show_review") and c_rev.button("✕ Đóng bản xem trước", key="q_close_review"):
+        if st.session_state.get("show_review") and c_rev.button("✕ Quay lại sửa (Esc)", key="q_close_review", type="tertiary"):
             st.session_state.show_review = False
 
         if st.session_state.get('show_review', False):
+            st.html('<span class="q-review-on"></span>')   # FOCUS 2: CSS ẩn vùng SOẠN + nút soạn trên thanh trên khi đang xem trước
             st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
                         + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
             valid_cols = [c for c in CUSTOMER_COLS if c in st.session_state.quote_df.columns]
@@ -3070,7 +3343,8 @@ def _render():
             df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
             df_review["No"] = df_review["No"].astype(str)
             if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
-            st.dataframe(df_review, width="stretch", hide_index=True, column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
+            _st_base(st.dataframe)(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
+                         height=min(36 + 32 * len(df_review) + 3 if IMAGE_COL not in df_review else 68 * len(df_review) + 40, 720), column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
                                                                                     "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
             if vat_out:
                 _vat_amt = round(total_price * vat_out / 100)
@@ -3083,7 +3357,22 @@ def _render():
         # 16/11 anh Alex: báo giá Torex có file trên Drive (đã XUẤT) nhưng không có trong Lịch sử vì chưa bấm 💾 LƯU.
         # Từ nay XUẤT = tự LƯU LỊCH SỬ trước (bản sửa đổi -R1… nếu đổi, không đổi thì giữ bản cũ), lưu được rồi mới xuất file / lên Drive.
         quote_input_errors = quote_has_input_errors(st.session_state.quote_df)
-        if c_exp.button("📤 XUẤT BÁO GIÁ (Excel)", help="Tự lưu Lịch sử báo giá trước rồi mới xuất file + lưu Google Drive",
+        # FOCUS 2: nút bị khoá thì nói rõ dòng nào chặn (cùng điều kiện quote_has_input_errors, chỉ để hiện)
+        _q_rows_chk = st.session_state.quote_df.to_dict("records") if quote_input_errors else []
+        _q_bad_f = [safe_str(r.get("No")) or "?" for r in _q_rows_chk if is_true(r.get("__formula_error"))]
+        _q_bad_q = [safe_str(r.get("No")) or "?" for r in _q_rows_chk if to_float(r.get("Q'ty")) <= 0]
+        _q_short = lambda xs: ", ".join(xs[:6]) + ("…" if len(xs) > 6 else "")
+        _q_bad_g = [safe_str(r.get("No")) or "?" for r in _q_rows_chk if is_true(r.get(HANG_G_ON)) and hang_g_state(r)[2]]
+        _q_block_parts = ([f"SL = 0: dòng {_q_short(_q_bad_q)}"] if _q_bad_q else []) + \
+                         ([f"công thức lỗi: dòng {_q_short(_q_bad_f)}"] if _q_bad_f else []) + \
+                         ([f"Hàng G thiếu/sai tiền mua hoặc lý do: dòng {_q_short(_q_bad_g)}"] if _q_bad_g else [])
+        _q_warn1 = next((safe_str(r.get("Cảnh báo")) for r in _q_rows_chk
+                         if is_true(r.get("__formula_error")) and safe_str(r.get("Cảnh báo"))), "")
+        _q_block_msg = ("Chưa lưu / xuất được – " + " · ".join(_q_block_parts)
+                        + (f" (vd: {_q_warn1})" if _q_warn1 else "")) if _q_block_parts else ""
+        if _q_block_msg:
+            _q_margin_slot.caption("⛔ " + " · ".join(_q_block_parts), help=_q_block_msg)
+        if c_exp.button("⬇ Xuất Excel", key="q_btn_export", type="primary", help=_q_block_msg or "Tự lưu Lịch sử báo giá trước rồi mới xuất file + lưu Google Drive",
                         disabled=quote_input_errors) and not quote_input_errors:
             st.session_state.update(_q_autosave=True, _q_export_next=True)
         export_number = st.session_state.pop("_q_export_go", "")
@@ -3222,7 +3511,7 @@ def _render():
         def _q_stock_msg(n, no_ncc):
             return ((f" 💲 Đã lưu {n} giá mua mới vào Kho." if n else "")
                     + (f" ⚠️ Dòng {', '.join(no_ncc)} chưa có NCC nên chưa lưu giá vào Kho – điền NCC ở khung bên dưới." if no_ncc else ""))
-        if (c_sv.button("💾 LƯU LỊCH SỬ (QUAN TRỌNG)", type="primary", disabled=quote_input_errors)
+        if (c_sv.button("💾 Lưu", key="q_btn_save", help=_q_block_msg or "Lưu Lịch sử báo giá (quan trọng) · lưu luôn giá mua mới vào Kho", disabled=quote_input_errors)
                 or _q_auto) and not quote_input_errors:
             if _q_auto: st.caption("📤 Xuất báo giá: đang lưu Lịch sử báo giá trước…")
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
@@ -3355,6 +3644,8 @@ def _render():
                                + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "") + _q_stock_msg(_n_kho, _no_ncc)
                                + (f"  \n📂 [Folder Lịch Sử]({lnk})" if lnk else ""))
                     _bump("crm_quotations_log"); clear_data_cache()
+                    import crm_hang_g as _HG   # Hàng G: nhật ký từng dòng đã đổi (người, lúc, bật/tắt, trước/sau, lý do)
+                    if can("see_cost"): _HG.flush_audit(audit, _q_rows, save_no, cust_name, st.session_state)
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = bool(_no_ncc)   # chỉ mở khung kho khi còn dòng thiếu NCC
                     st.session_state.pop("_q_overwrite_ask", None)
@@ -3367,7 +3658,6 @@ def _render():
                     if not _q_then_export:
                         # 27/11 anh Alex: lưu xong Ở LẠI màn soạn (thấy ngay nút XUẤT Excel), không nhảy sang Lịch sử; Lịch sử vẫn chọn sẵn bản vừa lưu.
                         st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
-                        st.session_state.pop("_q_history_quick_edit", None)
                     rerun_local(st)
                 except _QuoteUnchanged as e:
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))

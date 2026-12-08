@@ -1,9 +1,10 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
-from crm_action_hub import data_hub, data_detail_head, set_view
+from crm_action_hub import data_hub, data_detail_head, set_view  # noqa: F401
 
 @crm_tab_fragment
 def render(
+    entry_hub,
     CURRENT_USER,
     DEL_COL,
     EMAIL_RE,
@@ -63,11 +64,30 @@ def render(
     grant = ROLES if is_gd else [r for r in ROLES if r != "Giám đốc"]
     cards = [("accounts","Tài khoản",True),("roles","Phân quyền",False),("audit","Nhật ký thao tác",False),("backup","Sao lưu dữ liệu",False),("notify","📣 Thông báo",False)]
     mode = st.session_state.setdefault("ondemand_users_view", "hub")
-    if mode == "hub":
-        data_hub(st,"ondemand_users_view","Tài khoản & phân quyền",cards,
-                 count=f"{len(users)} tài khoản")
+    if mode == "hub":   # màn vào kiểu tab Báo giá (anh duyệt 05/12): bấm mới hiện nội dung
+        entry_hub("users", "QUẢN TRỊ", "Người dùng",
+                  new=dict(label="Xem tài khoản", hint=str(len(users)), create=False, on_click=set_view,
+                           args=(st, "ondemand_users_view", "accounts")),
+                  tiles=[dict(id=view, icon=icon, label=label, hint=hint, on_click=set_view,
+                              args=(st, "ondemand_users_view", view))
+                         for view, icon, label, hint in (
+                             ("roles", "🛡", "Phân quyền", "Vai trò và khoá kỳ"),
+                             ("audit", "🧾", "Nhật ký thao tác", "Xem lịch sử thay đổi"),
+                             ("backup", "📦", "Sao lưu dữ liệu", "Tải bản sao dữ liệu"),
+                             ("notify", "📣", "Thông báo", "Email và Telegram"),
+                         )])
         return
-    data_detail_head(st,"ondemand_users_view",next((label for view,label,_ in cards if view==mode),"Tài khoản & phân quyền"),"ondemand_users_close")
+    # Thanh mỏng duy nhất (khung T0): ← · nhãn + tên | phụ → ⋯ → chính
+    _title = next((label for view, label, _ in cards if view == mode), "Tài khoản & phân quyền").replace("📣 ", "")
+    st.html("""<style>.st-key-t7usr_bar{border-bottom:1px solid #1E3352;padding-bottom:8px;min-height:52px}
+    .t7-uttl{display:flex;flex-direction:column;line-height:1.15;white-space:nowrap}
+    .t7-uttl small{font:600 10.5px/1.3 "JetBrains Mono",Consolas,monospace;letter-spacing:1px;color:#8FD0FF;text-transform:uppercase}
+    .t7-uttl b{font-size:16px;font-weight:600}</style>""")
+    with st.container(key="t7usr_bar", horizontal=True, vertical_alignment="center", gap="small"):
+        _ul = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content")
+        _ur = st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
+    _ul.button("←", key="ondemand_users_close", on_click=set_view, args=(st, "ondemand_users_view", "hub"), help="Về màn vào Người dùng")
+    _ul.markdown(f'<div class="t7-uttl"><small>Người dùng · quản trị</small><b>{_title}</b></div>', unsafe_allow_html=True)
     if mode == "notify":
         # ---------- EMAIL cảnh báo quá hạn ----------
         st.markdown('<span class="crm-eyebrow">EMAIL · CẢNH BÁO QUÁ HẠN</span>', unsafe_allow_html=True)
@@ -144,14 +164,31 @@ def render(
                               "Hoạt động": safe_str(u.get("active")) != "N", "Đăng nhập gần nhất": safe_str(u.get("last_login"))} for u in users],
                             columns=["Tên đăng nhập", "Họ tên", "Vai trò", "Hoạt động", "Đăng nhập gần nhất"])
         df_u.insert(0, DEL_COL, False)
-        ed_u = st.data_editor(df_u, hide_index=True, width="stretch", key=f"ed_users_{st.session_state.get('ver_users', 0)}",
+        _u_new, _u_more, _u_save = (_ur.container(width="content") for _ in range(3))   # phụ → ⋯ → chính
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):   # lọc hiển thị (chỉ UI, anh duyệt 05/12)
+            _uq = search_box("usr_q", "Tìm tên đăng nhập, họ tên")
+            _n_lock = int((~df_u["Hoạt động"]).sum())
+            _chips = ["Tất cả", *ROLES, "Đang khoá"]
+            _cnt = {"Tất cả": len(df_u), "Đang khoá": _n_lock, **{r: int((df_u["Vai trò"] == r).sum()) for r in ROLES}}
+            _uf = st.pills("Lọc vai trò", _chips, default="Tất cả", key="usr_role", label_visibility="collapsed",
+                           format_func=lambda c: f"{c} {_cnt.get(c, 0)}") or "Tất cả"
+        _mask = pd.Series(True, index=df_u.index)
+        if _uq.strip():
+            _k = norm_key(_uq)
+            _mask &= df_u.apply(lambda r: _k in norm_key(f"{r['Tên đăng nhập']} {r['Họ tên']}"), axis=1)
+        if _uf == "Đang khoá": _mask &= ~df_u["Hoạt động"]
+        elif _uf != "Tất cả": _mask &= df_u["Vai trò"] == _uf
+        _fkey = f"{norm_key(_uq)}|{_uf}" if (_uq.strip() or _uf != "Tất cả") else ""
+        df_u = df_u[_mask].reset_index(drop=True)
+        ed_u = st.data_editor(df_u, hide_index=True, width="stretch",
+                              key=f"ed_users_{st.session_state.get('ver_users', 0)}" + (f"_{abs(hash(_fkey))}" if _fkey else ""),
                               disabled=["Tên đăng nhập", "Đăng nhập gần nhất"],
                               column_config={DEL_COL: st.column_config.CheckboxColumn("🗑 Xoá", width="small",
                                                  help="Xoá hẳn tài khoản (nhật ký cũ vẫn giữ tên). Muốn tạm ngừng thì bỏ tick 'Hoạt động'."),
                                              "Vai trò": st.column_config.SelectboxColumn(options=ROLES, required=True),
                                              "Hoạt động": st.column_config.CheckboxColumn(help="Bỏ tick = khóa tài khoản (không xóa để giữ nhật ký)")})
         _ok_u = del_ok("users", sum(is_true(r.get(DEL_COL)) for r in ed_u.to_dict("records")), "tài khoản")
-        if st.button("💾 Lưu thay đổi tài khoản", key="btn_save_users") and del_pass(_ok_u):
+        if _u_save.button("💾 Lưu", key="btn_save_users", type="primary", help="Lưu thay đổi tài khoản") and del_pass(_ok_u):
             old = {u["username"]: u for u in users}; errs, changes, dels = [], [], []
             for r in ed_u.to_dict("records"):
                 o = old.get(r["Tên đăng nhập"])
@@ -190,8 +227,8 @@ def render(
                 st.session_state["_msg_users"] = f"Đã lưu {len(changes)} tài khoản" + (f", xoá {len(dels)}: {', '.join(dels)}." if dels else ".")
                 st.session_state["ver_users"] = st.session_state.get("ver_users", 0) + 1; rerun_local(st)
         # 22/11 Progressive Disclosure: 2 form phụ thu vào nút popover (form/key giữ nguyên)
-        _ubar = st.container(horizontal=True, gap="small")
-        c_new, c_rs = _ubar.popover("➕ Thêm tài khoản"), _ubar.popover("🔑 Đặt lại mật khẩu")
+        c_new, c_rs = _u_new.popover("＋ Thêm tài khoản"), _u_more.popover("⋯", help="Đặt lại mật khẩu")
+        with c_rs: st.markdown("**🔑 Đặt lại mật khẩu**")
         with c_new:
             with st.form("f_new_user", clear_on_submit=True):
                 _f1, _f2 = st.columns(2); _f3, _f4 = st.columns(2)   # 17/11: 2 cột để tab vừa 1 màn
@@ -226,7 +263,7 @@ def render(
         note("Lãi / biên lãi / GAP suy ra được giá vốn và giá bán → ẩn cùng: Kế toán không thấy lãi, Admin không thấy doanh số, lãi, GAP.")
         # T06 KHÓA KỲ: chỉ Giám đốc đặt / mở. Chặn tạo / sửa / xóa PO khách, PO NCC, HĐ & thu, trả NCC đã trả, chi phí, tờ khai HQ
         _lk = period_lock()
-        with st.expander(f"🔒 Khóa kỳ chứng từ · {'đến ' + _lk.strftime('%d/%m/%Y') if _lk else 'đang mở'}", expanded=False):
+        with _ur.popover(f"🔒 Khoá kỳ: {'đến ' + _lk.strftime('%d/%m/%Y') if _lk else 'đang mở'}"):
             note("Chứng từ có ngày ≤ ngày khóa không tạo / sửa / xóa được: PO khách & PO NCC (ngày PO), hóa đơn (ngày HĐ), "
                        "thu tiền (ngày thu), trả NCC đã trả (ngày trả), chi phí công ty (ngày chi), tờ khai HQ (ngày tờ khai).")
             if can("lock_period"):
@@ -240,7 +277,8 @@ def render(
                     except Exception as e: st.error(f"Chưa mở được: {str(e)[:200]}")
             else: st.caption("Chỉ Giám đốc đặt / mở khóa.")
         if can("approve_quote") and table_has_col(QA.SETTINGS_TABLE, "key") and table_has_col(QA.APPROVAL_TABLE, "sig"):
-            with st.expander("🟡 Duyệt báo giá lãi thấp (MISA M24-01)", expanded=False):
+            with _ur.popover("⋯", help="Duyệt báo giá lãi thấp (MISA M24-01)"):
+                st.markdown("**🟡 Duyệt báo giá lãi thấp (MISA M24-01)**")
                 _qc = qa_cfg()
                 _en = st.toggle("Bật: báo giá lãi dưới ngưỡng phải Giám đốc duyệt trước khi xuất file / chuyển PO", value=_qc["enabled"], key="qa_set_en")
                 _mp = st.number_input("Ngưỡng % lãi", value=float(_qc["min_pct"]), step=0.5, key="qa_set_pct")
@@ -273,7 +311,7 @@ def render(
                      "crm_projects", "crm_project_tasks", "crm_project_costs", "crm_issues", "crm_sales_assignments", "crm_misa_stock",
                      "crm_templates", "crm_users", "crm_audit", "crm_project_items", "crm_project_logs", "crm_po_follow", "crm_quote_outcomes",
                      "crm_notify_recipients", "crm_import_data", "crm_repair_jobs", "crm_po_files", "crm_po_archive", "crm_progress_events", "crm_shipments", "crm_shipment_lines", "crm_target_prices"]
-        if st.button("📦 Tạo file sao lưu (Excel, mỗi bảng 1 sheet)", key="btn_backup", type="primary"):
+        if _ur.button("📦 Tạo file sao lưu", key="btn_backup", type="primary", help="Excel, mỗi bảng 1 sheet"):
             out, n_rows = io.BytesIO(), 0
             with pd.ExcelWriter(out) as xw:
                 for t in BK_TABLES:

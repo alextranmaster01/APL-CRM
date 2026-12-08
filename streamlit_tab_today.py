@@ -33,6 +33,9 @@ def _task_identity(row):
 
 def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items, open_work_item,
                   pd, po_flow_data, po_open, po_stage_style, sel_row, st, subtabs, approvals, vn_now):
+    """05/12 T2 "Làm ngay" (anh Alex duyệt): lối vào (Làm ngay + 4 ô) -> bấm ô ra màn 3 cột Quá hạn / Hôm nay / Sắp tới.
+    Mỗi thẻ 1 nút động từ = đúng thao tác cũ (open_work_item / duyệt báo giá). Logic lấy việc giữ nguyên."""
+    import t2_ui as T2
     queues = list(WORK_QUEUES)
     last_queue = st.session_state.get("_today_queue_selection")
     if last_queue not in WORK_QUEUES:
@@ -47,26 +50,29 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
             _render_task_detail(st, open_work_item, labels, work, review)
             return
         st.session_state.pop("_today_peek", None)
-    with st.container(border=True, key="mw_focus_header"):
-        heading, actions = st.columns([3, 2], gap="small", vertical_alignment="center")
-        heading.markdown(f'<div class="mw-title">☀️ Việc của tôi <span>{vn_now():%d/%m}</span></div>', unsafe_allow_html=True)
-        with actions.container(horizontal=True, horizontal_alignment="right", gap="small"):
-            department = st.popover("Bộ phận · " + last_queue, type="tertiary")
-            tools = st.popover("⋯", type="tertiary")
-        filters = st.container()
+    has_issue = bool(st.session_state.get("_t2_has_issue"))
+    view = T2.hub(st, "today")
+    if view == "issue" and not has_issue:
+        view = "work"
+    if view is None:
+        items = my_work_items(WORK_QUEUES[last_queue])
+        cards = _t2_cards(items, approvals[:30], labels)
+        _t2_home(st, T2, cards, approvals, has_issue, open_work_item)
+        return
+    left, right = T2.bar(st, "today", "Việc của tôi", f"{vn_now():%d/%m}", back="today",
+                         help="Trên cùng là việc nên làm ngay. Bên dưới 3 cột theo hạn; mỗi thẻ 1 nút = 1 việc. Bấm mã để đưa việc đó lên khung Làm ngay.")
+    with left:
+        if has_issue:
+            _t2_switch(st, "work")
+        department = st.popover("Bộ phận · " + last_queue)
+        kind_box = st.container(width="content")
+    with right:
+        tools = st.popover("⋯")
     with department:
         qn = subtabs("Hàng đợi", queues, "today_queue", index=queues.index(last_queue))
     st.session_state["_today_queue_selection"] = qn
     items = my_work_items(WORK_QUEUES[qn])
     grouped = {lv: [row for row in items if row["lv"] == lv] for lv in ("bad", "warn", "info")}
-    counts = {"all": len(items) + len(approvals), **{lv: len(rows) for lv, rows in grouped.items()}}
-    current_filter = st.session_state.get("_today_filter", "bad")
-    with filters.container(key="mw_filter_tiles"):
-        st.radio("Lọc công việc", tuple(labels), index=tuple(labels).index(current_filter),
-                 format_func=lambda key: f"{labels[key]} · {counts[key]}", horizontal=True,
-                 key="today_filter", label_visibility="collapsed",
-                 on_change=lambda: st.session_state.update(_today_filter=st.session_state["today_filter"]))
-    current_filter = st.session_state.get("_today_filter", "bad")
 
     with tools:
         for j, (pid, n, why) in enumerate(PF.fix_list(po_flow_data())):
@@ -89,50 +95,155 @@ def _render_queue(PF, ROW_PICK, WORK_QUEUES, _URG, default_queue, my_work_items,
                 st.session_state["_today_peek"] = _task_identity(rows[selected])
                 rerun_local(st)
 
-    entries = [(lv, i, row) for lv, rows in grouped.items() if current_filter in ("all", lv)
-               for i, row in enumerate(rows)]
-    quote_rows = approvals[:30] if current_filter == "all" else []
-    # One focus list; preserve original per-severity row indices and action keys.
-    groups = {}
-    for lv, i, row in entries:
+    cards = _t2_cards(items, approvals[:30], labels)
+    kinds = {}
+    for c in cards:
+        kinds[c["type"]] = kinds.get(c["type"], 0) + 1
+    kind_opts = ["Tất cả", *kinds]
+    if st.session_state.get("mw_focus_group") not in kind_opts:
+        st.session_state["mw_focus_group"] = "Tất cả"
+    with kind_box.popover("Loại · " + st.session_state["mw_focus_group"]):
+        kind = st.radio("Loại việc", kind_opts, key="mw_focus_group", label_visibility="collapsed",
+                        format_func=lambda k: f"{k} ({len(cards) if k == 'Tất cả' else kinds[k]})")
+    shown = [c for c in cards if kind in ("Tất cả", c["type"])]
+    _t2_hero(st, T2, shown, open_work_item)
+    with st.container(key="t2_lanes"):
+        cols = st.columns(3, gap="small")
+        for col, lv in zip(cols, ("bad", "warn", "info")):
+            lane = [c for c in shown if c["lv"] == lv]
+            with col.container(key=f"t2_lane_{lv}"):
+                st.markdown(f'<div class="t2lh"><i class="t2dot {lv}"></i><b>{("Quá hạn", "Hôm nay", "Sắp tới")[("bad", "warn", "info").index(lv)]}</b>'
+                            f'<span>{len(lane)}</span></div>', unsafe_allow_html=True)
+                lim = st.session_state.get(f"_t2_lim_{lv}", 6)
+                if not lane:
+                    st.markdown('<div class="t2empty">Không có việc.</div>', unsafe_allow_html=True)
+                for c in lane[:lim]:
+                    _t2_card(st, T2, c, open_work_item)
+                if len(lane) > lim:
+                    st.button(f"+ {len(lane) - lim} việc nữa", key=f"t2more_{lv}", width="stretch",
+                              on_click=st.session_state.update, kwargs={f"_t2_lim_{lv}": lim + 20})
+
+
+_T2_ICONS = (("báo giá", "📄"), ("qc", "🔍"), ("kiểm", "🔍"), ("hoá đơn", "🧾"), ("hóa đơn", "🧾"), ("trả", "💸"), ("thanh toán", "💸"),
+             ("tiền", "💸"), ("cọc", "💸"), ("giao", "🚚"), ("ship", "🚚"), ("hàng", "📦"), ("đặt", "🛒"), ("po", "📑"))
+
+
+def _t2_icon(text):
+    t = str(text).lower()
+    return next((ico for k, ico in _T2_ICONS if k in t), "•")
+
+
+def _t2_cards(items, quote_rows, labels):
+    """Gom việc + báo giá chờ duyệt thành thẻ; giữ đúng key nút cũ (mw_action_<lv>_<i>, today_quote_review_<i>)."""
+    cards = []
+    idx = {"bad": 0, "warn": 0, "info": 0}
+    for row in items:
+        lv = row["lv"]
+        i = idx[lv]
+        idx[lv] += 1
+        detail = (str(row["Việc"]).split(" · ", 1)[1] if " · " in str(row["Việc"]) else "").lstrip("🔴🟠🟡🟢🔵⚪ ")
         name = _task_type(row["Việc"])
-        groups[name] = groups.get(name, 0) + 1
-    if quote_rows:
-        groups["Báo giá chờ duyệt"] = len(quote_rows)
-    group_options = ["Tất cả nhóm", *groups]
-    group_key = "mw_focus_group"
-    if st.session_state.get(group_key) not in group_options:
-        st.session_state[group_key] = "Tất cả nhóm"
-    with st.container(border=True, key="mw_focus_list"):
-        with st.container(key="mw_group_pills"):
-            group = st.radio("Nhóm việc", group_options, horizontal=True, key=group_key,
-                             format_func=lambda name: f"{name} ({len(entries) + len(quote_rows) if name == 'Tất cả nhóm' else groups[name]})",
-                             label_visibility="collapsed")
-        unified = []
-        if group in ("Tất cả nhóm", "Báo giá chờ duyệt"):
-            for i, q in enumerate(quote_rows):
-                unified.append((f"today_quote_review_{i}", q["quote_no"], q["customer"], "Báo giá chờ duyệt",
-                                f'lãi {q["pct"]:.2f}%', "warn", ("approval", q["customer"], q["quote_no"])))
-        for lv, i, row in entries:
-            name = _task_type(row["Việc"])
-            if group not in ("Tất cả nhóm", name):
-                continue
-            detail = (str(row["Việc"]).split(" · ", 1)[1] if " · " in str(row["Việc"]) else "").lstrip("🔴🟠🟡🟢🔵⚪ ")
-            unified.append((f"mw_action_{lv}_{i}", row["PO"], row["Đối tác"], name, detail or labels[lv], TONE[lv], _task_identity(row)))
-        scope = (qn, current_filter, group)
-        if st.session_state.get("_mw_focus_scope") != scope:
-            st.session_state["_mw_focus_scope"] = scope
-            st.session_state["_mw_focus_limit"] = 20
-        limit = st.session_state.get("_mw_focus_limit", 20)
-        if not unified:
-            st.markdown('<div class="mw-empty">Không có việc khớp bộ lọc.</div>', unsafe_allow_html=True)
-        for key, po, partner, name, detail, tone, peek in unified[:limit]:
-            _focus_row(st, key, po, partner, name, detail, tone, peek)
-        if len(unified) > limit:
-            st.button(f"Xem thêm {min(20, len(unified)-limit)} việc", key="mw_focus_more",
-                      on_click=st.session_state.update, kwargs={"_mw_focus_limit": limit + 20}, width="stretch")
-        if group in ("Tất cả nhóm", "Báo giá chờ duyệt") and quote_rows and len(approvals) > len(quote_rows):
-            st.caption(f"… còn {len(approvals) - len(quote_rows)} báo giá cũ hơn.")
+        verb = "Xem báo giá" if row["Làm"] == "Gọi hỏi lại" else row["Làm"]
+        cards.append(dict(key=f"mw_action_{lv}_{i}", pick=f"t2pick_{lv}_{i}", lv=lv, code=row["PO"] or name, who=row["Đối tác"],
+                          type=name, badge=detail or labels[lv], verb=verb, ident=_task_identity(row), row=row))
+    for i, q in enumerate(quote_rows):
+        cards.append(dict(key=f"today_quote_review_{i}", pick=f"t2pick_q_{i}", lv="warn", code=q["quote_no"], who=q["customer"],
+                          type="Báo giá chờ duyệt", badge=f'lãi {q["pct"]:.2f}%', verb="Duyệt báo giá",
+                          ident=("approval", q["customer"], q["quote_no"]), quote=q))
+    order = {"bad": 0, "warn": 1, "info": 2}
+    return sorted(cards, key=lambda c: order[c["lv"]])
+
+
+def _t2_do(st, card, open_work_item):
+    """Nút động từ = đúng thao tác cũ của màn chi tiết."""
+    st.session_state.pop("_today_peek", None)
+    if card.get("quote"):
+        q = card["quote"]
+        st.session_state["_today_quote_review"] = (q["customer"], q["quote_no"])
+        st.rerun()
+    open_work_item(card["row"])
+    st.rerun()
+
+
+def _t2_hero_card(st, cards):
+    skip = st.session_state.get("_t2_skip") or []
+    focus = st.session_state.get("_t2_focus")
+    c = next((c for c in cards if c["ident"] == focus), None)
+    return c or next((c for c in cards if c["ident"] not in skip), None) or (cards[0] if cards else None)
+
+
+def _t2_hero(st, T2, cards, open_work_item, compact=False):
+    c = _t2_hero_card(st, cards)
+    if not c:
+        return
+    with st.container(key="t2_hero", horizontal=True, vertical_alignment="center"):
+        st.markdown(f'<div class="t2tag">⚡ LÀM NGAY</div><div class="t2ht"><code>{T2.esc(c["code"])}</code><span>{T2.esc(c["who"])}</span>'
+                    f'<span class="t2pill {c["lv"]}">{T2.esc(c["badge"])}</span></div><div class="t2hw">{_t2_icon(c["type"])} {T2.esc(c["type"])}</div>',
+                    unsafe_allow_html=True)
+        if not compact:
+            def _later(ident=c["ident"]):
+                st.session_state["_t2_skip"] = (st.session_state.get("_t2_skip") or []) + [ident]
+                st.session_state.pop("_t2_focus", None)
+            st.button("Để sau", key="t2_hero_skip", on_click=_later, help="Đưa việc này xuống, hiện việc kế tiếp")
+        if st.button(f"{c['verb']} →", key="t2_hero_go", type="primary"):
+            _t2_do(st, c, open_work_item)
+
+
+def _t2_card(st, T2, c, open_work_item):
+    with st.container(key=f"t2card_{c['lv']}_{c['pick']}"):
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.markdown(f'<span style="font-size:13px">{_t2_icon(c["type"])}</span>', unsafe_allow_html=True, width="content")
+            st.button(str(c["code"]), key=c["pick"], type="tertiary", help="Đưa lên khung Làm ngay",
+                      on_click=st.session_state.update, kwargs={"_t2_focus": c["ident"]})
+            st.markdown(f'<div class="t2w">{T2.esc(c["who"])}</div>', unsafe_allow_html=True)
+            st.markdown(f'<span class="t2pill {c["lv"]}">{T2.esc(c["badge"])}</span>', unsafe_allow_html=True, width="content")
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.markdown(f'<div class="t2what">{T2.esc(c["type"])}</div>', unsafe_allow_html=True)
+            if st.button(c["verb"], key=c["key"]):
+                _t2_do(st, c, open_work_item)
+
+
+def _t2_switch(st, current):
+    """Chuyển Việc của tôi / Issue (thay hàng st.tabs cũ)."""
+    import t2_ui as T2
+    st.session_state["t2_view_seg"] = current
+    def _chg():
+        v = st.session_state.get("t2_view_seg")
+        if v:
+            T2.go(st, "today", v)
+    n = st.session_state.get("_t2_issue_open")
+    st.segmented_control("Màn", ["work", "issue"], key="t2_view_seg", on_change=_chg, label_visibility="collapsed",
+                         format_func=lambda v: "☀️ Việc của tôi" if v == "work" else ("🐞 Issue" + (f" · {n}" if n else "")))
+    if T2.hub(st, "today") != current:
+        st.rerun()
+
+
+def _t2_home(st, T2, cards, approvals, has_issue, open_work_item):
+    n = {lv: sum(c["lv"] == lv for c in cards) for lv in ("bad", "warn", "info")}
+    def _hint(lv):
+        types = []
+        for c in cards:
+            if c["lv"] == lv and c["type"] not in types:
+                types.append(c["type"])
+        return " · ".join(types[:2]) or "Không có việc"
+    tiles = [("work", "⏰", "Quá hạn", n["bad"], _hint("bad"), "bad"),
+             ("work", "☀️", "Hôm nay", n["warn"], _hint("warn"), "warn"),
+             ("work", "📅", "Sắp tới", n["info"], _hint("info"), "info")]
+    if has_issue:
+        k = st.session_state.get("_t2_issue_open")
+        tiles.append(("issue", "🐞", "Issue", k if k is not None else "Xem", "Sự cố / vấn đề cả team theo dõi", "issue"))
+    else:
+        tiles.append(("work", "📋", "Tất cả việc", len(cards), "Mở 3 cột theo hạn", "good"))
+    # mỗi ô cần id riêng cho key nút: thêm hậu tố, giá trị hub vẫn là work/issue
+    tiles = [(f"{tid}" if tid == "issue" else f"work_{lv}", ico, name, num, hint, tone) for (tid, ico, name, num, hint, tone), lv in
+             zip(tiles, ("bad", "warn", "info", "all"))]
+    T2.bar(st, "today_home", "Việc của tôi", "Lối vào")
+    urgent = n["bad"] + n["warn"]
+    picked = T2.entry(st, "today", f"Hôm nay có <b>{urgent} việc</b> cần làm · {len(cards)} việc trong hàng đợi.", tiles,
+                      before=lambda: _t2_hero(st, T2, cards, open_work_item, compact=True))
+    if picked:
+        T2.go(st, "today", "issue" if picked == "issue" else "work")
+        st.rerun()
 
 
 def _focus_row(st, key, po, partner, name, detail, tone, peek):
