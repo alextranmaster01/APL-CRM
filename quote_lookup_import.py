@@ -52,7 +52,26 @@ def _read_word(data, parse_table):
     return lines
 
 
-def _read_pdf(data, parse_table, read_ocr, pdf_words):
+def _word_labeled_item(text, parse_table):
+    """Word one-item form, only with one explicit SKU and quantity; never guess free text."""
+    import re
+    code=[]; quantity=[]
+    for line in text.splitlines():
+        value=re.fullmatch(r"\s*(?:item\s+code|part\s+(?:no\.?|number)|mã\s+(?:hàng|vật\s+tư))\s*[:：]\s*(\S.{0,80})\s*", line, re.I)
+        if value:
+            code.append(value[1].strip())
+        value=re.fullmatch(r"\s*(?:qty|quantity|số\s+lượng|sl)\s*[:：]\s*(\S.{0,24})\s*", line, re.I)
+        if value:
+            quantity.append(value[1].strip())
+    if (len(code)!=1 or len(quantity)!=1 or
+            not re.fullmatch(r"[A-Z0-9][A-Z0-9._/-]{1,63}",code[0],re.I) or
+            not re.fullmatch(r"[1-9][0-9]{0,8}",quantity[0])):
+        return []
+    frame,_=parse_table([["Item code","Qty"],[code[0],quantity[0]]])
+    return _records(frame)
+
+
+def _read_pdf(data, parse_table, read_ocr, pdf_words, *, word_labels=False):
     import pdfplumber
     rows, warnings = [], []
     if len(data) > MAX_UPLOAD:
@@ -71,7 +90,10 @@ def _read_pdf(data, parse_table, read_ocr, pdf_words):
                 if raw:
                     frame, _ = parse_table(raw)
                     page_rows.extend(_records(frame))
-            if not page_rows and not (page.extract_text() or "").strip():
+            text = (page.extract_text() or "").strip() if not page_rows else ""
+            if not page_rows and word_labels and text:
+                page_rows = _word_labeled_item(text, parse_table)
+            if not page_rows and not text:
                 dpi = 225
                 if page.width * page.height * (dpi / 72) ** 2 > MAX_PIXELS:
                     raise ValueError(f"{source}: khổ trang scan quá lớn để nhận dạng an toàn.")
@@ -118,9 +140,25 @@ def read_lookup_file(upload, *, read_excel, parse_table, read_ocr, pdf_words, co
         if not rows:
             pdf = convert_word(data, ext) if convert_word else None
             if pdf:
-                rows,note = _read_pdf(pdf, parse_table, read_ocr, pdf_words)
+                rows,note = _read_pdf(pdf, parse_table, read_ocr, pdf_words, word_labels=True)
             else:
                 note = "Không thấy bảng hàng Word. Nếu tệp chỉ có ảnh hoặc là .doc cũ, hãy lưu thành PDF rồi thử lại."
     if len(rows) > MAX_LINES:
         raise ValueError(f"Tệp có hơn {MAX_LINES} dòng hàng. Hãy chia tệp để đối chiếu từng phần.")
     return rows, note
+
+
+def apply_ocr_review(original, edited):
+    """Preserve provenance but never leave the replaced OCR code as an alias."""
+    if len(original) != len(edited):
+        raise ValueError("Số dòng rà mã không khớp với tệp gốc.")
+    out=[]
+    for i,(row,change) in enumerate(zip(original,edited),1):
+        values={k: str(change.get(k) or "").strip() for k in ("code","name","specs")}
+        if not any(values.values()):
+            raise ValueError(f"Dòng {i}: cần mã, tên hoặc quy cách.")
+        revised={**row,**values}
+        if values["code"] != str(row.get("code") or "").strip():
+            revised["codes"]={}
+        out.append(revised)
+    return out

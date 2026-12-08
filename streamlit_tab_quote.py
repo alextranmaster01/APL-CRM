@@ -828,8 +828,9 @@ def _render():
 
             def clear_excel_lookup():
                 st.session_state.pop("_quote_excel_lookup", None)
+                st.session_state.pop("_quote_ocr_review", None)
 
-            from quote_lookup_import import UPLOAD_TYPES, read_lookup_file
+            from quote_lookup_import import UPLOAD_TYPES, apply_ocr_review, read_lookup_file
             with c_src2.popover("Đối chiếu tệp", icon="📎"):
                 up_src = st.file_uploader("Chọn Excel, PDF, Word hoặc ảnh", type=UPLOAD_TYPES, key="src_up",
                                          on_change=clear_excel_lookup, help="Tối đa 15 MB. Tệp scan có thể cần OCR; hãy kiểm tra lại mã nhận dạng.")
@@ -837,36 +838,59 @@ def _render():
             status_clicked = st.button("Kiểm tra trạng thái", key="quote_lookup_status", disabled=not search_kw)
             see_cost, see_price = can("see_cost"), can("see_price")
             lookup_user = (CURRENT_USER["username"], see_cost, see_price)
+            def finish_file_lookup(lines, is_excel):
+                tables = ["crm_quotations_log", "db_customer_orders"]
+                if see_cost:
+                    tables.append("crm_purchases")
+                sources = {table: fetch_all_rows(table) for table in tables}
+                if not all(table in _RUN_CACHE for table in tables):
+                    st.error("Chưa đọc đủ dữ liệu để đối chiếu. Hãy thử lại.")
+                    return
+                preview = quote_lookup_results(lines, sources["crm_quotations_log"], sources["db_customer_orders"],
+                                               sources.get("crm_purchases", []), see_cost, see_price)
+                if not is_excel:
+                    preview = preview.rename(columns={"Sheet":"Nguồn", "Dòng Excel":"Dòng nhận dạng",
+                        "Mã hàng Excel":"Mã hàng trong tệp", "Tên hàng Excel":"Tên hàng trong tệp",
+                        "Quy cách Excel":"Quy cách trong tệp"})
+                st.session_state["_quote_excel_lookup"] = (lookup_user, len(lines), preview, is_excel, "")
+
             if up_src and import_clicked:
                 clear_excel_lookup()
                 try:
-                    with st.spinner("Đang đối chiếu lịch sử báo giá và PO…"):
+                    with st.spinner("Đang đọc tệp đối chiếu…"):
                         lines, note = read_lookup_file(up_src, read_excel=quote_lookup_excel, parse_table=lookup_item_lines,
                                                        read_ocr=read_po_file, pdf_words=_pdf_words_rows, convert_word=office_po_pdf)
                         if not lines:
                             st.warning(note or "Không tìm thấy dòng hàng. Cần tiêu đề Mã hàng, Item Code, Part Number hoặc Tên hàng.")
+                        elif note:
+                            from hashlib import sha256 as lookup_sha
+                            signature = lookup_sha(up_src.getvalue()).hexdigest()[:16]
+                            st.session_state["_quote_ocr_review"] = (lookup_user, lines, note, signature)
                         else:
-                            tables = ["crm_quotations_log", "db_customer_orders"]
-                            if see_cost:
-                                tables.append("crm_purchases")
-                            sources = {table: fetch_all_rows(table) for table in tables}
-                            if all(table in _RUN_CACHE for table in tables):
-                                preview = quote_lookup_results(
-                                    lines, sources["crm_quotations_log"], sources["db_customer_orders"],
-                                    sources.get("crm_purchases", []), see_cost, see_price,
-                                )
-                                is_excel = up_src.name.lower().endswith(".xlsx")
-                                if not is_excel:
-                                    preview = preview.rename(columns={"Sheet":"Nguồn", "Dòng Excel":"Dòng nhận dạng",
-                                        "Mã hàng Excel":"Mã hàng trong tệp", "Tên hàng Excel":"Tên hàng trong tệp",
-                                        "Quy cách Excel":"Quy cách trong tệp"})
-                                st.session_state["_quote_excel_lookup"] = (lookup_user, len(lines), preview, is_excel, note)
+                            finish_file_lookup(lines, up_src.name.lower().endswith(".xlsx"))
                 except (ValueError, OSError) as exc:
                     st.error(f"Không thể đọc tệp: {exc}")
                 except Exception:
                     import logging
                     logging.getLogger(__name__).exception("Quote lookup input failed")
                     st.error("Không thể đối chiếu tệp này. Hãy kiểm tra định dạng hoặc thử tệp khác.")
+
+            review = st.session_state.get("_quote_ocr_review")
+            if up_src and review and review[0] == lookup_user:
+                _, detected, note, signature = review
+                st.warning("Cần rà lại mã hàng trước khi đối chiếu. " + note)
+                draft = pd.DataFrame([{k: safe_str(row.get(k)) for k in ("code", "name", "specs")} for row in detected])
+                edits = st.data_editor(draft, key=f"quote_file_review_{signature}", hide_index=True, width="stretch",
+                    column_config={"code":"Mã hàng", "name":"Tên hàng", "specs":"Quy cách"})
+                if st.button("Xác nhận mã và đối chiếu", key=f"quote_file_review_submit_{signature}", type="primary"):
+                    try:
+                        rows = apply_ocr_review(detected, edits.to_dict("records"))
+                        finish_file_lookup(rows, False)
+                        if st.session_state.get("_quote_excel_lookup"):
+                            st.session_state.pop("_quote_ocr_review", None)
+                            rerun_local(st)
+                    except ValueError as exc:
+                        st.error(str(exc))
 
             saved_lookup = st.session_state.get("_quote_excel_lookup")
             if up_src and saved_lookup and len(saved_lookup) == 5 and saved_lookup[0] == lookup_user:
