@@ -32,9 +32,11 @@ def test_lh03_owner_button_carries_po_focus():
 
 
 def test_lh04_doc_tab_keeps_po_filter_after_payment_tab_pops_focus():
-    assert 'st.session_state["_doc_po_focus"] = dict(_focus_fin)' in SRC
-    assert '_focus_fin.get("kind") == "payment"' in SRC
-    assert 'st.session_state.pop("_doc_po_focus", None)' in SRC
+    # The unified dossier now retains a sanitized focus and locks the selected composite dossier.
+    # The live widget behavior is covered by AppTest in tests-erp/test_document_dossier_ui.py.
+    assert 'state["_dossier_pending_focus"] = dict(focus)' in SRC
+    assert 'focus.get("kind") == "payment"' in SRC
+    assert 'state["_dossier_selected"] = choices[0]["key"]' in SRC
 
 
 # --- 06/11 tối: đi tay "Việc của tôi" vai Kế toán trên staging thật ---
@@ -47,7 +49,9 @@ def test_lh05_row_with_progress_target_opens_form_any_action():
 def test_lh06_missing_docs_row_goes_to_po_filtered_doc_tab():
     ss = _route("Bổ sung")
     assert ss["_pending_nav"] == "Hóa đơn & Chứng từ" and ss["_workflow_focus"]["group"] == "doc_review"
-    assert '_doc_fill(_fr, "f_doc_focus_add")' in SRC and 'with st.form(fkey' in SRC and "doc_link_po([_fr[\"PO\"]]" in SRC
+    assert 'with st.form("f_dossier_missing_add"' in SRC
+    assert 'doc_link_po([selected["po"]], files, kind, selected["customer"],' in SRC
+    assert 'no, entity=selected["entity"]' in SRC
 
 
 def test_lh07_po_dialog_no_dead_end_when_only_payment_exists():

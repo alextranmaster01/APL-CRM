@@ -55,6 +55,10 @@ def render(
     state = st.session_state
     focus = state.get("_workflow_focus") or {}
     supplier_access = can("pay_supplier")
+    if focus.get("po") and (focus.get("group") == "doc_review" or focus.get("kind") == "payment"):
+        if state.get("_dossier_seen_source") is not focus:
+            state["_dossier_pending_focus"] = dict(focus)
+            state["_dossier_seen_source"] = focus
     target = ("supplier_pay" if focus.get("kind") == "supplier_payment" and supplier_access else
               "documents" if focus.get("group") == "doc_review" else
               "payment_invoice" if focus.get("kind") == "payment" else None)
@@ -70,6 +74,7 @@ def render(
     def navigate(view, clear=False):
         if clear:
             state.pop("_dossier_selected", None)
+            state.pop("_dossier_pending_focus", None)
         state.pop("_doc_dl", None)
         state.pop("_dossier_file", None)
         set_view(st, "docs_view_mode", view)
@@ -179,13 +184,14 @@ def render(
         return
 
     if mode == "documents":
-        if focus.get("group") == "doc_review" and focus.get("po") and state.get("_dossier_focus") is not focus:
-            choices = [e for e in entries_by_po.get(po_key(focus["po"]), ())
-                       if (not focus.get("customer") or dossier_key("", focus["customer"], "")[1] == e["key"][1])
-                       and (not focus.get("entity") or dossier_key("", "", focus["entity"])[2] == e["key"][2])]
+        pending_focus = state.pop("_dossier_pending_focus", None)
+        if pending_focus:
+            choices = [e for e in entries_by_po.get(po_key(pending_focus["po"]), ())
+                       if (not pending_focus.get("customer") or dossier_key("", pending_focus["customer"], "")[1] == e["key"][1])
+                       and (not pending_focus.get("entity") or dossier_key("", "", pending_focus["entity"])[2] == e["key"][2])]
+            state.pop("_dossier_selected", None)
             if len(choices) == 1:
                 state["_dossier_selected"] = choices[0]["key"]
-                state["_dossier_focus"] = focus
             elif choices:
                 st.info("PO này có nhiều hồ sơ. Chọn đúng khách và pháp nhân ở danh sách.")
         selected = by_key.get(state.get("_dossier_selected"))
@@ -229,6 +235,28 @@ def render(
         st.button("← Tất cả hồ sơ", key="dossier_all", on_click=navigate, args=("documents", True))
         st.subheader(selected["po"] or "Chứng từ chưa gắn PO")
         st.caption(f'{selected["customer"] or "Chưa rõ khách"} · {selected["entity"] or "Chưa rõ pháp nhân"} · {stage(selected)}')
+        p = next(iter(selected["payments"]), {})
+        if p and selected["po"] and selected["customer"] and selected["entity"] in ENTITIES and _docs_ok and not _drive_err:
+            _, _, missing = po_doc_missing(p, selected["docs"])
+            need = [kind for label, kind in (("biên bản giao hàng", "Biên bản giao hàng"), ("file hoá đơn", "Hóa đơn GTGT")) if label in missing]
+            if need:
+                with st.expander("Bổ sung chứng từ còn thiếu cho PO này", expanded=True):
+                    with st.form("f_dossier_missing_add", clear_on_submit=True):
+                        c1, c2 = st.columns([1, 2])
+                        kind = c1.selectbox("Loại chứng từ cần bổ sung", need, key="dossier_missing_kind")
+                        files = c2.file_uploader("Tệp chứng từ", accept_multiple_files=True, key="dossier_missing_files")
+                        if st.form_submit_button("Lưu vào đúng hồ sơ PO này", type="primary"):
+                            no = safe_str(p.get("invoice_no")).strip() if kind == "Hóa đơn GTGT" else ""
+                            if not files or (kind == "Hóa đơn GTGT" and not no):
+                                st.error("Chưa đủ tệp hoặc số hóa đơn. Chưa lưu gì.")
+                            else:
+                                ok, error = doc_link_po([selected["po"]], files, kind, selected["customer"],
+                                                        no, entity=selected["entity"])
+                                if ok:
+                                    state["_doc_msg"] = f'Đã lưu {kind} cho PO {selected["po"]}.'
+                                    rerun_local(st)
+                                else:
+                                    st.error(error)
         _view = doc_filter(selected["docs"])
         if not _view:
             st.info("Chưa có tệp. Dùng Thêm chứng từ để bổ sung cho hồ sơ này.")
