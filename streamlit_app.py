@@ -11014,7 +11014,8 @@ def _gs_business_hits(q):
         if table in shared: return True
         # Customer-less rows cannot safely be attributed by a potentially reused PO.
         return False
-    return search(q, fetch_all_rows, NAV_PAGES, visible=visible, pay_supplier=can("pay_supplier"), see_price=can("see_price"))
+    return search(q, fetch_all_rows, NAV_PAGES, visible=visible, pay_supplier=can("pay_supplier"),
+                  see_price=can("see_price"), see_cost=can("see_cost"))
 
 
 def _gs_open_record(hit):
@@ -11311,6 +11312,13 @@ def render_gsearch_results(q, mode="full"):
                 st.dataframe(pd.DataFrame(sales), hide_index=True, width="stretch",
                              column_config={"Đơn giá bán (VND)": st.column_config.NumberColumn(format="localized"),
                                             "Ngày PO": st.column_config.DateColumn(format="DD/MM/YYYY")})
+        if can("see_cost"):
+            from erp_search_preview import global_buy_rows, render_buy_preview
+            buys = global_buy_rows((hit for entries in hits.values() for _, kind, hit in entries if kind == "record"),
+                                   parse_day=parse_date)
+            render_buy_preview(st, pd, buys)
+            if not buys and can("see_price") and sales:
+                st.caption("Chưa có giá mua lưu trong PO NCC hoặc kho khớp kết quả này.")
         with st.expander("📦 Item & lịch sử giá", expanded=not exact):
             if not render_item_history(q): st.caption("Không có item khớp.")
         if not groups and not exact: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem.")
@@ -14620,16 +14628,19 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
         _st = list(_df.pop("_stage"))
         _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}d9;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
     if not _one:   # 22/11 Master-Detail: đang mở hồ sơ PO -> ẩn hẳn bảng danh sách, quay lại bằng ← Quay lại danh sách / Esc
-        if mode == "PO khách" and keyword.strip() and can("see_price"):
-            from erp_search_preview import po_sale_rows
+        if mode == "PO khách" and keyword.strip() and (can("see_price") or can("see_cost")):
+            from erp_search_preview import po_sale_rows, po_buy_rows, render_buy_preview
             def visible_customer(c):
                 return CURRENT_USER["role"] != "Sales" or not MY_CUSTOMERS or any(customer_match(v, c) for v in MY_CUSTOMERS)
-            sales = po_sale_rows(keyword, visible, see_price=True, customer_visible=visible_customer, parse_day=parse_date)
+            sales = po_sale_rows(keyword, visible, see_price=can("see_price"), customer_visible=visible_customer, parse_day=parse_date)
             if sales:
                 st.caption("Xem nhanh đơn giá bán đã lưu theo item · tối đa 12 dòng gần nhất")
                 st.dataframe(pd.DataFrame(sales), hide_index=True, width="stretch",
                              column_config={"Đơn giá bán (VND)": st.column_config.NumberColumn(format="localized"),
                                             "Ngày PO": st.column_config.DateColumn(format="DD/MM/YYYY")})
+            if can("see_cost"):
+                buys = po_buy_rows(keyword, visible, see_cost=True, customer_visible=visible_customer, parse_day=parse_date)
+                render_buy_preview(st, pd, buys)
         st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
                      width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
     selected = st.session_state.get("_po_reg_selected")
