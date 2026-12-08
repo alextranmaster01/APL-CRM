@@ -16068,7 +16068,25 @@ def render_po_print_preview(selected, rows):
             if pdf: files.append(type("F", (), {"name":f"{no}.pdf", "getvalue":lambda self, b=pdf:b})())
             ok, err = doc_link_po([po], files, "Biên bản giao hàng (bản in)", cus, no, day, entity=ent, note="Bản in chưa ký")
             if not ok: raise ValueError(err)
-            saved = (sig, no, xb, pdf)
+            # Use the actual destination returned by the saved document, not a guessed Drive path.
+            folder_id = ""
+            try:
+                workbook_hash = doc_sha(xb)
+                folders = {safe_str(d.get("folder_id")).strip() for d in _read_table(DOC_TABLE)
+                           if d.get("doc_no") == no and d.get("doc_type") == "Biên bản giao hàng (bản in)"
+                           and d.get("customer") == cus and d.get("entity") == ent
+                           and po_key(d.get("po_no")) == po_key(po)
+                           and d.get("doc_date") == day.strftime("%d/%m/%Y")
+                           and d.get("sha256") == workbook_hash and d.get("file_id")
+                           and not is_true(d.get("deleted")) and not is_true(d.get("purged"))}
+                if len(folders) == 1:
+                    folder_id = next(iter(folders))
+                    if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
+                        folder_id = ""
+            except Exception:
+                # A lookup failure must not re-save a document already written to Drive.
+                pass
+            saved = (sig, no, xb, pdf, folder_id)
             st.session_state[outkey] = saved
             st.session_state[f"_bb_seller_{ent}"] = seller
             st.session_state[f"_bb_saddr_{ent}"] = seller_addr
@@ -16087,6 +16105,11 @@ def render_po_print_preview(selected, rows):
     if saved:
         st.success("Đã lưu "+saved[1]+" vào kho chứng từ.")
         st.download_button("Tải Excel", saved[2], file_name=saved[1]+".xlsx", key=key+"_xlsx", on_click="ignore")
+        folder_id = saved[4] if len(saved) > 4 else ""
+        if folder_id:
+            st.link_button("📁 Mở folder", "https://drive.google.com/drive/folders/" + folder_id)
+        else:
+            st.caption("Chưa xác minh được folder của bản in. Tra theo số biên bản trong Hóa đơn & Chứng từ.")
         if saved[3]: st.download_button("Tải PDF", saved[3], file_name=saved[1]+".pdf", key=key+"_pdf", on_click="ignore")
         else: st.caption("Không có PDF; có thể in từ bản xem trước hoặc Excel.")
 
