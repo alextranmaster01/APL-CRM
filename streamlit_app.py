@@ -3571,8 +3571,9 @@ def docs_missing_digest(pays, by_po, limit=10):
     return f"📎 <b>{len(miss)} PO thiếu chứng từ</b> (Hóa đơn & Chứng từ › 📋 Theo PO)\n" + "\n".join(lines) + ("\n…" if len(miss) > limit else "")
 
 def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount=0.0, entity="", note="", order_rows=None):
-    """Ghi file của luồng PO vào kho chứng từ (1 bản cho mọi PO trong pos). Trả (ok, lỗi): ok=True khi mọi file đã có trong kho."""
-    from erp_document_dossier import resolve_document_entity, same_document_scope
+    """Archive one original; publish other PO links only after their Drive shortcuts are verified."""
+    from erp_document_dossier import (document_positions, ensure_document_po_folders,
+                                      resolve_document_entity, same_document_scope)
     unique = {}
     for p in pos:
         if po_key(p):
@@ -3586,26 +3587,60 @@ def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount
     try: existing = [dict(r) for r in _read_table(DOC_TABLE)]
     except Exception: return False, f"chưa có bảng {DOC_TABLE} – chạy CRM_DOCUMENTS.sql trong Supabase"
     meta = {"doc_type": doc_type, "doc_no": safe_str(doc_no).strip(), "doc_date": (doc_date or vn_now().date()).strftime("%d/%m/%Y"),
-            "entity": ent, "customer": safe_str(customer), "po_no": "; ".join(pos), "amount": float(amount or 0), "note": note}
-    _saved, _dups, errs = doc_save(files, meta, existing)
-    # File đã có trong kho (trùng nội dung): cùng loại + cùng số CT -> gắn thêm PO vào chứng từ đó; khác chứng từ -> báo lỗi,
-    # KHÔNG báo "đã lưu" khi PO chưa có file (trước: HĐ dùng lại cho PO thứ 2 bị bỏ qua -> thu tiền đòi file lại)
-    if _dups:
-        have = {safe_str(r.get("sha256")): r for r in existing if safe_str(r.get("sha256")) and not is_true(r.get("purged"))}
-        for f in files:
-            o = have.get(doc_sha(f.getvalue()))
-            if not o or o in _saved: continue
-            same = (same_document_scope(o, meta) and safe_str(o.get("doc_type")) == doc_type
-                    and safe_str(o.get("doc_no")).strip() in ("", meta["doc_no"]))
-            if not same:
+            "entity": ent, "customer": safe_str(customer), "po_no": pos[0] if pos else "", "amount": float(amount or 0), "note": note}
+    by_hash = {}
+    for f in files:
+        by_hash.setdefault(doc_sha(f.getvalue()), f)
+    saved, duplicates, errs = doc_save(list(by_hash.values()), meta, existing)
+    new_rows = {safe_str(r.get("sha256")):r for r in saved}
+    old_rows = {}
+    for r in existing:
+        if not is_true(r.get("purged")):
+            old_rows.setdefault(safe_str(r.get("sha256")), []).append(r)
+    for h, f in by_hash.items():
+        fresh = h in new_rows
+        candidates = [new_rows[h]] if fresh else old_rows.get(h, [])
+        matches = [r for r in candidates if same_document_scope(r, meta) and safe_str(r.get("doc_type")) == doc_type
+                   and safe_str(r.get("doc_no")).strip() in ("", meta["doc_no"])]
+        if len(matches) != 1:
+            if f.name not in errs:
                 errs.append(f"{f.name}: không tự liên kết được tệp trùng vào hồ sơ này; kiểm tra chứng từ gốc, khách, pháp nhân và năm.")
-                continue
-            have_pos = [x.strip() for x in safe_str(o.get("po_no")).split(";") if x.strip()]
-            add = [x for x in pos if po_key(x) not in {po_key(y) for y in have_pos}]
+            continue
+        row = matches[0]
+        old_keys = document_positions(row)
+        requested_keys = set(unique)
+        if not requested_keys or (len(requested_keys | set(old_keys)) <= 1 and requested_keys <= set(old_keys)):
+            continue
+        current = {po_key(p): p.strip() for p in re.split(r"[;,]", safe_str(row.get("po_no"))) if po_key(p)}
+        joined = dict(current)
+        for k, p in unique.items():
+            joined.setdefault(k, p)
+        try:
+            # Staging and MAIN each use their own configured Drive root. Never move originals or edit ACLs.
+            srv = get_drive_service()
+            if not srv:
+                raise ValueError("Drive chưa kết nối")
+            path_for = lambda p: doc_folder(row["entity"], row["customer"], p, row["doc_date"])
+            ensure_document_po_folders(srv, ROOT_FOLDER_ID, row, list(joined.values()), path_for,
+                lambda path: get_or_create_folder_hierarchy(srv, path, ROOT_FOLDER_ID, public=False), drive_q)
+            add = [joined[k] for k in joined.keys() - current.keys()]
             if add:
-                db_update(DOC_TABLE, {"po_no": "; ".join(have_pos + add), **({"doc_no": meta["doc_no"]} if meta["doc_no"] and not safe_str(o.get("doc_no")) else {})}, "id", o.get("id"))
-                audit("gắn thêm PO vào chứng từ", DOC_TABLE, f"{safe_str(o.get('file_name'))}: + {', '.join(add)}")
-    return (not errs), (f"chưa lưu được vào kho chứng từ: {', '.join(errs)}" if errs else "")
+                rid = row.get("id")
+                if not rid:
+                    matching_original = [r for r in _read_table(DOC_TABLE) if r.get("file_id") == row["file_id"]
+                                         and r.get("sha256") == h and same_document_scope(r, meta)
+                                         and document_positions(r) == old_keys and r.get("id")]
+                    if len(matching_original) != 1:
+                        raise ValueError("không xác nhận được bản ghi gốc")
+                    rid = matching_original[0]["id"]
+                db_update(DOC_TABLE, {"po_no": "; ".join(joined.values()),
+                            **({"doc_no": meta["doc_no"]} if meta["doc_no"] and not safe_str(row.get("doc_no")) else {})},
+                          "id", rid)
+                audit("gắn lối tắt chứng từ theo PO", DOC_TABLE, f"{row.get('file_name')}: + {', '.join(sorted(add))}")
+        except Exception:
+            errs.append(f"{f.name}: chưa xác nhận đủ lối tắt theo PO. Bản gốc không bị chuyển; có thể thử lưu lại cùng tệp.")
+    return (not errs), (f"chưa lưu đủ chứng từ: {', '.join(errs)}" if errs else "")
+
 
 # --- TẠO BIÊN BẢN GIAO HÀNG (user 26/10): theo PO / khách cũ chưa có PO / khách mới. Bản in (chưa ký) lưu loại "Biên bản giao hàng (bản in)";
 # bản KÝ chụp / scan lại nộp ở bước 🚚 Giao hàng (Đếm ngược / Tracking) -> loại "Biên bản giao hàng" (tab Theo PO chỉ tính bản ký).
@@ -16750,6 +16785,7 @@ for _ in _page_slot("Hóa đơn & Chứng từ"):
         doc_filter=doc_filter,
         doc_folder=doc_folder,
         doc_get=doc_get,
+        drive_context=(get_drive_service, ROOT_FOLDER_ID, drive_q),
         doc_link_po=doc_link_po,
         doc_move=doc_move,
         doc_purge=doc_purge,
