@@ -15971,11 +15971,15 @@ def po_follow_groups(rows, today=None):
                                    else "Cần giao" if pending else "Đã giao")))
     return result
 
-def render_delivery_batch_preview(rows):
+def render_delivery_batch_preview(rows, selected=None, preselected_ids=()):
     """One delivery workflow for a single or multiple customer POs."""
     from delivery_batch import plan, remaining, prepare
+    import hashlib
     import uuid
-    if table_has_col("crm_delivery_batches", "id"):
+    scope = "all" if selected is None else hashlib.sha256(repr(tuple(selected[:2])).encode()).hexdigest()[:16]
+    def key(name):
+        return name if selected is None else f"{name}_{scope}"
+    if selected is None and table_has_col("crm_delivery_batches", "id"):
         with st.expander("📚 Lịch sử đợt giao hàng", expanded=False):
             batches = fetch_all_rows("crm_delivery_batches")
             if CURRENT_USER.get('role') == 'Sales':
@@ -16002,27 +16006,37 @@ def render_delivery_batch_preview(rows):
                                 if not isinstance(result,dict) or not result.get('ok'): raise ValueError('Không xác minh được kết quả hoàn tác')
                                 clear_data_cache();st.session_state['_pf_msg']='Đã hoàn tác đợt giao';st.rerun()
                             except Exception as e: st.error(f'Chưa hoàn tác: {str(e)[:300]}')
-    with st.expander("🚚 Tạo đợt giao hàng", expanded=False):
-        ihint(st, "Chọn khách hàng → tick item từ một hoặc nhiều PO → nhập SL giao thực tế.")
+    with (st.expander("🚚 Giao hàng (một hoặc nhiều PO)", expanded=False) if selected is None else st.container()):
+        ihint(st, "Nhập số lượng giao thực tế. Giao ít hơn số còn phải giao sẽ tự ghi giao một phần; chỉ xác nhận sau khi hàng đã giao.")
         mine = globals().get("MY_CUSTOMERS") or []
         sales = CURRENT_USER.get("role") == "Sales"
         open_lines = [r for r in rows if safe_str(r.get("status")) != "delivered" and safe_str(r.get("po_no"))
                       and safe_str(r.get("customer")) and (not sales or any(safe_str(c).strip().casefold() == safe_str(r.get("customer")).strip().casefold() for c in mine))]
-        customers = sorted(set(safe_str(r["customer"]).strip() for r in open_lines))
-        if not customers:
-            st.caption("Không có PO chờ giao.")
-            return
-        cus = st.selectbox("Khách hàng", [""] + customers, key="batch_preview_customer")
-        if not cus: return
-        chosen = [r for r in open_lines if safe_str(r["customer"]).strip() == cus]
+        if selected is not None:
+            cus, po = selected[:2]
+            chosen = [r for r in open_lines if safe_str(r["customer"]).strip() == cus and po_key(r["po_no"]) == po_key(po)]
+        else:
+            customers = sorted(set(safe_str(r["customer"]).strip() for r in open_lines))
+            if not customers:
+                st.caption("Không có PO chờ giao.")
+                return
+            cus = st.selectbox("Khách hàng", [""] + customers, key=key("batch_preview_customer"))
+            if not cus: return
+            chosen = [r for r in open_lines if safe_str(r["customer"]).strip() == cus]
         try:
-            table = pd.DataFrame([{"ID": r["id"], "Chọn": False, "PO": r["po_no"], "Mã": safe_str(r.get("item_code")),
-                                   "Tên": safe_str(r.get("item_name")), "SL còn": float(remaining(r)), "SL giao": 0.0}
+            marked = set(preselected_ids) or ({r["id"] for r in chosen} if selected is not None else set())
+            table = pd.DataFrame([{"ID": r["id"], "Chọn": r["id"] in marked, "PO": r["po_no"], "Mã": safe_str(r.get("item_code")),
+                                   "Tên": safe_str(r.get("item_name")), "SL còn": float(remaining(r)),
+                                   "SL giao": float(remaining(r)) if r["id"] in marked else 0.0}
                                   for r in chosen if remaining(r) > 0])
         except ValueError as e:
             st.error(str(e)); return
-        if table.empty: return
-        edited = st.data_editor(table, key="batch_preview_lines_" + cus, hide_index=True, width="stretch",
+        if table.empty:
+            st.caption("Không có dòng còn phải giao cho PO này.")
+            return
+        quantities = tuple(zip(table["ID"], table["SL còn"], table["Chọn"]))
+        revision = hashlib.sha256(repr(quantities).encode()).hexdigest()[:12]
+        edited = st.data_editor(table, key=key("batch_preview_lines_" + cus + "_" + revision), hide_index=True, width="stretch",
                                 disabled=["ID","PO","Mã","Tên","SL còn"],
                                 column_config={"ID": None, "Chọn": st.column_config.CheckboxColumn("Chọn"),
                                                "SL giao": st.column_config.NumberColumn("SL giao", min_value=0.0)})
@@ -16039,21 +16053,34 @@ def render_delivery_batch_preview(rows):
                                    for r in lines]), hide_index=True, width="stretch")
         if not table_has_col("crm_po_follow", "delivered_qty") or not table_has_col("crm_delivery_batches", "id"):
             st.info("Chưa cài đặt bộ giao hàng giao dịch nguyên tử; chỉ xem trước."); return
+        if any(not safe_str(r.get("item_code")).strip() for r in lines):
+            st.error("Dòng giao thiếu mã hàng: chưa ghi giao vì không thể trừ đúng tồn kho. Bổ sung mã hàng trên PO rồi thử lại.")
+            return
         positions = sorted({r['po_no'] for r in lines})
-        day = st.date_input("Ngày giao", value=vn_now().date(), max_value=vn_now().date(), format="DD/MM/YYYY", key="batch_delivery_day")
-        proofs = st.file_uploader("Biên bản giao đã ký / bằng chứng giao hàng *", accept_multiple_files=True, key="batch_delivery_proofs")
-        urgent = urgent_box(positions, "batch_delivery_urgent")
-        qc_ok = qc_confirm(positions, "batch_delivery_qc")
+        day = st.date_input("Ngày giao", value=vn_now().date(), max_value=vn_now().date(), format="DD/MM/YYYY", key=key("batch_delivery_day"))
+        proofs = st.file_uploader("Biên bản giao đã ký / bằng chứng giao hàng *", accept_multiple_files=True, key=key("batch_delivery_proofs"))
+        urgent = urgent_box(positions, key("batch_delivery_urgent"))
+        qc_ok = qc_confirm(positions, key("batch_delivery_qc"))
         import erp_stock
         try:
             bal, kf = stock_now()
             level, short = erp_stock.issue_check(bal,[dict(customer=cus,item_code=r['item_code'],qty=float(r['qty'])) for r in lines],kf,stock_setting_mode())
         except Exception:
             st.error("Không xác minh được tồn kho; chưa giao hàng."); return
+        totals = {}
+        for line in lines:
+            item = kf(line["item_code"], cus)
+            if not item:
+                st.error("Không xác định được mã kho; chưa ghi giao.")
+                return
+            totals[item] = totals.get(item, 0.0) + float(line["qty"])
+        st.dataframe(pd.DataFrame([{"Mã tồn kho": item, "Tồn hiện tại": to_float(bal.get(item, {}).get("qty")),
+                                    "Xuất đợt này": qty, "Tồn dự kiến sau giao": to_float(bal.get(item, {}).get("qty")) - qty}
+                                   for item, qty in totals.items()]), hide_index=True, width="stretch")
         if short:
             (st.error if level == 'block' else st.warning)("Số lượng giao vượt tồn kho. Kiểm tra trước khi xác nhận.")
             st.dataframe(pd.DataFrame(short), hide_index=True, width="stretch")
-        if st.button("Xác nhận giao hàng", type="primary", key="batch_delivery_confirm", disabled=not proofs or not qc_ok or level=='block'):
+        if st.button("Xác nhận giao hàng", type="primary", key=key("batch_delivery_confirm"), disabled=not proofs or not qc_ok or level=='block'):
             token = st.query_params.get("s")
             if not token: st.error("Phiên đăng nhập chưa hợp lệ. Đăng nhập lại."); return
             actor = CURRENT_USER['username']
@@ -16388,76 +16415,10 @@ def render_po_follow():
         if st.toggle("🖨 In biên bản giao hàng · Print Preview", key=f"pf_print_open_{st.session_state.get('pf_ver', 0)}"):
             render_po_print_preview(selected, sel or show)
         def _deliver():
-            with st.popover(f"🚚 Giao hàng ({len(sel)})", help="Chốt đã giao – xóa trạng thái cảnh báo của đơn"):
-                whole = st.checkbox("Tôi muốn giao TẤT CẢ mặt hàng của PO này (không chỉ dòng đã chọn)", value=False,
-                                    key="pf_whole", help="Mặc định chỉ giao những mặt hàng đã tick. Chọn mục này chỉ khi đã kiểm đủ hàng trong PO.")
-                urgent = urgent_box([r.get("po_no") for r in sel], "pf_urgent")
-                dd = st.date_input("Ngày giao", value=today, format="DD/MM/YYYY", key="pf_dd")
-                proofs = st.file_uploader("📎 Bằng chứng giao hàng * (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
-                                          accept_multiple_files=True, key="pf_proof")
-                def _confirm():
-                    if table_has_col("crm_delivery_batches", "id"):
-                        st.error("Dùng Tạo đợt giao hàng ở Đếm ngược giao hàng để xác nhận theo số lượng và cập nhật liên động."); return
-                    targets = sel
-                    if whole:
-                        keys = {(safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in sel if safe_str(r.get("po_no"))}
-                        targets = sel + [r for r in rows if (safe_str(r.get("po_no")), safe_str(r.get("customer"))) in keys and r not in sel]
-                    targets = [r for r in targets if safe_str(r.get("status")) != "delivered"]
-                    if not proofs: st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chốt giao."); return
-                    if stock_issue_guard([r.get("po_no") for r in targets]): return   # T10: chế độ CHẶN xuất vượt tồn
-                    folder, _img, names = {}, "", []
-                    for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets):
-                        folder[po], _img, names = upload_proof(po, proofs)
-                    if not all(folder.values()):
-                        st.error("☁️ Chưa lưu được bằng chứng lên Google Drive – CHƯA chốt giao. Kiểm tra kết nối Drive rồi thử lại."); return
-                    for cus in dict.fromkeys(safe_str(r.get("customer")) for r in targets):        # bằng chứng -> kho chứng từ (Biên bản giao hàng)
-                        _pos = [r.get("po_no") for r in targets if safe_str(r.get("customer")) == cus]
-                        _ok, _err = doc_link_po(_pos, proofs, "Biên bản giao hàng", cus, doc_date=dd,
-                                                amount=sum(to_float(r.get("amount")) for r in targets if safe_str(r.get("customer")) == cus))
-                        if _err: st.session_state["_pf_doc_err"] = f"⚠️ Đã chốt giao nhưng {_err}. Vào Hóa đơn & Chứng từ thêm tay."
-                    n_late = 0
-                    for r in targets:
-                        dl = parse_po_date(r.get("deadline")); late = max(0, (dd - dl).days) if dl else 0
-                        n_late += late > 0
-                        db_update("crm_po_follow", {"status": "delivered", "delivered_date": dd.isoformat(), "late_days": late,
-                                                    "delivered_by": CURRENT_USER["username"], "proof_folder": folder[safe_str(r.get("po_no"))],
-                                                    "proof_files": ", ".join(names)}, "id", r.get("id"))
-                    # Giao xong -> phiếu 'Đợi xuất hóa đơn' (cuối tháng xuất HĐ ở Hóa đơn & Chứng từ › Thanh toán)
-                    _dlv, _pays = [(r.get("po_no"), r.get("customer"), dd.strftime("%d/%m/%Y"), r.get("amount")) for r in targets], fetch_all_rows("crm_payments")
-                    new_inv = invoice_rows_needed(_dlv, _pays, urgent)
-                    if new_inv: db_insert("crm_payments", new_inv)
-                    for pid, pay in invoice_rows_topup(_dlv, _pays, urgent): db_update("crm_payments", pay, "id", pid)   # giao 1 phần trước đó
-                    for po in dict.fromkeys(safe_str(r.get("po_no")) for r in targets): tracking_mark_delivered(po, dd, folder.get(po, ""))
-                    for (po, cus) in dict.fromkeys((safe_str(r.get("po_no")), safe_str(r.get("customer"))) for r in targets):
-                        n = sum(1 for r in targets if safe_str(r.get("po_no")) == po)
-                        tg_event(f"deliver:{cus}:{po}", f"✅ Đã giao PO <b>{tg_esc(po)}</b> · {tg_esc(cus)} · {n} mặt hàng · {dd:%d/%m} · 📎 {len(names)} file → "
-                                 + ("⚡ giao gấp, chờ hàng NK về bù HĐ" if urgent else "chờ xuất HĐ"), "po")
-                    st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1
-                    _close_pf_detail()
-                    st.session_state["_pf_msg"] = (f"Đã chốt giao {len(targets)} dòng" + (f" – {n_late} dòng giao TRỄ" if n_late else " – đúng hạn")
-                                                   + f" · lưu {len(names)} file bằng chứng" + (f" · tạo {len(new_inv)} phiếu chờ xuất hoá đơn" if new_inv else "")
-                                                   + (" · ⚡ giao gấp: HĐ bù khi hàng NK về" if urgent else ""))
-                    st.rerun()
-                _qc_ok = qc_confirm([r.get("po_no") for r in sel], "pf_qc_override")
-                if st.button("Xác nhận đã giao", key="btn_pf_deliver", type="primary", disabled=not _qc_ok): _confirm()
-            if can("danger") and any(safe_str(r.get("status")) == "delivered" for r in sel) and st.button("↩️ Bỏ đã giao", key="btn_pf_undo",
-                                                                                         help="Đánh dấu nhầm -> trở lại đang chờ giao"):
-                if table_has_col("crm_delivery_batches", "id"):
-                    st.error("Đợt giao đã ghi sổ phải được hoàn tác theo mã đợt; không được sửa trạng thái riêng lẻ."); return
-                for r in sel:
-                    db_update("crm_po_follow", {"status": "open", "delivered_date": "", "late_days": 0}, "id", r.get("id"))
-                _undo = {po_key(r.get("po_no")) for r in sel}           # phiếu chờ HĐ tạo nhầm (chưa xuất HĐ) -> gỡ
-                _left = {}                                               # PO còn dòng khác đã giao -> giữ phiếu, trừ tiền
-                for r in fetch_all_rows("crm_po_follow"):
-                    if po_key(r.get("po_no")) in _undo and safe_str(r.get("status")) == "delivered":
-                        _left[po_key(r.get("po_no"))] = _left.get(po_key(r.get("po_no")), 0.0) + to_float(r.get("amount"))
-                _ids = []
-                for p in fetch_all_rows("crm_payments"):
-                    if po_key(p.get("po_no")) not in _undo or safe_str(p.get("payment_status")) != INVOICE_WAIT: continue
-                    if po_key(p.get("po_no")) in _left: db_update("crm_payments", {"amount": _left[po_key(p.get("po_no"))]}, "id", p.get("id"))
-                    else: _ids.append(p.get("id"))
-                if _ids: supabase.table("crm_payments").delete().in_("id", _ids).execute()
-                st.session_state["pf_ver"] = st.session_state.get("pf_ver", 0) + 1; st.rerun()
+            with st.popover("🚚 Giao hàng", help="Một luồng cho giao đủ và giao một phần"):
+                render_delivery_batch_preview(show, selected=selected, preselected_ids=sel_ids)
+            if can("danger") and any(safe_str(r.get("status")) in ("delivered", "partial") for r in sel):
+                st.caption("Hoàn tác theo mã đợt trong Lịch sử đợt giao hàng.")
         def _del():
             ids = [r.get("id") for r in sel if r.get("id") is not None]
             if ids: supabase.table("crm_po_follow").delete().in_("id", ids).execute()
@@ -16537,6 +16498,7 @@ for _ in _page_slot("Tracking"):
         qc_confirm=qc_confirm,
         render_bbgh=render_bbgh,
         render_customs_decl=render_customs_decl,
+        render_delivery_batch_preview=render_delivery_batch_preview,
         render_po_follow=render_po_follow,
         render_po_follow_sync=render_po_follow_sync,
         po_follow_groups=po_follow_groups,
