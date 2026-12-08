@@ -16238,7 +16238,7 @@ def render_po_follow():
 
         sel_ids = [rec.get("id") for rec in ed.to_dict("records") if is_true(rec.get("Chọn"))]
         sel = [by_id[i] for i in sel_ids if i in by_id]
-        with st.expander("🖨 In biên bản giao hàng · Print Preview", expanded=False):
+        if st.toggle("🖨 In biên bản giao hàng · Print Preview", key=f"pf_print_open_{st.session_state.get('pf_ver', 0)}"):
             render_po_print_preview(selected, sel or show)
         def _deliver():
             with st.popover(f"🚚 Giao hàng ({len(sel)})", help="Chốt đã giao – xóa trạng thái cảnh báo của đơn"):
