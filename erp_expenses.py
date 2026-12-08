@@ -421,7 +421,8 @@ def _cus_pos(customers, pos, hist, saved):
 def _money_cfg(st, cols):
     return {c: st.column_config.NumberColumn(c, format='accounting', step=1) for c in cols}
 
-def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None, match=None, hq_rates=None, settle=None):
+def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=False, customers=None, pos=None, match=None, hq_rates=None, settle=None, *,
+           entry_hub, hub_go, page_head):
     import io
     import base64
     from crm_action_hub import set_view, show_hub, data_hub, data_detail_head, data_surface
@@ -435,20 +436,24 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         if match:
             cards.append(("monthly_actual", "Thực chi & ghi nhận tháng", False))
     cards.extend([("incurred", "Sổ chi phí phát sinh", False), ("input", "Nhập chi phí", False)])
-    mode = state.setdefault("expenses_view_mode", "hub")
-    if state.pop("_cm_stay", False) or (match and match.get("focus")):
-        mode = "monthly_actual"
-    if state.pop("_exp_sup_stay", False):
-        mode = "pay_supplier"
     allowed = {card[0] for card in cards}
-    mode = state.expenses_view_mode = mode if mode in allowed else "hub"
-    if mode != "hub":
-        data_detail_head(st,"expenses_view_mode",next((label for view,label,_ in cards if view==mode),"Chi phí"),"expenses_back_to_hub")
-    # Quy tắc bố cục (docs/QUY_TAC_BO_CUC.md): tiêu đề 1 hàng (chữ giải thích vào ⓘ) → 1 thanh hành động: TRÁI = Năm · Lọc khách
-    st.markdown('<div class="crm-sec crm-page"><span class="crm-eyebrow">TÀI CHÍNH · CHI PHÍ</span><h2>Chi phí <span class="crm-help" title="'
-                'Tổng chi phí phải trả = chi phí chuẩn từng PO (mua NCC, GAP, End user, Buyer, quản lý…) + chi phí phát sinh trong sổ. '
-                'Net Profit = Doanh thu − Tổng chi phí. Thẻ: Chi phí theo khách hàng · Thực chi & ghi nhận tháng · Sổ chi phí phát sinh · Nhập chi phí.">ⓘ</span></h2></div>',
-                unsafe_allow_html=True)
+    labels = {view: label for view, label, _ in cards}
+    scope_tiles = (
+        ("by_po_ledger", "📦", "Theo PO", FOR_PO),
+        ("by_customer_ledger", "👥", "Theo khách", FOR_CUS),
+        ("company_ledger", "🏢", "Chung công ty", FOR_CO),
+    )
+    labels.update({view: label for view, _, label, _ in scope_tiles})
+    if "monthly_actual" in allowed and (state.pop("_cm_stay", False) or (match and match.get("focus"))):
+        hub_go("chi_phi", "monthly_actual")
+    if state.pop("_exp_sup_stay", False) and "pay_supplier" in allowed:
+        hub_go("chi_phi", "pay_supplier")
+
+    def _go_input(excel=False):
+        hub_go("chi_phi", "input")
+        if excel:
+            state["expense_mode"] = "Nhập Excel"
+
     try: saved = read_rows(client)
     except Exception:
         st.error('Chưa đọc được sổ chi phí. Vui lòng làm mới và kiểm tra kết nối; lợi nhuận chưa thể chốt khi thiếu sổ chi phí.')
@@ -458,21 +463,67 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
     names = sorted({str(r.get('customer') or '').strip() for r in list(saved) + hist} - {''}, key=str.casefold)
     years = sorted({str(r.get('expense_date') or '')[:4] for r in saved} | {str(h.get('date') or '')[:4] for h in hist}
                    - {''}, reverse=True)
-    # 22/11 anh Alex: đang xem chi tiết 1 khách / PO / NCC thì ẩn hết mục khác (bộ lọc, thẻ số, cảnh báo, hàng thẻ). Widget vẫn vẽ -> giữ key/state.
-    _focus = mode != 'hub' and any(v is not None for k, v in st.session_state.items() if isinstance(k, str) and k.endswith('__pick') and k.startswith(('expense_', 'exp_sup_tbl', 'cm_')))
-    if _focus: st.markdown('<style>.st-key-crm_bar_chi_phi,.st-key-exp_kpis,.st-key-exp_tabs [data-baseweb="tab-list"],.st-key-exp_tabs [data-baseweb="tab-border"],'
-                           '.st-key-expense_show_table{display:none!important}</style>', unsafe_allow_html=True)
-    for widget in ("expense_cus_on", "expense_cus", "expense_mode"):
+    for widget in ("expense_cus_on", "expense_cus", "expense_mode", "expense_year"):   # giữ lọc khi quay về màn lối vào (widget không vẽ)
         if widget in state:
             state[widget] = state[widget]
-    st.html('<style>.st-key-crm_bar_chi_phi,.st-key-exp_kpis{background:var(--crm-glass-solid)!important;padding:8px!important;}</style>')
-    with st.container(key='crm_bar_chi_phi', border=True, horizontal=True, vertical_alignment='center', gap='small'):
-        with st.container(key='crm_barl_chi_phi', horizontal=True, vertical_alignment='center', gap='small', width='content'):
+    tiles = [dict(id=view, icon=icon, label=label, count=sum(cost_level(r) == level for r in saved))
+             for view, icon, label, level in scope_tiles]
+    for view, icon, label, hint in (
+        ("by_customer", "📊", "Lãi theo khách", "Doanh thu, chi phí và lãi"),
+        ("pay_supplier", "🏭", "Trả NCC thực tế", "Ghi tiền đã trả và chứng từ"),
+        ("monthly_actual", "💸", "Thực chi theo tháng", "Tiền đã thu và chi"),
+    ):
+        if view in allowed:
+            tiles.append(dict(id=view, icon=icon, label=label, hint=hint,
+                              count=len(names) if view == "by_customer" else None))
+    latest = sorted(saved, key=lambda r: (str(r.get("expense_date") or ""), str(r.get("id"))), reverse=True)[:5]
+    if latest:
+        # The recent tile opens the complete ledger, including all scope levels.
+        tiles.append(dict(id="incurred", icon="📒", label="Gần đây", hint="Mở sổ chi phí phát sinh", count=len(latest)))
+    else:
+        tiles.append(dict(id="incurred", icon="📒", label=labels["incurred"], count=0))
+    view = entry_hub("chi_phi", "TÀI CHÍNH", "Chi phí",
+                     new=dict(label="Thêm chi phí", id="input"), tiles=tiles)
+    mode = state["expenses_view_mode"] = ("incurred" if view in {t[0] for t in scope_tiles} else view) or "hub"
+    if view is None:
+        return
+    _left, _right = page_head("TÀI CHÍNH · CHI PHÍ", labels[view], key="expenses_workspace",
+                              back="chi_phi", both=True)
+    if mode == "input":
+        with _left, st.container(key="subtab_expense_input", width="content"):
+            entry_mode = st.radio("Cách nhập", ["Nhập tay", "Nhập Excel"], horizontal=True,
+                                  key="expense_mode", label_visibility="collapsed")
+        _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, all_names, po_map,
+                     mode=entry_mode)
+        return
+    # 22/11 anh Alex: đang xem chi tiết 1 khách / PO / NCC thì ẩn hết mục khác (bộ lọc, thẻ số, cảnh báo, hàng thẻ). Widget vẫn vẽ -> giữ key/state.
+    focus_prefix = {"by_customer": "expense_cus_tbl", "pay_supplier": "exp_sup_tbl_",
+                    "monthly_actual": "cm_", "incurred": f"expense_ledger_{view}"}.get(mode, "")
+    _focus = bool(focus_prefix) and any(k.startswith(focus_prefix) and k.endswith('__pick') and v is not None
+                                        for k, v in st.session_state.items() if isinstance(k, str))
+    if _focus: st.markdown('<style>.st-key-crm_bar_chi_phi,.st-key-exp_kpis,.st-key-exp_tabs [data-baseweb="tab-list"],.st-key-exp_tabs [data-baseweb="tab-border"],'
+                           '.st-key-expense_show_table{display:none!important}</style>', unsafe_allow_html=True)
+    # 05/12 T4: 3 thẻ số to -> 1 dải số gọn (chỉ CSS, số liệu giữ nguyên)
+    st.html('<style>.st-key-exp_kpis{background:var(--crm-glass-solid)!important;padding:6px 12px!important;border-radius:10px!important}'
+            '.st-key-exp_kpis [data-testid=stMetric]{padding:2px 4px!important;min-height:0!important}'
+            '.st-key-exp_kpis [data-testid=stMetricLabel]{font-size:11.5px!important}'
+            '.st-key-exp_kpis [data-testid=stMetricValue]{font-size:16px!important;line-height:1.25!important}'
+            '.st-key-exp_kpis [data-testid=stMetricDelta]{font-size:11px!important}'
+            '.st-key-crm_bar_chi_phi{flex-wrap:nowrap!important}</style>')
+    with _left:
+        with st.container(key='crm_bar_chi_phi', horizontal=True, vertical_alignment='center', gap='small', width='content'):
             year = st.selectbox('Năm', ['Tất cả'] + [y for y in years if y.isdigit()], key='expense_year', label_visibility='collapsed',
-                                format_func=lambda y: f'Năm: {y}', width=150)
-            show = mode != 'hub' and st.toggle('Lọc khách hàng', key='expense_cus_on', help='Bật để chọn khách; tắt = toàn công ty', width='content')
-            customers_pick = st.multiselect('Khách hàng', names, key='expense_cus', placeholder='Chọn hoặc gõ tên khách…',
-                                            label_visibility='collapsed', width=360) if show else []
+                                format_func=lambda y: 'Mọi năm' if y == 'Tất cả' else f'Năm: {y}', width=130)
+            _cp = state.get('expense_cus') or []
+            with st.popover('Khách: ' + ('Toàn công ty' if not state.get('expense_cus_on') or not _cp else (_cp[0] + (f' +{len(_cp) - 1}' if len(_cp) > 1 else ''))),
+                            help='Lọc khách hàng; tắt = toàn công ty'):
+                show = st.toggle('Lọc khách hàng', key='expense_cus_on', help='Bật để chọn khách; tắt = toàn công ty', width='content')
+                customers_pick = st.multiselect('Khách hàng', names, key='expense_cus', placeholder='Chọn hoặc gõ tên khách…',
+                                                label_visibility='collapsed', width=320) if show else []
+    with _right:
+        with st.popover('⋯', help='Nhập chi phí từ Excel'):
+            st.button('📥 Nhập chi phí từ Excel', key='exp_more_excel', on_click=_go_input, args=(True,), width='stretch')
+        st.button('＋ Thêm chi phí', key='exp_add_top', type='primary', on_click=_go_input)
     year = None if year == 'Tất cả' else year
     key = lambda v: str(v or '').strip().casefold()
     filtered = [r for r in saved if (not customers_pick or key(r['customer']) in {key(c) for c in customers_pick})
@@ -507,10 +558,6 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
                 with st.expander('Cách tính tổng chi phí → Net Profit', expanded=False):
                     st.dataframe(pd.DataFrame([{'Khoản': l, 'Số tiền (VND)': float(v), 'Đọc là': money_short(v), 'Nguồn': n} for l, v, n in lines if v or l in STANDARD or l in ('TỔNG CHI PHÍ PHẢI TRẢ', 'NET PROFIT (giá khai HQ)', 'Net Profit lý thuyết')]),
                                  hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền (VND)']))
-    if mode == "hub":
-        data_hub(st,"expenses_view_mode","Chi phí",cards,
-                 count=f"{len(filtered)} khoản chi trong kỳ")
-        return
     if mode == "pay_supplier":
         _settle_tab(st, pd, settle, today, customers_pick)
     elif mode == "monthly_actual":
@@ -526,22 +573,103 @@ def render(st, pd, client, insert, refresh, user, today, hist=None, can_profit=F
         _cost_drill(st, pd, rep['po_rows'], [r for r in saved if not customers_pick or key(r['customer']) in {key(c) for c in customers_pick}],
                     year, ctx, rep['ship_delta'], show_company=not customers_pick, comm=rep['comm_po'])
     elif mode == "incurred":
+        scope = next((level for tile, _, _, level in scope_tiles if tile == view), None)
+        if scope:
+            filtered = [r for r in filtered if cost_level(r) == scope]
         totals, _ = summarize(filtered)
         st.caption(f"Trong sổ: {_vnd(sum(totals.values()))} VND · Chi bổ sung {_vnd(totals[ADDITIONAL])} · Chờ đối soát {_vnd(totals[PENDING])} · "
                    f"Đã trong giá vốn PO {_vnd(totals[INCLUDED])} · Vận chuyển thực tế {_vnd(totals[ACTUAL_SHIP])}")
-        if filtered:
-            _ledger_by_customer(st, pd, filtered)
-            _saved_panel(st, pd, client, refresh, user, filtered, base64)
-        else: st.caption('Chưa có khoản chi trong bộ lọc này. Bấm thẻ "Nhập chi phí" để thêm.')
-    elif mode == "input":
-        if can_profit and settle and settle.get('pos'): ihint(st, f'Trả tiền thực tế cho NCC (từng nhà, kèm bill): thẻ **{SUP_TAB}** – ghi thẳng sổ Trả NCC, không nhập ở đây.')
-        _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, all_names, po_map)
+        if not filtered:
+            st.caption("Chưa có khoản chi trong bộ lọc này.")
+            return
+        frame = pd.DataFrame(display_rows(filtered))
+        ordered = ("PO khách", "Ngày chi", "Tên khách hàng", "Chi tiết", "Tổng chi phí",
+                   "Hạch toán", "Phân loại", "Nhóm khoản chi", "Số lượng", "Số tiền",
+                   "Tham chiếu PO/bill", "Có ảnh bill")
+        frame = frame.reindex(columns=[name for name in ordered if name in frame])
+        preview = tuple(name for name in (
+            "PO khách", "Ngày chi", "Tên khách hàng", "Chi tiết", "Phân loại", "Hạch toán",
+            "Số lượng", "Số tiền", "Tổng chi phí", "Tham chiếu PO/bill",
+        ) if name in frame)
+        with st.container(key="expense_scope_grid"):
+            index, detail = record_workspace(
+                st, frame, [r["id"] for r in filtered], f"expense_ledger_{view}",
+                back="Danh sách khoản chi", preview=preview, height=665,
+                cfg=_money_cfg(st, ["Số tiền", "Tổng chi phí"]),
+            )
+        if detail is not None:
+            with detail:
+                _saved_panel(st, pd, client, refresh, user, filtered[index], base64)
 
 DRILL_COST = ['Tiền mua NCC', 'End user', 'Buyer', 'Quản lý', 'GAP', 'Thuế NK', 'VAT NK', 'Vận chuyển tạm tính']
 ITEM_COLS = [('Item code', 'Mã hàng'), ('Item name', 'Tên hàng'), ("Q'ty", 'SL'), ('Total price(VND)', 'Trị giá bán'), ('Profit(VND)', 'Lãi'),
              ('Total buying price(VND)', 'Tiền mua NCC'), ('End user(%)', 'End user'), ('Buyer(%)', 'Buyer'), ('Management fee(%)', 'Quản lý'),
              ('GAP', 'GAP'), ('Import tax(%)', 'Thuế NK'), ('VAT', 'VAT NK'), ('Transportation', 'Vận chuyển tạm tính'),
              ('Payback(%)', 'Hoàn lại (payback)')]
+
+def record_workspace(st, frame, ids, key, *, back, preview, cfg=None, state_key=None, initial=None,
+                     on_back=None, height=520):
+    """Show a full list or one selected record with its detail container on the right."""
+    from html import escape
+    from numbers import Real
+
+    ids = tuple(ids)
+    state = st.session_state
+    state_key = state_key or f"{key}__pick"
+    revision = f"{key}__revision"
+    picked = state.get(state_key, initial)
+    cfg = cfg or {}
+    if picked not in ids:
+        state.pop(state_key, None)
+        signature = hashlib.sha256(repr(ids).encode("utf-8")).hexdigest()[:16]
+        widget = f"{key}_records_{signature}_{state.get(revision, 0)}"
+
+        def select():
+            selection = state[widget].selection
+            position = selection.cells[0][0] if selection.cells else next(iter(selection.rows), None)
+            state[state_key] = ids[position] if position is not None and 0 <= position < len(ids) else None
+
+        st.dataframe(frame, key=widget, on_select=select, selection_mode=("single-row", "single-cell"),
+                     hide_index=True, width="stretch", height=height, row_height=35, column_config=cfg)
+        return None, None
+
+    index = ids.index(picked)
+
+    def clear():
+        state[state_key] = None
+        state[revision] = state.get(revision, 0) + 1
+        if on_back:
+            on_back()
+
+    with st.container(key=f"{key}_workspace"):
+        summary, detail = st.columns(2, gap="medium")
+        with summary.container(key=f"{key}_selected", border=True):
+            st.button(f"← {back} (Esc)", key=f"{key}__esc", on_click=clear)
+            row = frame.iloc[index]
+            fields = []
+            for name in preview:
+                value = row[name]
+                if value is None or str(value).strip().casefold() in ("", "nan", "nat", "<na>"):
+                    label = "—"
+                elif isinstance(value, Real):
+                    label = f"{value:,.2f}".rstrip("0").rstrip(".")
+                else:
+                    label = str(value)
+                fields.append(f"<dt>{escape(name)}</dt><dd>{escape(label)}</dd>")
+            st.html("""<style>
+                .st-key-apl_expense_readable [class*="_workspace"]
+                    :is([class*="_selected"],[class*="_detail"])[data-testid="stVerticalBlock"] {
+                    background:var(--crm-glass-solid,#192234)!important;
+                    border-radius:12px;
+                }
+                .erp-record-summary {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);
+                    gap:8px 12px;margin:4px 0;font-size:13px;line-height:1.4}
+                .erp-record-summary dt {color:#aebed0}
+                .erp-record-summary dd {margin:0;overflow-wrap:anywhere;font-weight:600}
+                </style><dl class="erp-record-summary">""" + "".join(fields) + "</dl>")
+        _esc_hook(st)
+        return index, detail.container(key=f"{key}_detail", border=True)
+
 
 def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False):
     """Tick 1 dòng -> bảng chỉ còn đúng dòng đó, dòng khác ẩn hết; bỏ tick (hoặc ✖ Đóng) -> hiện lại cả bảng để chọn dòng khác (anh Alex 15/11).
@@ -571,16 +699,30 @@ def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False)
     return cur
 
 def _esc_hook(st):
-    """Phím Esc = bấm nút "Bỏ chọn" cuối cùng đang hiện (bảng con trong cùng). Gắn 1 lần vào trang, không gọi DB."""
+    """Esc dùng cùng nút quay lại của màn hiện tại, ưu tiên nút chi tiết."""
     import streamlit.components.v1 as components
-    # Script chạy trong trang chính (không phải iframe) để vẫn sống khi iframe bị bỏ ở lần vẽ sau.
-    components.html("""<script>const w = window.parent; if (!w.__crmEsc) { w.__crmEsc = 1; const s = w.document.createElement('script');
-      s.textContent = "document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; " +
-        "if (document.querySelector('[data-testid=stPopoverBody],[role=dialog],[data-baseweb=popover]')) return; " +   // 22/11: Esc đang đóng menu ⋯ / hộp chọn thì KHÔNG quay lại danh sách
-        "const t = document.activeElement; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return; " +
-        "const b = [...document.querySelectorAll('button')].filter(x => x.innerText.includes('(Esc)') && x.offsetParent); " +
-        "if (b.length) b[b.length - 1].click(); }, true);";
-      w.document.head.appendChild(s); }</script>""", height=0)
+    components.html(r"""<script>
+    const w = window.parent, d = w.document;
+    if (!w.__crmEsc) {
+        w.__crmEsc = true;
+        d.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return;
+            const visible = el => el.getClientRects().length && w.getComputedStyle(el).visibility === 'visible';
+            const overlays = '[data-testid="stPopoverBody"], [role="dialog"], [role="listbox"], [data-baseweb="popover"], .apl-q-open, .q-review-on';
+            if ([...d.querySelectorAll(overlays)].some(visible)) return;
+            if (d.activeElement?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')) return;
+            const buttons = [...d.querySelectorAll('[data-testid="stMain"] button')]
+                .filter(button => !button.disabled && visible(button));
+            const detail = buttons.filter(button => button.closest('[class*="st-key-pickv_"], [class*="__esc"], .st-key-prj_create_back, .st-key-close_panel_inv')
+                || /^(?:(?:←|✖).*\(Esc\)|← (?:Quay lại danh sách|Về tổng quan))/.test(button.textContent.trim()));
+            const back = detail.at(-1) || buttons.find(button => /^←/.test(button.textContent.trim()));
+            if (!back) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            back.click();
+        }, true);
+    }
+    </script>""", height=0)
 
 def _extra_by(expenses, year):
     """Chi bổ sung theo cấp: {(khách, PO): tiền}, {khách: tiền}, [dòng chung công ty]. Không gọi DB."""
@@ -654,13 +796,18 @@ def _cost_drill(st, pd, po_rows, expenses, year, ctx=None, ship_delta=Decimal(0)
         summary.sort(key=lambda kr: -kr[1]['Trị giá PO'])
         keys, summary = [k for k, _ in summary], [r for _, r in summary]
         money_cols = ['Trị giá PO', 'Tổng chi phí', 'Lãi', 'Chi phí riêng khách', 'Chi phát sinh PO'] + DRILL_COST
-        i = _picked(st, pd, pd.DataFrame(summary), 'expense_cus_tbl', money_cols,
-                    'Tick 1 khách: bảng chỉ còn khách đó + Chi phí PO, Chi phí khách hàng; bỏ tick hoặc Esc để chọn khách khác. Lãi = trị giá − chi phí PO − chi phí riêng khách.', back='Quay lại danh sách khách')   # 22/11 Master-Detail
+        i, right = record_workspace(
+            st, pd.DataFrame(summary), keys, "expense_cus_tbl", back="Danh sách khách",
+            preview=("Khách hàng", "Số PO", "Trị giá PO", "Tổng chi phí", "Lãi",
+                     "Chi phí riêng khách", "Chi phát sinh PO", "PO thiếu dữ liệu"), cfg=_money_cfg(st, money_cols),
+        )
         k = keys[i] if i is not None else None
         if st.session_state.get('_exp_cus_open') != k:   # bỏ tick / đổi khách -> bảng PO, item cũ ẩn hết, mở lại bắt đầu từ đầu
             for s in [s for s in st.session_state if str(s).startswith(('expense_po_tbl_', 'expense_po_q_'))]: del st.session_state[s]
             st.session_state['_exp_cus_open'] = k
-        if k is not None: _customer_panel(st, pd, names[k], summary[i], lines_of(k), groups[k], expenses, year, ctx)
+        if k is not None:
+            with right:
+                _customer_panel(st, pd, names[k], summary[i], lines_of(k), groups[k], expenses, year, ctx)
     else: st.caption('Chưa có PO hay chi phí khách trong bộ lọc này.')
     if show_company and not (summary and k is not None): _company_panel(st, pd, po_rows, expenses, co_rows, year, ctx, ship_delta)
 
@@ -668,12 +815,13 @@ def _customer_panel(st, pd, cus, row, lines, raw_rows, expenses, year, ctx):
     key = lambda v: str(v or '').strip().casefold()
     k = key(cus)
     money_cols = ['Trị giá PO', 'Tổng chi phí', 'Lãi', 'Chi phát sinh PO'] + DRILL_COST
-    with st.container(border=True):
+    with st.container():
         st.markdown(f"**{cus}** · {row['Số PO']} PO · trị giá {money(row['Trị giá PO'])} · tổng chi phí {money(row['Tổng chi phí'])} · "
                     f"**lãi khách {money(row['Lãi'])} VND**")
         with st.expander('📦 Chi phí PO', expanded=False):
             st.caption(f"Chi phí phát sinh theo đơn hàng: {money(row['Chi phát sinh PO'])} VND · chia xuống item theo tỉ lệ trị giá, trừ vào lãi PO.")
-            q = st.text_input('Tìm số PO', key=f'expense_po_q_{k}', placeholder='Gõ 1 phần số PO…').strip()
+            st.session_state.setdefault("_sb_cur", []).append(("Chi phí", "expense_po_ledger"))
+            q = str(st.session_state.get("gsearch", "") or "").strip() if st.session_state.get("_gsearch_page") == "Chi phí" else ""
             shown = [l for l in lines if key(q) in key(l['PO khách'])]
             j = None
             if not shown: st.caption('Không có PO khớp. PO mới: nhập ở ô "Thêm chi phí cho PO" bên dưới.')
@@ -681,15 +829,24 @@ def _customer_panel(st, pd, cus, row, lines, raw_rows, expenses, year, ctx):
                 df = pd.DataFrame([{c: l[c] for c in ['PO khách', 'Ngày'] + money_cols + ['Tình trạng']} for l in shown])
                 _st = (ctx or {}).get('settle')
                 if _st: df.insert(2, 'Đã trả NCC', [_st['pct'](cus, l['PO khách']) for l in shown])   # 21/11: % đọc từ sổ Trả NCC
-                j = _picked(st, pd, df, f'expense_po_tbl_{k}_{key(q)}', money_cols, 'Tick 1 PO để xem từng item và trả NCC; bỏ tick là ẩn.',
-                            cfg={'Đã trả NCC': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)} if _st else None, back='Quay lại danh sách PO')
+                cfg = _money_cfg(st, money_cols)
+                if _st:
+                    cfg['Đã trả NCC'] = st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)
+                j, right = record_workspace(
+                    st, df, [line["PO khách"] for line in shown], f"expense_po_tbl_{k}_{key(q)}",
+                    back="Danh sách PO", preview=tuple(c for c in ("PO khách", "Ngày", "Tình trạng", "Trị giá PO",
+                        "Tổng chi phí", "Lãi", "Chi phát sinh PO", "Đã trả NCC") if c in df), cfg=cfg,
+                )
                 if j is not None:
-                    _po_items(st, pd, shown[j], raw_rows)
-                    if ctx: _comm_edit(st, cus, shown[j], expenses, ctx)
-                    if ctx and ctx.get('settle'): _supplier_settle(st, pd, cus, shown[j]['PO khách'], ctx['settle'], ctx['args'][4])
+                    with right:
+                        _po_items(st, pd, shown[j], raw_rows)
+                        if ctx: _comm_edit(st, cus, shown[j], expenses, ctx)
+                        if ctx and ctx.get('settle'): _supplier_settle(st, pd, cus, shown[j]['PO khách'], ctx['settle'], ctx['args'][4])
             if ctx and j is None:   # 22/11 Single-Task: đang mở 1 PO thì ẩn ô thêm mới
                 with st.popover('➕ Thêm chi phí cho PO', help='Chọn PO có sẵn hoặc gõ số PO mới'):   # 22/11 Progressive Disclosure
                     _manual_entry(st, *ctx['args'], ctx['customers'], ctx['pos'], key, level=FOR_PO, fixed_cus=cus, prefix=f'exp_po_{k}')
+        if j is not None:
+            return
         with st.expander('👤 Chi phí khách hàng', expanded=False):
             st.caption(f"Chi phí riêng khách (không gắn PO): {money(row['Chi phí riêng khách'])} VND · trừ vào lãi khách.")
             own = [r for r in expenses if key(r['customer']) == k and cost_level(r) == FOR_CUS and (not year or str(r['expense_date'])[:4] == str(year))]
@@ -749,23 +906,6 @@ def _num_or_none(v):
     n = _money(v)
     return float(n) if n is not None else None
 
-def _ledger_by_customer(st, pd, filtered):
-    """Sổ chi phí phát sinh: 1 bảng tổng theo khách -> bấm khách xem từng khoản chi (không liệt kê dài mọi khách)."""
-    groups = {}
-    for r in filtered: groups.setdefault(r['customer'], []).append(r)
-    summary = []
-    for cus, rs in groups.items():
-        t = {s: sum((number(r['amount']) for r in rs if r['scope'] == s), Decimal(0)) for s in SCOPES}
-        summary.append({'Khách hàng': cus, 'Số khoản': len(rs), **{s: float(v) for s, v in t.items()}, 'Tổng': float(sum(t.values()))})
-    summary.sort(key=lambda r: -r['Tổng'])
-    i = _picked(st, pd, pd.DataFrame(summary), 'expense_ledger_tbl', SCOPES + ['Tổng'], 'Bấm 1 khách để xem từng khoản chi.', back='Quay lại danh sách khách')
-    if i is None: return
-    cus = summary[i]['Khách hàng']
-    cols = ['Ngày chi', 'PO khách', 'Phân loại', 'Chi tiết', 'Số lượng', 'Số tiền', 'Tổng chi phí', 'Hạch toán', 'Tham chiếu PO/bill']
-    rows = display_rows(sorted(groups[cus], key=lambda r: str(r['expense_date']), reverse=True))
-    st.markdown(f"**{cus}** · {len(rows)} khoản · {money(summary[i]['Tổng'])} VND")
-    st.dataframe(pd.DataFrame(rows, columns=cols), hide_index=True, width='stretch', column_config=_money_cfg(st, ['Số tiền', 'Tổng chi phí']))
-
 def _save_batch(st, client, insert, refresh, user, rows, nonce=''):
     key = batch_key(rows) if not nonce else hashlib.sha256((batch_key(rows) + nonce).encode()).hexdigest()
     payload = [{**{k: v for k, v in r.items() if k != 'amount'}, 'batch_key': key, 'line_no': i, 'created_by': user} for i, r in enumerate(rows, 1)]
@@ -778,17 +918,71 @@ def _save_batch(st, client, insert, refresh, user, rows, nonce=''):
         st.error('Không lưu được. Đợt này đã lưu rồi (trùng) hoặc mất kết nối; mở thẻ "Theo khách hàng" kiểm tra trước khi thử lại.')
     return False
 
-def _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, customers=(), pos=None):
+def _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, customers, pos, *, mode):
     pos = pos or {}
     key = lambda v: str(v or '').strip().casefold()
     if st.session_state.pop('_exp_saved_msg', None): st.success(st.session_state.pop('_exp_saved_txt', 'Đã lưu khoản chi'))
-    mode = st.radio('Cách nhập', ['Nhập tay', 'Nhập Excel'], horizontal=True, key='expense_mode', label_visibility='collapsed')
-    if mode == 'Nhập tay': _manual_entry(st, client, insert, refresh, user, today, io, base64, customers, pos, key)
-    else: _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, customers, pos)
+    st.html("""<style>
+    .st-key-expense_entry_sheet {
+        max-width:960px; margin:12px auto 0!important; padding:18px 22px;
+        background:var(--crm-glass-solid,#152740); border:1px solid rgba(130,170,255,.24);
+        border-radius:12px;
+    }
+    html body .stApp.stApp .st-key-expense_entry_sheet [data-testid=stForm] {
+        background:none!important; box-shadow:none!important; padding:0!important;
+    }
+    .st-key-expense_entry_sheet .expense-entry-section {
+        border-top:1px solid rgba(187,231,255,.17); padding-top:10px;
+        font-size:13px; font-weight:600;
+    }
+    .st-key-expense_entry_sheet [data-testid=stFileUploaderDropzoneInstructions] {display:none;}
+    .st-key-expense_entry_sheet [data-testid=stFileUploaderDropzone] {min-height:36px;padding:3px 8px;}
+    .st-key-expense_entry_sheet [data-testid=stFileUploaderDropzone] button {font-size:0!important;}
+    .st-key-expense_entry_sheet [data-testid=stFileUploaderDropzone] button::after {
+        content:"Chọn tệp";font-size:13px;
+    }
+    .st-key-expense_entry_sheet:has(.st-key-exp_save) [data-testid=stFileUploaderDropzone] button::after {
+        content:"Chọn ảnh";
+    }
+    .st-key-expense_entry_sheet .expense-entry-total {
+        display:flex; justify-content:space-between; align-items:center; gap:12px;
+        background:rgba(47,155,255,.10); border-radius:8px; padding:8px 12px; font-size:13px;
+    }
+    .st-key-expense_entry_sheet .expense-entry-total strong {font-size:16px;font-variant-numeric:tabular-nums;}
+    @media (min-width:900px) {
+        @supports (anchor-name: --expense-save) {
+            body:has(.st-key-exp_save) .st-key-crm_bar_expenses_workspace {
+                anchor-name:--expense-save; padding-inline-end:150px;
+            }
+            .st-key-expense_entry_sheet .st-key-exp_save {
+                position:absolute; position-anchor:--expense-save; top:anchor(center); right:anchor(right);
+                transform:translateY(-50%); width:max-content!important; z-index:2;
+            }
+        }
+    }
+    @media (max-width:899px) {
+        .st-key-expense_entry_sheet {padding:14px;}
+        html body .stApp .st-key-expense_entry_sheet [data-testid=stHorizontalBlock] {
+            display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px!important;
+        }
+        html body .stApp .st-key-expense_entry_sheet [data-testid=stColumn] {width:100%!important;min-width:0!important;}
+    }
+    @media (max-width:520px) {
+        html body .stApp .st-key-expense_entry_sheet [data-testid=stHorizontalBlock] {
+            grid-template-columns:minmax(0,1fr);
+        }
+    }
+    </style>""")
+    with st.container(key="expense_entry_sheet"):
+        if mode == 'Nhập tay':
+            _manual_entry(st, client, insert, refresh, user, today, io, base64, customers, pos, key)
+        else:
+            _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, customers, pos)
 
 def _manual_entry(st, client, insert, refresh, user, today, io, base64, customers, pos, key, level=None, fixed_cus=None, prefix='exp'):
     """Nhập 1 khoản chi. level/fixed_cus: ô nhập nhanh ngay trong mục Chi phí PO / Chi phí khách hàng / Chi phí chung (không phải sang tab khác)."""
     k = lambda s: f'{prefix}_{s}'
+    standalone = prefix == 'exp'
     if st.session_state.pop(k('reset'), False):
         st.session_state.update({k('detail'): '', k('price'): 0.0, k('qty'): 1.0, k('ref'): ''})
         st.session_state[k('nonce')] = hashlib.sha256(str(datetime.now().timestamp()).encode()).hexdigest()[:12]
@@ -796,25 +990,34 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
     nonce = st.session_state.setdefault(k('nonce'), hashlib.sha256(str(datetime.now().timestamp()).encode()).hexdigest()[:12])
     if level is None:
         if st.session_state.get(k('cat')) == MUA_BU: st.session_state[k('level')] = FOR_PO   # mua bù luôn gắn PO
-        level = st.radio('Chi phí cho', LEVELS, horizontal=True, key=k('level'),
-                         help='Đơn hàng: chia xuống item, trừ lãi PO · Khách hàng: không PO, trừ lãi khách · Chung công ty: trừ Net Profit tháng')
-        ihint(st, {FOR_PO: 'Chọn khách + PO (có sẵn hoặc gõ số PO mới). Tiền chia xuống từng item theo tỉ lệ trị giá, trừ vào lãi PO.',
-                    FOR_CUS: 'Chọn khách, không gắn PO. Trừ vào lãi của khách đó.',
-                    FOR_CO: 'Không gắn khách/PO. Trừ vào Net Profit của tháng chi.'}[level])
-    c1, c2, c3, c4 = grid_row(st=st)   # 16/11: lưới chuẩn 4 cột đều -> mọi ô thẳng hàng
+        scope_tabs = st.container(key="subtab_expense_scope", width="content") if standalone else st
+        level = scope_tabs.radio('Chi phí cho', LEVELS, horizontal=True, key=k('level'),
+                                 help='Đơn hàng: chia xuống item, trừ lãi PO · Khách hàng: không PO, trừ lãi khách · Chung công ty: trừ Net Profit tháng')
+    if standalone:
+        widths = {FOR_PO: (1, 1, 1, 1), FOR_CUS: (1, 2, 1), FOR_CO: (1, 3)}
+        fields = grid_row(*widths[level], st=st)
+        c1, c4 = fields[0], fields[-1]
+        c2 = fields[1]
+        c3 = fields[2] if level == FOR_PO else None
+    else:
+        c1, c2, c3, c4 = grid_row(st=st)
     day = c1.date_input('Ngày chi', value=today, key=k('day'), format='DD/MM/YYYY')
     cus, po = COMPANY, ''
     if level != FOR_CO:
-        cus = fixed_cus or c2.selectbox('Khách hàng', list(customers), key=k('cus'), index=None, placeholder='Chọn khách…')
+        cus = fixed_cus or c2.selectbox('Khách hàng *' if standalone else 'Khách hàng', list(customers), key=k('cus'), index=None, placeholder='Chọn khách…')
     if level == FOR_PO:
-        po = c3.selectbox('PO khách', pos.get(key(cus), []), key=k(f'po_{key(cus)}'), index=None, accept_new_options=True,
-                          placeholder='Chọn hoặc gõ số PO mới…') or ''
+        po = c3.selectbox('PO khách *' if standalone else 'PO khách', pos.get(key(cus), []), key=k(f'po_{key(cus)}'), index=None, accept_new_options=True,
+                          placeholder='Chọn hoặc nhập PO…') or ''
     cat = c4.selectbox('Khoản chi', CATEGORIES if level == FOR_PO or prefix == 'exp' else [c for c in CATEGORIES if c != MUA_BU], key=k('cat'))
     if cat == MUA_BU and level != FOR_PO: rerun_local(st)   # vừa chọn mua bù -> chuyển sang Đơn hàng để chọn PO
-    c6, c7 = grid_row(1, 1, n=2, st=st)
+    if standalone:
+        st.html('<div class="expense-entry-section">Số tiền</div>')
+        c6, c7, c8 = grid_row(1, 1, 2, st=st)
+    else:
+        c6, c7 = grid_row(1, 1, n=2, st=st)
+        c8 = st.container()
     qty = c6.number_input('Số lượng', min_value=1.0, value=1.0, step=1.0, key=k('qty'))
-    price = c7.number_input('Đơn giá (VND)', min_value=0.0, step=10000.0, format='%.0f', key=k('price'))
-    c8 = st.container()
+    price = c7.number_input('Đơn giá (VND) *' if standalone else 'Đơn giá (VND)', min_value=0.0, step=10000.0, format='%.0f', key=k('price'))
     scope0 = default_scope(cat, po)
     scope = c8.selectbox('Hạch toán', SCOPES, index=SCOPES.index(scope0), key=k(f'scope_{cat}_{bool(po)}'),
                          help='Chi bổ sung: trừ vào Net Profit. Chờ đối soát: chưa chốt. Vận chuyển thực tế: thay cước tạm tính của PO.')
@@ -823,12 +1026,21 @@ def _manual_entry(st, client, insert, refresh, user, today, io, base64, customer
         ihint(st, 'Bước tiếp: chọn PO khách ▸ tiền mua bù cộng vào chi phí PO đó (chia xuống item, trừ lãi PO, Net Profit, Dashboard). Xoá PO thì khoản này xoá theo.')
     if cat == COMM and str(po).strip() and scope == ADDITIONAL:
         ihint(st, 'Bước tiếp: Comm gắn PO = số THỰC TẾ, thay End user + Buyer của báo giá (không trừ lãi 2 lần). Chưa ghi thì lãi dùng số báo giá.')
-    c8.caption(f'Thành tiền: **{money(total)} VND** ({money_short(total)})')
+    if standalone:
+        st.html(f'<div class="expense-entry-total"><span>Thành tiền</span><strong>{money(total)} VND</strong></div>')
+    else:
+        c8.caption(f'Thành tiền: **{money(total)} VND** ({money_short(total)})')
     with st.form(k('form'), border=False, enter_to_submit=False):
-        c5, c9, c10 = grid_row(2, 1, 2, n=5, st=st)
-        detail = c5.text_input('Nội dung', key=k('detail'), placeholder='vd: Taxi giao hàng, ăn trưa với khách…')
-        ref = c9.text_input('Số bill / tham chiếu', key=k('ref'), placeholder='không bắt buộc')
-        bill = c10.file_uploader('Ảnh bill (không bắt buộc)', type=['png', 'jpg', 'jpeg'], key=k(f'bill_{nonce}'))
+        if standalone:
+            detail = st.text_input('Nội dung *', key=k('detail'), placeholder='Ví dụ: Taxi giao hàng')
+            st.html('<div class="expense-entry-section">Chứng từ <span style="font-weight:400">· Không bắt buộc</span></div>')
+            c9, c10 = grid_row(2, 2, st=st)
+        else:
+            c5, c9, c10 = grid_row(2, 1, 2, n=5, st=st)
+            detail = c5.text_input('Nội dung', key=k('detail'), placeholder='vd: Taxi giao hàng, ăn trưa với khách…')
+        ref = c9.text_input('Số bill / tham chiếu', key=k('ref'), placeholder=None if standalone else 'không bắt buộc')
+        bill = c10.file_uploader('Ảnh bill · JPG hoặc PNG, tối đa 2 MB' if standalone else 'Ảnh bill (không bắt buộc)',
+                                 type=['png', 'jpg', 'jpeg'], key=k(f'bill_{nonce}'))
         save_expense = st.form_submit_button('💾 Lưu khoản chi', type='primary', key=k('save'))
     if save_expense:
         try:
@@ -865,12 +1077,14 @@ def _template(pd, io, customers, pos):
     return buf.getvalue()
 
 def _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, customers, pos):
-    ihint(st, '1) Tải mẫu → mỗi dòng 1 khoản chi: Tên khách hàng, Phân loại, Chi tiết, Số tiền (bắt buộc); Chi phí cho = Đơn hàng / Khách hàng / Chung công ty '
+    guide = ('1) Tải mẫu → mỗi dòng 1 khoản chi: Tên khách hàng, Phân loại, Chi tiết, Số tiền (bắt buộc); Chi phí cho = Đơn hàng / Khách hàng / Chung công ty '
                '(trống = tự suy: có PO là Đơn hàng, có khách không PO là Khách hàng, trống khách là Chung công ty; PO mới cần ghi Đơn hàng); Ngày chi trống = hôm nay, Số lượng trống = 1, '
                'Hạch toán trống = Chi bổ sung. Tên khách/PO/phân loại lấy đúng ở sheet "Danh mục", "PO theo khách". 2) Kéo file vào → kiểm tra → Lưu.')
-    c1, c2 = st.columns([1, 3], vertical_alignment='bottom')
+    st.caption('Tải mẫu, điền mỗi khoản chi một dòng, sau đó tải tệp lên để kiểm tra trước khi lưu.')
+    c1, c2 = grid_row(1, 3, st=st, valign='bottom')
     c1.download_button('Tải mẫu Excel', _template(pd, io, customers, pos), 'MAU_CHI_PHI.xlsx')
-    upload = c2.file_uploader('Nhập Excel (.xlsx)', type=['xlsx'], key=f"expense_excel_{st.session_state.get('_exp_up', 0)}")
+    upload = c2.file_uploader('Tệp chi phí (.xlsx)', type=['xlsx'], help=guide,
+                              key=f"expense_excel_{st.session_state.get('_exp_up', 0)}")
     if not upload: return
     embedded_images = {}
     try:
@@ -946,50 +1160,47 @@ def _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, custo
             st.session_state['_exp_up'] = st.session_state.get('_exp_up', 0) + 1
             refresh(); rerun_local(st)
 
-def _saved_panel(st, pd, client, refresh, user, filtered, base64):
-    with st.expander('Xem bill · lịch sử · đổi phân loại · đối soát'):
-        options = filtered
-        if options:
-            selected = st.selectbox('Xem bill', range(len(options)), format_func=lambda i: f"{options[i]['expense_date']} · {options[i]['customer']} · {options[i]['detail']}")
-            if st.button('Mở ảnh bill'):
-                try:
-                    result = client.table('crm_company_expenses').select('bill_image').eq('id', options[selected]['id']).execute().data
-                    if result and result[0].get('bill_image'): st.image(base64.b64decode(result[0]['bill_image'],validate=True))
-                    else: st.info('Khoản chi này chưa có ảnh bill')
-                except Exception: st.error('Chưa mở được ảnh bill. Dữ liệu chi phí đã lưu được giữ nguyên; vui lòng thử lại.')
-            if st.button('Xem lịch sử khoản chi'):
-                try:
-                    history = client.table('crm_company_expense_audit').select('*').eq('expense_id', options[selected]['id']).order('id').execute().data
-                    st.dataframe(pd.DataFrame(history or []), width='stretch')
-                except Exception: st.error('Chưa đọc được lịch sử khoản chi. Vui lòng thử lại.')
-        ihint(st, 'Khoản đã lưu được giữ nguyên để truy vết. Đối soát từng dòng hoặc toàn bộ kết quả lọc bên dưới.')
-        labels = {r['id']: f"{i}. {r['customer']} · {r['detail']} · {money(r['amount'])} VND" for i,r in enumerate(filtered,1)}
-        ids = st.multiselect('Chọn dòng cần xử lý', [r['id'] for r in filtered], format_func=lambda k: labels[k])
-        all_rows = st.checkbox('Áp dụng tất cả dòng đang lọc')
-        saved_category = st.selectbox('Phân loại khoản đã lưu', CATEGORIES)
-        if st.button('Lưu phân loại'):
-            targets = filtered if all_rows else [r for r in filtered if r['id'] in ids]
-            if not targets: st.info('Chưa chọn dòng')
-            else:
-                try:
-                    check_saved(targets, category=saved_category)
-                    client.rpc('crm_classify_company_expenses', {'p_rows': [{'id': r['id'], 'category': r['category']} for r in targets], 'p_category': saved_category, 'p_actor': user}).execute()
-                    refresh(); rerun_local(st)
-                except ValueError as exc: st.error(str(exc))
-                except Exception: st.error('Không cập nhật được phân loại; làm mới để kiểm tra dữ liệu mới nhất.')
-        new_scope = st.selectbox('Hạch toán sau đối soát', SCOPES)
-        if st.button('Ghi nhận đối soát'):
-            targets = filtered if all_rows else [r for r in filtered if r['id'] in ids]
-            if not targets: st.info('Chưa chọn dòng')
-            elif new_scope == INCLUDED and any(not r['reference'] for r in targets): st.error('Thiếu tham chiếu PO/bill')
-            else:
-                try:
-                    check_saved(targets, scope=new_scope)
-                    validate_actual_shipping(client, [{**r,'scope':new_scope} for r in targets])
-                    client.rpc('crm_reconcile_company_expenses', {'p_rows': [{'id': r['id'], 'scope': r['scope']} for r in targets], 'p_scope': new_scope, 'p_actor': user}).execute()
-                    refresh(); rerun_local(st)
-                except ValueError as exc: st.error(str(exc))
-                except Exception: st.error('Đối soát không thành công; dữ liệu có thể đã được người khác sửa. Làm mới và thử lại.')
+def _saved_panel(st, pd, client, refresh, user, record, base64):
+    rid = record["id"]
+    st.markdown(f"**{record['detail']}**")
+    st.caption(f"{record['customer']} · {record['expense_date']} · {money(record['amount'])} VND")
+    st.write(f"PO khách: {record.get('customer_po') or '—'}")
+    st.write(f"Tham chiếu: {record.get('reference') or '—'}")
+    with st.expander("Chứng từ và lịch sử"):
+        if st.button('Mở ảnh bill', key=f"expense_bill_{rid}"):
+            try:
+                result = client.table('crm_company_expenses').select('bill_image').eq('id', rid).execute().data
+                if result and result[0].get('bill_image'): st.image(base64.b64decode(result[0]['bill_image'],validate=True))
+                else: st.info('Khoản chi này chưa có ảnh bill')
+            except Exception: st.error('Chưa mở được ảnh bill. Vui lòng thử lại.')
+        if st.button('Xem lịch sử khoản chi', key=f"expense_audit_{rid}"):
+            try:
+                history = client.table('crm_company_expense_audit').select('*').eq('expense_id', rid).order('id').execute().data
+                st.dataframe(pd.DataFrame(history or []), width='stretch')
+            except Exception: st.error('Chưa đọc được lịch sử khoản chi. Vui lòng thử lại.')
+    targets = [record]
+    saved_category = st.selectbox('Phân loại khoản đã lưu', CATEGORIES, index=CATEGORIES.index(record['category']) if record['category'] in CATEGORIES else None,
+                                  key=f"expense_category_{rid}")
+    if st.button('Lưu phân loại', key=f"expense_classify_{rid}", disabled=saved_category is None):
+        try:
+            check_saved(targets, category=saved_category)
+            client.rpc('crm_classify_company_expenses', {'p_rows': [{'id': rid, 'category': record['category']}], 'p_category': saved_category, 'p_actor': user}).execute()
+            refresh(); rerun_local(st)
+        except ValueError as exc: st.error(str(exc))
+        except Exception: st.error('Không cập nhật được phân loại; làm mới để kiểm tra dữ liệu mới nhất.')
+    new_scope = st.selectbox('Hạch toán sau đối soát', SCOPES, index=SCOPES.index(record['scope']) if record['scope'] in SCOPES else None,
+                             key=f"expense_reconcile_scope_{rid}")
+    if st.button('Ghi nhận đối soát', key=f"expense_reconcile_{rid}", disabled=new_scope is None):
+        if new_scope == INCLUDED and not record['reference']:
+            st.error('Thiếu tham chiếu PO/bill')
+        else:
+            try:
+                check_saved(targets, scope=new_scope)
+                validate_actual_shipping(client, [{**record, 'scope': new_scope}])
+                client.rpc('crm_reconcile_company_expenses', {'p_rows': [{'id': rid, 'scope': record['scope']}], 'p_scope': new_scope, 'p_actor': user}).execute()
+                refresh(); rerun_local(st)
+            except ValueError as exc: st.error(str(exc))
+            except Exception: st.error('Đối soát không thành công; dữ liệu có thể đã được người khác sửa. Làm mới và thử lại.')
 
 SUP_TAB = '🏦 Trả NCC thực tế'
 
@@ -1029,39 +1240,40 @@ def _supplier_settle(st, pd, cus, cpo, settle, today, in_tab=False):
                         'Đã trả': g['paid_vnd'] or None, '% đã trả': g['pct'],
                         'Trạng thái': 'Chưa có lịch trả' if not g['stages'] else ('✅ Đã trả xong' if not g['pending'] else f"Còn {len(g['pending'])} đợt")}
                        for g in sups])
-    if len(sups) == 1: i = 0
-    else:
-        i = _picked(st, pd, df, f'exp_sup_tbl_{k}', ['Trị giá mua', 'Đã trả'], 'Tick 1 NCC để trả và upload bill riêng nhà đó.',
-                    cfg={'% đã trả': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)}, back='Quay lại danh sách NCC')
-    if len(sups) == 1:
-        st.dataframe(df, hide_index=True, width='stretch', column_config={**_money_cfg(st, ['Trị giá mua', 'Đã trả']),
-                     '% đã trả': st.column_config.ProgressColumn(format='%.0f%%', min_value=0, max_value=100)})
-    if i is None: return
-    g = sups[i]
-    if g['shared']: st.caption(f"⚠️ PO NCC {g['supplier_po']} dùng chung cho nhiều PO khách – số trả tính cho cả PO NCC.")
-    if g['stages'] and not g['pending']:
-        st.success(f"{g['supplier']} · {g['supplier_po']}: đã trả xong {SS._f(g['paid_vnd']):,.0f} VND."); return
-    labels = {str(r.get('id')): f"{r.get('stage') or 'Đợt'} · hạn {r.get('due_date') or '—'} · dự kiến {SS._f(r.get('amount_vnd_est')):,.0f}" for r in g['pending']}
-    with st.form(f'exp_sup_pay_{k}_{g["supplier_po"]}'):
-        pick = st.multiselect('Đợt trả', list(labels), default=list(labels), format_func=labels.get,
-                              placeholder='Chưa có lịch – sẽ tạo theo điều khoản NCC khi ghi') if labels else []
-        f1, f2, f3 = grid_row(n=3)
-        est = sum(SS._f(r.get('amount_vnd_est')) for r in g['pending'] if str(r.get('id')) in pick) if labels else g['total_vnd']
-        actual = f1.number_input('VND thực trả *', min_value=0.0, value=float(round(est)), step=1000.0, format='%.0f')
-        day = f2.date_input('Ngày trả *', value=today, max_value=today, format='DD/MM/YYYY')
-        ref = f3.text_input('Số UNC')
-        bills = st.file_uploader(f"Bill / UNC trả {g['supplier']}", type=['png', 'jpg', 'jpeg', 'pdf'], accept_multiple_files=True,
-                                 key=f'exp_sup_bill_{k}_{g["supplier_po"]}')
-        go = st.form_submit_button(f"💾 Ghi đã trả {g['supplier']}", type='primary')
-    if go:
-        if actual <= 0 or not day: st.error('Cần VND thực trả > 0 và ngày trả.'); return
-        if labels and not pick: st.error('Chọn ít nhất 1 đợt trả.'); return
-        ok, msg = settle['pay'](g, pick if labels else None, actual, day, ref, bills, cus, cpo)
-        (st.success if ok else st.error)(msg)
-        if ok:
-            st.session_state['_exp_sup_msg_tab' if in_tab else '_exp_sup_msg'] = msg
-            if in_tab: st.session_state['_exp_sup_stay'] = True   # ghi ở thẻ Trả NCC -> ở lại thẻ đó
-            st.rerun()
+    i, right = record_workspace(
+        st, df, [g["supplier_po"] for g in sups], f"exp_sup_tbl_{k}", back="Danh sách NCC",
+        preview=("PO NCC", "NCC", "Trạng thái", "Trị giá mua", "Đã trả", "% đã trả"),
+        cfg={**_money_cfg(st, ["Trị giá mua", "Đã trả"]),
+             "% đã trả": st.column_config.ProgressColumn(format="%.0f%%", min_value=0, max_value=100)},
+    )
+    if i is None:
+        return
+    with right:
+        g = sups[i]
+        if g['shared']: st.caption(f"⚠️ PO NCC {g['supplier_po']} dùng chung cho nhiều PO khách – số trả tính cho cả PO NCC.")
+        if g['stages'] and not g['pending']:
+            st.success(f"{g['supplier']} · {g['supplier_po']}: đã trả xong {SS._f(g['paid_vnd']):,.0f} VND."); return
+        labels = {str(r.get('id')): f"{r.get('stage') or 'Đợt'} · hạn {r.get('due_date') or '—'} · dự kiến {SS._f(r.get('amount_vnd_est')):,.0f}" for r in g['pending']}
+        with st.form(f'exp_sup_pay_{k}_{g["supplier_po"]}'):
+            pick = st.multiselect('Đợt trả', list(labels), default=list(labels), format_func=labels.get,
+                                  placeholder='Chưa có lịch – sẽ tạo theo điều khoản NCC khi ghi') if labels else []
+            f1, f2, f3 = grid_row(n=3)
+            est = sum(SS._f(r.get('amount_vnd_est')) for r in g['pending'] if str(r.get('id')) in pick) if labels else g['total_vnd']
+            actual = f1.number_input('VND thực trả *', min_value=0.0, value=float(round(est)), step=1000.0, format='%.0f')
+            day = f2.date_input('Ngày trả *', value=today, max_value=today, format='DD/MM/YYYY')
+            ref = f3.text_input('Số UNC')
+            bills = st.file_uploader(f"Bill / UNC trả {g['supplier']}", type=['png', 'jpg', 'jpeg', 'pdf'], accept_multiple_files=True,
+                                     key=f'exp_sup_bill_{k}_{g["supplier_po"]}')
+            go = st.form_submit_button(f"💾 Ghi đã trả {g['supplier']}", type='primary')
+        if go:
+            if actual <= 0 or not day: st.error('Cần VND thực trả > 0 và ngày trả.'); return
+            if labels and not pick: st.error('Chọn ít nhất 1 đợt trả.'); return
+            ok, msg = settle['pay'](g, pick if labels else None, actual, day, ref, bills, cus, cpo)
+            (st.success if ok else st.error)(msg)
+            if ok:
+                st.session_state['_exp_sup_msg_tab' if in_tab else '_exp_sup_msg'] = msg
+                if in_tab: st.session_state['_exp_sup_stay'] = True   # ghi ở thẻ Trả NCC -> ở lại thẻ đó
+                st.rerun()
 
 def _comm_edit(st, cus, line, expenses, ctx):
     """21/11 anh Alex: Comm mặc định = số báo giá (End user + Buyer). Cần đối soát: tìm PO ở đây, sửa số Comm thực tế, Lưu.

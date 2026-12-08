@@ -61,8 +61,13 @@ def test_lh07_po_dialog_no_dead_end_when_only_payment_exists():
 
 def test_lh08_table_height_follows_real_row_height():
     """Bảng 2 việc chỉ thấy 1 dòng vì row_height tự tăng 68 mà height tính 36/dòng."""
-    src = ast.unparse(_fn("_wrap_rows")) if any(isinstance(n, ast.FunctionDef) and n.name == "_wrap_rows" for n in TREE.body) else SRC
-    assert "76 + kw['row_height'] * min(len(df), 10)" in src or '76 + kw["row_height"] * min(len(df), 10)' in src
+    assert "_crm_grid_height(len(df) + int(add_row), kw[" in ast.unparse(_fn("_wrap_rows"))
+    ns = {}
+    exec(compile(ast.Module(body=[_fn("_crm_grid_height")], type_ignores=[]), "<height>", "exec"), ns)
+    height = ns["_crm_grid_height"]
+    assert height(2, 68, None) >= 38 + 2 * 68
+    assert height(1, 32, None) == 38 + 32
+    assert height(40, 68, None) == 718
 
 
 def test_lh09_create_ncc_button_preselects_po():

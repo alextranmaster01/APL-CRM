@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="grid.css">
+<style>
+  /* Theme giữ nguyên .streamlit/config.toml của app. Hướng Focus: 1 thanh trên, bỏ sọc vằn + kẻ dọc, bảng chi tiết ẩn (bấm để hiện). */
+  :root { --bg:#0A1626; --bg2:#152740; --head:#101E30; --line:#1E3352; --border:#284466; --text:#EAF2FB; --muted:#8FA6C1; --primary:#2F9BFF; --link:#8FD0FF; --green:#26D991; --red:#F45D67; --orange:#FFB547; }
+  html, body { margin:0; padding:0; background:transparent; color:var(--text); font:13px/1.35 Inter, "Segoe UI", system-ui, sans-serif; overflow:hidden; }
+  #bar { display:flex; align-items:center; gap:10px; height:32px; padding:0 4px 4px; box-sizing:border-box; white-space:nowrap; }
+  #ref:empty { visibility:hidden; }
+  #ref { flex:0 0 auto; max-width:200px; overflow:hidden; text-overflow:ellipsis; color:var(--muted); font-size:12px; padding:3px 8px; border:1px solid var(--line); border-radius:7px; background:var(--head); }
+  #fx { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; font-family:Consolas, "IBM Plex Mono", monospace; font-size:12.5px; color:var(--text); }
+  #fx.f { color:var(--link); }
+  #msg { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; color:var(--orange); font-size:12px; }
+  #stat { flex:0 0 auto; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  #stat b { color:var(--text); font-weight:600; }
+  #tg, .pb { flex:0 0 auto; font:inherit; font-size:12px; color:var(--text); background:var(--bg2); border:1px solid var(--border); border-radius:8px; padding:3px 10px; cursor:pointer; }
+  #tg:hover, #tg[aria-pressed="true"], .pb:hover, .pb[aria-pressed="true"] { border-color:var(--primary); color:var(--link); }
+  .pb[hidden] { display:none; }
+  /* FOCUS 2: Tài chính / Chi phí theo dòng đang chọn (không chọn = cả báo giá) */
+  body { position:relative; }
+  #pop { position:absolute; top:34px; right:4px; z-index:30; width:340px; box-sizing:border-box; background:#13243B; border:1px solid rgba(47,155,255,.45);
+    border-radius:12px; box-shadow:0 16px 40px rgba(0,0,0,.55); padding:10px 14px 12px; }
+  #pop[hidden] { display:none; }
+  #pop .ph { display:flex; align-items:center; gap:8px; margin-bottom:2px; }
+  #pop .ph b { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  #pop .ph button { font:inherit; font-size:11.5px; color:var(--link); background:none; border:1px solid var(--border); border-radius:7px; padding:2px 8px; cursor:pointer; white-space:nowrap; flex:0 0 auto; }
+  #pop .hint { font-size:11.5px; color:var(--muted); margin:0 0 6px; }
+  #pop dl { margin:6px 0 0; display:grid; grid-template-columns:1fr auto; gap:6px 14px; font-variant-numeric:tabular-nums; }
+  #pop dt { color:var(--muted); font-size:12.5px; } #pop dd { margin:0; text-align:right; font-size:13px; font-weight:600; }
+  #pop dd.good { color:var(--green); } #pop dd.bad { color:var(--red); }
+  #pop dt.main, #pop dd.main { padding-top:6px; border-top:1px solid var(--line); } #pop dd.main { font-size:17px; font-weight:800; }
+  #tg:focus-visible, .pb:focus-visible { outline:2px solid var(--primary); outline-offset:1px; }
+  #wrap { display:flex; gap:8px; }
+  #grid { position:relative; flex:1 1 auto; min-width:0; }
+  #grid .sg-root { position:absolute; inset:0; border-color:var(--line); }
+  #grid .sg-row.odd .sg-c { background-color:var(--bg); }
+  /* Kẻ ô như Excel: mọi ô có đường dọc + ngang */
+  #grid .sg-c { border-right:1px solid var(--border); border-bottom:1px solid var(--border); }
+  #grid .sg-header .sg-c { border-right-color:var(--border); border-bottom-color:#36577F; }
+  /* Chữ dài tự xuống dòng (Wrap Text) */
+  #grid .sg-c.wrap { white-space:normal; line-height:17px; padding-top:6px; padding-bottom:6px; }
+  #grid .sg-c.wrap > span { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; overflow:visible; }
+  #grid .sg-img { width:48px; height:48px; }   /* ảnh đủ to để nhận ra đúng hàng */
+  #insp { flex:0 0 300px; box-sizing:border-box; overflow:auto; background:var(--head); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  #insp[hidden] { display:none; }
+  #insp h4 { margin:0 0 8px; font-size:12px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  #insp dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:5px 10px; }
+  #insp dt { color:var(--muted); font-size:12px; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #insp dd { margin:0; font-size:12.5px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+  #insp dd.e { color:var(--text); }
+  #insp dd.c { color:var(--link); }
+  #insp dd.bad { color:var(--red); }
+  #insp dt.on, #insp dd.on { color:var(--primary); font-weight:600; }
+</style>
+<link rel="stylesheet" href="grid-theme.css">
+</head>
+<body>
+<div id="bar" role="toolbar" aria-label="Thanh ô đang chọn">
+  <span id="ref" title="Cột / dòng đang chọn"></span>
+  <span id="fx" title="Nội dung ô (công thức nếu có)"></span>
+  <span id="msg" role="status" aria-live="polite"></span>
+  <span id="stat"></span>
+  <button id="bFin" class="pb" type="button" aria-pressed="false" aria-controls="pop" hidden title="Doanh số, giá vốn, lãi, thuế TNDN của dòng đang chọn (không chọn dòng = cả báo giá)">Tài chính ▾</button>
+  <button id="bCost" class="pb" type="button" aria-pressed="false" aria-controls="pop" hidden title="Các khoản chi phí của dòng đang chọn (không chọn dòng = cả báo giá)">Chi phí ▾</button>
+  <button id="tg" type="button" aria-pressed="false" aria-controls="insp" title="Hiện / ẩn bảng chi tiết của dòng đang chọn">Chi tiết dòng ▸</button>
+</div>
+<div id="pop" hidden role="dialog" aria-label="Tài chính / Chi phí"></div>
+<div id="wrap"><div id="grid"></div><aside id="insp" hidden aria-label="Chi tiết dòng đang chọn"></aside></div>
+<script src="grid.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const send = (type, fields) => window.parent.postMessage({ isStreamlitMessage: true, type, ...fields }, "*");
+const BAR = 32;
+let grid = null, args = {}, widget = null, baseLen = 0, colSig = "", liveSig = "", height = 0;
+let edited = {}, added = [], log = [], seq = Date.now() * 1000, msgTimer = 0, info = null;
+
+/* ---------- thay đổi -> đúng định dạng delta của st.data_editor (cộng dồn so với bảng gốc của lượt vẽ) ---------- */
+function record(r, key, v) {
+  const rid = r < baseLen ? grid.rows[r].__row_id || null : null;
+  if (r < baseLen) (edited[r] ||= {})[key] = v;
+  else {
+    const k = r - baseLen;
+    while (added.length <= k) added.push({});
+    added[k][key] = v;
+  }
+  log.push({ seq: ++seq, w: widget, p: r, nk: r < baseLen ? undefined : r - baseLen, rid, key, v });
+}
+/* Ô đã gõ mà server chưa nhận (seq > ack) được giữ trong sessionStorage: khung lưới có bị vẽ lại (đổi bố cục trang) cũng không mất. */
+const LOG_KEY = () => "apl-sg-log:" + (args.scope || "") + ":" + ((args.editor || {}).draft || "");
+function saveLog() {
+  try { const ack = Number(args.ack) || 0; sessionStorage.setItem(LOG_KEY(), JSON.stringify(log.filter(e => e.seq > ack))); } catch (e) { /* ignore */ }
+}
+function loadLog() {
+  try {
+    const old = JSON.parse(sessionStorage.getItem(LOG_KEY()) || "[]");
+    if (Array.isArray(old) && old.length) { log = old.concat(log); seq = Math.max(seq, ...old.map(e => e.seq)); }
+  } catch (e) { /* ignore */ }
+}
+function delta() {
+  const er = {};
+  for (const r of Object.keys(edited)) er[String(r)] = edited[r];
+  return { edited_rows: er, added_rows: added, deleted_rows: [] };
+}
+function post() {
+  const d = delta();
+  send("streamlit:setComponentValue", { value: { widget, seq, delta: d }, dataType: "json" });
+  saveDraft(d); saveLog();
+}
+/* Nháp trên trình duyệt: cùng khoá / định dạng với crm_quote_browser (khôi phục khi tải lại trang, xoá khi server đã lưu). */
+function saveDraft(d) {
+  const ed = args.editor, scope = args.scope;
+  if (!ed || !scope) return;
+  try {
+    const store = window.parent.localStorage;
+    const key = k => `apl-quote-grid-v1:${window.parent.location.pathname}:${scope}:${k}`;
+    if (store.getItem(key("closed:" + ed.draft))) return;
+    store.setItem(key(ed.writer + ":" + ed.draft), JSON.stringify({ ...ed, widget, delta: d, editedAt: Date.now() }));
+  } catch (e) { console.warn("Quotation browser draft write failed", e); flash("Không lưu được nháp trên trình duyệt – đợi đồng bộ trước khi tải lại trang."); }
+}
+
+/* ---------- thanh trên + bảng chi tiết ---------- */
+const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+function flash(m) { const el = $("msg"); el.textContent = m || ""; clearTimeout(msgTimer); if (m) msgTimer = setTimeout(() => { el.textContent = ""; }, 3500); }
+function onSelect(s) {
+  info = s;
+  const row = grid.rows[s.r];
+  if (userAct) picked = true;
+  $("ref").textContent = s.col ? `${s.col.type === "check" ? "Chọn" : s.col.label} · ${s.r < grid.rows.length ? "dòng " + (s.r + 1) : "dòng mới"}` : "";
+  const f = !s.editing && row && s.col ? (args.fx || {})[row.__row_id]?.[s.col.key] : null;
+  const raw = f ? `${f}   → ${s.shown ?? ""}` : (s.raw ?? "");
+  const isChk = s.col && s.col.type === "check";
+  $("fx").style.fontFamily = isChk ? "inherit" : "";   /* chữ Việt trong font mono bị giãn ("Đã  chọn") */
+  $("fx").textContent = isChk ? (String(raw) === "true" ? "☑ Đã chọn" : "☐") : typeof raw === "boolean" ? (raw ? "✓" : "") : String(raw);
+  $("fx").classList.toggle("f", String(raw).trim().startsWith("="));
+  $("stat").innerHTML = s.cells > 1 && s.count ? `Đếm <b>${s.count}</b>` + (s.nums ? ` · Tổng <b>${nf.format(s.sum)}</b> · TB <b>${nf.format(s.avg)}</b>` : "") : "";
+  if (!$("insp").hidden && !s.editing) drawInsp(s.r, s.c, row);
+  if (popKind && !s.editing) drawPop();
+}
+function drawInsp(r, c, row) {
+  const box = $("insp"); box.textContent = "";
+  const h = document.createElement("h4"); h.textContent = row ? `Dòng ${r + 1}` : "Dòng mới"; box.append(h);
+  if (!row) return;
+  const dl = document.createElement("dl");
+  grid.cols.forEach((col, i) => {
+    if (col.type === "image" || col.type === "check") return;
+    let v = grid.valueAt(r, i);
+    v = col.type === "check" ? (v === true ? "✓" : "") : grid.displayText(col, v);
+    const f = (args.fx || {})[row.__row_id]?.[col.key];
+    if (!v && !f) return;
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = col.label; dt.title = col.help || col.label;
+    dd.textContent = f ? `${v}  (${f})` : v;
+    dd.className = (col.editable ? "e" : "c") + (/LỖ|AP >|🔴/.test(v) ? " bad" : "") + (i === c ? " on" : "");
+    if (i === c) dt.className = "on";
+    dl.append(dt, dd);
+  });
+  box.append(dl);
+}
+function setInsp(open) {
+  $("insp").hidden = !open; $("tg").setAttribute("aria-pressed", String(open)); $("tg").textContent = open ? "Chi tiết dòng ◂" : "Chi tiết dòng ▸";
+  try { localStorage.setItem("apl-sg-insp", open ? "1" : ""); } catch (e) { /* ignore */ }
+  if (open && info) drawInsp(info.r, info.c, grid.rows[info.r]);
+}
+$("tg").addEventListener("click", () => { setInsp($("insp").hidden); grid && grid.focus(); });
+
+/* ---------- Ô ảnh: bấm = tick dòng đó rồi tự mở nút "🖼 Thêm ảnh" sẵn có của app (upload / Lấy từ Kho / Bỏ ảnh) ---------- */
+function onImage(r) {
+  const k = grid.tickKey(), c = grid.cols.findIndex(x => x.key === k), row = grid.rows[r];
+  if (!row || c < 0) return;
+  const filled = grid.cols.some((x, i) => x.type !== "check" && x.type !== "image" && String(grid.valueAt(r, i) ?? "").trim() !== "");
+  if (!filled) return flash("Dòng trống – nhập hàng vào dòng trước rồi mới thêm ảnh");
+  if (row[k] !== true) grid.apply([{ r, c, v: true }]);
+  flash("Đang mở 🖼 Thêm ảnh cho dòng " + (r + 1) + "…");
+  const t0 = Date.now();
+  (function tryOpen() {
+    let btn = null;
+    try { btn = [...window.parent.document.querySelectorAll(".st-key-selbar_sel_q button")].find(b => b.innerText.includes("Thêm ảnh")); } catch (e) { return; }
+    if (btn) { if (btn.getAttribute("aria-expanded") !== "true") btn.click(); return; }
+    if (Date.now() - t0 < 10000) setTimeout(tryOpen, 300);
+    else flash("Tick dòng rồi bấm 🖼 Thêm ảnh ở thanh dưới để upload / lấy ảnh từ Kho");
+  })();
+}
+
+/* ---------- nhận dữ liệu từ Python ---------- */
+function build() {
+  grid = new SpeedGrid($("grid"), {
+    rowHeight: Number(args.row_height) || 32, headerHeight: 36, wrap: true, dynamic: !!args.dynamic, columns: args.columns, rows: [],
+    onChange: done => { done.forEach(d => record(d.r, d.key, d.v)); post(); fitGrid(); },
+    onSelect, onStatus: flash, onImage,
+  });
+  /* Xoá / nhân bản / đổi thứ tự dòng: dùng thanh chọn dòng sẵn có của app (đúng hàm cũ _q_del / _q_copy / move_rows). */
+  const viaBar = () => flash("Tick ô ✓ của dòng: thanh thao tác (Xoá · Nhân bản · Vị trí · NCC) hiện ở đáy màn hình.");
+  grid.moveRows = viaBar; grid.deleteRows = viaBar; grid.duplicateRows = viaBar;
+  try { if (localStorage.getItem("apl-sg-insp")) setInsp(true); } catch (e) { /* ignore */ }
+}
+function newBase() {
+  const ack = Number(args.ack) || 0;
+  const keep = log.filter(e => e.seq > ack);          // gõ trong lúc server đang vẽ lại cả trang -> áp lại lên bảng mới, không mất
+  widget = args.widget; edited = {}; added = []; log = [];
+  const rows = args.rows || []; baseLen = rows.length;
+  grid.undo = []; grid.redo = [];
+  grid.setRows(rows, args.live || {}, {});
+  liveSig = JSON.stringify([args.live || {}, args.pos_ids || {}]);
+  if (!keep.length) return;
+  const byRid = new Map(rows.filter(r => r.__row_id).map((r, i) => [r.__row_id, rows.indexOf(r)]));
+  const prev = args.prev || {};                      // mã dòng server đã cấp cho dòng trống / dòng mới của lượt vẽ trước
+  const free = rows.map((r, i) => r.__row_id ? -1 : i).filter(i => i >= 0);
+  const slot = new Map();                            // dòng trống cũ chưa có mã -> dòng trống kế tiếp / dòng mới
+  const edits = [];
+  for (const e of keep) {
+    let r = e.rid ? byRid.get(e.rid) : undefined;
+    if (r === undefined && !e.rid) {
+      const id = prev.widget === e.w ? (prev.ids || {})[String(e.p)] : null;
+      if (id) r = byRid.get(id);
+      else {
+        const k = e.w + ":" + e.p;
+        if (!slot.has(k)) slot.set(k, free.length ? free.shift() : (args.dynamic ? baseLen + slot.size : undefined));
+        r = slot.get(k);
+      }
+    }
+    const c = grid.cols.findIndex(k => k.key === e.key);
+    if (r === undefined || c < 0) continue;
+    edits.push({ r, c, v: e.v });
+  }
+  if (edits.length) grid.apply(edits);
+  else saveLog();
+}
+/* Dòng trống / dòng mới vừa có hàng: mã dòng app vừa cấp (sha của lượt vẽ + vị trí) -> lưới hiện ngay số tự tính của dòng đó. */
+function giveIds() {
+  for (const [p, id] of Object.entries(args.pos_ids || {})) { const row = grid.rows[+p]; if (row && !row.__row_id) row.__row_id = id; }
+}
+window.addEventListener("message", ev => {
+  if (ev.data?.type !== "streamlit:render") return;
+  args = ev.data.args || {};
+  if (!grid) { build(); loadLog(); }
+  grid.o.dynamic = !!args.dynamic;
+  const cs = JSON.stringify(args.columns || []);
+  if (cs !== colSig) { colSig = cs; grid.setColumns(args.columns || []); }
+  if (args.widget !== widget) { newBase(); giveIds(); grid._schedule(true); }
+  else {
+    const ls = JSON.stringify([args.live || {}, args.pos_ids || {}]);
+    if (ls !== liveSig) { liveSig = ls; giveIds(); grid.setLive(args.live || {}); if (info && !$("insp").hidden) drawInsp(info.r, info.c, grid.rows[info.r]); }
+  }
+  if (args.note) flash(args.note);
+  $("bar").style.paddingLeft = (Number(args.bar_pad) || 4) + "px";   /* FOCUS: chừa chỗ cho nút Gọn / Chi phí / Đủ cột của trang */
+  fitGrid();
+  $("bFin").hidden = !(args.fin && args.fin.all);
+  $("bCost").hidden = !(args.fin && args.fin.cost_label); if (args.fin && args.fin.cost_label) $("bCost").textContent = args.fin.cost_label + " ▾";
+  drawPop();
+});
+/* ---------- FOCUS 2: Tài chính / Chi phí – dòng đang chọn, không chọn = cả báo giá ---------- */
+let picked = false, userAct = false, popKind = null, frameH = 0;
+/* Tính theo số dòng và chiều cao thật sau khi xuống dòng. */
+function fitGrid() {
+  const base = Number(args.height) || 420;
+  const n = grid.rowCount();
+  const rowsHeight = grid._layout()[n];
+  const h = n ? Math.min(grid.o.headerHeight + rowsHeight + 14, Math.max(base, Number(args.max_h) || base)) : 0;
+  const wrap = $("wrap");
+  wrap.style.display = n ? "" : "none";
+  if (h !== height || !frameH) { height = h; wrap.style.height = h + "px"; fitFrame(); }
+}
+function fitFrame() {
+  const pop = $("pop"), need = pop.hidden ? 0 : pop.offsetTop + pop.offsetHeight + 6;
+  const h = Math.max(height + BAR + 2, need);
+  if (h !== frameH) { frameH = h; send("streamlit:setFrameHeight", { height: h }); }
+}
+function curFin() {
+  const f = args.fin || {};
+  if (!f.all) return null;
+  if (picked && info && grid && grid.rows[info.r]) {
+    const x = (f.rows || {})[grid.rows[info.r].__row_id];
+    if (x) return { row: true, ...x };
+  }
+  return { row: false, ...f.all };
+}
+function drawPop() {
+  const box = $("pop"), c = popKind && curFin();
+  $("bFin").setAttribute("aria-pressed", String(popKind === "fin")); $("bCost").setAttribute("aria-pressed", String(popKind === "cost"));
+  if (!c) { box.hidden = true; fitFrame(); return; }
+  box.hidden = false; box.textContent = "";
+  const ph = document.createElement("div"); ph.className = "ph";
+  const t = document.createElement("b"); t.textContent = (popKind === "fin" ? "Tài chính · " : "Chi phí · ") + (c.row ? `Dòng ${c.no} · ${c.name}` : c.name); t.title = t.textContent; ph.append(t);
+  if (c.row) { const all = document.createElement("button"); all.type = "button"; all.textContent = "Cả báo giá"; all.title = "Xem cả báo giá (Esc)"; all.onclick = () => { picked = false; drawPop(); }; ph.append(all); }
+  const x = document.createElement("button"); x.type = "button"; x.textContent = "✕"; x.title = "Đóng"; x.onclick = () => { popKind = null; drawPop(); grid && grid.focus(); }; ph.append(x);
+  box.append(ph);
+  const hint = document.createElement("p"); hint.className = "hint";
+  hint.textContent = c.row ? "Bấm dòng khác để xem dòng đó · Esc = cả báo giá" : "Bấm vào 1 dòng để xem riêng dòng đó";
+  box.append(hint);
+  const dl = document.createElement("dl");
+  for (const [k, v, cls] of (popKind === "fin" ? c.fin : c.cost) || []) {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = k; dd.textContent = v; if (cls) { dd.className = cls; if (cls === "main") dt.className = "main"; }
+    dl.append(dt, dd);
+  }
+  box.append(dl); fitFrame();
+}
+for (const [id, kind] of [["bFin", "fin"], ["bCost", "cost"]]) $(id).addEventListener("click", () => { popKind = popKind === kind ? null : kind; drawPop(); });
+$("grid").addEventListener("mousedown", () => { userAct = true; }, true);
+document.addEventListener("keydown", e => {
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab", "PageUp", "PageDown", "Home", "End"].includes(e.key)) userAct = true;
+  if (e.key === "Escape" && grid && !grid.editor) {
+    if (picked) { picked = false; drawPop(); } else if (popKind) { popKind = null; drawPop(); }
+  }
+}, true);
+window.__sg = () => ({ grid, log, args, widget, baseLen, edited, added });   // chỉ để kiểm tra / gỡ lỗi
+send("streamlit:componentReady", { apiVersion: 1 });
+</script>
+</body>
+</html>

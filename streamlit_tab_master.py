@@ -3,6 +3,7 @@ from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
 def render(
+    entry_hub,
     ADMIN_PASS,
     CURRENT_USER,
     ENTITIES,
@@ -92,26 +93,47 @@ def render(
     vat_opt,
     verify_password,
     xlsx_bytes,
+    _master_lock=None,      # 04/12 chống ghi đè đồng thời
+    changed_fields=None,
+    _read_table=None,
 ):
     # Reset TOÀN BỘ Master data (khách, NCC, mã hàng + bí danh, giá cũ import, tồn kho MISA, template, import data) – không đụng
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
     # 17/11: Reset toàn bộ Master data nằm trong nút 🗑 Reset data dùng chung (cuối menu trái), chọn tab 'Master data'.
     # 22/11 anh Alex: gộp IMPORT MISA / TEMPLATE / IMPORT DATA vào 1 tab "IMPORT" (tab con) – nội dung + key bên trong giữ nguyên.
     mode = st.session_state.setdefault("master_view_mode", "hub")
+    from t6_ui import t6_head, t6_box
+    _md_set = lambda m: panel_cb("master_view_mode", m)
+    _rows_kh, _rows_ncc, _rows_sku = fetch_all_rows("crm_customers"), fetch_all_rows("crm_suppliers"), fetch_all_rows("crm_items")
+    _nocode_kh = sum(1 for r in _rows_kh if not safe_str(r.get("cust_code")))
+    _nocode_ncc = sum(1 for r in _rows_ncc if not safe_str(r.get("supp_code")))
+    _nosync = sum(1 for r in _rows_sku if safe_str(r.get("source")) == "CRM" and safe_str(r.get("misa_synced")) != "Y")
     if mode == "hub":
-        count = len(fetch_all_rows("crm_customers"))
-        cards = [
-            ("customers", f"Khách hàng · `{count} khách`", True),
-            ("suppliers", "Nhà cung cấp", False),
-            ("skus", "Mã hàng (SKU)", False),
-            ("old_prices", "Giá cũ", False),
-            ("targets", "GIÁ TARGET", False),
-            ("import", "Import", False),
-        ]
-        data_hub(st, "master_view_mode", "Master data", cards,
-                 count=f"{count} khách hàng")
+        entry_hub("md", "MASTER DATA", "Danh mục gốc",
+                  new=dict(label="Xem khách hàng", hint=f"{len(_rows_kh)} khách", create=False, on_click=_md_set("customers")),
+                  tiles=[
+                      dict(id="supp", icon="🏭", label="Nhà cung cấp", hint="Danh mục NCC", count=len(_rows_ncc), on_click=_md_set("suppliers")),
+                      dict(id="sku", icon="🏷", label="Mã hàng (SKU)", hint="Danh mục mã hàng", count=len(_rows_sku),
+                           warn=f"{_nosync} chưa lên MISA" if _nosync else None, on_click=_md_set("skus")),
+                      dict(id="imp", icon="📥", label="Nhập dữ liệu", hint="Tồn kho MISA, biểu mẫu, mã HS", on_click=_md_set("import")),
+                      dict(id="old", icon="🕘", label="Giá cũ", hint="Giá đã báo trước khi dùng ERP", on_click=_md_set("old_prices")),
+                      dict(id="tgt", icon="🎯", label="Giá target", hint="Giá mục tiêu theo khách", on_click=_md_set("targets")),
+                  ])
         return
-    data_detail_head(st, "master_view_mode", {"customers":"Danh sách khách hàng","suppliers":"Danh sách nhà cung cấp","skus":"Mã hàng (SKU)","old_prices":"Giá cũ","targets":"Giá target","import":"Import dữ liệu"}.get(mode,"Master data"), "master_back_to_hub")
+    # Thanh mỏng duy nhất: ← · nhãn/tên · mục (tab con) · tìm  |  phụ → ⋯ → Lưu → ⬇ Excel
+    _MD_TABS = {"customers": "Khách hàng", "suppliers": "Nhà cung cấp", "skus": "Mã hàng", "old_prices": "Giá cũ", "targets": "Giá target", "import": "Import"}
+    _md_l, _md_r = action_bar("md_head")
+    _md_title, _md_sub, _md_warn = {
+        "customers": ("Khách hàng", f"{len(_rows_kh)}", f"{_nocode_kh} chưa mã kín" if _nocode_kh else ""),
+        "suppliers": ("Nhà cung cấp", f"{len(_rows_ncc)}", f"{_nocode_ncc} chưa mã kín" if _nocode_ncc else ""),
+        "skus": ("Mã hàng (SKU)", f"{len(_rows_sku)}", f"{_nosync} chưa lên MISA" if _nosync else ""),
+    }.get(mode, ({"old_prices": "Giá cũ", "targets": "Giá target", "import": "Import dữ liệu"}.get(mode, "Master data"), "", ""))
+    t6_head(st, _md_l, "md", "MASTER DATA", _md_title, _md_sub, _md_warn, on_back=_md_set("hub"))
+    st.session_state["_md_tab"] = _MD_TABS.get(mode, "Khách hàng")
+    _md_l.radio("Mục master data", list(_MD_TABS.values()), key="_md_tab", horizontal=True, label_visibility="collapsed",
+                on_change=lambda: st.session_state.update(master_view_mode={v: k for k, v in _MD_TABS.items()}[st.session_state["_md_tab"]]))
+    _md_slots = lambda: tuple(_md_r.container(width="content", horizontal=True, gap="small") for _ in range(4))
+    _sku_ui = {}
     PARTNER_COLS = ["no", "short_name", "eng_name", "vn_name", "address_1", "address_2", "contact_person", "director",
                     "phone", "fax", "tax_code", "destination", "payment_term"]
 
@@ -145,13 +167,14 @@ def render(
             st.write(f"Sẽ ghi **{len(todo)}** mục (giữ nguyên {sum(p['action'] == 'giữ nguyên' for p in plan)}, "
                      f"bỏ qua {sum(p['action'].startswith('bỏ qua') for p in plan)}).")
             if todo and st.button(f"✅ ÁP DỤNG MÃ ({len(todo)} mục)", key=f"apply_codes_{key}"):
-                reg_have = {safe_str(r.get("code")).upper() for r in fetch_all_rows("crm_code_registry") if safe_str(r.get("kind")) == kind}
-                new_reg = [{"code": p["new"], "kind": kind, "owner": p["short_name"]} for p in todo if p["new"] not in reg_have]
-                for k in range(0, len(new_reg), 200): db_insert("crm_code_registry", new_reg[k:k + 200])
-                creates = [{"short_name": p["short_name"], "eng_name": p["company"], "vn_name": p["company"], code_col: p["new"]} for p in todo if p["id"] is None]
-                if creates: db_insert(table, creates)
-                for p in todo:
-                    if p["id"] is not None: db_update(table, {code_col: p["new"]}, "id", p["id"])
+                with _master_lock():   # 04/12: sổ mã đọc thẳng DB trong khóa (cùng khóa với cấp mã / thêm mới)
+                    reg_have = {safe_str(r.get("code")).upper() for r in _read_table("crm_code_registry") if safe_str(r.get("kind")) == kind}
+                    new_reg = [{"code": p["new"], "kind": kind, "owner": p["short_name"]} for p in todo if p["new"] not in reg_have]
+                    for k in range(0, len(new_reg), 200): db_insert("crm_code_registry", new_reg[k:k + 200])
+                    creates = [{"short_name": p["short_name"], "eng_name": p["company"], "vn_name": p["company"], code_col: p["new"]} for p in todo if p["id"] is None]
+                    if creates: db_insert(table, creates)
+                    for p in todo:
+                        if p["id"] is not None: db_update(table, {code_col: p["new"]}, "id", p["id"])
                 st.session_state[f"_msg_{key}"] = (f"✅ Đã áp dụng mã kín cho {len(todo)} mục (tạo mới {len(creates)}). "
                                                    "Từ giờ chứng từ gửi NCC dùng mã này thay tên thật.")
                 st.session_state.pop(f"_codeplan_{key}", None)
@@ -184,19 +207,21 @@ def render(
         n_nocode = int((df_edit[code_col] == "").sum())
         if st.session_state.get(f"_msg_{key}"): st.toast(st.session_state.pop(f"_msg_{key}"), icon="✅")
 
-        # --- Tiêu đề + thanh công cụ (tìm · thêm · công cụ) trên 1 hàng ---
-        with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
-            sec(f"MASTER DATA · {who.upper()}", f"Danh sách {who}",
-                f"{len(df_edit)} {who}" + (f" · {n_nocode} chưa có mã kín" if n_nocode else ""),
-                help="Nhập mã kín trực tiếp trên bảng rồi bấm Lưu. Chọn ô đầu dòng để sao chép hoặc xóa.")
+        # 05/12 T6: tiêu đề + đếm nằm trên thanh mỏng chung (t6_head); help cũ giữ ở dòng chú thích dưới bảng
         def _add_partner(rec, code):
-            db_insert(table, [rec])
-            if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
+            with _master_lock():   # 04/12: kiểm trùng tên / mã trên dữ liệu đọc thẳng DB trong khóa rồi mới ghi (10 người bấm Thêm cùng lúc -> 1 dòng)
+                if rec["short_name"].upper() in {safe_str(r.get("short_name")).upper() for r in _read_table(table)}:
+                    st.error(f"'{rec['short_name']}' vừa được người khác thêm."); return
+                if code and code.upper() in {safe_str(r.get("code")).upper() for r in _read_table("crm_code_registry") if safe_str(r.get("kind")) == kind}:
+                    st.error(f"Mã {code} vừa được người khác dùng."); return
+                db_insert(table, [rec])
+                if code: db_insert("crm_code_registry", [{"code": code, "kind": kind, "owner": rec["short_name"]}])
             st.session_state[f"_msg_{key}"] = f"Đã thêm {rec['short_name']}" + (f" (mã kín {code})" if code else "")
             st.session_state[f"ver_{key}"] = st.session_state.get(f"ver_{key}", 0) + 1; rerun_local(st)
 
-        with action_bar(f"md_{key}")[1]:
-            q = search_box(f"q_{key}", f"Tìm {who}…")
+        _ra, _rm, _rs, _rx = _md_slots()
+        with _ra:
+            with _md_l: q = search_box(f"q_{key}", f"Tìm {who}…")
             with st.popover("＋ Thêm", help=f"Thêm {who} mới"):
                 with st.form(f"f_add_{key}", clear_on_submit=True):
                     a_short = st.text_input("Tên viết tắt *"); a_eng = st.text_input("Tên công ty (tiếng Anh)"); a_vn = st.text_input("Tên công ty (tiếng Việt)")
@@ -222,7 +247,7 @@ def render(
                 c_ok, c_no = st.columns(2)
                 if c_ok.button("Vẫn là bên KHÁC, thêm", key=f"dup_ok_{key}"): st.session_state.pop(f"_dup_{key}"); audit("dup_override", table, f"{pend['rec']['short_name']} ~ " + ", ".join(n for _, n in pend["dups"][:5])); _add_partner(pend["rec"], pend["code"])
                 if c_no.button("Huỷ", key=f"dup_no_{key}"): st.session_state.pop(f"_dup_{key}"); rerun_local(st)
-            with st.popover("⋯ Công cụ", help="Nhập / xuất hàng loạt"):
+            with _rm.popover("⋯", help="Nhập / xuất hàng loạt · mã kín · rà trùng"):
                 st.button("🔐 Cấp mã kín từ file Excel", key=f"tool_codes_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "codes"))
                 st.button(f"📥 Import danh sách {who} từ Excel", key=f"tool_imp_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "import"))
                 st.button(f"🔎 Rà trùng {who}", key=f"tool_dups_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "dups"),
@@ -238,7 +263,7 @@ def render(
                                        key=f"dl_codes_{key}", help="Chỉ dùng NỘI BỘ – không gửi file này cho NCC", width="stretch")
                 _xl = df_edit.drop(columns=["id"]).copy()        # xuất đúng FORM (tiêu đề như mẫu) -> sửa xong import lại được
                 if "is_epe" in _xl.columns: _xl["is_epe"] = _xl["is_epe"].apply(lambda v: "Y" if is_true(v) else "")
-                st.download_button("⬇️ Xuất Excel", lambda d=_xl.rename(columns=dict(form)): xlsx_bytes({"Sheet1": d}), f"DANH_SACH_{key.upper()}.xlsx", key=f"dl_list_{key}", width="stretch")
+                _rx.download_button("⬇ Excel", lambda d=_xl.rename(columns=dict(form)): xlsx_bytes({"Sheet1": d}), f"DANH_SACH_{key.upper()}.xlsx", key=f"dl_list_{key}")
                 if can("danger"):
                     st.button(f"⚠️ Reset – xóa toàn bộ {who}…", key=f"tool_reset_{key}", width="stretch", on_click=panel_cb(f"_panel_{key}", "reset"),
                               help="Xóa sạch danh sách để import lại từ đầu (cần mật khẩu)")
@@ -284,7 +309,14 @@ def render(
             df_edit.insert(3 if len(df_edit.columns) > 3 else len(df_edit.columns), "_sales",
                            [_nm.get(sales_of(_per, s, datetime.now().date()), sales_of(_per, s, datetime.now().date())) for s in df_edit["short_name"]])
         _slot_m = sel_slot(key)
-        ed = st.data_editor(df_edit, num_rows="fixed", width="stretch", hide_index=True, key=f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}",
+        # 04/12 chống mất bản sửa dở: đang có ô sửa chưa lưu -> giữ nguyên bảng lúc bắt đầu sửa. Trước: người khác lưu (hoặc tiến trình
+        # khác làm mới cache) -> dữ liệu bảng đổi -> Streamlit coi là ô sửa MỚI, bỏ âm thầm các ô đang sửa (bấm Lưu: "sửa 0").
+        _k_ed = f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}"
+        _pend, _pin = st.session_state.get(_k_ed) or {}, st.session_state.get(f"_pin_{key}")
+        if _pin and _pin[0] == (_k_ed, q) and any(_pend.get(x) for x in ("edited_rows", "added_rows", "deleted_rows")):
+            df_edit = _pin[1]
+        else: st.session_state[f"_pin_{key}"] = ((_k_ed, q), df_edit)
+        ed = st.data_editor(df_edit, num_rows="fixed", width="stretch", hide_index=True, key=_k_ed,
                             height=min(560, max(260, 38 + 35 * (len(df_edit) + 1))),
                             column_config={"id": None, "Chọn": st.column_config.CheckboxColumn("☐", width="small", help="Tick để sao chép / xóa"),
                                            "_sales": st.column_config.TextColumn("👤 Sales phụ trách", disabled=True,
@@ -326,7 +358,9 @@ def render(
                   if "payment_term" in ed.columns and pay_term_error(r.get("payment_term"))]
         if _bad_t: st.error("⛔ Điều khoản thanh toán quá 100% – sửa trước khi lưu (app không lập lịch trả cho các dòng này):\n\n" + "\n".join(f"- {x}" for x in _bad_t[:20]))
         _ok_m = del_ok(f"m_{key}", cleared(f"ed_{key}_{st.session_state.get(f'ver_{key}', 0)}", df_edit), "ô đang có dữ liệu (xoá trắng)")
-        if st.button("💾 Lưu thay đổi", key=f"save_{key}", type="primary") and del_pass(_ok_m):
+        _n_dirty = sum(1 for v in ((st.session_state.get(_k_ed) or {}).get("edited_rows") or {}).values() if set(v) - {"Chọn"})
+        if _rs.button("💾 Lưu" + (f"  `{_n_dirty}`" if _n_dirty else ""), key=f"save_{key}", type="primary", disabled=not _n_dirty,
+                      help="Lưu các ô đã sửa trên bảng" if _n_dirty else "Chưa có ô nào sửa") and del_pass(_ok_m):
             before = {r["id"]: r for r in df_edit.drop(columns=["Chọn"]).to_dict("records") if pd.notna(r.get("id"))}
             n_up, n_ins = 0, 0
             # Kiểm tra mã mới cho cả bảng trước khi ghi.
@@ -355,14 +389,20 @@ def render(
                 st.error("❌ Chưa lưu – sửa các lỗi sau:\n\n" + "\n".join(f"- {e}" for e in errors))
                 st.stop()
             try:
-                if new_codes: db_insert("crm_code_registry", [{"code": cd, "kind": kind, "owner": w} for cd, w in new_codes])
+              with _master_lock():   # 04/12: kiểm mã kín trên sổ đọc thẳng DB trong khóa (2 người cùng cấp 1 mã không lọt)
+                if new_codes:
+                    _fresh = {safe_str(x.get("code")).upper() for x in _read_table("crm_code_registry") if safe_str(x.get("kind")) == kind} | \
+                             {safe_str(x.get(code_col)).upper() for x in _read_table(table) if x.get("id") not in before}
+                    _clash = [f"{w}: mã {cd} vừa được người khác dùng" for cd, w in new_codes if cd.upper() in _fresh]
+                    if _clash: raise ValueError("Chưa lưu – " + "; ".join(_clash))
+                    db_insert("crm_code_registry", [{"code": cd, "kind": kind, "owner": w} for cd, w in new_codes])
                 for r, rec in recs_all:
                     rid = r.get("id")
                     if rid is not None and pd.notna(rid) and rid in before:
                         old = dict(before[rid])
                         if "is_epe" in old: old["is_epe"] = "Y" if is_true(old["is_epe"]) else ""
                         if any(rec[c] != safe_str(old.get(c)) for c in data_cols):
-                            db_update(table, rec, "id", rid); n_up += 1
+                            db_update(table, changed_fields(rec, old, data_cols), "id", rid); n_up += 1   # 04/12: chỉ cột đã sửa
                     else:
                         db_insert(table, [rec]); n_ins += 1
                 st.session_state[f"_msg_{key}"] = f"Đã lưu: sửa {n_up}, thêm {n_ins} dòng." + \
@@ -445,7 +485,6 @@ def render(
     # ------------------------------------------------------------------ MÃ HÀNG (SKU)
     def render_item_master():
         import difflib
-        sec("MASTER DATA · MÃ HÀNG", "Danh mục mã hàng chuẩn (MISA)", help="Mã chuẩn = mã hàng MISA (HH00196, DV00012…). Mã của khách (HEV CODE, IMV CODE…) và mã NCC là bí danh trỏ về mã chuẩn. Hàng mới: CRM cấp mã tiếp theo rồi xuất file cho kế toán đưa vào MISA.")
         if st.session_state.get("_msg_sku"): st.success(st.session_state.pop("_msg_sku"))
         items = fetch_all_rows("crm_items")
         df = pd.DataFrame(items)
@@ -454,37 +493,47 @@ def render(
         for c in cols:
             if c not in df.columns: df[c] = ""
         not_synced = df[(df["source"].apply(safe_str) == "CRM") & (df["misa_synced"].apply(safe_str) != "Y")]
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Tổng mã hàng", len(df)); m2.metric("Tạo mới trong CRM, CHƯA có trong MISA", len(not_synced))
-        m3.metric("Mã bí danh (mã khách/NCC)", len(fetch_all_rows("crm_item_aliases")))
+        # 05/12 T6: 3 ô số cũ -> số đếm trên thanh (t6_head); tạo mới / bí danh / gắn MISA / rà trùng mở ở khung bên phải
+        _skp = _sku_ui.get("panel")
+        _cm, _cs = st.columns([2.6, 1.2], gap="small") if _skp else (st.container(), None)
+        def _skbox(pid, title):
+            if _skp == pid and _cs is not None:
+                c = _cs.container(key="t6side_sku", border=True)
+                h1, h2 = c.columns([6, 1], vertical_alignment="center")
+                h1.markdown(f"**{title}**"); h2.button("✕", key=f"md_sku_close_{pid}", help="Đóng", on_click=panel_cb("_md_sku_panel"))
+                return c
+            return st.container(key=f"t6hide_sku_{pid}")
 
-        q = search_box("q_sku", "Mã / tên / specs")   # 15/11: gõ ở 🔍 chung
-        view = df[["id"] + cols].copy()
-        for c in ["sku", "item_name", "specs", "unit", "item_type", "source"]: view[c] = view[c].apply(safe_str)
-        view["vat_pct"] = view["vat_pct"].apply(lambda v: float(vat_opt(v)) if safe_str(v) != "" else None)
-        view["misa_synced"] = view["misa_synced"].apply(lambda v: safe_str(v).upper() == "Y")
-        if q:
-            kw = norm_key(q); view = view[view.apply(lambda r: kw in norm_key(f"{r['sku']} {r['item_name']} {r['specs']}"), axis=1)]
-        ed = st.data_editor(view.head(500), hide_index=True, width="stretch", key=f"ed_sku_{st.session_state.get('ver_sku', 0)}",
-                            column_config={"id": None, "sku": st.column_config.TextColumn("Mã (MISA)", disabled=True),
-                                           "item_type": st.column_config.SelectboxColumn("Loại", options=list(SKU_PREFIX)),
-                                           "vat_pct": st.column_config.SelectboxColumn("VAT %", options=[0.0, 8.0, 10.0]),
-                                           "source": st.column_config.TextColumn("Nguồn", disabled=True),
-                                           "misa_synced": st.column_config.CheckboxColumn("Đã có trong MISA")})
-        if len(view) > 500: st.caption(f"Đang hiện 500/{len(view)} dòng – gõ ô tìm kiếm để lọc.")
-        _ok_sku = del_ok("sku", cleared(f"ed_sku_{st.session_state.get('ver_sku', 0)}", view.head(500)), "ô đang có dữ liệu (xoá trắng)")
-        if st.button("💾 Lưu danh mục mã hàng", key="btn_save_sku") and del_pass(_ok_sku):
-            orig = view.set_index("id"); n = 0
-            for r in ed.to_dict("records"):
-                if r["id"] not in orig.index: continue
-                o = orig.loc[r["id"]]
-                pay = {c: safe_str(r[c]) for c in ["item_name", "specs", "unit", "item_type"] if safe_str(r[c]) != safe_str(o[c])}
-                if safe_str(r["vat_pct"]) != safe_str(o["vat_pct"]): pay["vat_pct"] = to_float(r["vat_pct"])
-                if is_true(r["misa_synced"]) != is_true(o["misa_synced"]): pay["misa_synced"] = "Y" if is_true(r["misa_synced"]) else ""
-                if pay: db_update("crm_items", pay, "id", r["id"]); n += 1
-            st.session_state["_msg_sku"] = f"✅ Đã lưu {n} mã hàng."; st.session_state["ver_sku"] = st.session_state.get("ver_sku", 0) + 1; rerun_local(st)
+        with _cm:
+            q = search_box("q_sku", "Mã / tên / specs")   # 15/11: gõ ở 🔍 chung
+            view = df[["id"] + cols].copy()
+            for c in ["sku", "item_name", "specs", "unit", "item_type", "source"]: view[c] = view[c].apply(safe_str)
+            view["vat_pct"] = view["vat_pct"].apply(lambda v: float(vat_opt(v)) if safe_str(v) != "" else None)
+            view["misa_synced"] = view["misa_synced"].apply(lambda v: safe_str(v).upper() == "Y")
+            if q:
+                kw = norm_key(q); view = view[view.apply(lambda r: kw in norm_key(f"{r['sku']} {r['item_name']} {r['specs']}"), axis=1)]
+            ed = st.data_editor(view.head(500), hide_index=True, width="stretch", key=f"ed_sku_{st.session_state.get('ver_sku', 0)}",
+                                column_config={"id": None, "sku": st.column_config.TextColumn("Mã (MISA)", disabled=True),
+                                               "item_type": st.column_config.SelectboxColumn("Loại", options=list(SKU_PREFIX)),
+                                               "vat_pct": st.column_config.SelectboxColumn("VAT %", options=[0.0, 8.0, 10.0]),
+                                               "source": st.column_config.TextColumn("Nguồn", disabled=True),
+                                               "misa_synced": st.column_config.CheckboxColumn("Đã có trong MISA")})
+            if len(view) > 500: st.caption(f"Đang hiện 500/{len(view)} dòng – gõ ô tìm kiếm để lọc.")
+            _ok_sku = del_ok("sku", cleared(f"ed_sku_{st.session_state.get('ver_sku', 0)}", view.head(500)), "ô đang có dữ liệu (xoá trắng)")
+            _n_sku = sum(1 for v in ((st.session_state.get(f"ed_sku_{st.session_state.get('ver_sku', 0)}") or {}).get("edited_rows") or {}).values() if v)
+            if _sku_ui["save"].button("💾 Lưu" + (f"  `{_n_sku}`" if _n_sku else ""), key="btn_save_sku", type="primary", disabled=not _n_sku,
+                                      help="Lưu danh mục mã hàng") and del_pass(_ok_sku):
+                orig = view.set_index("id"); n = 0
+                for r in ed.to_dict("records"):
+                    if r["id"] not in orig.index: continue
+                    o = orig.loc[r["id"]]
+                    pay = {c: safe_str(r[c]) for c in ["item_name", "specs", "unit", "item_type"] if safe_str(r[c]) != safe_str(o[c])}
+                    if safe_str(r["vat_pct"]) != safe_str(o["vat_pct"]): pay["vat_pct"] = to_float(r["vat_pct"])
+                    if is_true(r["misa_synced"]) != is_true(o["misa_synced"]): pay["misa_synced"] = "Y" if is_true(r["misa_synced"]) else ""
+                    if pay: db_update("crm_items", pay, "id", r["id"]); n += 1
+                st.session_state["_msg_sku"] = f"✅ Đã lưu {n} mã hàng."; st.session_state["ver_sku"] = st.session_state.get("ver_sku", 0) + 1; rerun_local(st)
 
-        with st.expander("➕ TẠO MÃ HÀNG MỚI (khi hàng chưa có trong MISA)", expanded=False):
+        with _skbox("new", "Tạo mã hàng mới (khi hàng chưa có trong MISA)"):
             f1, f2, f3, f4 = grid_row(1, 3, 3, 1, n=8)
             n_type = f1.selectbox("Loại", list(SKU_PREFIX), key="new_sku_type")
             n_name = f2.text_input("Tên hàng chuẩn *", key="new_sku_name")
@@ -511,18 +560,21 @@ def render(
                 if not n_name.strip(): st.error("Nhập tên hàng!")
                 elif similar and not force: st.error("Có mã gần giống – tick 'Vẫn là hàng KHÁC' nếu chắc chắn.")
                 else:
-                    db_insert("crm_items", [{"sku": code_preview, "item_name": n_name.strip(), "specs": n_specs.strip(), "unit": n_unit.strip(),
-                                             "item_type": n_type, "vat_pct": to_float(n_vat), "source": "CRM", "misa_synced": ""}])
-                    db_insert("crm_code_registry", [{"code": code_preview, "kind": "SKU", "owner": n_name.strip()}])
+                    with _master_lock():   # 04/12: cấp mã tiếp theo trên dữ liệu đọc thẳng DB trong khóa -> 2 người tạo cùng lúc không trùng mã
+                        code_preview = next_sku(SKU_PREFIX[n_type], [i.get("sku") for i in _read_table("crm_items")]
+                                                + [r.get("code") for r in _read_table("crm_code_registry") if r.get("kind") == "SKU"])
+                        db_insert("crm_items", [{"sku": code_preview, "item_name": n_name.strip(), "specs": n_specs.strip(), "unit": n_unit.strip(),
+                                                 "item_type": n_type, "vat_pct": to_float(n_vat), "source": "CRM", "misa_synced": ""}])
+                        db_insert("crm_code_registry", [{"code": code_preview, "kind": "SKU", "owner": n_name.strip()}])
                     st.session_state["_msg_sku"] = f"✅ Đã tạo mã {code_preview}. Nhớ xuất file 'Mã mới cho MISA' gửi kế toán."
                     rerun_local(st)
 
-        with st.expander("🔎 RÀ TRÙNG MÃ HÀNG (chỉ xem, không tự gộp)", expanded=False):
+        with _skbox("dups", "Rà trùng mã hàng (chỉ xem, không tự gộp)"):
             g = scan_item_dups(items)
             if g: st.dataframe(pd.DataFrame([{"Nghi trùng theo": k, "Số mã": len(v), "Các mã": ", ".join(v)} for k, v in g]), hide_index=True, width="stretch")
             else: st.success("Không thấy mã nghi trùng.")
 
-        with st.expander("🔗 MÃ BÍ DANH: mã của khách (HEV CODE, IMV CODE…) / mã NCC cho 1 mã hàng", expanded=False):
+        with _skbox("alias", "Mã bí danh: mã khách (HEV, IMV…) / mã NCC"):
             opts = {f"{safe_str(i.get('sku'))} – {safe_str(i.get('item_name'))[:60]}": safe_str(i.get("sku")) for i in items}
             if not opts: st.caption("Chưa có mã hàng – import tồn kho MISA hoặc tạo mã mới trước.")
             else:
@@ -561,7 +613,7 @@ def render(
                         st.session_state["_msg_sku"] = (f"✅ Đã lưu {len(rows_new)} mã bí danh cho {sku}." if rows_new else f"✅ Đã xoá hết mã bí danh của {sku}.")
                         st.session_state["ver_alias"] = st.session_state.get("ver_alias", 0) + 1; rerun_local(st)
 
-        with st.expander("🔗 GẮN MÃ MISA CHO BẢNG GIÁ MUA (Kho) – gợi ý tự động theo tên", expanded=False):
+        with _skbox("link", "Gắn mã MISA cho bảng giá mua (Kho)"):
             buys = [b for b in fetch_all_rows("crm_purchases") if not safe_str(b.get("sku"))]
             st.caption(f"{len(buys)} dòng giá mua chưa có mã chuẩn. App gợi ý mã MISA giống nhất theo tên + specs; tick để xác nhận.")
             # Chỉ tính gợi ý khi bấm (so từng dòng với cả danh mục rất nặng -> trước đây làm trang Master Data chậm ~10 giây)
@@ -594,7 +646,7 @@ def render(
         if len(not_synced):
             _misa_df = pd.DataFrame({"Mã hàng": not_synced["sku"], "Tên hàng": not_synced["item_name"], "Quy cách": not_synced["specs"],
                           "ĐVT": not_synced["unit"], "Tính chất": not_synced["item_type"], "Thuế suất GTGT (%)": not_synced["vat_pct"]})
-            st.download_button(f"⬇️ Xuất Excel {len(not_synced)} mã mới cho MISA", lambda d=_misa_df: xlsx_bytes({"Sheet1": d}), "MA_HANG_MOI_CHO_MISA.xlsx",
+            _sku_ui["xl"].download_button(f"⬇ Excel mã mới cho MISA ({len(not_synced)})", lambda d=_misa_df: xlsx_bytes({"Sheet1": d}), "MA_HANG_MOI_CHO_MISA.xlsx",
                                help="Kế toán đối chiếu cột với mẫu import 'Vật tư hàng hóa' của MISA AMIS rồi import. Xong thì tick 'Đã có trong MISA'.")
 
     # ------------------------------------------------------------------ GIÁ CŨ (Google Sheet / Excel)
@@ -882,26 +934,36 @@ def render(
     elif mode == "suppliers":
         render_partner_master("crm_suppliers", "2. QUẢN LÝ NHÀ CUNG CẤP", "supp", "NCC")
     elif mode == "skus":
-        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
+        _ra, _rm, _rs, _rx = _md_slots()
+        _skp = st.session_state.get("_md_sku_panel")
+        _ra.button("＋ Mã hàng mới", key="md_sku_new", on_click=panel_cb("_md_sku_panel", None if _skp == "new" else "new"))
+        with _rm.popover("⋯", help="Liên kết mã, rà trùng"):
+            st.button("🔗 Mã bí danh (HEV, IMV, mã NCC)…", key="md_sku_p_alias", width="stretch", on_click=panel_cb("_md_sku_panel", "alias"))
+            st.button("🔗 Gắn mã MISA cho giá mua kho…", key="md_sku_p_link", width="stretch", on_click=panel_cb("_md_sku_panel", "link"))
+            st.button("🔎 Rà trùng mã hàng", key="md_sku_p_dups", width="stretch", on_click=panel_cb("_md_sku_panel", "dups"))
+        _sku_ui.update(save=_rs, xl=_rx, panel=_skp)
+        with _rm:
             reset_box("md_sku", "danh mục mã hàng (SKU) + mã bí danh", [("crm_items", None), ("crm_item_aliases", None)])
         render_item_master()
     elif mode == "old_prices":
         if can("see_price"):
-            with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
+            with _md_r:
                 reset_box("md_gia", "giá cũ đã import (giữ nguyên báo giá làm trong app)", [("crm_quotations_log", lambda r: safe_str(r.get("history_id")).startswith("IMP-"))])
             render_price_history_import()
             st.divider(); render_entity_quote_import()
         else: st.info("🔒 Tab này chứa giá bán đã báo – vai trò của bạn không được xem.")
     elif mode == "targets":
         if can("see_price"):
-            with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
+            with _md_r:
                 reset_box("md_tgt", "toàn bộ giá target", [("crm_target_prices", None)])
             render_price_history_import(target=True)
             st.divider(); render_target_table()
         else: st.info("🔒 Tab này chứa giá target – vai trò của bạn không được xem.")
     if mode != "import":
         return
-    tmisa, tt, ti = st.tabs(["Tồn kho MISA", "Template báo giá", "Import data (forwarder/HS)"])
+    _imp_opts = ["Tồn kho MISA", "Template báo giá", "Import data (HS)"]   # 05/12 T6: 3 tab con -> nút chọn trên thanh
+    _imp = _md_r.segmented_control("Mục import", _imp_opts, key="md_imp_tab", default=_imp_opts[0], label_visibility="collapsed") or _imp_opts[0]
+    tmisa, tt, ti = (t6_box(st, f"md_imp{i}", _imp == o) for i, o in enumerate(_imp_opts))
     with tmisa:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small"):
             reset_box("md_misa", "số tồn kho MISA đã import", [("crm_misa_stock", None)])

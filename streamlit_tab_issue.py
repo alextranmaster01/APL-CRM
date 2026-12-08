@@ -50,7 +50,12 @@ def render_issue(
         return pay, line
 
     with st.container():
-        _iss_bar = page_head("ISSUE · SỰ CỐ / VẤN ĐỀ", "Theo dõi issue", "Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng).")
+        # 05/12 T2: thanh mỏng chung với Việc của tôi (← lối vào · chuyển Việc/Issue · lọc trái · ＋ Issue mới / 💾 Lưu phải)
+        import t2_ui as T2
+        from streamlit_tab_today import _t2_switch
+        _iss_left, _iss_bar = T2.bar(st, "issue", "Việc của tôi", "Issue · sự cố / vấn đề", back="today",
+                                     help="Ai cũng thêm / cập nhật được. 📌 = cả team cùng theo dõi (có trong tin Telegram tổng hợp mỗi sáng). Sửa thẳng trong bảng rồi bấm Lưu; xoá: tick 🗑 rồi Lưu (hỏi mật khẩu).")
+        with _iss_left: _t2_switch(st, "issue")
         _iss = fetch_all_rows("crm_issues")
         _has_watch = not _iss or "watch" in _iss[0]
         _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users_cached() or [])} - {""})
@@ -60,11 +65,15 @@ def render_issue(
         _today = vn_now().date()
         _open = [i for i in _iss if safe_str(i.get("status")) not in ("Resolved", "Closed")]
         _stale = [i for i in _open if (parse_date(safe_str(i.get("last_updated"))[:10]) or _today) <= _today - timedelta(days=2)]
+        st.session_state["_t2_issue_open"] = len(_open)
+        _iss_f = {"open": f"Đang mở · {len(_open)}", "stale": f"≥ 2 ngày chưa cập nhật · {len(_stale)}", "all": f"Cả đã xong · {len(_iss)}"}
+        if st.session_state.get("iss_filter") not in _iss_f:
+            st.session_state["iss_filter"] = "all" if st.session_state.get("iss_all") else "open"
+        with _iss_left:
+            _flt = st.segmented_control("Lọc issue", list(_iss_f), format_func=_iss_f.get, key="iss_filter", label_visibility="collapsed") or "open"
+        _show_all = _flt == "all"
         with _iss_bar:
-            st.markdown(f'<div class="crm-chips"><span class="crm-chip warn">Đang mở: {len(_open)}</span>'
-                        f'<span class="crm-chip {"bad" if _stale else "ok"}">≥ 2 ngày chưa cập nhật: {len(_stale)}</span></div>', unsafe_allow_html=True, width="content")
-            _show_all = st.toggle("Hiện cả issue đã xong", key="iss_all")
-            with st.popover("➕ Issue mới"):
+            with st.popover("＋ Issue mới"):
                 with st.form("f_new_issue", clear_on_submit=True):
                     n_desc = st.text_area("Mô tả vấn đề *")
                     n_cust = st.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
@@ -81,8 +90,8 @@ def render_issue(
                             tg_event(f"issue:new:{n_desc.strip()[:60]}", f"🆕 Issue mới <b>{tg_esc(n_desc.strip()[:100])}</b> · KH {tg_esc(n_cust) or '-'} · "
                                      f"PIC {tg_esc(n_pic) or 'chưa giao'}" + (" · 📌" if n_watch else ""), "issue")
                             st.session_state["_iss_msg"] = "Đã tạo issue."; rerun_local(st)
-        _view = _iss if _show_all else _open
-        if not _view: st.caption("Không có issue đang mở. Bấm ➕ Issue mới để thêm.")
+        _view = _iss if _show_all else _stale if _flt == "stale" else _open
+        if not _view: st.caption("Không có issue khớp bộ lọc. Bấm ＋ Issue mới để thêm.")
         else:
             _cols = ["id"] + [c for c in ISSUE_EDIT if c != "watch" or _has_watch] + ["date_reported", "last_updated"]
             df_iss = pd.DataFrame([{c: r.get(c) for c in _cols} for r in _view])
@@ -109,7 +118,8 @@ def render_issue(
                                                    "date_reported": st.column_config.TextColumn("Ngày báo"),
                                                    "last_updated": st.column_config.TextColumn("Cập nhật lúc")})
             _ok_iss = del_ok("iss", sum(is_true(r.get(DEL_COL)) for r in ed_iss.to_dict("records")) + cleared("ed_issues", df_iss), "dòng / ô dữ liệu")
-            if st.button("💾 Lưu thay đổi", key="btn_iss_save", type="primary") and del_pass(_ok_iss):
+            with _iss_bar: _save = st.button("💾 Lưu", key="btn_iss_save", type="primary", help="Lưu các ô đã sửa / xoá dòng đã tick")
+            if _save and del_pass(_ok_iss):
                 old_by = {r.get("id"): r for r in _view}
                 n_ch = 0
                 _del = [r for r in ed_iss.to_dict("records") if is_true(r.get(DEL_COL))]

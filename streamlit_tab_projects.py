@@ -1,10 +1,36 @@
 from erp_hint import hint
 from crm_action_hub import set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
-from crm_action_hub import hub_back
+from crm_action_hub import hub_back  # noqa: F401  (giữ import cũ cho tab khác/test)
+
+T7_HUB_CSS = """<style>
+[class*="st-key-t7hub_"] {max-width: 880px; margin: 24px auto 0;}
+[class*="st-key-t7hub_"] .t7-eyb {text-align:center; font:600 10.5px/1.3 "JetBrains Mono",Consolas,monospace; letter-spacing:1px; color:#8FD0FF; text-transform:uppercase;}
+[class*="st-key-t7hub_"] .t7-ttl {text-align:center; font-size:20px; font-weight:600; margin:2px 0 8px;}
+html body .stApp .block-container [class*="st-key-t7hub_"] button {min-height: 96px !important; height: auto !important; border-radius: 16px !important; font-weight: 650;
+    background: var(--crm-glass); border: 1px solid var(--crm-edge); backdrop-filter: blur(18px) saturate(160%);}
+html body .stApp .block-container [class*="st-key-t7hub_"] [class*="st-key-t7go_"] button {min-height: 64px !important; padding-inline: 3rem !important; font-size: 15px;
+    background: linear-gradient(150deg, #306cec, #2056d6) !important; color: white !important; box-shadow: 0 12px 32px #2056d655;}
+[class*="st-key-t7hub_"] code {color: #7ab4ff; background: #3876d22e; border-radius: 8px; padding: 4px 10px;}
+</style>"""
+
+
+def t7_hub(st, key, eyebrow, title, go, cards):
+    """Màn vào kiểu tab Báo giá (anh duyệt 05/12): 1 nút chính giữa + thẻ 2 cột; bấm mới hiện nội dung.
+    go / cards: (view, nhãn, kwargs cho session_state.update). T0 có entry_hub chung thì thay bằng hàm đó."""
+    st.html(T7_HUB_CSS)
+    with st.container(key=f"t7hub_{key}", gap="medium"):
+        st.markdown(f'<div class="t7-eyb">{eyebrow}</div><div class="t7-ttl">{title}</div>', unsafe_allow_html=True)
+        with st.container(horizontal=True, horizontal_alignment="center", key=f"t7go_{key}"):
+            st.button(go[1], key=f"{key}_{go[0]}", type="primary", on_click=st.session_state.update, kwargs=go[2])
+        for start in range(0, len(cards), 2):
+            for col, (view, label, kw) in zip(st.columns(2, gap="medium"), cards[start:start + 2]):
+                col.button(label, key=f"{key}_{view}", width="stretch", on_click=st.session_state.update, kwargs=kw)
+
 
 @crm_tab_fragment
 def render(
+    entry_hub,
     CURRENT_USER,
     IS_MOBILE,
     PRJ_ITEM_COLS,
@@ -68,46 +94,64 @@ def render(
     if state.projects_view_mode == "hub":
         opened = [p for p in _prj_all if prj_is_open(p)]
         overdue = sum(bool(day and day < _today) for day in (parse_date(p.get("next_due")) for p in opened))
-        show_hub(st, "projects_view_mode", [
-            ("create", "＋ Tạo dự án", True),
-            ("list", f"Danh sách dự án đang mở · `{len(opened)} mở · {overdue} quá hạn`", False),
-        ])
+        closed = len(_prj_all) - len(opened)
+        def open_list(is_closed):
+            state.update(projects_view_mode="list", prj_closed=is_closed)
+
+        entry_hub("projects", "DỰ ÁN", "Dự án",
+                  new=dict(label="Tạo dự án mới", on_click=set_view, args=(st, "projects_view_mode", "create")),
+                  tiles=[
+                      dict(id="open", icon="📂", label="Dự án đang mở", hint="Theo dõi tiến độ", count=len(opened),
+                           warn=f"{overdue} quá hạn" if overdue else None, on_click=open_list, args=(False,)),
+                      dict(id="closed", icon="🗄", label="Dự án đã đóng", hint="Xem hồ sơ hoàn tất",
+                           count=closed, on_click=open_list, args=(True,)),
+                  ])
         return
     def back_to_hub():
         state.pop("_prj_create_name", None)
         set_view(st, "projects_view_mode", "hub")
 
-    hub_back(st, "projects_back_to_hub", back_to_hub)
 
     _people = [""] + sorted({safe_str(u.get("full_name")) or safe_str(u.get("username")) for u in (load_users_cached() or [])} - {""})
     _cdb = load_data("crm_customers")
     _cust_opts = [""] + (sorted(_cdb["short_name"].dropna().astype(str).unique().tolist()) if not _cdb.empty and "short_name" in _cdb.columns else [])
     _is_gd = CURRENT_USER["role"] == "Giám đốc"
     _now_s = lambda: vn_now().strftime("%Y-%m-%d %H:%M")
-    _prj_bar, _prj_actions = page_head("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án", both=True, sub=
-        "Giai đoạn · bước tiếp theo (Telegram nhắc khi đến hạn) · nhật ký · hạng mục nháp → báo giá",
-        help="Dự án sửa chữa / cải tiến / phần mềm thường chưa đủ data để báo giá: ghi nhật ký + đặt bước tiếp theo có hạn; "
-             "khi đủ data thì Hạng mục nháp › Tạo báo giá. Báo giá / PO tự gắn ngược về dự án.")
+    creating = state.projects_view_mode == "create"
+    if not creating:
+        _prj_bar, _prj_actions = page_head("DỰ ÁN · TỪ YÊU CẦU ĐẾN NGHIỆM THU", "Dự án", both=True, sub=
+            "Giai đoạn · bước tiếp theo (Telegram nhắc khi đến hạn) · nhật ký · hạng mục nháp → báo giá",
+            help="Dự án sửa chữa / cải tiến / phần mềm thường chưa đủ data để báo giá: ghi nhật ký + đặt bước tiếp theo có hạn; "
+                 "khi đủ data thì Hạng mục nháp › Tạo báo giá. Báo giá / PO tự gắn ngược về dự án.")
     if st.session_state.get("_prj_msg"): st.success(st.session_state.pop("_prj_msg"))
 
     def _new_prj_form(name0=""):
-        with st.form("f_new_prj", clear_on_submit=True, border=True):
-            n_name = st.text_input("Tên dự án *", value=name0)
-            a1, a2 = grid_row(1, 2, n=3)
-            n_code = a1.text_input("Mã dự án", placeholder="để trống = tự tạo PRJ-yymm-NN")
-            n_cust = a2.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
-            a3, a4, a5 = grid_row(n=3)
-            n_type = a3.selectbox("Loại", PRJ_TYPES)
-            n_stage = a4.selectbox("Giai đoạn", PRJ_STAGES[:7])
-            n_owner = a5.selectbox("Phụ trách", _people, accept_new_options=True)
-            a6, a7 = grid_row(2, 1, n=3)
-            n_next = a6.text_input("Bước tiếp theo", placeholder="vd: Khảo sát hiện trạng máy")
-            n_due = a7.date_input("Hạn", value=None, format="DD/MM/YYYY")
-            with st.expander("Thêm · ảnh, tài liệu, theo dõi chung", expanded=False):
+        with st.form("f_new_prj", clear_on_submit=True, enter_to_submit=False, border=False):
+            left, right = page_head("DỰ ÁN", "Tạo dự án mới", key="prj_create", both=True)
+            with left:
+                st.form_submit_button("←", key="prj_create_back", on_click=back_from_create, help="Về danh sách (Esc)")
+            with right:
+                submitted = st.form_submit_button("Tạo dự án", type="primary")
+            info, files = st.columns(2)
+            with info.container(key="prj_create_info"):
+                st.markdown("### Thông tin dự án")
+                n_name = st.text_input("Tên dự án *", value=name0)
+                a1, a2 = grid_row(1, 2, n=3)
+                n_code = a1.text_input("Mã dự án", placeholder="để trống = tự tạo PRJ-yymm-NN")
+                n_cust = a2.selectbox("Khách hàng", _cust_opts, accept_new_options=True)
+                a3, a4, a5 = grid_row(n=3)
+                n_type = a3.selectbox("Loại", PRJ_TYPES)
+                n_stage = a4.selectbox("Giai đoạn", PRJ_STAGES[:7])
+                n_owner = a5.selectbox("Phụ trách", _people, accept_new_options=True)
+                a6, a7 = grid_row(2, 1, n=3)
+                n_next = a6.text_input("Bước tiếp theo", placeholder="vd: Khảo sát hiện trạng máy")
+                n_due = a7.date_input("Hạn", value=None, format="DD/MM/YYYY")
+                n_watch = st.checkbox("📌 Cả team theo dõi")
+            with files.container(key="prj_create_files"):
+                st.markdown("### Tệp đính kèm")
                 n_img = st.file_uploader("Ảnh dự án", type=["png", "jpg", "jpeg", "webp"])
                 n_docs = st.file_uploader("Tài liệu (bản vẽ, ảnh hiện trạng, yêu cầu KH…)", accept_multiple_files=True)
-                n_watch = st.checkbox("📌 Cả team theo dõi")
-            if st.form_submit_button("💾 Tạo dự án", type="primary"):
+            if submitted:
                 codes = [safe_str(p.get("project_code")).upper() for p in _prj_all]
                 code = safe_str(n_code).strip().upper() or prj_next_code(codes, _today)
                 if not n_name.strip(): st.error("Chưa nhập tên dự án.")
@@ -147,20 +191,43 @@ def render(
     selected_code = st.session_state.get("prj_pick__pick")
     P = next((p for p in _prj_all if safe_str(p.get("project_code")) == selected_code), None)
     create_name = st.session_state.get("_prj_create_name")
-    if state.projects_view_mode == "create":
+    if creating:
         def back_from_create():
             _back_to_list()
             state.projects_view_mode = "list"
 
-        _prj_actions.button("← Quay lại danh sách", key="prj_create_back", on_click=back_from_create)
         st.html(PRJ_CSS)
-        _prj_bar.markdown("<div class='prj-title'>Dự án mới</div>", unsafe_allow_html=True)
-        _new_prj_form(create_name or "")
+        st.html("""<style>
+        .st-key-crm_bar_prj_create, .st-key-prj_create_form {
+            max-width: 1160px; margin-inline: auto;
+        }
+        .st-key-crm_bar_prj_create { margin-bottom: 8px; }
+        .st-key-crm_barl_prj_create .st-key-prj_create_back { order: -1; }
+        html body .stApp .st-key-prj_create_form [data-testid="stForm"] {
+            padding: 0 !important; background: transparent !important; border: 0 !important;
+        }
+        .st-key-prj_create_form :is(.st-key-prj_create_info,.st-key-prj_create_files) {
+            box-sizing: border-box; padding: 14px 16px; border: 1px solid #354860;
+            border-radius: 14px; background: #192234;
+        }
+        html body .stApp .st-key-prj_create_form h3 {
+            margin: -14px -16px 6px !important; padding: 12px 16px !important;
+            border-radius: 13px 13px 0 0; border-bottom: 1px solid #354860;
+            background: #1F2A40; color: #EFF5FC; font-size: 15px;
+        }
+        html body .stApp .st-key-prj_create_files [data-testid="stFileUploaderDropzone"] {
+            min-height: 82px !important; max-height: none !important;
+            background: #142031 !important; border: 1px dashed #6683A0 !important; border-radius: 10px;
+        }
+        </style>""")
+        with st.container(key="prj_create_form"):
+            _new_prj_form(create_name or "")
         return
 
     if P is None:
         st.session_state.pop("prj_pick__pick", None)
         with _prj_bar:
+            st.button("←", key="projects_back_to_hub", on_click=back_to_hub, help="Về màn vào Dự án")
             if st.session_state.pop("_prj_q_clear", False):
                 st.session_state["prj_q"] = ""
             _q = open_or_new("prj_q", "Tìm mã, tên dự án hoặc khách hàng")
@@ -173,7 +240,7 @@ def render(
                  and (not q or q in norm_key(" ".join(safe_str(p.get(c)) for c in
                       ("project_code", "project_name", "customer_name", "next_action", "owner", "ptype", "quote_refs", "po_refs"))))]
         _view.sort(key=lambda p: (parse_date(p.get("next_due")) or datetime(2100, 1, 1).date(), safe_str(p.get("project_code"))))
-        more = _prj_actions.popover("Thao tác khác") if _view else None
+        more = _prj_actions.popover("⋯", help="Việc ít dùng · bảng tick có ảnh") if _view else None
         _prj_actions.button("＋ Tạo dự án", key="prj_create_open", type="primary",
                             on_click=st.session_state.update, kwargs={"_prj_create_name": name, "projects_view_mode": "create"})
         opened = [p for p in _view if prj_is_open(p)]
@@ -227,7 +294,7 @@ def render(
     if P is not None:
         from erp_expenses import _esc_hook
 
-        _prj_actions.button("← Quay lại danh sách", key="prj_pick__esc", on_click=_back_to_list, help="Esc")
+        _prj_bar.button("←", key="prj_pick__esc", on_click=_back_to_list, help="Về danh sách (Esc)")
         st.html(PRJ_CSS)
         _esc_hook(st)
         sel = safe_str(P.get("project_code"))
@@ -235,7 +302,7 @@ def render(
         _prj_bar.markdown(f"<div class='prj-title'>{_esc(safe_str(P.get('project_name')))}"
                           f"<span>{_esc(sel)} · {_esc(prj_stage(P))}</span></div>", unsafe_allow_html=True)
         labels = ["📋 Tổng quan", "📝 Nhật ký", "🧩 Hạng mục nháp", "⏳ Thực hiện"] + (["💸 Chi phí"] if _is_gd else [])
-        with st.container(key="subtab_prj_detail", width="content"):   # same tab look as other sub-tabs
+        with st.container(key="subtab_prj_detail", width="content"):   # tab con ngay dưới thanh (để thanh không xuống hàng)
             active = st.radio("Nội dung dự án", labels, horizontal=True, key="_prj_detail_tab", label_visibility="collapsed")
 
         # ---------- TỔNG QUAN ----------
@@ -298,7 +365,7 @@ def render(
                         st.session_state["_prj_msg"] = "Đã lưu dự án."
                     rerun_local(st)
             if can("danger"):
-                with _prj_actions.popover("Thao tác khác"):
+                with _prj_actions.popover("⋯", help="Việc ít dùng · xoá dự án"):
                     st.markdown("**🗑 Xoá dự án**")
                     st.warning("Xoá VĨNH VIỄN dự án + nhật ký + hạng mục + task + chi phí. Thường chỉ cần chuyển giai đoạn sang Đóng.")
                     _pw = st.text_input("Mật khẩu của bạn", type="password", key=f"prj_del_pw_{sel}")
@@ -363,7 +430,8 @@ def render(
                                                   "note": "Ghi chú", "status": "Trạng thái", "quote_no": "Số BG",
                                                   "image_link": st.column_config.LinkColumn("Ảnh", display_text="🖼")})
             ed_it, _unk = paste_pick(ed_it, {"unit": UNIT_OPTS}); paste_pick_note(_unk, {"unit": "ĐVT"})   # dán cả cột ĐVT từ Excel
-            c1, c2, c3 = st.columns([1, 1, 2])
+            # Nút lên thanh trên (phụ → ⋯ → chính); thứ tự vẽ khác thứ tự hiện nên tạo chỗ trước
+            c2, c3, c1 = (_prj_actions.container(width="content") for _ in range(3))
             _ok_it = del_ok(f"it_{sel}", gone(_items, ed_it.to_dict("records")) + cleared(f"ed_prj_items_{sel}", df_it), "dòng / ô dữ liệu")
             if c1.button("💾 Lưu hạng mục", key=f"btn_it_save_{sel}", type="primary") and del_pass(_ok_it):
                 ins, upd, dels = diff_rows(_items, ed_it.to_dict("records"), PRJ_ITEM_COLS)
@@ -378,7 +446,8 @@ def render(
                 st.session_state["_prj_to_quote"] = {"project": sel, "customer": safe_str(P.get("customer_name")), "lines": _to_q}
                 if safe_str(P.get("customer_name")) in _cust_opts: st.session_state["_pending_q_cust"] = safe_str(P.get("customer_name"))
                 st.session_state["_pending_nav"] = "Báo giá"; st.rerun()
-            with c3.popover("🖼 Gắn ảnh cho hạng mục"):
+            with c3.popover("⋯", help="Gắn ảnh cho hạng mục"):
+                st.markdown("**🖼 Gắn ảnh cho hạng mục**")
                 _opts = {x.get("id"): f"{safe_str(x.get('item_code'))} {safe_str(x.get('description'))[:50]}" for x in _items}
                 if not _opts: st.caption("Lưu hạng mục trước.")
                 else:
@@ -412,7 +481,7 @@ def render(
                                                  "progress_pct": st.column_config.NumberColumn("Tiến độ %", min_value=0, max_value=100, step=10),
                                                  "status": st.column_config.SelectboxColumn("Trạng thái", options=TASK_STATUS)})
             _ok_t = del_ok(f"task_{sel}", gone(_tasks, ed_t.to_dict("records")) + cleared(f"ed_prj_tasks_{sel}", df_t), "dòng / ô dữ liệu")
-            if st.button("💾 Lưu công việc", key=f"btn_task_save_{sel}", type="primary") and del_pass(_ok_t):
+            if _prj_actions.button("💾 Lưu công việc", key=f"btn_task_save_{sel}", type="primary") and del_pass(_ok_t):
                 recs = [dict(r, start_date=r["start_date"].isoformat() if hasattr(r.get("start_date"), "isoformat") else safe_str(r.get("start_date")),
                              end_date=r["end_date"].isoformat() if hasattr(r.get("end_date"), "isoformat") else safe_str(r.get("end_date")),
                              progress_pct=f"{int(to_float(r.get('progress_pct')))}%", status=safe_str(r.get("status")) or "To-do")
@@ -444,7 +513,7 @@ def render(
                                       "amount_vnd": st.column_config.NumberColumn("Số tiền (VND)", format="localized"), "ref_po": "PO / chứng từ",
                                       "description": st.column_config.TextColumn("Diễn giải", width="large")})
                 _ok_c = del_ok(f"cost_{sel}", gone(_costs, ed_c.to_dict("records")) + cleared(f"ed_prj_costs_{sel}", df_c), "dòng / ô dữ liệu")
-                if st.button("💾 Lưu chi phí", key=f"btn_cost_save_{sel}", type="primary") and del_pass(_ok_c):
+                if _prj_actions.button("💾 Lưu chi phí", key=f"btn_cost_save_{sel}", type="primary") and del_pass(_ok_c):
                     ins, upd, dels = diff_rows(_costs, ed_c.to_dict("records"), _cc[1:])
                     if ins: db_insert("crm_project_costs", [dict(x, project_code=sel, amount_vnd=to_float(x.get("amount_vnd"))) for x in ins])
                     for rid, pay in upd: db_update("crm_project_costs", pay, "id", rid)

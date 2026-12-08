@@ -7,6 +7,7 @@ def cache_errors(cache):
 
 @crm_tab_fragment
 def render(
+    entry_hub,
     CURRENT_USER,
     MY_CUSTOMERS,
     NAV_PAGES,

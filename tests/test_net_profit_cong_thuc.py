@@ -141,3 +141,28 @@ class HaiQuanApp(unittest.TestCase):
         self.assertEqual(db.t[V.LINES][0]["formula"], "=SALE*(1-5%)/(1+10%);V=10%;G=50%;U=5%;B=5%")
         rates = H.saved_rates(db.t[V.LINES])
         self.assertAlmostEqual(float(cost_report(hist, [], hq_rates=rates)["net"]), 7059.09, places=2)
+
+def test_hang_g_changes_only_the_selected_lines_purchase_cost():
+    row = dict(ROW, **{"Q'ty": 2, "Buying price(VND)": 60_000,
+                       "AP price(VND)": 150_000, "Unit price(VND)": 200_000})
+    other = dict(row, **{"Item code": "OTHER"})
+    calc = g["quote_calculate"]
+    params = dict(P0, buy=3, tax=10, vat=8, pay=20, mgmt=10, trans=1250)
+    baseline = calc(pd.DataFrame([row, other]), params)
+    original_purchase = float(baseline.iloc[0]["Total buying price(VND)"])
+    assert original_purchase == 120_000
+    untouched = ["Buying price(VND)", "Total buying price(VND)", "AP price(VND)",
+                 "Total price(VND)", "GAP", "End user(%)", "Buyer(%)", "Management fee(%)",
+                 "Import tax(%)", "VAT", "Transportation", "Payback(%)"]
+    for amount in (0, "10.000"):
+        actual = calc(pd.DataFrame([dict(row, __hang_g=True, __hang_g_amt=amount,
+                                         __hang_g_reason="TEST"), other]), params)
+        assert actual[untouched].equals(baseline[untouched])
+        replacement = 0 if amount == 0 else 10_000
+        assert round(float(actual.iloc[0]["Profit(VND)"] - baseline.iloc[0]["Profit(VND)"]), 6) == original_purchase - replacement
+        assert actual.iloc[1]["Profit(VND)"] == baseline.iloc[1]["Profit(VND)"]
+    off = calc(pd.DataFrame([dict(row, __hang_g=False, __hang_g_amt=0), other]), params)
+    assert off["Profit(VND)"].equals(baseline["Profit(VND)"])
+    invalid = calc(pd.DataFrame([dict(row, __hang_g=True, __hang_g_amt=""), other]), params)
+    assert "chưa nhập tiền mua điều chỉnh" in invalid.iloc[0]["Cảnh báo"]
+    assert invalid["Profit(VND)"].equals(baseline["Profit(VND)"])
