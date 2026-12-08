@@ -95,3 +95,19 @@ def render_attachment_menu(host, st, get_service, job, documents=()):
                     st.caption(f"{unresolved} tệp chưa xác minh được thư mục. Có thể mở tệp đã gắn bên dưới.")
             for ref in refs:
                 st.link_button("Mở tệp · " + ref["name"], ref["url"])
+
+
+def repair_qa_drive_preflight(project_key, database_url, drive_root_id):
+    """Fail closed before any Drive write for synthetic acceptance projects."""
+    if not isinstance(project_key, str) or not project_key.startswith("QA-STG-DRIVE-REPAIR-"):
+        return ""
+    import hashlib
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(str(database_url or "").strip())
+        if parsed.scheme != "https" or parsed.netloc != "qxmmqwrnbfibhvdimusl.supabase.co":
+            return "blocked"
+        root_digest = hashlib.sha256(str(drive_root_id or "").encode("utf-8")).hexdigest()
+        return "ok" if root_digest == "93f17460fe3b72903c4e2ff98aa1b0af8db47c6a0bcc7f17ccec1fb7b44edc6d" else "blocked"
+    except (TypeError, ValueError):
+        return "blocked"
