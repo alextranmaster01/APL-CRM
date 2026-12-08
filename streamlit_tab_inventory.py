@@ -2,6 +2,35 @@ from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 from crm_action_hub import data_surface
 
+
+def _render_crm_balance(st, pd, read_balance, read_cache, query, history_rows):
+    from erp_stock import crm_inventory_rows
+    st.markdown("#### Tồn thực tế CRM")
+    st.caption("Theo mã hàng: đã nhập − đã xuất + điều chỉnh kiểm kê. Không phải tồn MISA hay Q'ty lịch sử.")
+    relevant = ("db_customer_orders", "db_supplier_orders", "crm_tracking", "crm_po_follow",
+                "crm_stock_moves", "crm_item_aliases", "crm_items", "crm_misa_stock")
+    try:
+        balance, key_of = read_balance()
+        if any(read_cache.get(f"_err_{table}") for table in relevant):
+            raise ValueError("incomplete source")
+        matched = set()
+        if query:
+            for r in history_rows:
+                for code in (r.get("sku"), r.get("item_code")):
+                    if code:
+                        matched.add(key_of(code, r.get("customer")))
+        rows = crm_inventory_rows(balance, query, matched)
+    except Exception:
+        st.warning("Chưa đọc đủ dữ liệu để hiển thị tồn CRM. Làm mới dữ liệu rồi thử lại.")
+        return
+    if not rows:
+        st.caption("Không có số tồn CRM cho mã hàng khớp bộ lọc." if query else "Chưa có phát sinh tồn CRM để hiển thị.")
+        return
+    columns = {c: st.column_config.NumberColumn(c, format="localized")
+               for c in ("Tồn thực tế CRM", "Đã nhập", "Đã xuất", "Điều chỉnh")}
+    st.dataframe(pd.DataFrame(rows), column_config=columns, hide_index=True, width="stretch",
+                 height=min(320, 38 + 35 * (len(rows) + 1)))
+
 @crm_tab_fragment
 def render(
     CACHE_TTL,
@@ -91,6 +120,7 @@ def render(
     urlparse,
     verify_password,
     xlsx_bytes,
+    stock_now=None,
 ):
     _inv_rows = fetch_all_rows("crm_purchases")
     state = st.session_state
@@ -569,6 +599,10 @@ def render(
         target_price_for = render_quote_target_prices(search)
         if search and not df_pur.empty:
             df_pur = df_pur[kho_search_mask(df_pur, search)]
+        if callable(stock_now):
+            _render_crm_balance(st, pd, stock_now, _RUN_CACHE, search,
+                                df_pur.to_dict("records") if search and not df_pur.empty else ())
+        st.markdown("#### Lịch sử giá mua")
 
         _vbar = actions.container(key="inv_view_bar")
         history_view = "Toàn bộ lịch sử" if st.session_state.get("inv_full_hist") else "Lịch sử gọn"

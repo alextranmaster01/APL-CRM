@@ -15430,6 +15430,7 @@ for _ in _page_slot("Kho hàng"):
         selection_bar=selection_bar,
         set_ticks=set_ticks,
         st=st,
+        stock_now=stock_now,
         supabase=supabase,
         ticks_all=ticks_all,
         time=time,
