@@ -267,6 +267,8 @@ STAGING_REFERENCES = {
     # Released Tracking statuses and supplier PO replacement-part export.
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
+    # PR #522: exact print-only renderer, pinned rather than exempted from the AST guard.
+    "ad934f781751ccbf73e311a7c751c292171b5d81": ("render_po_print_preview",),
     # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.
     # 28/11: quote_sync_editor đổi tiếp (dòng xoá hết dữ liệu bỏ hẳn) -> đã khai báo ở danh sách hàm được sửa phía trên.
 }
@@ -384,3 +386,87 @@ def test_native_widget_config_matches_zip_theme():
     assert cfg["secondaryBackgroundColor"] == "#152740"
     assert cfg["textColor"] == "#EAF2FB"
     assert cfg["borderColor"] == "#284466"
+
+
+@pytest.mark.parametrize("save_requested", [False, True])
+def test_po_print_preview_never_posts_delivery(monkeypatch, save_requested):
+    """Using fake PO and UI, preview writes nothing and save writes only an unsigned document."""
+    import sys
+    from datetime import date
+    from types import ModuleType, SimpleNamespace
+
+    fake_streamlit = ModuleType("streamlit")
+    components = ModuleType("streamlit.components")
+    html = ModuleType("streamlit.components.v1")
+    html.html = lambda *args, **kwargs: None
+    components.v1 = html
+    fake_streamlit.components = components
+    for module in (fake_streamlit, components, html):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    delivery = ModuleType("delivery_batch")
+    delivery.remaining = lambda row: row["qty"] - row["delivered_qty"]
+    monkeypatch.setitem(sys.modules, delivery.__name__, delivery)
+
+    class UI:
+        session_state = {}
+        column_config = SimpleNamespace(NumberColumn=lambda *args, **kwargs: None)
+        def columns(self, count):
+            return (self,) * count
+        def selectbox(self, label, options, *, index, **kw):
+            return options[index]
+        def date_input(self, label, *, value, **kw):
+            return value
+        def text_input(self, label, *, value="", **kw):
+            return value
+        def data_editor(self, data, **kw):
+            assert data[0]["SL"] == data[0]["SL còn"] == 8
+            return SimpleNamespace(to_dict=lambda orient: [{**data[0], "SL": 3}])
+        def button(self, label, **kw):
+            assert label == "Lưu bản in"
+            return save_requested
+        def caption(self, *args, **kwargs):
+            pass
+        success = caption
+        download_button = caption
+        def error(self, message):
+            pytest.fail(message)
+        warning = error
+
+    cus, po, entity = "TEST-KH", "TEST-PO", "TEST-PN"
+    day = date(2026, 12, 8)
+    row = {"id": "row-1", "customer": cus, "po_no": po, "item_code": "P1",
+           "item_name": "Test item", "unit": "pcs", "qty": 20, "delivered_qty": 12}
+    order = {"customer": cus, "po_number": po}
+    original = row.copy()
+    writes = []
+
+    def fetch(table):
+        return {"db_customer_orders": [order], "crm_po_follow": [row]}[table]
+
+    def save_document(pos, files, kind, customer, number, document_date, **kw):
+        writes.append((pos, kind, customer, number, document_date, kw["entity"]))
+        assert files[0].getvalue() == b"fake workbook"
+        return True, ""
+
+    def build(info, lines):
+        assert info["po"] == po and lines[0]["SL"] == 3
+        return b"fake workbook"
+
+    env = {
+        "st": UI(), "CURRENT_USER": {"username": "test"},
+        "fetch_all_rows": fetch, "po_key": str, "po_entity": lambda *args: entity,
+        "safe_str": lambda x: str(x) if x is not None else "",
+        "load_data": lambda table: SimpleNamespace(to_dict=lambda orient: [{"short_name": cus}]),
+        "ENTITIES": [entity], "vn_now": lambda: SimpleNamespace(date=lambda: day),
+        "pd": SimpleNamespace(DataFrame=lambda data: data), "to_float": float,
+        "BBGH_COLS": ["Mã hàng", "Tên hàng", "Quy cách", "ĐVT", "SL", "Ghi chú"],
+        "_read_table": lambda table: [], "DOC_TABLE": "documents",
+        "bbgh_number": lambda *args: "BBGH-TEST", "build_bbgh_wb": build,
+        "xlsx_to_pdf": lambda data: None, "doc_link_po": save_document,
+    }
+    fn = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == "render_po_print_preview")
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), "<print-only>", "exec"), env)
+    env[fn.name]((cus, po), [row])
+    expected = [([po], "Biên bản giao hàng (bản in)", cus, "BBGH-TEST", day, entity)]
+    assert writes == (expected if save_requested else [])
+    assert row == original
