@@ -1,6 +1,6 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import route_focus, set_view
-from erp_document_dossier import build_dossiers, dossier_key, folder_url, search_dossiers
+from erp_document_dossier import build_dossiers, dossier_key, folder_url, resolve_document_entity, search_dossiers
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -165,6 +165,8 @@ def render(
                 miss = [x for x, v in (("file", n_files), ("pháp nhân", n_ent), ("khách hàng", cus)) if not v]
                 if n_type == "Hóa đơn GTGT" and not no: miss.append("số hoá đơn")
                 if miss: st.error("Thiếu: " + ", ".join(miss) + ". Chưa lưu gì.")
+                elif not resolve_document_entity([n_po], cus, n_ent, orders, ENTITIES):
+                    st.error("PO không khớp khách/pháp nhân đã chọn. Chưa lưu tệp.")
                 else:
                     meta = {"doc_type": n_type, "doc_no": no, "doc_date": n_date.strftime("%d/%m/%Y"), "entity": n_ent, "customer": cus,
                             "po_no": safe_str(n_po).strip(), "amount": float(n_amt or 0), "note": n_note.strip()}
@@ -321,7 +323,7 @@ def render(
             _pick = [_old[r["id"]] for r in _recs if is_true(r.get("pick"))]
             with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                 if st.button("💾 Lưu sửa thông tin", key="btn_doc_save"):
-                    n_ch, bad = 0, []
+                    n_ch, bad, move_failed = 0, [], []
                     for r in _recs:
                         o = _old[r["id"]]
                         pay = {c: (to_float(r[c]) if c == "amount" else safe_str(r[c]).strip()) for c in _ec
@@ -329,12 +331,20 @@ def render(
                         if not pay: continue
                         if "doc_date" in pay and not parse_date(pay["doc_date"]): bad.append(safe_str(o.get("file_name"))); continue
                         if any(c in pay for c in DOC_MOVE_COLS):
-                            nf = doc_move({**o, **pay})
-                            if nf: pay["folder_id"] = nf
+                            new_row = {**o, **pay}
+                            import re
+                            positions = re.split(r"[;,]", safe_str(new_row.get("po_no")))
+                            if not resolve_document_entity(positions, new_row.get("customer"), new_row.get("entity"), orders, ENTITIES):
+                                move_failed.append(safe_str(o.get("file_name"))); continue
+                            nf = doc_move(new_row)
+                            if not nf:
+                                move_failed.append(safe_str(o.get("file_name"))); continue
+                            pay["folder_id"] = nf
                         db_update(DOC_TABLE, pay, "id", r["id"]); n_ch += 1
                     if n_ch: audit("sửa chứng từ", DOC_TABLE, f"{n_ch} dòng")
                     if bad: st.error(f"Ngày không đúng dạng dd/mm/yyyy, chưa lưu: {', '.join(bad)}")
-                    else:
+                    if move_failed: st.error(f"Không xác minh được đích hoặc chưa chuyển được tệp trên Drive; giữ nguyên danh mục: {', '.join(move_failed)}")
+                    if not bad and not move_failed:
                         st.session_state["_doc_msg"] = f"Đã lưu {n_ch} chứng từ." if n_ch else "Không có thay đổi."
                         st.session_state["doc_ed_ver"] = _ver + 1; rerun_local(st)
                 if _pick:

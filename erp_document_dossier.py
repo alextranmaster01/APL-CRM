@@ -104,3 +104,56 @@ def matching_saved_folders(rows, *, po, customer, entity, doc_no, doc_date, note
     if set(by_hash) != hashes or any(len(v) != 1 or "" in v for v in by_hash.values()):
         return []
     return sorted({next(iter(v)) for v in by_hash.values()})
+
+def resolve_document_entity(positions, customer, explicit, orders, allowed_entities):
+    """Return a verified legal entity, or blank when the caller must resolve it."""
+    valid = {_key(x): x for x in allowed_entities}
+    stated = valid.get(_key(explicit))
+    if not _key(customer) or (_s(explicit) and not stated):
+        return ""
+    wanted = {_s(p).upper() for p in positions if _s(p)}
+    groups = {p: [] for p in wanted}
+    for o in orders:
+        po = _s(o.get("po_number")).upper()
+        if po in groups:
+            groups[po].append(o)
+    all_entities = set()
+    for group in groups.values():
+        owned = [o for o in group if _key(o.get("customer")) == _key(customer)]
+        if group and not owned:
+            return ""
+        found = {valid.get(_key(_s(o.get("quote_ref")).split("-")[0])) for o in owned}
+        found.discard(None)
+        if len(found) > 1 or (stated and found and stated not in found):
+            return ""
+        if not found and not stated:
+            return ""
+        all_entities.update(found)
+    if len(all_entities) > 1:
+        return ""
+    return stated or next(iter(all_entities), "")
+
+def supplier_document_orders(suppliers, customer_orders):
+    """Project a supplier PO onto the exact customer's parent PO entity, without first-match fallbacks."""
+    by_parent = {}
+    for o in customer_orders:
+        k = (_s(o.get("po_number")).upper(), _key(o.get("customer")))
+        if all(k):
+            by_parent.setdefault(k, []).append(o)
+    contexts = []
+    for o in suppliers:
+        parents = by_parent.get((_s(o.get("customer_po")).upper(), _key(o.get("customer"))), [])
+        for row in parents or [{}]:
+            contexts.append(dict(po_number=o.get("po_number"), customer=o.get("customer"),
+                                 quote_ref=row.get("quote_ref")))
+    return contexts
+
+def same_document_scope(row, expected):
+    """Deduplication cannot attach a document owned by another customer, entity, or year."""
+    if not folder_url(row):
+        return False
+    for field in ("customer", "entity"):
+        if not _key(expected.get(field)) or _key(row.get(field)) != _key(expected.get(field)):
+            return False
+    old, new = (_YEAR.search(_s(r.get("doc_date"))) for r in (row, expected))
+    return bool(old and new and (old[1] or old[2]) == (new[1] or new[2]))
