@@ -43,3 +43,24 @@ def test_rejects_wrong_extensions_oversize_and_unparseable_word():
                  SimpleNamespace(name="x.xlsx",size=MAX_UPLOAD+1,getvalue=lambda: b" ")):
         with pytest.raises(ValueError):
             read_lookup_file(file, **dependencies())
+
+def test_legacy_word_explicit_code_and_quantity_without_table(monkeypatch):
+    import pdfplumber
+    from contextlib import nullcontext
+    page=SimpleNamespace(extract_tables=lambda:[],extract_text=lambda:"Item code: QA-SCOPE-XYZ\\nQuantity: 4".replace("\\n","\n"))
+    monkeypatch.setattr(pdfplumber,"open",lambda *args: nullcontext(SimpleNamespace(pages=[page])))
+    deps=dependencies()
+    seen=[]
+    def parse(raw):
+        seen.append(raw)
+        return [{"code":raw[1][0],"qty":int(raw[1][1])}],{}
+    deps.update(parse_table=parse, convert_word=lambda data,ext:b"%PDF-test")
+    rows,note=read_lookup_file(fixture("fixture.doc",b"synthetic"),**deps)
+    assert len(seen)==1 and seen[0][1]==["QA-SCOPE-XYZ","4"]
+    assert rows[0]["code"]=="QA-SCOPE-XYZ" and rows[0]["qty"]==4 and not note
+    page.extract_text=lambda:"Item code: QA-SCOPE-XYZ\nItem code: QA-OTHER\nQuantity: 4"
+    rows,note=read_lookup_file(fixture("ambiguous.doc",b"synthetic"),**deps)
+    assert not rows and len(seen)==1 and note
+    page.extract_text=lambda:"Context about QA-SCOPE-XYZ and Quantity: 4"
+    rows,note=read_lookup_file(fixture("prose.doc",b"synthetic"),**deps)
+    assert not rows and len(seen)==1 and note
