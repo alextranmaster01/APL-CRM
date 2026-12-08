@@ -1,6 +1,7 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import hub_back, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
+from erp_repair_folders import render_attachment_menu
 
 @crm_tab_fragment
 def render(
@@ -33,6 +34,7 @@ def render(
     to_float,
     upload_to_drive_structured,
     vn_now,
+    get_drive_service=None,
 ):
     def repair_warranty(row, today=None):
         import calendar
@@ -468,6 +470,8 @@ def render(
         original=st.session_state[edit_slot]; key=selected or st.session_state["_repair_new_key"]
         if selected and st.button("↻ Tải lại phiếu",key="repair_reload"):
             st.session_state.pop(edit_slot,None); rerun_local(st)
+        if selected:
+            render_attachment_menu(st, st, get_drive_service or (lambda: None), lookup[selected], project.get("documents"))
         warranty=repair_warranty(original)
         if selected:   # 22/11 khung tiến độ (anh Alex chọn): đọc đúng các ngày đã lưu trên phiếu, cùng mốc với repair_stage
             import erp_ui_kit as UIK
