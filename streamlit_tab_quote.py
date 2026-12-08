@@ -13,6 +13,7 @@ def render(app_globals):
 
 def _render():
     from crm_tab_fragment import crm_tab_fragment, rerun_local
+    from erp_quote_history_entity import ENTITY_ALL, ENTITY_COLUMN, quote_history_entities
     from crm_quote_draft import DraftQueue, apply_grid_edits, browser, edit_digest, recovery_status
     from crm_nexga_category import infer_category as infer_nexga_category
     from hashlib import sha256
@@ -912,6 +913,7 @@ def _render():
             if not df_hist_idx.empty:
                 for c in ["date", "customer", "quote_no", "config_data"]:
                     if c not in df_hist_idx.columns: df_hist_idx[c] = ""
+                df_hist_idx[ENTITY_COLUMN] = quote_history_entities(df_hist_idx, ENTITIES)
                 df_hist_idx['display'] = df_hist_idx.apply(lambda x: f"{x['date']} | {x['customer']} | Quote: {x['quote_no']}", axis=1)
                 _opts_h = list(df_hist_idx["display"].unique())
                 if st.session_state.get("qh_sel") and st.session_state["qh_sel"] not in _opts_h:
@@ -919,13 +921,17 @@ def _render():
                     st.rerun()
                 sel_quote_hist = st.session_state.get("qh_sel", "")
                 if not sel_quote_hist:
-                    _all = "(Tất cả)"
+                    _all = ENTITY_ALL
+                    _entity_choices = [_all] + sorted(set(df_hist_idx[ENTITY_COLUMN]) - {_all}, key=str.casefold)
+                    if st.session_state.get("qh_entity", _all) not in _entity_choices:
+                        st.session_state.pop("qh_entity", None)
                     _hc4 = st.container()
                     _filter_summary = " · ".join(f"{label} {st.session_state.get(key, _all)}"
-                                                 for label, key in (("Khách", "qh_cust"), ("Năm", "qh_year"), ("Tháng", "qh_month")))
+                                                 for label, key in (("Pháp nhân", "qh_entity"), ("Khách", "qh_cust"), ("Năm", "qh_year"), ("Tháng", "qh_month")))
                     with st.expander(f"Bộ lọc nâng cao · {_filter_summary}", expanded=False):
                         with st.form("quote_history_filters", border=False):
-                            _hc1, _hc2, _hc3 = st.columns([2, 1, 1])
+                            _he, _hc1, _hc2, _hc3 = st.columns([2, 2, 1, 1])
+                            _fentity = _he.selectbox("Pháp nhân", _entity_choices, key="qh_entity")
                             _custs_h = sorted({safe_str(c) for c in df_hist_idx["customer"] if safe_str(c)}, key=str.lower)
                             _years = sorted({d[:4] for d in df_hist_idx["date"].astype(str) if d[:4].isdigit()}, reverse=True)
                             _fcust = _hc1.selectbox("Khách hàng", [_all] + _custs_h, key="qh_cust")
@@ -937,6 +943,8 @@ def _render():
                     # 28/11: danh sách mặc định ẩn báo giá import (IMP-…); GÕ TÌM thì tìm cả báo giá import (721 BG cũ) – trước đó ra "Không tìm thấy"
                     _dfh = df_hist_idx[~df_hist_idx["history_id"].astype(str).str.startswith("IMP-")] if "history_id" in df_hist_idx.columns and not _fq_no.strip() else df_hist_idx
                     _dfh = filter_quote_hist(_dfh, *("" if v == _all else v for v in (_fcust, _fyear, _fmonth)), keep_import=True)
+                    if _fentity != _all:
+                        _dfh = _dfh[_dfh[ENTITY_COLUMN].eq(_fentity)]
                     _dfh_txt = quote_history_search(_dfh, _fq_no)
                     if _fq_no.strip():      # gộp thêm báo giá khớp HEV/IMV code của item trong Kho
                         _kho_hit = filter_quote_hist(_dfh, kw=_fq_no, kho_rows=fetch_all_rows("crm_purchases"), keep_import=True)
@@ -967,6 +975,9 @@ def _render():
                         }
                         labels = [metadata[key] for key in _sum[quote_ids].itertuples(index=False, name=None)]
                         _sum.insert(4, "Chủng loại mặt hàng", [categories for _, categories in labels])
+                        entity_by_quote = df_hist_idx.drop_duplicates(quote_ids).set_index(quote_ids)[ENTITY_COLUMN]
+                        _sum.insert(2, "Pháp nhân", [entity_by_quote.at[key]
+                                    for key in _sum[quote_ids].itertuples(index=False, name=None)])
                         _sum = _sum.reset_index(drop=True)
                         _history_displays = tuple(f"{r['date']} | {r['customer']} | Quote: {r['quote_no']}" for r in _sum.to_dict("records"))
 
