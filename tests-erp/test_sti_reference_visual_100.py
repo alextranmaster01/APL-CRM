@@ -250,12 +250,14 @@ DATA_CHANGES_20261106 = {
 # These previously exempted UI entry points now have an exact approved baseline.
 DATA_CHANGES_20261106 -= {"render_payments", "render_supplier_payments", "render_receipts"}
 DATA_CHANGES_20261106 -= {"_gs_business_hits", "render_gsearch_results", "render_po_register"}
+DATA_CHANGES_20261106 -= {"doc_link_po", "doc_save", "save_declaration"}
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
 
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
+    "599d90d552b999e83c1e7ced97acaf033a9b6d93": ("doc_link_po", "doc_save", "save_declaration"),
     # Compare the stage-approved search UI without changing transaction functions.
     "dd9c175f429679299cc175443797dff11d67ff02": ("_gs_business_hits", "render_gsearch_results", "render_po_register"),
     "822d55f8038ed7c24833c2b464986d8f4277412b": ("_gs_business_hits", "render_gsearch_results", "render_po_register"),
