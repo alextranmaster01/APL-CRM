@@ -11014,7 +11014,7 @@ def _gs_business_hits(q):
         if table in shared: return True
         # Customer-less rows cannot safely be attributed by a potentially reused PO.
         return False
-    return search(q, fetch_all_rows, NAV_PAGES, visible=visible, pay_supplier=can("pay_supplier"))
+    return search(q, fetch_all_rows, NAV_PAGES, visible=visible, pay_supplier=can("pay_supplier"), see_price=can("see_price"))
 
 
 def _gs_open_record(hit):
@@ -11268,7 +11268,8 @@ def render_gsearch_results(q, mode="full"):
     if not q: return False
     nav = st.session_state.get("main_nav")
     keys = tuple((st.session_state.get("_page_search_keys") or {}).get(nav, {}))
-    exact, groups = SV.build(q, gsearch_hits(q))
+    hits = gsearch_hits(q)
+    exact, groups = SV.build(q, hits)
     if mode == "open":   # đang xem 1 kết quả vừa mở: chỉ 1 nút nhỏ quay lại danh sách kết quả
         st.button(f"← Kết quả tìm “{q[:30]}”", key="gs_back_full", on_click=lambda: st.session_state.update(_gs_mode=(nav, q, "full")))
         return False
@@ -11281,6 +11282,14 @@ def render_gsearch_results(q, mode="full"):
                 st.button(f"{NAV_LABELS.get(p, p)} · {n}", key=f"gs_other_{p}", help=", ".join(f"{t} {c}" for t, c in ts),
                           on_click=gs_show_list, args=(p, q, ts[0][0]))
             st.button("🔎 Toàn hệ thống", key="gs_go_full", on_click=lambda: st.session_state.update(_gs_mode=(nav, q, "full")))
+        current = [(t, top) for t, page, _, top in groups if page == nav]
+        if nav != "Quản lý PO" and current:
+            with st.expander("Xem nhanh thông tin trong tab này", expanded=True):
+                for label, top in current:
+                    rows, _, cols = SV.view_table(top, label)
+                    if rows:
+                        st.caption(label)
+                        st.dataframe(pd.DataFrame(rows)[cols], hide_index=True, width="stretch")
         return False
     with st.container(border=True, key="global_search_results"):
         title, clear = st.columns([5, 1], vertical_alignment="center")
@@ -11294,6 +11303,14 @@ def render_gsearch_results(q, mode="full"):
             if len(exact) == 1 and st.session_state.get("_gs_auto") != q:   # đúng 1 bản ghi khớp số/mã -> mở luôn
                 st.session_state["_gs_auto"] = q
                 if exact[0][1] in ("po", "record"): _gs_pick(exact[0][1], exact[0][2])
+        if can("see_price"):
+            from erp_search_preview import global_sale_rows
+            sales = global_sale_rows((hit for entries in hits.values() for _, kind, hit in entries if kind == 'record'), parse_day=parse_date)
+            if sales:
+                st.caption("Xem nhanh đơn giá bán đã lưu theo item trong PO khách")
+                st.dataframe(pd.DataFrame(sales), hide_index=True, width="stretch",
+                             column_config={"Đơn giá bán (VND)": st.column_config.NumberColumn(format="localized"),
+                                            "Ngày PO": st.column_config.DateColumn(format="DD/MM/YYYY")})
         with st.expander("📦 Item & lịch sử giá", expanded=not exact):
             if not render_item_history(q): st.caption("Không có item khớp.")
         if not groups and not exact: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem.")
@@ -14603,6 +14620,16 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
         _st = list(_df.pop("_stage"))
         _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}d9;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
     if not _one:   # 22/11 Master-Detail: đang mở hồ sơ PO -> ẩn hẳn bảng danh sách, quay lại bằng ← Quay lại danh sách / Esc
+        if mode == "PO khách" and keyword.strip() and can("see_price"):
+            from erp_search_preview import po_sale_rows
+            def visible_customer(c):
+                return CURRENT_USER["role"] != "Sales" or not MY_CUSTOMERS or any(customer_match(v, c) for v in MY_CUSTOMERS)
+            sales = po_sale_rows(keyword, visible, see_price=True, customer_visible=visible_customer, parse_day=parse_date)
+            if sales:
+                st.caption("Xem nhanh đơn giá bán đã lưu theo item · tối đa 12 dòng gần nhất")
+                st.dataframe(pd.DataFrame(sales), hide_index=True, width="stretch",
+                             column_config={"Đơn giá bán (VND)": st.column_config.NumberColumn(format="localized"),
+                                            "Ngày PO": st.column_config.DateColumn(format="DD/MM/YYYY")})
         st.dataframe(_df, key=widget_key, on_select=choose_po, selection_mode=ROW_PICK, hide_index=True,
                      width="stretch", height=min(430, max(190, 35 * (len(table) + 1) + 3)))
     selected = st.session_state.get("_po_reg_selected")

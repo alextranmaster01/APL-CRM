@@ -102,12 +102,13 @@ def item_codes(row):
     return codes
 
 
-def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier=False):
+def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier=False, see_price=False):
     """Return all matching rows, plus references sharing an exact item/alias code.
 
     No global result limit. Source access and row visibility are applied BEFORE
     expanding references, so hidden rows cannot seed related results.
     """
+    from erp_search_preview import item_matches, preview_unit_price
     if not key(query): return {}
     sources = [(t, label, page) for t, label, page in SOURCES if page in pages
                and (t != 'crm_supplier_payments' or pay_supplier)]
@@ -172,8 +173,12 @@ def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier
                 title = ' · '.join(dict.fromkeys(str(r.get(f)) for f in
                     ('quote_no', 'po_number', 'po_no', 'invoice_no', 'sku', 'alias_code', 'item_code',
                      'item_name', 'name', 'short_name', 'project_code', 'serial_no', 'customer', 'partner', 'specs') if r.get(f)))
-                hits.append({'table': t, 'page': page, 'label': title or label,
-                             'row': projection(r), 'query': query, 'direct': i in direct_ids})
+                hit = {'table': t, 'page': page, 'label': title or label,
+                       'row': projection(r), 'query': query, 'direct': i in direct_ids}
+                if see_price and t == "db_customer_orders" and item_matches(query, r):
+                    hit["sale_preview"] = preview_unit_price(t, r, see_price=True)
+                    hit["sale_preview_date"] = str(r.get("order_date") or "")
+                hits.append(hit)
         if hits:
             hits.sort(key=lambda h: not h['direct'])
             out[label] = hits
