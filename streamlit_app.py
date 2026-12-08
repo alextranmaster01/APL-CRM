@@ -15991,6 +15991,106 @@ def render_po_follow_sync():
                 except Exception as ex: st.error(f"Không đọc được file PO: {str(ex)[:300]}")
 
 
+def render_po_print_preview(selected, rows):
+    """Print-only draft for an exact customer/PO; never post a delivery."""
+    from delivery_batch import remaining
+    from html import escape
+    import hashlib
+    import streamlit.components.v1 as components
+    cus, po = selected[:2]
+    if not cus or not po:
+        st.warning("Thiếu khách hàng hoặc số PO.")
+        return
+    key = "pf_print_" + hashlib.sha256(repr((CURRENT_USER.get("username"), selected, [r.get("id") for r in rows])).encode()).hexdigest()[:20]
+    try:
+        limits = [float(remaining(r)) for r in rows]
+    except ValueError as e:
+        st.error(str(e)); return
+    active = [(r, q) for r, q in zip(rows, limits) if q > 0]
+    if not active:
+        st.info("PO đã giao đủ. In lại bản đã lưu ở Hóa đơn & Chứng từ."); return
+    orders = [o for o in fetch_all_rows("db_customer_orders") if safe_str(o.get("customer")).strip() == cus and po_key(o.get("po_number")) == po_key(po)]
+    entities = {po_entity(po, [o]) for o in orders} - {""}
+    default_ent = next(iter(entities)) if len(entities) == 1 else ""
+    cs = load_data("crm_customers")
+    matches = [c for c in cs.to_dict("records") if safe_str(c.get("short_name")).strip().casefold() == cus.casefold()]
+    cr = matches[0] if len(matches) == 1 else {}
+    if not cr: st.warning("Chưa xác định duy nhất hồ sơ khách hàng; kiểm tra thông tin trước khi in.")
+    st.caption("Chỉ tạo bản in chưa ký; không xác nhận giao hàng, không trừ kho.")
+    e1, e2 = st.columns(2)
+    ent = e1.selectbox("Pháp nhân", [""] + ENTITIES, index=([""] + ENTITIES).index(default_ent), key=key+"_ent")
+    day = e2.date_input("Ngày giao", value=vn_now().date(), format="DD/MM/YYYY", key=key+"_day")
+    seller = st.text_input("Tên công ty bên giao", value=st.session_state.get(f"_bb_seller_{ent}", ent), key=key+"_seller_"+ent)
+    seller_addr = st.text_input("Địa chỉ bên giao", value=st.session_state.get(f"_bb_saddr_{ent}", ""), key=key+"_sa_"+ent)
+    customer = st.text_input("Tên công ty khách hàng", value=safe_str(cr.get("vn_name")) or safe_str(cr.get("eng_name")) or cus, key=key+"_cus")
+    addr = st.text_input("Địa chỉ khách hàng", value=safe_str(cr.get("address_1")), key=key+"_addr")
+    c1,c2 = st.columns(2)
+    receiver = c1.text_input("Người nhận", value=safe_str(cr.get("contact_person")), key=key+"_rcv")
+    phone = c2.text_input("Điện thoại", value=safe_str(cr.get("phone")), key=key+"_phone")
+    place = st.text_input("Địa điểm giao", value=safe_str(cr.get("address_1")), key=key+"_place")
+    note = st.text_input("Ghi chú", key=key+"_note")
+    data = []
+    for r, qty in active:
+        spec = safe_str(r.get("specs"))
+        if not spec:
+            found = {safe_str(o.get("specs")) for o in orders if safe_str(o.get("item_code")) == safe_str(r.get("item_code")) and safe_str(o.get("item_name")) == safe_str(r.get("item_name"))}
+            if len(found) == 1: spec = next(iter(found))
+        data.append({"Mã hàng":safe_str(r.get("item_code")), "Tên hàng":safe_str(r.get("item_name")), "Quy cách":spec,
+                     "ĐVT":safe_str(r.get("unit")), "SL còn":qty, "SL":qty, "Ghi chú":""})
+    ed = st.data_editor(pd.DataFrame(data), hide_index=True, width="stretch", disabled=["SL còn"], key=key+"_ed",
+                        column_config={"SL":st.column_config.NumberColumn("SL giao", min_value=0.0)})
+    lines = []
+    for rec, (_, limit) in zip(ed.to_dict("records"), active):
+        qty = to_float(rec["SL"])
+        if not 0 <= qty <= limit:
+            st.error("SL giao không được vượt số còn lại."); return
+        if qty > 0: lines.append({k:rec[k] for k in BBGH_COLS})
+    if not lines or not ent or not customer.strip() or not seller.strip():
+        st.warning("Chọn pháp nhân, nhập tên công ty và ít nhất một dòng có SL giao > 0."); return
+    info = dict(date=day, entity=ent, seller=seller, seller_addr=seller_addr, customer=customer, cust_addr=addr,
+                receiver=receiver, phone=phone, place=place, po=po, note=note)
+    sig = hashlib.sha256(repr((info, lines)).encode()).hexdigest()
+    outkey = key+"_saved"
+    saved = st.session_state.get(outkey)
+    if saved and saved[0] != sig: saved = None
+    if st.button("Lưu bản in", key=key+"_save", type="primary", disabled=bool(saved)):
+        try:
+            fresh = [r for r in fetch_all_rows("crm_po_follow") if safe_str(r.get("customer")).strip() == cus and po_key(r.get("po_no")) == po_key(po)]
+            byid = {r.get("id"):r for r in fresh}
+            for rec, (orig, _) in zip(ed.to_dict("records"), active):
+                if to_float(rec["SL"]) > 0 and (orig.get("id") not in byid or to_float(rec["SL"]) > float(remaining(byid[orig.get("id")]))):
+                    raise ValueError("SL còn lại đã thay đổi. Mở lại PO để kiểm tra.")
+            docs = [dict(r) for r in _read_table(DOC_TABLE)]
+            no = bbgh_number(ent, day, docs)
+            xb = build_bbgh_wb(dict(info, no=no), lines)
+            pdf = xlsx_to_pdf(xb)
+            files = [type("F", (), {"name":f"{no}.xlsx", "getvalue":lambda self, b=xb:b})()]
+            if pdf: files.append(type("F", (), {"name":f"{no}.pdf", "getvalue":lambda self, b=pdf:b})())
+            ok, err = doc_link_po([po], files, "Biên bản giao hàng (bản in)", cus, no, day, entity=ent, note="Bản in chưa ký")
+            if not ok: raise ValueError(err)
+            saved = (sig, no, xb, pdf)
+            st.session_state[outkey] = saved
+            st.session_state[f"_bb_seller_{ent}"] = seller
+            st.session_state[f"_bb_saddr_{ent}"] = seller_addr
+        except Exception as e:
+            st.error("Chưa lưu bản in: "+str(e)[:250])
+    esc = lambda v: escape(safe_str(v), quote=True)
+    no = saved[1] if saved else "Bản xem trước"
+    fields = "".join("<div><b>"+esc(k)+":</b> "+esc(v)+"</div>" for k,v in [("Bên giao",seller),("Địa chỉ",seller_addr),("Bên nhận",customer),("Địa chỉ",addr),("Người nhận",receiver),("Điện thoại",phone),("Địa điểm giao",place)])
+    head = "".join("<th>"+esc(k)+"</th>" for k in ["STT"]+BBGH_COLS)
+    body = "".join("<tr><td>"+str(i)+"</td>"+"".join("<td>"+esc(r[k])+"</td>" for k in BBGH_COLS)+"</tr>" for i,r in enumerate(lines,1))
+    printbtn = '<button onclick="window.print()">🖨 In ngay</button>' if saved else '<p>Lưu bản in để mở chức năng in.</p>'
+    html = """<!doctype html><html><head><meta charset="utf-8"><style>
+    body{font:12pt Arial,sans-serif;color:#111;background:white;margin:12px}h2,h4{text-align:center;margin:8px}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:10pt}td,th{border:1px solid #555;padding:5px;overflow-wrap:anywhere}th:first-child{width:5%}th:nth-child(3){width:25%}th:nth-child(5),th:nth-child(6){width:8%}.sign{display:flex;justify-content:space-around;text-align:center;margin:25px 0 90px}button{padding:10px 24px;cursor:pointer} @page{size:A4 portrait;margin:12mm} @media print{button{display:none}body{margin:0}thead{display:table-header-group}tr{break-inside:avoid}.sign{break-inside:avoid}}
+    </style></head><body>"""+printbtn+"<h4>CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập – Tự do – Hạnh phúc</h4><h2>BIÊN BẢN GIAO HÀNG</h2><p style='text-align:center'>"+esc(no)+" · PO: "+esc(po)+" · "+day.strftime("%d/%m/%Y")+"</p>"+fields+"<p>Hai bên xác nhận giao nhận các mặt hàng sau:</p><table><thead><tr>"+head+"</tr></thead><tbody>"+body+"</tbody></table><p>Ghi chú: "+esc(note)+"</p><p>Biên bản lập thành 02 bản, mỗi bên giữ 01 bản.</p><div class='sign'><b>ĐẠI DIỆN BÊN GIAO<br>(Ký, ghi rõ họ tên)</b><b>ĐẠI DIỆN BÊN NHẬN<br>(Ký, ghi rõ họ tên)</b></div></body></html>"
+    components.html(html, height=min(1000, 540+45*len(lines)), scrolling=True)
+    if saved:
+        st.success("Đã lưu "+saved[1]+" vào kho chứng từ.")
+        st.download_button("Tải Excel", saved[2], file_name=saved[1]+".xlsx", key=key+"_xlsx", on_click="ignore")
+        if saved[3]: st.download_button("Tải PDF", saved[3], file_name=saved[1]+".pdf", key=key+"_pdf", on_click="ignore")
+        else: st.caption("Không có PDF; có thể in từ bản xem trước hoặc Excel.")
+
+
 def render_po_follow():
     import datetime as _dt
     rows, err = po_follow_rows()
@@ -16138,6 +16238,8 @@ def render_po_follow():
 
         sel_ids = [rec.get("id") for rec in ed.to_dict("records") if is_true(rec.get("Chọn"))]
         sel = [by_id[i] for i in sel_ids if i in by_id]
+        with st.expander("🖨 In biên bản giao hàng · Print Preview", expanded=False):
+            render_po_print_preview(selected, sel or show)
         def _deliver():
             with st.popover(f"🚚 Giao hàng ({len(sel)})", help="Chốt đã giao – xóa trạng thái cảnh báo của đơn"):
                 whole = st.checkbox("Tôi muốn giao TẤT CẢ mặt hàng của PO này (không chỉ dòng đã chọn)", value=False,
