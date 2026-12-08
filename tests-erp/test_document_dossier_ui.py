@@ -16,16 +16,26 @@ DATA = [
 ]
 def empty(*args, **kwargs):
     return []
+def rows(table):
+    if st.session_state.get("focus_fixture"):
+        if table == "db_customer_orders":
+            return [dict(po_number="P-001", customer="A", quote_ref="X-Q-1")]
+        if table == "crm_payments":
+            return [dict(po_no="P-001", partner="A", invoice_no="HD-01")]
+    return []
+def payments(section):
+    st.session_state.pop("_workflow_focus", None)
+    st.text(section)
 opts = dict(DOC_MOVE_COLS=(), DOC_ROOT="CRM_CHUNG_TU", DOC_TABLE="crm_documents",
     DOC_TYPES={"Hóa đơn GTGT":"HD"}, ENTITIES=["X"], _drive_err="", _recovery_generation=0,
     _app_memo=lambda n:{}, can=lambda flag:False, read_table_cached=lambda t:DATA,
-    fetch_all_rows=empty, po_key=lambda v:str(v or "").strip().upper(),
+    fetch_all_rows=rows, po_doc_missing=lambda p, d:(0, 1, ["biên bản giao hàng"]), po_key=lambda v:str(v or "").strip().upper(),
     safe_str=lambda v:str(v) if v is not None else "", to_float=lambda v:float(v or 0),
     is_true=bool, doc_filter=lambda rows, *args, **kw:rows, parse_date=lambda d:None,
     toolbar=nullcontext, load_data=lambda name:pd.DataFrame(),
     search_box=lambda key, label, **kw:st.text_input(label, key=key),
     recovery_locked_doc_ids=empty, st=st, pd=pd,
-    render_payments=lambda section:st.text(section))
+    render_payments=payments)
 raw = inspect.unwrap(render)
 raw(**{name:opts.get(name, empty) for name in inspect.signature(raw).parameters})
 """
@@ -94,3 +104,28 @@ def test_supplier_receipt_rerun_state_only_links_confirmed_saved_doc():
             assert state["_suppay_doc_folders"] == ["https://drive.google.com/drive/folders/folder-A"]
         else:
             assert "_msg_suppay_doc" in state
+
+def test_payment_focus_survives_navigation_back_to_exact_dossier():
+    at = AppTest.from_string(APP)
+    at.session_state["focus_fixture"] = True
+    at.session_state["_workflow_focus"] = {"kind":"payment", "po":"P-001", "customer":"A", "entity":"X"}
+    at.run()
+    assert not at.exception
+    assert "payment_invoice" in [t.value for t in at.text]
+    at.button(key="dossier_home").click().run()
+    assert not at.exception
+    assert at.session_state["_dossier_selected"] == ("P-001","a","x")
+    assert not any(getattr(x, "value", "") == "b.pdf" for x in at.text)
+    assert any(b.label == "Lưu vào đúng hồ sơ PO này" for b in at.button)
+
+def test_doc_review_opens_direct_supplement_form_for_correct_po():
+    at = AppTest.from_string(APP)
+    at.session_state["focus_fixture"] = True
+    at.session_state["_workflow_focus"] = {"group":"doc_review", "po":"P-001", "customer":"A", "entity":"X"}
+    at.run()
+    assert not at.exception
+    assert at.session_state["_dossier_selected"] == ("P-001","a","x")
+    assert any(b.label == "Lưu vào đúng hồ sơ PO này" for b in at.button)
+    at.button(key="dossier_all").click().run()
+    assert not at.exception
+    assert len([b for b in at.button if b.label == "Mở hồ sơ"]) == 2
