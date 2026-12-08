@@ -258,6 +258,7 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 STAGING_REFERENCES = {
     # Compare the stage-approved search UI without changing transaction functions.
     "dd9c175f429679299cc175443797dff11d67ff02": ("_gs_business_hits", "render_gsearch_results", "render_po_register"),
+    "822d55f8038ed7c24833c2b464986d8f4277412b": ("_gs_business_hits", "render_gsearch_results", "render_po_register"),
     # Dossier release: pin the approved payment renderers, not financial or storage logic.
     "674e778d9b7a1cb9a1601e64bfc7c56b232badd7": ("render_payments", "render_supplier_payments", "render_receipts"),
     "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
