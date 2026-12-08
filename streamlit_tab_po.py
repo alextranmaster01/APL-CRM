@@ -637,7 +637,7 @@ def _render():
                        + ". Hãy kiểm tra trước khi lưu; hệ thống vẫn sử dụng khóa (Khách hàng, PO).")
     po_date = c_inD.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key="po_date_val",
                                help="Ngày trên PO của khách – doanh số tính theo ngày này (file có cột PO date thì tự điền)")
-    uploaded_files = c_in3.file_uploader("Tải tệp PO" if new_po_form else "Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)",
+    uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)",
                                          type=None, accept_multiple_files=True, key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
     if new_po_form:
         c_in3.caption("Excel, CSV, PDF, Word hoặc ảnh. Khi nhập nhiều PO từ Excel hoặc CSV, điền số PO trên từng dòng hàng.")

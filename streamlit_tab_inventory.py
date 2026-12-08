@@ -195,14 +195,12 @@ def render(
 
             search = search_box("inv_crm_stock_search", "Tìm mã hoặc tên hàng…", width=240)
             with actions:
-                po_only = st.toggle("Chỉ theo PO", key="inv_stock_po_only")
                 show_zero_stock = st.toggle("Hiện mã hết hàng", key="inv_stock_show_zero")
-            st.caption("Tồn theo PO: thực nhận trừ thực giao." if po_only else
-                       "Tồn thực tế CRM: đã nhập trừ đã xuất, cộng điều chỉnh kiểm kê đã ghi nhận. Không phải bảng tồn MISA.")
+            st.caption("Tồn thực tế CRM: đã nhập trừ đã xuất, cộng điều chỉnh kiểm kê đã ghi nhận. Không phải bảng tồn MISA.")
             relevant = ("db_customer_orders", "db_supplier_orders", "crm_tracking", "crm_po_follow",
                         "crm_stock_moves", "crm_item_aliases", "crm_items", "crm_misa_stock")
             try:
-                balances, _ = stock_now(po_only=True) if po_only else stock_now()
+                balances, _ = stock_now()
                 if any(_RUN_CACHE.get(f"_err_{t}") for t in relevant):
                     raise ValueError("incomplete source")
             except Exception:

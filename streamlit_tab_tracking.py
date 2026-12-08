@@ -326,14 +326,15 @@ def render(
     if mode == "customs":
         _customs_focus = _focus.get("kind") == "customs"
         _hq = "Invoice(HQ)" in _role_pages
-        # 05/12 T3: 5 nút gập (mặc định không mở mục nào) -> thanh con, mặc định mở Kiện hàng
-        _views = ["📦 Kiện hàng"] + (["📑 Tờ khai HQ", "🧮 Giá khai HQ", "🔎 Mã HS & thuế"] if _hq else []) + ["🧪 QC"]
-        _want = "🧪 QC" if _focus.get("kind") == "qc" else ("📑 Tờ khai HQ" if _customs_focus and _hq else None)
-        if _want and st.session_state.get("_trk_hq_focus_seen") != _want:
-            st.session_state["_trk_hq_focus_seen"] = _want; st.session_state["trk_hq_view"] = _want
-        if st.session_state.get("trk_hq_view") not in _views: st.session_state["trk_hq_view"] = _views[0]
-        _v = options.segmented_control("Mục", _views, key="trk_hq_view", label_visibility="collapsed") or _views[0]
-        _o_ship, _o_ecus, _o_val, _o_hs, _o_qc = (_v == x for x in ("📦 Kiện hàng", "📑 Tờ khai HQ", "🧮 Giá khai HQ", "🔎 Mã HS & thuế", "🧪 QC"))
+        _fr = fold_row("tracking_ship")
+        _o_ship = _erp_section_fold("📦 Kiện hàng & nhận hàng", "tracking_shipments", box=_fr,
+                                    expanded=_customs_focus or bool(st.session_state.get("ship_selected")))
+        _o_ecus = _hq and _erp_section_fold("📑 Tờ khai hải quan (ECUS)", "tracking_ecus", expanded=_customs_focus, box=_fr, short="📑 Tờ khai HQ")
+        _o_val = _hq and _erp_section_fold("🧮 Giá khai hải quan · chọn PO → % → 2 mức lãi → Lưu → Excel", "tracking_customs_valuation", box=_fr, short="🧮 Giá khai HQ")
+        _o_hs = _hq and _erp_section_fold("🔎 Gợi ý mã HS & thuế NK · lịch sử đã khai → ✨ AI → Lưu theo mã hàng", "tracking_hs_suggest", box=_fr, short="🔎 Mã HS & thuế NK")
+        _o_qc = _erp_section_fold("🧪 Kiểm tra chất lượng (QC)", "tracking_qc", expanded=_focus.get("kind") == "qc", box=_fr, short="🧪 QC")
+        if not (_o_ship or _o_ecus or _o_val or _o_hs or _o_qc):
+            ihint(st, "Bắt đầu bằng: bấm 1 mục ở hàng trên ▸ Kiện hàng để nhận hàng theo kiện, Tờ khai HQ để gắn ECUS với PO.")
         if _o_ship: render_shipments()
         if _o_ecus: render_customs_decl()
         if _o_val:
@@ -367,7 +368,7 @@ def render(
         _fr0 = options
         _o_fol = _erp_section_fold("⏱️ Danh sách PO đến hạn / đếm ngược", "tracking_follow", expanded=True, box=_fr0, short="⏱️ PO đến hạn")
         _o_bb = _erp_section_fold("🚚 Tạo biên bản giao (in cho khách ký)", "tracking_bbgh", expanded=_focus.get("kind") == "bbgh", box=_fr0, short="🚚 Biên bản giao")
-        if _o_fol: render_po_follow(options, actions)
+        if _o_fol: render_po_follow()
         if _o_bb: render_bbgh()
         return
 

@@ -27,13 +27,18 @@ class SearchWiringTests(unittest.TestCase):
                  'customer_match':lambda a,b:key(a)==key(b),
                  'clear_quote_history_selection':lambda:[self.state.pop(k,None) for k in ('qh_sel','_qh_sel_seen')]}
         exec(compile(ast.Module(self.nodes,[]),'streamlit_app.py','exec'),self.ns)
-    def test_header_finds_unopened_sources_from_every_active_page(self):
-        for page in self.ns['NAV_PAGES']:
-            self.state['main_nav']=page
-            hits=self.ns['gsearch_hits']('CYLINDER')
-            self.assertIn('🔎 Danh mục item',hits)
-            self.assertIn('🔎 Báo giá',hits)
+    def test_header_global_sources_available_only_from_warehouse(self):
+        self.state['main_nav'] = 'Kho hàng'
+        hits = self.ns['gsearch_hits']('CYLINDER')
+        self.assertIn('🔎 Danh mục item', hits)
+        self.assertIn('🔎 Báo giá', hits)
+        for page in ('Dashboard', 'Master data', 'Quản lý PO', 'Tracking'):
+            self.state['main_nav'] = page
+            self.assertNotIn('🔎 Báo giá', self.ns['gsearch_hits']('CYLINDER'))
+        self.state['main_nav'] = 'Master data'
+        self.assertIn('🔎 Danh mục item', self.ns['gsearch_hits']('CYLINDER'))
     def test_click_preview_then_open_quote_uses_exact_identifier(self):
+        self.state['main_nav'] = 'Kho hàng'
         hit=self.ns['gsearch_hits']('CYLINDER')['🔎 Báo giá'][0]
         _,kind,value=hit
         self.ns['_gs_pick'](kind,value)

@@ -11,6 +11,7 @@ import _ramdb as fake
 def test_component_delta_updates_quote_total_and_buyer_in_fragment(monkeypatch):
     monkeypatch.setenv("CRM_DEMO","1")
     monkeypatch.setenv("CRM_TAB_FRAGMENT","1")
+    monkeypatch.setattr("supabase.create_client", fake.create_client)
     database = fake.create_client().db
     monkeypatch.setitem(database,"crm_customers",[dict(id=1,short_name="TEST-UI",eng_name="TEST UI")])
     monkeypatch.setitem(database,"crm_quotations_log",[])
@@ -34,6 +35,8 @@ def test_component_delta_updates_quote_total_and_buyer_in_fragment(monkeypatch):
             kwargs["on_change"]()
     monkeypatch.setattr(crm_speed_grid,"_component",widget)
     a=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"),default_timeout=65)
+    a.secrets["supabase"]={"url":"https://fake.invalid","key":"test-only"}
+    a.secrets["google_oauth"]={}
     a.query_params["s"]="tok-audit_gd"
     a.session_state["_pending_nav"]="Báo giá"
     a.session_state["q_cust"]="TEST-UI"
@@ -42,6 +45,7 @@ def test_component_delta_updates_quote_total_and_buyer_in_fragment(monkeypatch):
     a.session_state["q_line_costs"]=True
     a.run()
     assert not a.exception,[e.message for e in a.exception]
+    assert a.session_state["main_nav"] == "Báo giá"
     a.session_state["quote_df"]=pd.DataFrame([{
         "Item code":"QA-VALVE","Item name":"Synthetic valve","Q'ty":2,
         "AP price(VND)":100000,"Unit price(VND)":150000,"Buying price(VND)":50000,
