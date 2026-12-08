@@ -102,21 +102,73 @@ def item_codes(row):
     return codes
 
 
-def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier=False, see_price=False, see_cost=False):
+ENTITY_UNKNOWN = "Chưa xác định"
+
+
+def _entity_candidates(table, row, known):
+    # Only named, recorded fields or the prefix already used by the PO dossier.
+    # Never infer from the current customer profile, partner name, or item code.
+    candidates = set()
+    def include(value):
+        if isinstance(value, str) and value.strip().casefold() in known:
+            candidates.add(value.strip().casefold())
+    include(row.get("entity"))
+    if table == "db_customer_orders":
+        prefix, sep, suffix = str(row.get("quote_ref") or "").partition("-")
+        if sep and suffix.strip():
+            include(prefix)
+    if table in {"crm_quotations_log", "crm_shared_history", "crm_quote_drafts"}:
+        config = row.get("data" if table == "crm_quote_drafts" else "config_data")
+        if isinstance(config, str):
+            try:
+                config = json.loads(config)
+            except (ValueError, TypeError, RecursionError):
+                config = None
+        if isinstance(config, dict):
+            include(config.get("entity"))
+    return candidates
+
+
+def _entity_scope(table, records, selected, known):
+    candidates = [_entity_candidates(table, row, known) for row in records]
+    if table == "crm_quotations_log":
+        def identity(row):
+            values = tuple(row.get(k) for k in ("history_id", "date", "customer", "quote_no"))
+            return values if values[0] and values[2] and values[3] else None
+        ids = [identity(row) for row in records]
+        index = {}
+        for identity_key, options in zip(ids, candidates):
+            if identity_key:
+                index.setdefault(identity_key, set()).update(options)
+        candidates = [index.get(identity_key, options) for identity_key, options in zip(ids, candidates)]
+    unknown = selected == ENTITY_UNKNOWN.casefold()
+    return [row for row, options in zip(records, candidates)
+            if ((not options) if unknown else options == {selected})]
+
+
+def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier=False, see_price=False,
+           see_cost=False, entity="", entity_names=()):
     """Return all matching rows, plus references sharing an exact item/alias code.
 
     No global result limit. Source access and row visibility are applied BEFORE
     expanding references, so hidden rows cannot seed related results.
     """
     from erp_search_preview import item_matches, preview_unit_price, purchase_preview
-    if not key(query): return {}
+    selected_entity = str(entity or "").strip().casefold()
+    known_entities = {name.strip().casefold() for name in entity_names if isinstance(name, str) and name.strip()}
+    if selected_entity and selected_entity not in known_entities | {ENTITY_UNKNOWN.casefold()}:
+        return {}
+    has_keyword = bool(key(query))
+    if not (has_keyword or selected_entity): return {}
     sources = [(t, label, page) for t, label, page in SOURCES if page in pages
                and (t != 'crm_supplier_payments' or pay_supplier)]
     rows = {t: [r for r in fetch(t) if visible(t, r)] for t, _, _ in sources}
+    if selected_entity:
+        rows = {t: _entity_scope(t, records, selected_entity, known_entities) for t, records in rows.items()}
     codes = set()
     direct = {}
     for t, records in rows.items():
-        direct[t] = [i for i, r in enumerate(records) if match(query, r)]
+        direct[t] = [i for i, r in enumerate(records) if not has_keyword or match(query, r)]
         for i in direct[t]:
             codes.update(item_codes(records[i]))
     # Alias -> canonical SKU -> other aliases. Exact codes only, never substring joins.
@@ -175,6 +227,8 @@ def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier
                      'item_name', 'name', 'short_name', 'project_code', 'serial_no', 'customer', 'partner', 'specs') if r.get(f)))
                 hit = {'table': t, 'page': page, 'label': title or label,
                        'row': projection(r), 'query': query, 'direct': i in direct_ids}
+                if selected_entity:
+                    hit["entity_filter"] = entity
                 if see_price and t == "db_customer_orders" and item_matches(query, r):
                     hit["sale_preview"] = preview_unit_price(t, r, see_price=True)
                     hit["sale_preview_date"] = str(r.get("order_date") or "")
