@@ -12580,6 +12580,11 @@ def render_supplier_payments(one=False):
         if st.session_state.get("_msg_suppay"): st.success(st.session_state.pop("_msg_suppay"))
         show_cost_recalc_msg()   # T09
         if st.session_state.get("_msg_suppay_doc"): st.warning(st.session_state.pop("_msg_suppay_doc"))
+        if (folders := st.session_state.pop("_suppay_doc_folders", [])):
+            st.success("Đã xác nhận ủy nhiệm chi trong hồ sơ chứng từ.")
+            for i, url in enumerate(folders, 1):
+                label = "Mở thư mục chứng từ" + (f" {i}" if len(folders) > 1 else "")
+                st.link_button(label, url, type="primary")
 
         # Put paid history ABOVE the pending list; never require browser zoom.
         with (st.expander(f"📜 Đã trả ({len(paid)} đợt) · lịch sử / chỉnh sửa", expanded=False) if not one or one_job().get("group") == "supplier_paid_unverified" else st.container(height=1, border=False)):
@@ -12739,6 +12744,11 @@ def render_supplier_payments(one=False):
         audit("ghi trả NCC" if pay_clicked else "dời hạn trả NCC", SUP_PAY_TABLE,
               f"ID {rid} · {safe_str(selected.get('supplier_po'))} · {safe_str(selected.get('stage'))}"
               + (f" · {actual:,.0f} VND" if pay_clicked else ""))
+        if pay_clicked:
+            st.session_state.pop("_suppay_doc_folders", None)
+            st.session_state.pop("_msg_suppay_doc", None)
+            if not unc_files:
+                st.session_state["_msg_suppay_doc"] = "Đã ghi tiền, không có tệp ủy nhiệm chi đính kèm."
         if pay_clicked and unc_files:
             cpo = safe_str(selected.get("customer_po"))
             orders = [o for o in fetch_all_rows("db_customer_orders") if po_key(o.get("po_number")) == po_key(cpo)]
@@ -12746,15 +12756,37 @@ def render_supplier_payments(one=False):
             if not cpo or len(owners) != 1:
                 st.session_state["_msg_suppay_doc"] = "⚠️ Đã ghi tiền nhưng chưa gắn UNC: PO khách chưa rõ hoặc trùng nhiều khách. Cần đối chiếu thủ công."
             else:
-                ok, err = doc_link_po([cpo], unc_files, "Ủy nhiệm chi (trả NCC)",
-                    next(iter(owners.values())), doc_no=ref.strip(), amount=float(actual),
-                    note="PO NCC: " + safe_str(selected.get("supplier_po")))
+                from erp_document_dossier import matching_saved_folders
+                customer = next(iter(owners.values()))
+                doc_day = vn_now().date()
+                doc_note = "PO NCC: " + safe_str(selected.get("supplier_po"))
+                try:
+                    ok, err = doc_link_po([cpo], unc_files, "Ủy nhiệm chi (trả NCC)", customer,
+                        doc_no=ref.strip(), doc_date=doc_day, amount=float(actual), note=doc_note)
+                except Exception:
+                    ok, err = False, "chưa xác nhận được nơi lưu file"
                 if not ok:
-                    st.session_state["_msg_suppay_doc"] = "⚠️ Đã ghi tiền nhưng UNC chưa vào Drive: " + err
+                    st.session_state["_msg_suppay_doc"] = "Đã ghi tiền nhưng chưa xác nhận được UNC trong kho chứng từ: " + err
+                else:
+                    # Use only the persisted file/folder, never generate a link from a name.
+                    entities = {safe_str(o.get("quote_ref")).split("-")[0].strip().upper() for o in orders}
+                    entity = next(iter(entities)) if len(entities) == 1 and entities <= set(ENTITIES) else ""
+                    try:
+                        folders = matching_saved_folders(_read_table(DOC_TABLE), po=cpo, customer=customer,
+                            entity=entity, doc_no=ref.strip(), doc_date=doc_day.strftime("%d/%m/%Y"),
+                            note=doc_note, hashes={doc_sha(f.getvalue()) for f in unc_files}) if entity else []
+                    except Exception:
+                        folders = []
+                    if folders:
+                        st.session_state["_suppay_doc_folders"] = folders
+                    else:
+                        st.session_state["_msg_suppay_doc"] = "Đã ghi tiền nhưng chưa xác minh được thư mục UNC. Tra cứu hồ sơ theo PO, khách và pháp nhân."
         st.session_state["_msg_suppay"] = (
             f"Đã ghi {safe_str(selected.get('supplier_po'))} · {safe_str(selected.get('stage'))}: "
             f"{actual:,.0f} VND. Xem lịch sử 'Đã trả' phía trên." if pay_clicked else "Đã đổi hạn trả NCC.")
         close_done("suppay_choose_row", "suppay_q")   # xong đợt này → ẩn form, không để chỉ số dòng trượt sang đợt khác
+        if pay_clicked:
+            st.session_state.pop("_suppay_pick", None)  # hiện thông báo và link sau khi lưu
         st.rerun()
 
 # ============================== T13 QUỸ NGOẠI TỆ – TỶ GIÁ XUẤT QUỸ BÌNH QUÂN (MISA M03-03 / M03-04) ==============================
@@ -15485,12 +15517,12 @@ def render_receipts(pays, receipts):
         m1, m2, m3 = grid_row(1, 1, 2, valign="bottom")
         method = m1.selectbox("Hình thức", RECEIPT_METHODS, key="rcp_method")
         use = m2.number_input("Dùng trả trước (VND)", min_value=0.0, max_value=float(max(bal, 0)), step=1000.0, key="rcp_use", disabled=bal <= 0)
-        note = m3.text_input("Ghi chú", key="rcp_note")
+        receipt_note = m3.text_input("Ghi chú", key="rcp_note")
         manual = {r["id"]: r["Thu lần này"] for r in ed.to_dict("records") if to_float(r.get("Thu lần này")) > 0}
         note("Để trống cột 'Thu lần này' -> tự chia vào HĐ hạn sớm trước. Thu vượt số còn nợ -> ghi trả trước của khách, cấn trừ HĐ sau.")
         if st.button("💾 Ghi phiếu thu", key="btn_rcp_save", type="primary"):
             no = f"PT{vn_now():%y%m%d%H%M%S}"
-            errs, rows, ups = receipt_plan(pays, receipts, cus, amt, cur, rate, manual or None, use, d, method, note,
+            errs, rows, ups = receipt_plan(pays, receipts, cus, amt, cur, rate, manual or None, use, d, method, receipt_note,
                                            (st.session_state.get("auth_user") or {}).get("username", "?"), no)
             if errs: st.error("⛔ Chưa ghi: " + "; ".join(errs))
             else:
@@ -15550,7 +15582,7 @@ def _payment_table_selection(key, selected, selection_key, grid_key):
         rerun_local(st)
 
 @crm_tab_fragment(enabled_by_default=True)
-def render_payments(one=False):
+def render_payments(one=False, section="payment_invoice"):
     """Thanh toán & xuất hoá đơn (trang Hóa đơn & Chứng từ; trước nằm ở Tracking). one=True: chỉ form PO đang xử lý."""
     if (_n_rel := urgent_release()):
         st.toast(f"📦 Hàng NK đã về: {_n_rel} PO giao gấp đã mở xuất HĐ", icon="✅")
@@ -15567,15 +15599,15 @@ def render_payments(one=False):
         _m = df_pay_active["po_no"].apply(po_key) == po_key(one_job().get("po"))
         if _m.any(): df_pay_active = df_pay_active[_m]
     _docs_po = docs_by_po()
-    if not one:
+    if not one and section != "invoice":
         _rcp = receipt_rows()
         render_aging(pays_net(df_pay.to_dict("records") if not df_pay.empty else [], _rcp))
         render_receipts(df_pay.to_dict("records") if not df_pay.empty else [], _rcp)
         render_urgent_wait()
     # --- XUẤT HOÁ ĐƠN CUỐI THÁNG: gom đơn đã giao chờ HĐ theo khách -> 1 số HĐ cho nhiều PO ---
-    _wait = {} if one else invoice_waiting(fetch_all_rows("crm_payments"))
+    _wait = {} if one or section == "collect" else invoice_waiting(fetch_all_rows("crm_payments"))
     # khung LUÔN hiện (ô nhập không tự biến mất khi hết đơn chờ – tránh mất trạng thái ô đang nhập)
-    if not one:
+    if not one and section != "collect":
       with st.expander(f"🧾 Xuất hoá đơn cuối tháng – {sum(len(v) for v in _wait.values())} đơn đã giao chờ hoá đơn · {len(_wait)} khách",
                      expanded=bool(_wait) and datetime.now().day >= INVOICE_REMIND_DAY):
         ihint(st, "Đơn giao xong (có bằng chứng) tự vào đây. Cuối tháng: chọn khách → tick các PO cùng 1 hoá đơn → nhập số + ngày HĐ → "
@@ -15624,6 +15656,8 @@ def render_payments(one=False):
                 st.toast(f"Đã ghi hoá đơn {_inv_no.strip()} cho {len(_pick)} PO – hạn thanh toán {pay['eta_payment']}.", icon="✅")
                 close_done("inv_cus", "inv_no_batch", "inv_file_batch", f"ed_inv_{_ic}")   # xong HĐ → xoá số HĐ/file cũ, tránh ghi nhầm lần sau
                 time.sleep(0.5); st.rerun()
+    if section == "invoice" and not one:
+        return
     if not df_pay_active.empty:
         # Use immutable DB row IDs, not DataFrame indices which change after payment.
         _pay_ids = [safe_str(r.get("id")) for r in df_pay_active.to_dict("records")]
