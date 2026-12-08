@@ -120,7 +120,7 @@ def resolve_document_entity(positions, customer, explicit, orders, allowed_entit
     all_entities = set()
     for group in groups.values():
         owned = [o for o in group if _key(o.get("customer")) == _key(customer)]
-        if group and not owned:
+        if not owned and (group or len(wanted) > 1):
             return ""
         found = {valid.get(_key(_s(o.get("quote_ref")).split("-")[0])) for o in owned}
         found.discard(None)
@@ -157,3 +157,110 @@ def same_document_scope(row, expected):
             return False
     old, new = (_YEAR.search(_s(r.get("doc_date"))) for r in (row, expected))
     return bool(old and new and (old[1] or old[2]) == (new[1] or new[2]))
+
+SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
+_FOLDER_MIME = "application/vnd.google-apps.folder"
+
+def document_positions(row):
+    return tuple(_positions(row.get("po_no")))
+
+def _drive_children(srv, parent, predicate, fields):
+    if not _DRIVE_ID.fullmatch(parent):
+        raise ValueError("invalid Drive parent")
+    token = None
+    seen = set()
+    while True:
+        page = srv.files().list(q=f"'{parent}' in parents and trashed=false and {predicate}",
+                                fields=f"nextPageToken,files({fields})", pageSize=1000, pageToken=token).execute()
+        yield from page.get("files", [])
+        token = page.get("nextPageToken")
+        if not token:
+            return
+        if token in seen:
+            raise ValueError("Drive repeated its page token")
+        seen.add(token)
+
+def find_drive_folder(srv, root, path, escape):
+    current = root
+    for segment in path:
+        q = f"mimeType='{_FOLDER_MIME}' and name='{escape(segment)}'"
+        ids = {f.get("id") for f in _drive_children(srv, current, q, "id")}
+        if len(ids) != 1:
+            return ""
+        current = next(iter(ids)) or ""
+        if not _DRIVE_ID.fullmatch(current):
+            return ""
+    return current
+
+def _shortcut_id(srv, folder, file_id):
+    q = f"mimeType='{SHORTCUT_MIME}'"
+    ids = (r.get("id", "") for r in _drive_children(srv, folder, q, "id,shortcutDetails(targetId)")
+           if (r.get("shortcutDetails") or {}).get("targetId") == file_id)
+    return next((i for i in ids if _DRIVE_ID.fullmatch(i)), "")
+
+def ensure_drive_shortcut(srv, folder, file_id, name):
+    if not _DRIVE_ID.fullmatch(file_id) or file_id == folder:
+        raise ValueError("invalid original")
+    if (existing := _shortcut_id(srv, folder, file_id)):
+        return existing
+    row = srv.files().create(body={"name": name, "mimeType": SHORTCUT_MIME, "parents": [folder],
+                                   "shortcutDetails": {"targetId": file_id}},
+                             fields="id,shortcutDetails(targetId)").execute()
+    if (not _DRIVE_ID.fullmatch(row.get("id", "")) or
+            (row.get("shortcutDetails") or {}).get("targetId") != file_id):
+        raise ValueError("Drive did not confirm the shortcut target")
+    return row["id"]
+
+def document_po_folder(srv, root, path, file_id, escape):
+    """Read-only; do not return a folder unless it contains this file or its shortcut."""
+    if not _DRIVE_ID.fullmatch(file_id):
+        return ""
+    folder = find_drive_folder(srv, root, path, escape)
+    if not folder:
+        return ""
+    original = srv.files().get(fileId=file_id, fields="parents,trashed").execute()
+    if original.get("trashed"):
+        return ""
+    return folder if folder in original.get("parents", []) or _shortcut_id(srv, folder, file_id) else ""
+
+def ensure_document_po_folders(srv, root, row, positions, path_for, create_private_folder, escape):
+    """One original with verified shortcut targets, preserving all previously linked PO numbers."""
+    old_positions = document_positions(row)
+    first = old_positions[0] if old_positions else ""
+    if not first or not folder_url(row):
+        raise ValueError("missing original location")
+    canonical = row["folder_id"]
+    original = srv.files().get(fileId=row["file_id"], fields="parents,trashed").execute()
+    if original.get("trashed") or canonical not in original.get("parents", []):
+        raise ValueError("original had moved or is not active")
+    path = path_for(first)
+    base = find_drive_folder(srv, root, path[:-1], escape)
+    info = srv.files().get(fileId=canonical, fields="name,parents,trashed").execute()
+    # Legacy folder names with a list of PO numbers can still be linked without moving their original.
+    names = {path_for(p)[-1] for p in old_positions} | {path_for(row.get("po_no"))[-1]}
+    if not base or base not in info.get("parents", []) or info.get("trashed") or info.get("name") not in names:
+        raise ValueError("original is outside the expected customer/year/entity path")
+    result = {}
+    for po in positions:
+        target = path_for(po)
+        folder = find_drive_folder(srv, base, target[-1:], escape)
+        if not folder:
+            # Reject duplicate same-name folders instead of silently writing in the first.
+            q = f"mimeType='{_FOLDER_MIME}' and name='{escape(target[-1])}'"
+            if any(_drive_children(srv, base, q, "id")):
+                raise ValueError("ambiguous destination folder")
+            folder = create_private_folder(target)
+        if folder != canonical:
+            ensure_drive_shortcut(srv, folder, row["file_id"], row.get("file_name") or "Chứng từ")
+        result[po] = folder
+    return result
+
+def document_folder_members(srv, root, path, escape):
+    """On dossier open, resolve the only matching folder and read its shortcut targets once."""
+    folder = find_drive_folder(srv, root, path, escape)
+    if not folder:
+        return "", set()
+    q = f"mimeType='{SHORTCUT_MIME}'"
+    ids = {(x.get("shortcutDetails") or {}).get("targetId") for x in
+           _drive_children(srv, folder, q, "id,shortcutDetails(targetId)") if x.get("id")}
+    return folder, ids

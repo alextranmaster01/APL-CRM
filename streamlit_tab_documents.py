@@ -1,6 +1,7 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import route_focus, set_view
-from erp_document_dossier import build_dossiers, dossier_key, folder_url, resolve_document_entity, search_dossiers
+from erp_document_dossier import (build_dossiers, dossier_key, document_folder_members, document_positions,
+                                  folder_url, resolve_document_entity, search_dossiers)
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -51,6 +52,7 @@ def render(
     toolbar,
     urgent_waiting,
     vn_now,
+    drive_context=None,
 ):
     state = st.session_state
     focus = state.get("_workflow_focus") or {}
@@ -150,7 +152,8 @@ def render(
                 n_po = b3.text_input("PO", value=po_context["po"], disabled=True)
             else:
                 n_cus = b2.selectbox("Khách hàng *", _cust_opts, accept_new_options=True, help="Nếu bỏ trống, nhập số PO có đúng một khách.")
-                n_po = b3.selectbox("PO", _po_opts, accept_new_options=True)
+                n_po = b3.selectbox("PO", _po_opts, accept_new_options=True,
+                                     help="Chứng từ chung: nhập các số PO cách nhau bằng dấu chấm phẩy. PO đầu tiên giữ bản gốc.")
             c1, c2 = grid_row(1, 2, n=3)
             n_amt = c1.number_input("Số tiền (VND)", min_value=0.0, step=1000.0, format="%.0f")
             n_note = c2.text_input("Ghi chú")
@@ -165,6 +168,16 @@ def render(
                 miss = [x for x, v in (("file", n_files), ("pháp nhân", n_ent), ("khách hàng", cus)) if not v]
                 if n_type == "Hóa đơn GTGT" and not no: miss.append("số hoá đơn")
                 if miss: st.error("Thiếu: " + ", ".join(miss) + ". Chưa lưu gì.")
+                elif len(positions := document_positions({"po_no": n_po})) > 1:
+                    ok, err = doc_link_po(positions, n_files, n_type, cus, no, n_date, n_amt, n_ent,
+                                          note=n_note.strip(), order_rows=orders)
+                    if ok:
+                        state["_doc_msg"] = f"Đã lưu bản gốc ở PO {positions[0]} và lối tắt cho các PO còn lại."
+                        state["_dossier_selected"] = dossier_key(positions[0], cus, n_ent)
+                        state["docs_view_mode"] = "documents"
+                        rerun_local(st)
+                    else:
+                        st.error(err)
                 elif not resolve_document_entity([n_po], cus, n_ent, orders, ENTITIES):
                     st.error("PO không khớp khách/pháp nhân đã chọn. Chưa lưu tệp.")
                 else:
@@ -270,11 +283,27 @@ def render(
             st.info("Không có tệp khớp loại đã chọn.")
             return
         st.write("**Chứng từ của PO**" if selected["po"] else "**Chứng từ**")
+        folder_members = {}
         for idx, r in enumerate(_view, 1):
             name, kind, date, link, download = st.columns([3, 2, 1, 1.4, 1.15], vertical_alignment="center")
             name.text(safe_str(r.get("file_name"))); name.caption(safe_str(r.get("doc_no")))
             kind.text(safe_str(r.get("doc_type"))); date.text(safe_str(r.get("doc_date")))
-            if (link_url := folder_url(r)):
+            link_url = folder_url(r)
+            if link_url and selected["po"] and len(document_positions(r)) > 1 and drive_context:
+                get_service, root, escape = drive_context
+                path = tuple(doc_folder(r["entity"], r["customer"], selected["po"], r["doc_date"]))
+                if path not in folder_members:
+                    try:
+                        srv = get_service()
+                        folder_members[path] = document_folder_members(srv, root, path, escape) if srv else ("", set())
+                    except Exception:
+                        folder_members[path] = ("", set())
+                target, targets = folder_members[path]
+                if target and (target == r["folder_id"] or r["file_id"] in targets):
+                    link.link_button(f"Mở thư mục PO · {idx}", folder_url({**r, "folder_id":target}), width="stretch")
+                else:
+                    link.link_button(f"Mở nơi lưu bản gốc · {idx}", link_url, width="stretch")
+            elif link_url:
                 link.link_button(f"Mở thư mục · {idx}", link_url, width="stretch")
             if download.button("Tải tệp", key=f'dossier_file_{r["id"]}', width="stretch"):
                 data, check = doc_get(r)
@@ -332,6 +361,8 @@ def render(
                         if "doc_date" in pay and not parse_date(pay["doc_date"]): bad.append(safe_str(o.get("file_name"))); continue
                         if any(c in pay for c in DOC_MOVE_COLS):
                             new_row = {**o, **pay}
+                            if len(document_positions(o)) > 1 or len(document_positions(new_row)) > 1:
+                                move_failed.append(safe_str(o.get("file_name"))); continue
                             import re
                             positions = re.split(r"[;,]", safe_str(new_row.get("po_no")))
                             if not resolve_document_entity(positions, new_row.get("customer"), new_row.get("entity"), orders, ENTITIES):
