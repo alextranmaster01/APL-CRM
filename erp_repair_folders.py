@@ -265,4 +265,4 @@ def render_repair_saved_files(st, get_service, project, jobs, actor, selected):
     if unresolved:
         st.caption("Một số thư mục chưa xác minh được. Vẫn có thể mở hoặc tải các tệp đã lưu.")
     for ref in refs:
-        _render_repair_file_link(st, ref)
+        _render_repair_file_link(st, ref, location="Tệp vừa lưu")
