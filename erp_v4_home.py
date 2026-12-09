@@ -478,7 +478,7 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
                    targets=None, notices=(), drive_error="", data_errors=(),
                    my_customers=(), see_price=False, see_cost=False,
                    can_pay_supplier=False, today=None, tracking_rows=None,
-                   fetch_related=None):
+                   fetch_related=None, entry_hub=None):
     """Role-aware V4 visuals and drilldown; business writes live only in owner tabs."""
     import pandas as pd
     from erp_v4_drilldown import customer_revenue, tracking_groups, identity_for_row
@@ -514,9 +514,15 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             st.session_state["_v4_full_alerts"] = True
         else:
             st.warning("Không có quyền mở Trung tâm công việc; không thể liên kết cảnh báo này.")
+    import t2_ui as T2
+    st.html(V4_T2_CSS)
+    if T2.hub(st, "ttcv") is None and not incoming_alert:
+        _v4_entry(st, T2, now, actions, groups, monthly, month, prof, margin, ar, ap, see_price, see_cost, can_pay_supplier,
+                  valid_sales, valid_hist, valid_pay, tracking_rows, pages, errors, drive_error, entry_hub)
+        return actions
     with st.container(key="v4_command_home"):
-        st.markdown(f'<div class="v4-overview-heading"><strong>TỔNG QUAN ĐIỀU HÀNH</strong>'
-                    f'<span>APL CRM · {now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
+        T2.bar(st, "ttcv", "Trung tâm công việc", f"Tổng quan điều hành · {now:%d/%m/%Y}", back="ttcv",
+               help="Một nơi theo dõi việc cần làm: chọn mức ưu tiên rồi mở đúng tab xử lý.")
         # 14/11 anh Alex: bỏ hàng 5 nút (Tìm nhanh/Thông báo/Việc của tôi/Nguồn/Lối tắt) - trùng ô tìm, chuông, menu trái.
         # Lỗi nguồn chỉ hiện khi CÓ lỗi, kèm nút xử lý.
         if errors:
@@ -665,3 +671,64 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
         # Notifications, personal jobs, and source diagnostics use the toolbar.
 
     return actions
+
+
+def _v4_entry(st, T2, now, actions, groups, monthly, month, prof, margin, ar, ap, see_price, see_cost, can_pay_supplier,
+              valid_sales, valid_hist, valid_pay, tracking_rows, pages, errors, drive_error, entry_hub=None):
+    """Màn lối vào Trung tâm công việc (05/12 T2): 4 ô có số; bấm ô -> tổng quan (ô Việc ưu tiên -> danh sách chi tiết)."""
+    late = len(groups.get("Quá hạn / khẩn") or [])
+    today_n = len(groups.get("Hôm nay") or [])
+    track_n, track_late = "—", ""
+    if "Tracking" in pages and tracking_rows is not None:
+        from erp_v4_drilldown import tracking_groups
+        by = tracking_groups(tracking_rows, now)
+        track_n = sum(len(v) for v in by.values())
+        track_late = f"{len(by.get('Quá hạn') or [])} PO quá hạn · {len(by.get('Chờ giao') or [])} chờ giao"
+    sales = _fmt(monthly[month]) if see_price and valid_sales else "🔒" if not see_price else "—"
+    profit = (f"Lãi sau phí {_fmt(prof)}" + (f" · biên {margin:.1f}%" if margin is not None else "")) if see_price and see_cost and valid_hist else "PO khách đã lưu"
+    ar_txt = _fmt(ar) if see_price and valid_pay else "🔒" if not see_price else "—"
+    ap_txt = f"Trả NCC dự tính {_fmt(ap)}" if can_pay_supplier and ap is not None else "Phải thu chưa xác nhận"
+    tiles = [("all", "🚨", "Công việc ưu tiên", len(actions), f"{late} quá hạn · {today_n} hôm nay", "bad"),
+             ("track", "📦", "Trạng thái đơn hàng", track_n, track_late or "PO khách theo trạng thái giao", "warn"),
+             ("sales", "📈", f"Doanh số T{month}", sales, profit, "info"),
+             ("money", "💰", "Phải thu / phải trả", ar_txt, ap_txt, "good")]
+    if entry_hub is not None:
+        def open_tile(tile):
+            T2.go(st, "ttcv", "overview")
+            if tile == "all":
+                _open_all(st)
+
+        status = " · Drive chưa xác thực" if drive_error else ""
+        if errors:
+            status += " · Thiếu dữ liệu"
+        entry_hub("ttcv_entry", "ĐIỀU HÀNH", "Trung tâm công việc",
+                  sub=f"{late + today_n} việc cần xử lý hôm nay{status}",
+                  tiles=[dict(id=tid, icon=icon, label=name, count=count, hint=hint, on_click=open_tile, args=(tid,))
+                         for tid, icon, name, count, hint, tone in tiles])
+        return
+
+    T2.bar(st, "ttcv_home", "Trung tâm công việc", f"Lối vào · {now:%d/%m/%Y}")
+    warn = (" · <span style='color:#FFB547'>⚠ Drive chưa xác thực</span>" if drive_error else "") + \
+           (" · <span style='color:#FFB547'>⚠ thiếu dữ liệu</span>" if errors else "")
+    picked = T2.entry(st, "ttcv", f"Tổng quan điều hành · <b>{late + today_n} việc</b> cần xử lý hôm nay{warn}", tiles)
+    if picked:
+        T2.go(st, "ttcv", "overview")
+        if picked == "all":
+            _open_all(st)
+        st.rerun()
+
+
+# 05/12 T2: tổng quan cân 2 cột + kéo kín tới thanh dưới (CSS riêng, scope .st-key-v4_*)
+V4_T2_CSS = """<style id="apl-t2-v4">
+.st-key-v4_command_home > div{gap:8px!important}
+.st-key-v4_command_home [data-testid=stHorizontalBlock]{align-items:stretch!important;gap:8px!important}
+.st-key-v4_command_home [data-testid=stColumn] > div,.st-key-v4_command_home [data-testid=stColumn] > div > div{height:100%}
+.st-key-v4_priority,.st-key-v4_tracking,.st-key-v4_fin_trend,.st-key-v4_customer_share{height:100%;box-sizing:border-box}
+.st-key-v4_tracking .v4-donut{margin:8px auto!important;transform:scale(1.15)}
+.st-key-v4_fin_trend,.st-key-v4_customer_share{flex:0 0 auto!important;height:calc(100vh - 466px)!important;min-height:180px!important}
+.st-key-v4_priority,.st-key-v4_tracking{min-height:200px!important}
+.st-key-v4_kpi_row button{justify-content:flex-start!important;text-align:left!important}
+.st-key-v4_kpi_row button > div{justify-content:flex-start!important;width:100%}
+.st-key-v4_kpi_row button [data-testid=stMarkdownContainer],.st-key-v4_kpi_row button p{text-align:left!important}
+.st-key-v4_command_home h3{font-size:14px!important;font-weight:600!important;margin:0 0 4px!important;padding:0!important}
+</style>"""
