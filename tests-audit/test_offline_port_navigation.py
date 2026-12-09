@@ -28,7 +28,20 @@ def test_work_center_renders_from_main_app(monkeypatch):
 
 def test_supplier_payment_and_currency_fund_render_from_documents(monkeypatch):
     a = entry(monkeypatch, "Hóa đơn & Chứng từ")
-    a.button(key="dossier_supplier").click().run()
+    for view in ("documents", "payment_invoice", "lookup", "supplier_pay", "recent"):
+        assert a.button(key=f"hub_hoa_don_t_{view}").key
+    a.button(key="hub_hoa_don_t_supplier_pay").click().run()
     assert not a.exception, [x.message for x in a.exception]
     a.toggle(key="fx_show").set_value(True).run()
     assert not a.exception, [x.message for x in a.exception]
+
+
+def test_document_lookup_and_recent_have_distinct_routes(monkeypatch):
+    a = entry(monkeypatch, "Hóa đơn & Chứng từ")
+    a.button(key="hub_hoa_don_t_lookup").click().run()
+    assert not a.exception, [x.message for x in a.exception]
+    assert a.session_state["docs_view_mode"] == "lookup"
+    a.button(key="dossier_home").click().run()
+    a.button(key="hub_hoa_don_t_recent").click().run()
+    assert not a.exception, [x.message for x in a.exception]
+    assert a.session_state["docs_view_mode"] == "recent"
