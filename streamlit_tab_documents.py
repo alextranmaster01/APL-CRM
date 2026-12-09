@@ -261,6 +261,13 @@ def render(
                 st.dataframe(pd.DataFrame(table), key=table_key, hide_index=True, width="stretch",
                              height="content", row_height=32, on_select=choose_dossier,
                              selection_mode=["single-row", "single-cell"])
+                with st.expander("Mở hồ sơ bằng nút (bàn phím / trợ năng)", expanded=False):
+                    for e, _status in shown:
+                        name, action = st.columns([4, 1], vertical_alignment="center")
+                        name.text(" · ".join((e["po"] or "Không có PO", e["customer"] or "Chưa rõ khách",
+                                              e["entity"] or "Chưa rõ pháp nhân")))
+                        action.button("Mở hồ sơ", key="dossier_open_" + repr(e["key"]),
+                                      on_click=open_dossier, args=(e["key"],), width="stretch")
             st.button("⋯ Thùng rác & sao lưu", key="dossier_admin", on_click=navigate, args=("admin",))
             return
         st.button("← Tất cả hồ sơ", key="dossier_all", on_click=navigate, args=("documents", True))
