@@ -78,7 +78,14 @@ def render(
         if dates["delivered_on"] and not dates["returned_on"]: errors.append("Ghi ngày nhận về trước khi trả khách.")
         if dates["delivered_on"] and not safe_str(row.get("delivery_method")): errors.append("Chọn phương thức gửi trả khách.")
         for key in ("received_on","sent_on","returned_on","delivered_on","warranty_claim_on"):
-            if dates[key] and dates[key] > today: errors.append("Ngày thực tế không được ở tương lai; dùng ngày dự kiến nhận về để lập kế hoạch.")
+            if dates[key] and dates[key] > today:
+                names = {"received_on": "Ngày nhận từ khách", "sent_on": "Ngày gửi sửa thực tế",
+                         "returned_on": "Ngày thực tế nhận về", "delivered_on": "Ngày gửi trả khách",
+                         "warranty_claim_on": "Ngày yêu cầu bảo hành"}
+                tip = ("Chưa gửi thì để trống; ghi lịch gửi dự kiến vào Ghi chú." if key == "sent_on"
+                       else "Chưa nhận về thì để trống; điền lịch vào Ngày dự kiến nhận về." if key == "returned_on"
+                       else "Chỉ điền sau khi việc này thực sự diễn ra.")
+                errors.append(f"{names[key]} không được ở tương lai. {tip}")
         if is_true(row.get("warranty_required")) and int(to_float(row.get("warranty_months"))) <= 0: errors.append("Nhập số tháng bảo hành lớn hơn 0.")
         return list(dict.fromkeys(errors))
 
@@ -100,7 +107,7 @@ def render(
         "customer": ("Khách hàng", "Customer"),
         "supplier": ("Nhà cung cấp sửa", "NCC", "Supplier"),
         "received_on": ("Ngày nhận từ khách", "Nhận từ khách"),
-        "sent_on": ("Ngày gửi đi sửa", "Gửi sửa"),
+        "sent_on": ("Ngày gửi sửa thực tế", "Ngày gửi đi sửa", "Gửi sửa"),
         "expected_return_on": ("Ngày dự kiến nhận về", "Hẹn nhận về"),
         "returned_on": ("Ngày thực tế nhận về", "Nhận về"),
         "repair_success": ("Kết quả sửa", "Kết quả"),
@@ -277,6 +284,13 @@ def render(
             with files:
                 ihint(st, "Dùng sheet đầu của Excel với tiêu đề ở dòng 1. Đặt cột Serial No ở dạng Text để giữ số 0 đầu.")
         config = {field: st.column_config.TextColumn(repair_columns[field][0]) for field in fields}
+        config["sent_on"] = st.column_config.TextColumn(repair_columns["sent_on"][0],
+            help="Chỉ điền khi đã gửi hàng cho NCC. Nếu chưa gửi, để trống và ghi lịch dự kiến trong Ghi chú.")
+        config["expected_return_on"] = st.column_config.TextColumn(repair_columns["expected_return_on"][0],
+            help="Ngày kế hoạch, có thể ở tương lai và lưu ngay khi ngày thực tế còn trống.")
+        config["returned_on"] = st.column_config.TextColumn(repair_columns["returned_on"][0],
+            help="Chỉ điền sau khi nhận được hàng sửa về; không lấy ngày dự kiến điền thay.")
+        st.caption("Chưa gửi hoặc chưa nhận về: để trống các ngày thực tế. Có thể lưu ngày dự kiến nhận về trước; ghi lịch dự kiến gửi trong Ghi chú.")
         config["specs"] = st.column_config.TextColumn("Quy cách")
         config["serial_no"] = st.column_config.TextColumn("Số sê-ri")
         config["job_key"] = st.column_config.TextColumn("Phiếu đã lưu")
