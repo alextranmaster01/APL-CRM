@@ -30,7 +30,11 @@ def detail_record(q,t,r,*,see_cost=False,see_price=False,linked=False):
        "NCC":_s(r.get("supplier") or r.get("supplier_name")),
        "Khách hàng":_s(r.get("customer") or r.get("customer_name") or r.get("partner"))}
     if see_cost and t in {"crm_quotations_log","db_supplier_orders","crm_purchases","db_customer_orders"}:
-        d.update({"Giá mua (VND)":_number(r.get("buying_price_vnd")), "Giá mua (RMB)":_number(r.get("buying_price_rmb"))})
+        from erp_quote_import_cost import is_inventory_history
+        vnd, rmb = _number(r.get("buying_price_vnd")), _number(r.get("buying_price_rmb"))
+        if t == "crm_quotations_log" and is_inventory_history(r):
+            vnd, rmb = (None if vnd == 0 else vnd), (None if rmb == 0 else rmb)
+        d.update({"Giá mua (VND)":vnd, "Giá mua (RMB)":rmb})
     if see_price and t in {"crm_quotations_log","db_customer_orders"}:
         d["Giá bán (VND)"]=_number(r.get("unit_price"))
     return d

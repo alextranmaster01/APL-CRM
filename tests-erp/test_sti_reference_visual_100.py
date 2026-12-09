@@ -301,6 +301,7 @@ for revision, names in STAGING_REFERENCES.items():
 # Fingerprint only these intentional, reviewed adapters. All other definitions
 # remain compared against the historical/staging references below.
 OFFLINE_PORT_DEFS = {
+    "price_history_records": "450faa29d5b45fec81d76baf3d8fe972a6db2a61febee34a3569ffc640b2039a",
     # Read-only grid geometry and entry hubs.
     "_crm_grid_height": "15c3288243f44f5fcbd4579b344c575daf1e8958d001419e10e366e821437089",
     "entry_hub": "57b2b79a15ef4362954d6f8761b9c1e5a13c3fdb72d8ac81bdd4ade27f821a94",
