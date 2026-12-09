@@ -471,8 +471,8 @@ def test_po_print_preview_never_posts_delivery(monkeypatch, save_requested, fold
             assert data[0]["SL"] == data[0]["SL còn"] == 8
             return SimpleNamespace(to_dict=lambda orient: [{**data[0], "SL": 3}])
         def button(self, label, **kw):
-            assert label == "Lưu bản in"
-            return save_requested
+            assert label in {"Chuẩn bị Excel nháp", "Lưu bản in"}
+            return save_requested and label == "Lưu bản in"
         def caption(self, *args, **kwargs):
             pass
         success = caption
