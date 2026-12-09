@@ -645,6 +645,19 @@ def _render():
     else:
         c_in3.caption("Multi PO (Excel/CSV): điền Số PO trên mỗi dòng hàng. Các dòng cùng khách hàng và số PO sẽ vào cùng một đơn.")
 
+    # Do not interpret attachments or alternate scans as additional orders.
+    tabular_ext = (".xlsx", ".xls", ".csv")
+    multi_spreadsheets = bool(new_po_form and uploaded_files and len(uploaded_files) >= 2
+                              and all(file.name.lower().endswith(tabular_ext) for file in uploaded_files))
+    read_separate_pos = multi_spreadsheets and c_in3.checkbox(
+        "Mỗi tệp Excel/CSV là một PO riêng",
+        key=f"po_independent_files_{st.session_state.get('po_upload_ver', 0)}",
+        help="Bật để xem trước và lưu nhiều PO mới vào doanh số. Cần cột Số PO trong từng tệp. "
+             "Không lưu tệp đính kèm theo chế độ này; tắt nếu các tệp thuộc cùng một PO.",
+    )
+    if multi_spreadsheets and not read_separate_pos:
+        c_in3.caption("Đang nhập một PO: chỉ đọc dữ liệu từ tệp đọc được đầu tiên. Bật tùy chọn trên để nhập nhiều PO.")
+
     # --- 3.2 LOGIC TỰ ĐỘNG LOAD CẤU HÌNH TỪ LỊCH SỬ ---
     # VAT ở đây = VAT tính CHI PHÍ trên giá mua (khách chế xuất: VAT đầu vào không lấy lại được). Khách thường mặc định 0%.
     d_tax, d_end, d_buy, d_vat, d_mgmt, d_pay = 0.0, 0.0, 0.0, (10.0 if cust_name and is_epe_customer(cust_name) else 0.0), 0.0, 0.0
@@ -708,16 +721,24 @@ def _render():
                     if "." not in f.name.rsplit("/", 1)[-1]:
                         import mimetypes
                         f.name += {"image/jpg": ".jpg", "application/vnd.ms-excel": ".xls"}.get(f.type) or mimetypes.guess_extension(f.type or "") or ""
+                separate_sources = []
                 prio = lambda f: 0 if f.name.lower().endswith(('.xlsx', '.xls', '.csv')) else (1 if f.name.lower().endswith('.pdf') else 2)
                 for f in sorted(uploaded_files or [], key=prio):   # Excel trước, rồi PDF, cuối cùng ảnh chụp (OCR)
                     if not f.name.lower().endswith(('.xlsx', '.xls', '.csv', '.pdf', '.png', '.jpg', '.jpeg','.webp','.bmp','.tif','.tiff','.docx','.doc','.odt','.rtf')): continue
                     with st.spinner(f"Đang đọc {f.name}{' (OCR có thể mất 10-40 giây)...' if f.name.lower().endswith(('.pdf', '.png', '.jpg', '.jpeg')) else '...'}"):
                         d, msg = read_po_file(f, known_codes)
                     if msg: msgs.append(msg)
-                    if not d.empty: df_po = d; break
+                    if read_separate_pos:
+                        separate_sources.append((f.name, d.to_dict("records")))
+                    elif not d.empty:
+                        df_po = d
+                        break
                 for m in msgs: (st.info if m.startswith("🔎") else st.warning)(m)
                 batch = []
-                if not _fq and not df_po.empty and f.name.lower().endswith((".xlsx", ".xls", ".csv")):
+                if separate_sources:
+                    from web.api._po_batch import group_po_batch_files
+                    batch = group_po_batch_files(separate_sources, cust_list, cust_name, po_file_date, po_date.isoformat())
+                elif not _fq and not df_po.empty and f.name.lower().endswith(tabular_ext):
                     from web.api._po_batch import group_po_batch
                     batch = group_po_batch(df_po.to_dict("records"), cust_list, cust_name, po_file_date, po_date.isoformat())
 
@@ -987,7 +1008,9 @@ def _render():
     if batch := st.session_state.get("_po_load_batch"):
         from web.api._po_batch import po_batch_key
         st.subheader(f"Multi PO · {len(batch)} PO · {sum(len(g['items']) for g in batch)} dòng hàng")
-        st.dataframe([{"Số PO": g["poNo"], "Khách hàng": g["customer"], "Ngày PO": g["poDate"],
+        show_source = any(g.get("sourceFile") for g in batch)
+        st.dataframe([{**({"Tệp nguồn": g.get("sourceFile", "")} if show_source else {}),
+                       "Số PO": g["poNo"], "Khách hàng": g["customer"], "Ngày PO": g["poDate"],
                        "Mã hàng": r["code"], "Tên hàng": r["name"], "Số lượng": r["qty"], "Đơn giá": r["price"]}
                       for g in batch for r in g["items"]], hide_index=True, width="stretch")
         save_batch, cancel_batch = st.columns(2)
