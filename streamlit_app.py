@@ -4923,14 +4923,15 @@ def stock_key_fn(alias_idx=None):
     idx = build_alias_index() if alias_idx is None else alias_idx
     return lambda code, partner="": norm_key(lookup_sku(idx, [safe_str(code)], safe_str(partner)) or code).upper() if safe_str(code) else ""
 
-def stock_now(alias_idx=None):
-    """(tồn theo mã, hàm mã) = Σ nhập NCC − Σ xuất PO khách đã giao + Σ điều chỉnh kiểm kê đã duyệt."""
+def stock_now(alias_idx=None, *, po_only=False):
+    """Tồn chính thức không đổi; chế độ chỉ theo PO bỏ điều chỉnh và chỉ tính số nhập trên PO NCC."""
     import erp_stock
     kf = stock_key_fn(alias_idx)
-    moves = fetch_all_rows("crm_stock_moves") if _stock_table_ok("crm_stock_moves") else []
+    moves = fetch_all_rows("crm_stock_moves") if not po_only and _stock_table_ok("crm_stock_moves") else []
     from delivery_batch import stock_out_lines
-    orders, tracking, follow = fetch_all_rows("db_customer_orders"), fetch_all_rows("crm_tracking"), fetch_all_rows("crm_po_follow")
-    bal = erp_stock.stock_balance([], fetch_all_rows("db_supplier_orders"), tracking, moves, kf, po_key)
+    read = read_table_cached if po_only else fetch_all_rows
+    orders, tracking, follow = read("db_customer_orders"), read("crm_tracking"), read("crm_po_follow")
+    bal = erp_stock.stock_balance([], read("db_supplier_orders"), [] if po_only else tracking, moves, kf, po_key)
     for row in stock_out_lines(orders, tracking, follow):
         k = kf(row.get("item_code"), row.get("customer"))
         if not k: continue
@@ -10525,8 +10526,9 @@ from crm_tab_fragment import crm_tab_fragment, is_fragment_rerun, rerun_local
 @crm_tab_fragment(enabled_by_default=True)
 def render_shipments(customs=False):
     prefix='hq' if customs else 'ship'
-    with page_head('HÀNG VỀ · INVOICE(HQ)' if customs else 'TRACKING · KIỆN HÀNG', 'Invoice(HQ)' if customs else 'Kiện hàng & nhận hàng',
-                   'Dùng chung mã kiện và số lượng nhận với Tracking; chọn mã kiện mới mở danh sách item.'): pass   # ↻ chung ở thanh đầu
+    if customs:
+        with page_head('HÀNG VỀ · INVOICE(HQ)', 'Invoice(HQ)',
+                       'Dùng chung mã kiện và số lượng nhận với Tracking; chọn mã kiện mới mở danh sách item.'): pass
     try:
         packages=fetch_all_rows('crm_shipments');lines=fetch_all_rows('crm_shipment_lines');orders=fetch_all_rows('db_supplier_orders')
     except Exception as e:
