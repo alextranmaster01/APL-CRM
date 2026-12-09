@@ -514,15 +514,20 @@ def render_v4_home(st, *, user, pages, alerts, customer_orders=None,
             st.session_state["_v4_full_alerts"] = True
         else:
             st.warning("Không có quyền mở Trung tâm công việc; không thể liên kết cảnh báo này.")
-    import t2_ui as T2
-    st.html(V4_T2_CSS)
-    if T2.hub(st, "ttcv") is None and not incoming_alert:
-        _v4_entry(st, T2, now, actions, groups, monthly, month, prof, margin, ar, ap, see_price, see_cost, can_pay_supplier,
-                  valid_sales, valid_hist, valid_pay, tracking_rows, pages, errors, drive_error, entry_hub)
-        return actions
+    if entry_hub is not None:
+        import t2_ui as T2
+        st.html(V4_T2_CSS)
+        if T2.hub(st, "ttcv") is None and not incoming_alert:
+            _v4_entry(st, T2, now, actions, groups, monthly, month, prof, margin, ar, ap, see_price, see_cost, can_pay_supplier,
+                      valid_sales, valid_hist, valid_pay, tracking_rows, pages, errors, drive_error, entry_hub)
+            return actions
     with st.container(key="v4_command_home"):
-        T2.bar(st, "ttcv", "Trung tâm công việc", f"Tổng quan điều hành · {now:%d/%m/%Y}", back="ttcv",
-               help="Một nơi theo dõi việc cần làm: chọn mức ưu tiên rồi mở đúng tab xử lý.")
+        if entry_hub is not None:
+            T2.bar(st, "ttcv", "Trung tâm công việc", f"Tổng quan điều hành · {now:%d/%m/%Y}", back="ttcv",
+                   help="Một nơi theo dõi việc cần làm: chọn mức ưu tiên rồi mở đúng tab xử lý.")
+        else:
+            st.markdown(f'<div class="v4-overview-heading"><strong>TỔNG QUAN ĐIỀU HÀNH</strong>'
+                        f'<span>APL CRM · {now:%d/%m/%Y}</span></div>', unsafe_allow_html=True)
         # 14/11 anh Alex: bỏ hàng 5 nút (Tìm nhanh/Thông báo/Việc của tôi/Nguồn/Lối tắt) - trùng ô tìm, chuông, menu trái.
         # Lỗi nguồn chỉ hiện khi CÓ lỗi, kèm nút xử lý.
         if errors:
