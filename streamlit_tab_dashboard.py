@@ -437,6 +437,23 @@ def render(
     _CAN_PT = can("see_price") or can("see_cost") or can("pay_supplier")
     _VIEWS = {"tong": ("Tổng quan", True), "dieuhanh": ("Điều hành", True),
               "baocao": ("Báo cáo quản trị", "Báo cáo quản trị" in _role_pages), "giaodich": ("Giao dịch theo kỳ", _CAN_PT)}
+    _old_to_view = dict(zip(DASH_TABS, ("tong", "dieuhanh", "giaodich")))
+    if not st.session_state.get("_dash_link_restored"):
+        st.session_state["_dash_link_restored"] = True
+        old = st.query_params.get("dash_tab")
+        requested = st.query_params.get("hub_dash") or _old_to_view.get(old)
+        if requested in _VIEWS and _VIEWS[requested][1]:
+            st.session_state["hub_dash"] = requested
+
+    def open_dash(view=None):
+        st.session_state["hub_dash"] = view
+        for key in ("dash_tab", "hub_dash"):
+            if key in st.query_params:
+                del st.query_params[key]
+        st.session_state.pop("dash_tab", None)
+        if view:
+            st.query_params["hub_dash"] = view
+
     _hub = st.session_state.get("hub_dash")
     if _hub not in _VIEWS or not _VIEWS[_hub][1]:
         _hub = None
@@ -448,7 +465,7 @@ def render(
         _br = st.container(key="dash_bar_r", horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
     with _bl:
         if _hub:
-            st.button("←", key="dash_back", help="Về Dashboard (Esc)", on_click=st.session_state.pop, args=("hub_dash", None))
+            st.button("←", key="dash_back", help="Về Dashboard (Esc)", on_click=open_dash)
             _dash_esc_hook(st)
         st.markdown(f'<div class="dash-ttl"><i>{"DASHBOARD" if _hub else "APL ERP"}</i><b>{_esc(_VIEWS[_hub][0]) if _hub else "Dashboard"}</b></div>',
                     unsafe_allow_html=True)
@@ -676,7 +693,7 @@ def render(
                     for col, (vid, html) in zip(st.columns(widths, gap="small"), row):
                         with col.container(key=f"dash_tile_{vid}"):
                             st.markdown(html, unsafe_allow_html=True)
-                            st.button(f"Mở {_VIEWS[vid][0]}", key=f"dash_open_{vid}", on_click=st.session_state.update, kwargs={"hub_dash": vid})
+                            st.button(f"Mở {_VIEWS[vid][0]}", key=f"dash_open_{vid}", on_click=open_dash, args=(vid,))
             return
 
         # --- 3. KPI CARDS ---
