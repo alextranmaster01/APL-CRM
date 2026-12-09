@@ -24,9 +24,9 @@ def test_po_tint_va_so():
     g["po_stage_colors"] = lambda: {"AN3": "#0e7490", "NCCAN3": "#0e7490"}
     df = pd.DataFrame([{"PO": "AN-3", "SL": 2.0, "Giá": 1234567.0, "Ghi": None}])
     html = g["po_tint"](df, "AN-3").to_html()
-    assert "#0e7490d9" in html and "1,234,567" in html and "2.000000" not in html
+    assert "#0e74904d" in html and "1,234,567" in html and "2.000000" not in html
     assert g["po_tint"](df, "KHONG-CO") is df                     # PO không có công đoạn → bảng trơn
     obj = pd.DataFrame([{"PO NCC": "NCC-AN3", "SL": 2.0}, {"PO NCC": "Σ", "SL": ""}])   # cột lẫn số/chữ (dòng Σ)
     assert "2.000000" not in g["po_tint"](obj, "AN-3").to_html()
     many = pd.DataFrame([{"PO": "X-1, AN-3", "a": 1}])           # ô nhiều PO → lấy PO có màu
-    assert "#0e7490d9" in g["po_stage_style"](many, ("PO",), legend=False).to_html()
+    assert "#0e74904d" in g["po_stage_style"](many, ("PO",), legend=False).to_html()

@@ -282,6 +282,8 @@ STAGING_REFERENCES = {
     "4040e70bacc1d9d9f0af7632da079b27ffa642ed": ("render_payments",),
     # PR #522: exact print-only renderer, pinned rather than exempted from the AST guard.
     "adeb84bbd07f3627c1c6f35d9a52a5c88ce83ef0": ("render_po_print_preview",),
+    # Verified draft and order guard, plus compact stock geometry; exact source, not a blanket exemption.
+    "b83619b44017a306210cf812c4af58641075a52e": ("render_po_print_preview", "confirm_supplier_order", "kho_grid_geometry"),
     # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.
     # 28/11: quote_sync_editor đổi tiếp (dòng xoá hết dữ liệu bỏ hẳn) -> đã khai báo ở danh sách hàm được sửa phía trên.
 }
@@ -473,8 +475,8 @@ def test_po_print_preview_never_posts_delivery(monkeypatch, save_requested, fold
             assert data[0]["SL"] == data[0]["SL còn"] == 8
             return SimpleNamespace(to_dict=lambda orient: [{**data[0], "SL": 3}])
         def button(self, label, **kw):
-            assert label == "Lưu bản in"
-            return save_requested
+            assert label in {"Chuẩn bị Excel nháp", "Lưu bản in"}
+            return save_requested and label == "Lưu bản in"
         def caption(self, *args, **kwargs):
             pass
         success = caption

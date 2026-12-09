@@ -331,7 +331,7 @@ def kho_grid_geometry(wrap, row_count):
     into 68px; an existing row-detail popover displays exceptionally long cells.
     Ten standard wrapped rows fit within the 720px grid scrolling viewport.
     """
-    row_height = 68 if wrap else 36
+    row_height = 68 if wrap else 32
     count = max(1, int(row_count))
     height = min(720, 38 + row_height * (min(count, 10) + 1))
     return row_height, height
@@ -539,7 +539,7 @@ def _wrap_rows(fn, *, editor=False):
                 # Warehouse density is explicitly user-controlled. Avoid scanning
                 # thousands of records for the single longest cell and then
                 # applying that outlier's height to EVERY row.
-                kw["row_height"] = max(36, min(68, int(kw.get("row_height") or 68)))
+                kw["row_height"] = max(32, min(68, int(kw.get("row_height") or 68)))
             else:
                 rh = _auto_row_height(df[visible], cfg) if visible and len(df) else 36
                 image_height=64 if any((cfg.get(c,{}).get("type_config") or {}).get("type")=="image" for c in visible) else 0
@@ -10864,7 +10864,7 @@ def po_stage_style(df, cols=("PO",), legend=True):
         rc = {i: next((m[k] for c in cols for v in [df.at[i, c], *re.split(r"[,;]", safe_str(df.at[i, c]))] if (k := po_key(v)) in m), None) for i in df.index}
         if not any(rc.values()): return df
         if legend is True or (legend and legend not in _STAGE_LEGEND_DONE): _STAGE_LEGEND_DONE.append(legend); po_stage_legend()
-        return df.style.apply(lambda r: [f"background-color:{rc[r.name]}d9;color:#ffffff;font-weight:600" if rc.get(r.name) else ""] * len(r), axis=1).format(_num_fmt(df))
+        return df.style.apply(lambda r: [f"background-color:{rc[r.name]}4d;color:#ffffff;font-weight:600" if rc.get(r.name) else ""] * len(r), axis=1).format(_num_fmt(df))
     except Exception: return df
 
 def po_tint(df, po):
@@ -10872,7 +10872,7 @@ def po_tint(df, po):
     try:
         c = po_stage_colors().get(po_key(po)) if df is not None and len(df) else None
         if not c: return df
-        return df.style.apply(lambda r: [f"background-color:{c}d9;color:#ffffff;font-weight:600"] * len(r), axis=1).format(_num_fmt(df))
+        return df.style.apply(lambda r: [f"background-color:{c}4d;color:#ffffff;font-weight:600"] * len(r), axis=1).format(_num_fmt(df))
     except Exception: return df
 
 def po_item_table(rows, po, *, supplier=False):
@@ -12475,16 +12475,20 @@ def supplier_order_action(po_no, key):
         st.session_state["_pending_nav"] = "Quản lý PO"; po_open_saved(cus, cpo)
 
 def confirm_supplier_order(po_no):
-    """Xác nhận đã đặt hàng NCC – dùng chung cho Quản lý PO và Tracking."""
-    tracking = next((r for r in fetch_all_rows("crm_tracking") if r.get("po_no")==po_no and r.get("order_type")=="NCC"),None)
-    if tracking and safe_str(tracking.get("ordered_at")): return False
-    orders = [] if tracking else [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == po_no]
-    if not tracking:
-        if not orders: raise ValueError("Không tìm thấy PO nhà cung cấp.")
-        upsert_tracking(po_no,orders[0].get("supplier"),"NCC",ORDER_WAIT,orders[0].get("eta",""))
-    payload = dict(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"),ordered_by=CURRENT_USER["username"],last_update=vn_now().strftime("%d/%m/%Y"))
-    if not tracking or safe_str(tracking.get("status")) in ("",ORDER_WAIT,"Waiting"): payload["status"]="Ordered"
-    supabase.table("crm_tracking").update(payload).eq("po_no",po_no).eq("order_type","NCC").execute()
+    """Xác nhận đã đặt hàng NCC – dùng chung cho Quản lý PO và Tracking.
+    30/11 sửa lỗi: chạy TUẦN TỰ trong khóa lưu PO + đọc thẳng DB. Trước đây đọc cache -> 2 người (hoặc bấm đúp) cùng lúc
+    đều thấy chưa đặt -> ghi 2 lần, báo Telegram 2 lần, có thể tạo lịch trả NCC 2 lần."""
+    with _po_save_lock():
+        _RUN_CACHE.clear()
+        tracking = next((r for r in (supabase.table("crm_tracking").select("*").eq("po_no",po_no).eq("order_type","NCC").execute().data or [])),None)
+        if tracking and safe_str(tracking.get("ordered_at")): return False
+        orders = [] if tracking else [r for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number")) == po_no]
+        if not tracking:
+            if not orders: raise ValueError("Không tìm thấy PO nhà cung cấp.")
+            upsert_tracking(po_no,orders[0].get("supplier"),"NCC",ORDER_WAIT,orders[0].get("eta",""))
+        payload = dict(ordered_at=vn_now().strftime("%Y-%m-%d %H:%M"),ordered_by=CURRENT_USER["username"],last_update=vn_now().strftime("%d/%m/%Y"))
+        if not tracking or safe_str(tracking.get("status")) in ("",ORDER_WAIT,"Waiting"): payload["status"]="Ordered"
+        supabase.table("crm_tracking").update(payload).eq("po_no",po_no).eq("order_type","NCC").execute()
     _partner = (tracking or {}).get("partner") or (orders[0].get("supplier") if orders else "")
     tg_event(f"ordered:{po_no}", f"🛒 Đã đặt hàng NCC: PO <b>{tg_esc(po_no)}</b> · {tg_esc(_partner)} · {tg_esc(CURRENT_USER['full_name'])}", "po")
     try: supplier_pay_create([po_no])          # lịch trả NCC tự sinh theo điều khoản NCC
@@ -16525,6 +16529,13 @@ def render_po_print_preview(selected, rows):
     outkey = key+"_saved"
     saved = st.session_state.get(outkey)
     if saved and saved[0] != sig: saved = None
+    # The draft does not create a document record or reserve a number.
+    draft_key = key + "_offline_draft"
+    if st.button("Chuẩn bị Excel nháp", key=key+"_prepare_draft", help="Không cần Google Drive; không xác nhận giao hàng."):
+        st.session_state[draft_key] = (sig, build_bbgh_wb(dict(info, no="BẢN NHÁP"), lines))
+    draft = st.session_state.get(draft_key)
+    if draft and draft[0] == sig and not saved:
+        st.download_button("Tải Excel nháp", draft[1], file_name="BBGH-NHAP.xlsx", key=key+"_dl_draft", on_click="ignore")
     if st.button("Lưu bản in", key=key+"_save", type="primary", disabled=bool(saved)):
         try:
             fresh = [r for r in fetch_all_rows("crm_po_follow") if safe_str(r.get("customer")).strip() == cus and po_key(r.get("po_no")) == po_key(po)]
