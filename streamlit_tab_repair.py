@@ -45,6 +45,7 @@ def render(
     vn_now,
     get_drive_service=None,
     repair_drive_target=('', ''),
+    bump_table=None,
 ):
     def repair_warranty(row, today=None):
         import calendar
@@ -416,7 +417,8 @@ def render(
                 return
             for table in ("crm_repair_projects", "crm_repair_jobs"):
                 _RUN_CACHE.pop(table, None)
-                _bump(table)
+                if bump_table is not None:
+                    bump_table(table)
             for widget in ("repair_project_tbl", "repair_tbl"):
                 st.session_state[widget+"__pick"] = None
                 st.session_state[widget+"__v"] = st.session_state.get(widget+"__v", 0)+1
