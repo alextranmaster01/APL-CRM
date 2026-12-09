@@ -575,7 +575,7 @@ def render(
                         st.warning("QA: chưa xác nhận đích Drive TEST và DB Staging. Không lưu tệp.")
                     if editable:
                         with st.form("repair_project_docs_"+project_key):
-                            uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","pdf"],accept_multiple_files=True)
+                            uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","heic","heif","pdf"],accept_multiple_files=True)
                             do_upload=st.form_submit_button("Lưu chứng từ dự án", disabled=qa_status == "blocked")
                         if do_upload:
                             try:
