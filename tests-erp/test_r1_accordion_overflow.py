@@ -56,18 +56,34 @@ def test_real_section_fold_opens_and_closes_independently():
     assert fold("ECUS", "tracking_ecus") is False
 
 
-def test_tracking_expanders_are_role_gated_and_lazily_rendered():
-    # 25/11 (8546d6a): Tracking thành hub, khu Kiện hàng & HQ = mode "customs" (trước là tab t5_ship)
+def test_tracking_sections_are_role_gated_and_lazily_rendered():
+    from textwrap import dedent
+    from types import SimpleNamespace
+
     area = APP.split('    if mode == "customs":', 1)[1].split('    if mode == "countdown":', 1)[0]
-    for marker in ("tracking_shipments", "tracking_ecus", "tracking_customs_valuation",
-                   "tracking_qc"):
-        assert marker in area
-    assert '_hq = "Invoice(HQ)" in _role_pages' in area
-    assert '_hq and _erp_section_fold("📑 Tờ khai hải quan (ECUS)"' in area   # 16/11: nút gọn cùng 1 hàng (fold_row)
+    selector = compile(dedent(area.split("        if _o_ship: render_shipments()", 1)[0]),
+                       "tracking-section-selector", "exec")
+
+    def pick(role_pages, focus, state=None):
+        state = {} if state is None else state
+        seen = []
+        def segment(_label, values, *, key, label_visibility):
+            seen.extend(values)
+            return state[key]
+        context = dict(_focus=focus, _role_pages=role_pages, st=SimpleNamespace(session_state=state),
+                       options=SimpleNamespace(segmented_control=segment))
+        exec(selector, context)
+        return tuple(context[name] for name in ("_o_ship", "_o_ecus", "_o_val", "_o_hs", "_o_qc")), seen
+
+    assert pick([], {"kind": "customs"}) == ((True, False, False, False, False), ["📦 Kiện hàng", "🧪 QC"])
+    assert pick(["Invoice(HQ)"], {"kind": "customs"})[0] == (False, True, False, False, False)
+    assert pick([], {"kind": "qc"})[0] == (False, False, False, False, True)
+    assert pick(["Invoice(HQ)"], {}, {"trk_hq_view": "🧮 Giá khai HQ"})[0] == (False, False, True, False, False)
+    assert pick([], {}, {"trk_hq_view": "🔎 Mã HS & thuế"})[0] == (True, False, False, False, False)
+    assert "if _o_ship: render_shipments()" in area
     assert "if _o_ecus: render_customs_decl()" in area
-    assert "render_qc()" in area
-    assert "with st.expander(" not in area  # no nested expander for form widgets
-    assert 'expanded=_customs_focus' in area
+    assert "if _o_qc: render_qc()" in area
+    assert "with st.expander(" not in area
 
 
 def test_inert_top_search_is_removed_but_global_search_still_exists():
