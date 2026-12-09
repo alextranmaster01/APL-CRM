@@ -544,9 +544,12 @@ def _wrap_rows(fn, *, editor=False):
                 rh = _auto_row_height(df[visible], cfg) if visible and len(df) else 36
                 image_height=64 if any((cfg.get(c,{}).get("type_config") or {}).get("type")=="image" for c in visible) else 0
                 kw["row_height"] = max(68, rh) if rh > 36 or image_height else 32
-            if fit:   # Chữ đã cắt gọn, một dòng/ô.
-                kw["row_height"] = 32
-            kw["height"] = _crm_grid_height(len(df) + int(add_row), kw["row_height"], kw.get("height"))
+            if fit:
+                from erp_search_view import result_height
+                kw["row_height"] = min(116, kw["row_height"])
+                kw["height"] = result_height(len(df), kw["row_height"], kw.get("height"), scrollbar_budget=0 if len(visible) > 1 else 18)
+            else:
+                kw["height"] = _crm_grid_height(len(df) + int(add_row), kw["row_height"], kw.get("height"))
             result = fn(data, *a, **kw)
             if _blank and isinstance(result, pd.DataFrame):   # trả lại giá trị trống GỐC (None / "") -> người gọi so sánh không thấy đổi giả
                 for c in _blank:
@@ -559,7 +562,7 @@ def _wrap_rows(fn, *, editor=False):
                     if idx in result.index:result.at[idx,c]=value
             long_text = any((df[c].dtype == object or str(df[c].dtype)=="string") and
                 (cfg[c].get("type_config") or {}).get("type") not in ("image","link","checkbox") and
-                df[c].dropna().astype(str).str.len().max() > max(12,3*(widths[c]-20)//7) for c in visible) if len(df) else False
+                df[c].dropna().astype(str).str.len().max() > max(12,(1 if fit else 3)*(widths[c]-20)//7) for c in visible) if len(df) else False
             if long_text:
                 with st.popover("📖 Xem đủ nội dung dòng",help="Đọc nguyên văn nội dung dài mà không làm mọi dòng trong bảng cao lên."):
                     detail_key="_grid_detail_"+identity
@@ -11461,7 +11464,7 @@ def render_item_history(q):
         rows = [r for r in sold if r["_item"] == ident and r["PO khách"]]
         if rows:
             columns = [c for c in ("PO khách", "Khách hàng", "Ngày bán", "SL", "Giá bán (VND)") if c in rows[0]]
-            st.dataframe(pd.DataFrame(rows)[columns].rename(columns={"Ngày bán":"Ngày PO khách"}), hide_index=True, width="stretch",
+            st.dataframe(pd.DataFrame(rows)[columns].rename(columns={"Ngày bán":"Ngày PO khách"}), hide_index=True, width="stretch", _crm_fit=True,
                          column_config={**config, "Ngày PO khách":st.column_config.DateColumn(format="DD/MM/YYYY")})
         else: st.caption("Item này chưa có lịch sử PO bán được lưu.")
     if cost:
@@ -11469,7 +11472,7 @@ def render_item_history(q):
             rows = [r for r in bought if r["_item"] == ident]
             if rows:
                 columns = ["Ngày mua", "NCC", "PO NCC", "PO khách", "Giá mua (VND)", "Nguồn giá"]
-                st.dataframe(pd.DataFrame(rows)[columns], hide_index=True, width="stretch", column_config=config)
+                st.dataframe(pd.DataFrame(rows)[columns], hide_index=True, width="stretch", _crm_fit=True, column_config=config)
                 ihint(st, "Giá theo từng lần mua. Giá gần nhất ở bảng tổng quan chỉ dùng để tham chiếu.")
             else: st.caption("Chưa có lịch sử giá mua của item này.")
     return True
@@ -11530,7 +11533,7 @@ def render_gsearch_results(q, mode="full"):
     detail_rows, detail_entries = matched_details(hits)
     exact, groups = SV.build(q, hits)
     with st.container(border=True, key="global_search_results"):
-        st.markdown(f"### Kết quả tìm: {_esc(q)}")
+        st.html(f'<h3 style="margin:0;padding:0 0 6px;line-height:1.4;white-space:normal;overflow-wrap:anywhere">Kết quả tìm: {_esc(q)}</h3>')
         if detail_rows:
             df = pd.DataFrame(detail_rows)
             order = ["Mã item", "Tên item", "Quy cách", "Giá mua (VND)", "Giá mua (RMB)", "Giá bán (VND)",

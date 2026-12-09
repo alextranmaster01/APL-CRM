@@ -123,7 +123,14 @@ def view_row(entry, group=""):
     shown = {key(num), key(party), key(cus) if kind == "record" else "", key(sup) if kind == "record" else ""} - {""}
     body = list(dict.fromkeys(p for p in extra + parts if p and key(p) not in shown))
     text = " · ".join(body)
-    return {"Số / mã": num, "Khách / NCC": party, "Nội dung": text if len(text) <= 90 else text[:88] + "…"}
+    return {"Số / mã": num, "Khách / NCC": party, "Nội dung": text}
+
+
+def result_height(rows, row_height, requested, *, scrollbar_budget):
+    """Keep compact results above the native scrollbar, not behind it."""
+    default = min(720, 38 + 10 * row_height)
+    viewport = max(requested, default) if isinstance(requested, int) else default
+    return min(38 + rows * row_height, viewport) + scrollbar_budget
 
 
 def view_table(top, group=""):
