@@ -470,6 +470,7 @@ def render(
         st.markdown(f'<div class="dash-ttl"><i>{"DASHBOARD" if _hub else "APL ERP"}</i><b>{_esc(_VIEWS[_hub][0]) if _hub else "Dashboard"}</b></div>',
                     unsafe_allow_html=True)
     with _br:
+        _view_slot = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content")
         _filter_slot = st.container(width="content")
         with st.popover("⋯", help="Việc ít dùng"):
             if "Quản lý PO" in NAV_PAGES:
@@ -481,11 +482,12 @@ def render(
             if "Người dùng" in NAV_PAGES and st.button("📦 Đến sao lưu / nhật ký", key="dash_manage_backup"):
                 _go_page("Người dùng")
                 st.rerun()
+        _main_slot = st.container(width="content")
     if _hub == "giaodich":   # Giao dịch theo kỳ: 1 báo cáo riêng, không cần nạp dữ liệu Dashboard bên dưới
-        with st.container(key="dash_view_pt"): render_period_trade()
+        with st.container(key="dash_view_pt"): render_period_trade(bar=_view_slot, main=_main_slot)
         return
     if _hub == "baocao":
-        with st.container(key="dash_view_rp"): render_report()
+        with st.container(key="dash_view_rp"): render_report(bar=_view_slot)
         return
     if _dt == DASH_TABS[1]:
         if can("see_price"):
