@@ -28,15 +28,15 @@ class KhoRowDensityTests(unittest.TestCase):
 
     def test_nonwrapped_mode_is_very_compact(self):
         g = kho_geometry()
-        self.assertEqual(g(False, 4803), (36, 434))
+        self.assertEqual(g(False, 4803), (32, 390))
         self.assertEqual(g(False, 1), (36, 110))
 
     def test_single_oversized_text_must_not_expand_inventory_rows(self):
         wrapper = ast.get_source_segment(SOURCE, get_top_level_function("_wrap_rows"))
         self.assertIn('startswith("data_editor_inventory_")', wrapper)
-        self.assertIn('kw["row_height"] = max(36, min(68,', wrapper)
+        self.assertIn('kw["row_height"] = max(32, min(68,', wrapper)
         # Limit applies before the actual Streamlit renderer runs.
-        self.assertLess(wrapper.index('kw["row_height"] = max(36, min(68,'),
+        self.assertLess(wrapper.index('kw["row_height"] = max(32, min(68,'),
                         wrapper.index('result = fn(data, *a, **kw)'))
 
     def test_warehouse_editor_uses_its_explicit_geometry(self):
