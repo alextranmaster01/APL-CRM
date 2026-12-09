@@ -268,6 +268,8 @@ STAGING_REFERENCES = {
     "822d55f8038ed7c24833c2b464986d8f4277412b": ("_gs_business_hits", "render_gsearch_results", "render_po_register"),
     # Offline PO row selection and controls; exact source, not a blanket exemption.
     "9ee12f24f14ecbcc38c34f276c6c452b366f6916": ("render_po_register",),
+    # Approved read-only internal PO view; keep the exact renderer guard in force.
+    "62196c6e610fce064c216cf6e5287e3d0d43766e": ("render_po_register",),
     # Dossier release: pin the approved payment renderers, not financial or storage logic.
     "674e778d9b7a1cb9a1601e64bfc7c56b232badd7": ("render_payments", "render_supplier_payments", "render_receipts"),
     "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
