@@ -141,3 +141,21 @@ def test_payment_focus_survives_with_offline_entry_enabled():
     at.button(key="dossier_home").click().run()
     assert not at.exception
     assert at.session_state["_dossier_selected"] == ("P-001","a","x")
+
+
+def test_lookup_shows_files_and_resolves_exact_dossier_for_edit():
+    script = APP.replace("entry_hub=None", "entry_hub=lambda *a, **kw: None, doc_get=lambda r: (b'fixture', 'OK')")
+    at = AppTest.from_string(script)
+    at.session_state["docs_view_mode"] = "lookup"
+    at.run()
+    assert not at.exception
+    assert len([b for b in at.button if b.key and b.key.startswith("doc_file_open_lookup_")]) == 3
+    at.button(key="doc_file_open_lookup_2").click().run()
+    assert not at.exception
+    assert [link.proto.url for link in at.get("link_button")] == ["https://drive.google.com/drive/folders/folder-B"]
+    at.button(key="doc_file_prepare").click().run()
+    assert not at.exception and any(btn.proto.label == "Tải về" for btn in at.get("download_button"))
+    at.button(key="doc_file_edit_dossier").click().run()
+    assert not at.exception
+    assert at.session_state["_dossier_selected"] == ("P-001", "b", "x")
+    assert [link.proto.url for link in at.get("link_button")] == ["https://drive.google.com/drive/folders/folder-B"]
