@@ -137,7 +137,7 @@ def test_payment_focus_survives_with_offline_entry_enabled():
     at.session_state["_workflow_focus"] = {"kind":"payment", "po":"P-001", "customer":"A", "entity":"X"}
     at.run()
     assert not at.exception
-    assert at.button(key="dossier_invoice").key and at.button(key="dossier_collect").key
+    assert "payment_invoice" in [widget.value for widget in at.text]
     at.button(key="dossier_home").click().run()
     assert not at.exception
     assert at.session_state["_dossier_selected"] == ("P-001","a","x")
