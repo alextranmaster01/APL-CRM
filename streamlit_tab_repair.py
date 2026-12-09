@@ -379,9 +379,7 @@ def render(
                 if not is_true(r.get("archived")) and r.get("project_key") not in archived]
 
     def repair_archive_controls(records, key_field, prefix, *, project_key="", restore=False, single=False):
-        if os.environ.get("APL_COPY_MODE") != "1":
-            st.caption("Lưu trữ nhiều phiếu chưa được kích hoạt trên môi trường này.")
-            return
+        # Callers check archive capability from the database, not copy-mode UI.
         if not can("danger") or not records:
             return
         want_archive = not restore
@@ -418,6 +416,7 @@ def render(
                 return
             for table in ("crm_repair_projects", "crm_repair_jobs"):
                 _RUN_CACHE.pop(table, None)
+                _bump(table)
             for widget in ("repair_project_tbl", "repair_tbl"):
                 st.session_state[widget+"__pick"] = None
                 st.session_state[widget+"__v"] = st.session_state.get(widget+"__v", 0)+1
@@ -645,7 +644,7 @@ def render(
                 if can("danger"):
                     with st.popover("Xóa hồ sơ", help="Chuyển vào Lưu trữ, có thể khôi phục"):
                         if not archive_ready:
-                            st.info("Cơ sở dữ liệu Offline chưa bật Lưu trữ.")
+                            st.info("Môi trường này chưa bật lưu trữ hồ sơ.")
                         elif _active:
                             st.caption(f"Còn {len(_active)} phiếu chưa trả khách. Chưa thể lưu trữ dự án.")
                         else:
