@@ -4266,7 +4266,6 @@ def match_customer_name(text, customers):
 def price_history_records(sheets, cust_map, existing_logs, batch_id):
     """Dòng giá cũ -> bản ghi crm_quotations_log. cust_map: tên trong file -> short_name CRM ('' = bỏ qua).
     Bỏ dòng đã có (cùng khách + mã/tên + ngày + giá) -> nhập lại / đồng bộ lại nhiều lần không bị trùng. Trả (recs, n_dup, n_nocust)."""
-    from erp_quote_import_cost import history_import_cost_fields
     key = lambda cust, code, name, d, p: (safe_str(cust).lower(), norm_key(code) or norm_key(name), safe_str(d)[:10], round(to_float(p)))
     have = {key(r.get("customer"), r.get("item_code"), r.get("item_name"), r.get("date"), r.get("unit_price")) for r in existing_logs}
     recs, n_dup, n_nocust = [], 0, 0
@@ -4280,8 +4279,7 @@ def price_history_records(sheets, cust_map, existing_logs, batch_id):
             recs.append({"history_id": batch_id, "date": r["date"], "quote_no": r["quote_no"] or "GIÁ CŨ", "customer": cust,
                          "item_code": r["code"], "item_name": r["name"], "specs": r["specs"], "qty": r["qty"], "unit_price": r["unit_price"],
                          "total_price_vnd": round(r["unit_price"] * r["qty"], 0),
-                         "config_data": json.dumps({"source": "import", "sheet": sh["sheet"]}, ensure_ascii=False),
-                         **(history_import_cost_fields(r) if batch_id.startswith("IMP-KHO-") else {})})
+                         "config_data": json.dumps({"source": "import", "sheet": sh["sheet"]}, ensure_ascii=False)})
     return recs, n_dup, n_nocust
 
 def po_read_matching_rows(table):

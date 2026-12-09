@@ -72,3 +72,25 @@ def matched_import_costs(history_rows, stock_rows):
         row = history_import_cost_fields(matches[0]) if len(matches) == 1 else {}
         result.append(row if any(row.get(k, 0) > 0 for k in UNIT_COSTS) else {})
     return result
+
+
+def carry_inventory_history_costs(entries, source_rows, customer_map):
+    """Copy only amounts from the exact line that produced each quote log."""
+    def key(customer, quote, date, code, name, specs, qty, price):
+        return tuple(map(_text, (customer, quote or "GIÁ CŨ", date, code, name, specs))) + (number(qty), number(price))
+
+    references = defaultdict(list)
+    for row in source_rows:
+        customer = customer_map.get(row.get("customer") or "KHO")
+        if customer:
+            ident = key(customer, row.get("quote_no"), row.get("date"), row.get("code"),
+                        row.get("name"), row.get("specs"), row.get("qty"), row.get("unit_price"))
+            references[ident].append(history_import_cost_fields(row))
+    result = []
+    for entry in entries:
+        ident = key(entry.get("customer"), entry.get("quote_no"), entry.get("date"), entry.get("item_code"),
+                    entry.get("item_name"), entry.get("specs"), entry.get("qty"), entry.get("unit_price"))
+        candidates = references.get(ident, ())
+        compatible = candidates and all(row == candidates[0] for row in candidates)
+        result.append({**entry, **(candidates[0] if compatible else history_import_cost_fields({}))})
+    return result

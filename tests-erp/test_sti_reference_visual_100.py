@@ -264,7 +264,6 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
-    "fa23e59df127f7c5e138e2060620a62cfad5360e": ("price_history_records",),
     # Exact approved tab-switch search helper; retain the all-function guard.
     "274af4f89e08e293579c65096211a179a897bb36": ("_gsearch_cancel_on_page_change",),
     # Approved private read-only PO panel; exact Main renderer, not an exemption.
