@@ -308,7 +308,7 @@ OFFLINE_PORT_DEFS = {
     "po_item_table": "f09460399ec546058f50e33e3364807581816e14063e0e49665d6afd162656d7",
     # Tab-scoped search and price masking (tests/test_global_search_wiring.py).
     "_gs_business_hits": "8883700be1095a556ec6aa2c152d2dc75d39b1b8eb6beff9637cbdbeba944b4b",
-    "render_gsearch_results": "c277fc58131bc68d8cbe20196272c740709f3bffed2dc06de625cf5410c842f3",
+    "render_gsearch_results": "7050e82d7e0dca973e5a283e03d2933833f3da61117b228fc8c7f232c256d220",
     # Explicit per-row Hàng G values; the financial guard also runs separately.
     "hang_g_parse": "fb428ede160f7613b116662b8610ccfc03e36fcd5a47f083423beed93b9d8e3c",
     "hang_g_state": "fbca695be1406b6b8ecc4ed762184725d4b2c3a00d0f8f3f6520e32faedfa773",
