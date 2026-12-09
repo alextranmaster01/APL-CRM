@@ -29,7 +29,7 @@ def _render_crm_balance(st, pd, read_balance, read_cache, query, history_rows):
     columns = {c: st.column_config.NumberColumn(c, format="localized")
                for c in ("Tồn thực tế CRM", "Đã nhập", "Đã xuất", "Điều chỉnh")}
     st.dataframe(pd.DataFrame(rows), column_config=columns, hide_index=True, width="stretch",
-                 height=min(320, 38 + 35 * (len(rows) + 1)))
+                 height="content", row_height=32)
 
 @crm_tab_fragment
 def render(
