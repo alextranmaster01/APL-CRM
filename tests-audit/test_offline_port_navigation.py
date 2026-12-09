@@ -23,6 +23,10 @@ def entry(monkeypatch, page):
 
 def test_work_center_renders_from_main_app(monkeypatch):
     a = entry(monkeypatch, "Trung tâm công việc")
+    for tile in ("all", "track", "sales", "money"):
+        assert a.button(key=f"hub_ttcv_entry_t_{tile}").key
+    a.button(key="hub_ttcv_entry_t_sales").click().run()
+    assert not a.exception, [x.message for x in a.exception]
     assert a.button(key="v4_kpi_go_0").key == "v4_kpi_go_0"
 
 
