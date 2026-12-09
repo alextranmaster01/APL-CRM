@@ -442,10 +442,11 @@ def render(
                         raw_records.append(d)
                     st.session_state["_inv_kinfo"] = (kinfo["format"], len(raw_records))
                     if to_hist and any(to_float(d.get("po_unit_price_vnd")) > 0 for d in raw_records):
+                        from erp_quote_import_cost import history_import_cost_fields
                         st.session_state["_inv_hist_src"] = [{"customer": d.get("customer", ""), "date": d.get("po_date", "")[:10],
                                                               "quote_no": d.get("po_no", ""), "code": d.get("hev_code") or d.get("item_code", ""),
                                                               "name": d.get("item_name", ""), "specs": d.get("specs", ""), "qty": to_float(d.get("qty")) or 1.0,
-                                                              "unit_price": to_float(d.get("po_unit_price_vnd"))}
+                                                              "unit_price": to_float(d.get("po_unit_price_vnd")), **history_import_cost_fields(d)}
                                                              for d in raw_records if to_float(d.get("po_unit_price_vnd")) > 0]
 
                     if raw_records:
@@ -587,6 +588,8 @@ def render(
                             cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
                             hrecs, n_dup, n_noc = price_history_records([{"sheet": "KHO", "rows": hist}],
                                          cmap, fetch_all_rows("crm_quotations_log"), f"IMP-KHO-{int(time.time())}")
+                            from erp_quote_import_cost import carry_inventory_history_costs
+                            hrecs = carry_inventory_history_costs(hrecs, hist, cmap)
                             for k in range(0, len(hrecs), 200):
                                 db_insert("crm_quotations_log", hrecs[k:k + 200])
                             msg += f" · Lịch sử giá đã báo: thêm {len(hrecs)}" + (f", đã có {n_dup}" if n_dup else "") + \
