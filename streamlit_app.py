@@ -17020,6 +17020,7 @@ if t_docs and (_oj := one_job()) and _oj.get("kind") in ("supplier_payment", "pa
 for _ in _page_slot("Hóa đơn & Chứng từ"):
     from streamlit_tab_documents import render as _render_documents_tab
     _render_documents_tab(
+        entry_hub=entry_hub,
         DOC_MOVE_COLS=DOC_MOVE_COLS,
         DOC_ROOT=DOC_ROOT,
         DOC_TABLE=DOC_TABLE,
