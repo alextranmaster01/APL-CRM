@@ -232,3 +232,29 @@ html body .stApp .crm-rrow span.w{background:rgba(255,181,71,.13);color:#FFC46B}
 </style>
 """
 TABLE_CSS = ENTRY_HUB_STYLE + TABLE_CSS
+
+# Match the Offline work-area controls; never scope this to the sidebar or app header.
+DETAIL_TOOLBAR_PARITY = r"""
+<style id='apl-offline-detail-toolbar-parity'>
+html body .stApp.stApp [class*="st-key-crm_bar_"]{min-height:52px;align-items:center !important;column-gap:12px !important;row-gap:8px !important}
+html body .stApp.stApp [class*="st-key-crm_barl_"]{flex:0 1 auto !important;align-items:center !important;gap:8px 12px !important}
+html body .stApp.stApp [class*="st-key-crm_barr_"]{flex:1 0 auto !important;flex-wrap:nowrap !important;min-width:fit-content !important;justify-content:flex-end !important;gap:8px !important}
+@media (max-width:700px){html body .stApp.stApp [class*="st-key-crm_barr_"]{flex-wrap:wrap !important;min-width:0 !important}}
+html body .stApp.stApp .block-container [class*="st-key-crm_bar_"] :is(.stButton,.stDownloadButton,[data-testid=stPopover]) button{height:32px !important;min-height:32px !important;border-radius:8px !important;padding:0 12px !important;white-space:nowrap !important}
+html body .stApp.stApp [class*="st-key-crm_bar_"] :is(.stButton,.stDownloadButton,[data-testid=stPopover]) button p{font-size:13px !important;font-weight:500 !important}
+html body .stApp.stApp [class*="st-key-crm_bar_"] [data-testid=stBaseButton-primary] p{font-weight:600 !important}
+html body .stApp.stApp [class*="st-key-crm_barr_"] [data-testid=stPopover] button{min-width:32px !important;padding:0 10px !important}
+html body .stApp.stApp [class*="st-key-crm_barr_"] [data-testid=stPopover] button :is(svg,[data-testid=stIconMaterial]){display:none !important}
+html body .stApp.stApp [class*="st-key-hub_back_"] button{width:32px !important;min-width:32px !important;padding:0 !important;font-size:15px !important}
+html body .stApp.stApp [data-testid=stMain] [class*="st-key-crm_ttl_"] .crm-sec{display:flex !important;flex-flow:row wrap !important;align-items:baseline !important;column-gap:8px !important;row-gap:3px !important;margin:0 !important;min-height:0 !important}
+html body .stApp.stApp [data-testid=stMain] [class*="st-key-crm_ttl_"] .crm-sec .crm-eyebrow{order:0 !important;flex:0 0 100% !important;font:600 10.5px/1 "IBM Plex Mono",Consolas,monospace !important;letter-spacing:.8px !important;color:#7FB6EA !important;opacity:1 !important}
+html body .stApp.stApp [data-testid=stMain] [class*="st-key-crm_ttl_"] .crm-sec .crm-eyebrow:empty{display:none !important}
+html body .stApp.stApp [data-testid=stMain] [class*="st-key-crm_ttl_"] .crm-sec :is(h2,.crm-page h2){order:1 !important;font-size:16px !important;font-weight:600 !important;line-height:20px !important;margin:0 !important;padding:0 !important;white-space:nowrap !important;letter-spacing:0 !important}
+html body .stApp.stApp [data-testid=stMain] [class*="st-key-crm_ttl_"] .crm-sec>div{order:1 !important}
+html body .stApp.stApp [data-testid=stMain] [class*="st-key-crm_ttl_"] .crm-sec .crm-sub{order:2 !important;font:400 12px/20px Inter,system-ui,sans-serif !important;color:rgb(159,180,203) !important;opacity:1 !important;white-space:nowrap}
+html body .stApp.stApp [class*="st-key-crm_ttl_"]{padding-right:12px;border-right:1px solid rgba(187,231,255,.14)}
+html body .stApp.stApp [class*="st-key-crm_bar_"] [data-baseweb=select]>div{min-height:32px !important;height:32px !important;border-radius:8px !important}
+html body .stApp.stApp [class*="st-key-crm_bar_"] [data-baseweb=select]>div>div{padding-top:0 !important;padding-bottom:0 !important}
+</style>
+"""
+UI_GEOMETRY_STYLE += DETAIL_TOOLBAR_PARITY
