@@ -1,11 +1,10 @@
 """Price history stays faithful to its import and never borrows another transaction."""
 import ast
-import json
 from pathlib import Path
 
 import pytest
 
-from erp_quote_import_cost import history_import_cost_fields, matched_import_costs
+from erp_quote_import_cost import carry_inventory_history_costs, history_import_cost_fields, matched_import_costs
 
 ROOT = Path(__file__).resolve().parents[1]
 QUOTE = dict(history_id="IMP-KHO-fixture", date="2026-09-22", customer="Fixture",
@@ -39,19 +38,21 @@ def test_exact_unique_legacy_match_is_only_a_reference():
     assert matched_import_costs([dict(QUOTE, history_id="actual-quote")], [STOCK]) == [{}]
 
 
-def test_inventory_price_history_serialization_preserves_costs_but_other_imports_do_not_change():
-    tree = ast.parse((ROOT / "streamlit_app.py").read_text(encoding="utf-8-sig"))
-    func = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "price_history_records")
-    namespace = dict(safe_str=lambda v: str(v or ""), norm_key=lambda v: str(v or "").lower(),
-                     to_float=lambda v: float(v or 0), json=json)
-    exec(compile(ast.Module(body=[func], type_ignores=[]), "<test>", "exec"), namespace)
-    raw = dict(STOCK, code="CODE-5", name="Item", date="2026-09-22", quote_no="TEST-1",
-               unit_price=480000)
-    args = ([dict(sheet="KHO", rows=[raw, dict(raw, code="CODE-6", buying_price_rmb=None)])],
-            {"fixture": "Fixture"}, [])
-    serialize = namespace["price_history_records"]
-    imported, _, _ = serialize(*args, "IMP-KHO-fixture")
-    assert [r["buying_price_rmb"] for r in imported] == [60, 0]
-    assert all(set(r) == set(imported[0]) for r in imported)
-    other, _, _ = serialize(*args, "IMP-SHEET-fixture")
-    assert "buying_price_rmb" not in other[0]
+def test_inventory_serialization_preserves_matching_amounts_and_refuses_conflicting_duplicates():
+    source = dict(STOCK, code="CODE-5", name="Item", date="2026-09-22", quote_no="TEST-1", unit_price=480000)
+    entry = dict(QUOTE, item_code="CODE-5", item_name="Item")
+    actual = carry_inventory_history_costs([entry], [source], {"fixture": "Fixture"})
+    assert actual[0]["buying_price_rmb"] == 60
+    assert actual[0]["buying_price_vnd"] == 240000
+    assert entry["buying_price_rmb"] == 0
+    conflict = carry_inventory_history_costs([entry], [source, dict(source, buying_price_rmb=12)], {"fixture": "Fixture"})
+    assert conflict[0]["buying_price_rmb"] == 0
+
+
+def test_inventory_history_applies_cost_copy_before_inserting():
+    tree = ast.parse((ROOT / "streamlit_tab_inventory.py").read_text(encoding="utf-8-sig"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+    copy = next(n for n in calls if n.func.id == "carry_inventory_history_costs")
+    push = next(n for n in calls if n.func.id == "db_insert" and n.args and isinstance(n.args[0], ast.Constant)
+                and n.args[0].value == "crm_quotations_log")
+    assert copy.lineno < push.lineno

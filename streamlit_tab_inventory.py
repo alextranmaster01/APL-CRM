@@ -588,6 +588,8 @@ def render(
                             cmap = {n: match_customer_name(n, custs) for n in {h["customer"] for h in hist}}
                             hrecs, n_dup, n_noc = price_history_records([{"sheet": "KHO", "rows": hist}],
                                          cmap, fetch_all_rows("crm_quotations_log"), f"IMP-KHO-{int(time.time())}")
+                            from erp_quote_import_cost import carry_inventory_history_costs
+                            hrecs = carry_inventory_history_costs(hrecs, hist, cmap)
                             for k in range(0, len(hrecs), 200):
                                 db_insert("crm_quotations_log", hrecs[k:k + 200])
                             msg += f" · Lịch sử giá đã báo: thêm {len(hrecs)}" + (f", đã có {n_dup}" if n_dup else "") + \
