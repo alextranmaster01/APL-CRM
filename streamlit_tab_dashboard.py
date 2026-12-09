@@ -204,10 +204,12 @@ DASH_CSS = """
 .dash-rank-row b{color:#F4C46A;font-weight:600;white-space:nowrap;}
 .dash-rank-bar{height:6px;border-radius:4px;background:rgba(255,255,255,.08);margin-top:4px;}
 .dash-rank-bar i{display:block;height:100%;border-radius:4px;}
-.dash-table{display:table !important;width:100% !important;border-collapse:collapse;font-size:13.5px;color:#EAF2FB;border:0 !important;}
-.dash-table th,.dash-table td{border-left:0 !important;border-right:0 !important;background:transparent !important;}
-.dash-table th{font-weight:400;color:#C3D2E2;text-align:left;padding:4px 6px;border-bottom:1px solid rgba(187,231,255,.18);}
-.dash-table td{padding:6px;border-bottom:1px solid rgba(187,231,255,.10);}
+.dash-table{display:table !important;width:100% !important;border-collapse:separate;border-spacing:0;
+    font-size:13px;color:#EAF2FB;border:1px solid rgba(130,170,255,.17)!important;border-radius:10px;overflow:hidden;}
+.dash-table :is(th,td){padding:4px 8px;border-bottom:1px solid rgba(130,170,255,.11);border-right:1px solid rgba(130,170,255,.11);}
+.dash-table :is(th,td):last-child{border-right:0;}
+.dash-table th{font-weight:600;text-align:left;}
+.dash-table tbody tr:hover td{background:rgba(47,155,255,.07);}
 .dash-table .r{text-align:right;}
 .dash-pill{display:inline-block;padding:1px 10px;border-radius:999px;font-size:12.5px;border:1px solid;}
 .dash-pill.p-Quá-hạn{color:#F45D67;border-color:rgba(244,93,103,.6);background:rgba(244,93,103,.14);}
