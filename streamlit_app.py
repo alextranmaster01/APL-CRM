@@ -12308,6 +12308,7 @@ def save_repair_grid(payload):
 
 def render_repair_jobs():
     return _render_repair_tab(
+        bump_table=_bump,
         ROW_PICK=ROW_PICK,
         sel_row=sel_row,
         CURRENT_USER=CURRENT_USER,
