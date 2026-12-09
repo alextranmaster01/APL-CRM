@@ -81,6 +81,7 @@ def render(
         if clear:
             state.pop("_dossier_selected", None)
             state.pop("_dossier_pending_focus", None)
+            state.pop("_dossier_lookup_id", None)
         state.pop("_doc_dl", None)
         state.pop("_dossier_file", None)
         set_view(st, "docs_view_mode", view)
@@ -180,6 +181,95 @@ def render(
                   tiles=[dict(tile, on_click=navigate, args=(tile["id"], True)) for tile in tiles])
         return
 
+    if mode in {"lookup", "recent"}:
+        if mode == "lookup":
+            with toolbar():
+                f_q = search_box("doc_file_q", "Số chứng từ, số PO, khách hoặc tên tệp…", width=320)
+                f_e = st.selectbox("Pháp nhân", [""] + ENTITIES, key="doc_file_entity",
+                                   format_func=lambda v: v or "Mọi pháp nhân", width=160)
+                years = sorted({str(day.year) for r in _live if (day := parse_date(r.get("doc_date")))}, reverse=True)
+                f_y = st.selectbox("Năm", [""] + years, key="doc_file_year",
+                                   format_func=lambda v: v or "Tất cả năm", width=150)
+            files = doc_filter(_live, q=f_q, entity=f_e, year=f_y)
+        else:
+            files = recent_docs
+            st.button("Tra cứu tất cả", key="docs_recent_all", on_click=navigate, args=("lookup", True))
+        if not files:
+            st.caption("Chưa có chứng từ khớp bộ lọc." if mode == "lookup" else "Chưa có chứng từ hoặc hóa đơn.")
+        else:
+            pick = state.get("_dossier_lookup_id")
+            selected_file = next((r for r in files if str(r.get("id")) == pick), None)
+            if selected_file is None:
+                if pick is not None:
+                    state.pop("_dossier_lookup_id", None)
+                    state.pop("_dossier_file", None)
+                st.caption(f"{len(files)} tệp")
+                total_pages = (len(files) - 1) // 15 + 1
+                page_key = f"doc_file_page_{mode}"
+                if state.get(page_key, 1) > total_pages:
+                    state[page_key] = 1
+                page = st.number_input("Trang", min_value=1, max_value=total_pages, step=1,
+                                       key=page_key, width=120) if total_pages > 1 else 1
+                shown = files[(page - 1) * 15:page * 15]
+                ids = [str(r["id"]) for r in shown]
+                import hashlib
+                sig = hashlib.sha256(repr(ids).encode()).hexdigest()[:18]
+                rev = state.get("_dossier_file_view_rev", 0)
+                key = f"doc_files_{mode}_{sig}_{rev}"
+                def select_file(file_id):
+                    state["_dossier_lookup_id"] = file_id
+                    state.pop("_dossier_file", None)
+                    state["_dossier_file_view_rev"] = rev + 1
+                def choose_file():
+                    sel = state.get(key, {}).get("selection", {})
+                    where = sel.get("rows", [])
+                    if where and isinstance(where[0], int) and 0 <= where[0] < len(ids):
+                        select_file(ids[where[0]])
+                st.dataframe(pd.DataFrame([{
+                    "Loại chứng từ": safe_str(r.get("doc_type")),
+                    "Số chứng từ": safe_str(r.get("doc_no")),
+                    "Khách hàng": safe_str(r.get("customer")),
+                    "Số PO": safe_str(r.get("po_no")),
+                    "Ngày chứng từ": safe_str(r.get("doc_date")),
+                    "Pháp nhân": safe_str(r.get("entity")),
+                    "Tệp": safe_str(r.get("file_name")),
+                } for r in shown]), hide_index=True, width="stretch", height="content", row_height=32,
+                    key=key, on_select=choose_file, selection_mode="single-row")
+                with st.expander("Mở chứng từ bằng nút (bàn phím / trợ năng)", expanded=False):
+                    for r, file_id in zip(shown, ids):
+                        st.button("Mở tệp · " + safe_str(r.get("file_name")), key=f"doc_file_open_{mode}_{file_id}",
+                                  on_click=select_file, args=(file_id,))
+            else:
+                st.button("← Danh sách chứng từ", key="doc_file_list_back", on_click=navigate, args=(mode, True))
+                st.subheader(safe_str(selected_file.get("file_name")))
+                st.caption(" · ".join(safe_str(selected_file.get(k)) for k in ("doc_type", "doc_no", "customer", "entity")))
+                if (url := folder_url(selected_file)):
+                    st.link_button("Mở nơi lưu bản gốc" if len(document_positions(selected_file)) > 1 else "Mở thư mục chứng từ", url)
+                if st.button("Tải tệp", key="doc_file_prepare", disabled=bool(_drive_err)):
+                    data, checksum = doc_get(selected_file)
+                    state["_dossier_file"] = (pick, data, checksum)
+                pending = state.get("_dossier_file")
+                if pending and pending[0] == pick:
+                    if pending[1] is None:
+                        st.error("Không tải được tệp từ Drive.")
+                    else:
+                        if pending[2] == "SAI MÃ":
+                            st.warning("Tệp không khớp mã SHA-256 lúc tải lên.")
+                        st.download_button("Tải về", pending[1], file_name=selected_file["file_name"],
+                                           key="doc_file_download")
+                scopes = [e for e in entries
+                          if any(str(r.get("id")) == pick for r in e["docs"])]
+                if scopes:
+                    scope = st.selectbox("Hồ sơ", [e["key"] for e in scopes], key=f"doc_file_scope_{pick}",
+                                         format_func=lambda k: " · ".join(str(by_key[k][f] or "—")
+                                                                         for f in ("po", "customer", "entity"))) if len(scopes) > 1 else scopes[0]["key"]
+                    def edit_in_dossier():
+                        navigate("documents", True)
+                        state["_dossier_selected"] = scope
+                    st.button("Mở hồ sơ để chỉnh sửa", key="doc_file_edit_dossier", on_click=edit_in_dossier)
+        st.button("⋯ Thùng rác & sao lưu", key="dossier_admin", on_click=navigate, args=("admin", True))
+        return
+
     if mode == "add":
         k = state.get("_dossier_selected")
         selected = by_key.get(k)
@@ -273,11 +363,6 @@ def render(
             base_entries = entries
             if has_hub and mode == "documents":
                 base_entries = [e for e in base_entries if e["po"]]
-            elif mode == "recent":
-                rank = {str(row["id"]): i for i, row in enumerate(recent_docs) if row.get("id") is not None}
-                scored = [(min(scores), e) for e in base_entries
-                          if (scores := [rank[str(row["id"])] for row in e["docs"] if str(row.get("id")) in rank])]
-                base_entries = [e for _, e in sorted(scored, key=lambda item: item[0])]
             rows = search_dossiers(base_entries, f_q, f_e, f_y)
             rows = [(e, stage(e)) for e in rows]
             if only:
