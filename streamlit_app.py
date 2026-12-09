@@ -13249,11 +13249,11 @@ def render_fx_fund():
         opts = {"": "—"} | {safe_str(p.get("id")): f"{safe_str(p.get('supplier_po'))} · {safe_str(p.get('stage'))} · {to_float(p.get('amount_fc')):,.2f} {safe_str(p.get('currency'))}"
                             for p in sp if fx_cur(p.get("currency")) not in ("", "VND")}
         ref = g2.selectbox("Gắn đợt trả NCC (khi Chi)", list(opts), format_func=opts.get)
-        note = g3.text_input("Ghi chú")
+        fx_note = g3.text_input("Ghi chú")
         go = st.form_submit_button("💾 Ghi sổ quỹ", type="primary")
     if go:
         new = {"currency": cur, "direction": dirn, "amount_fc": float(fc), "rate": float(rate) if dirn == "in" else 0.0,
-               "doc_date": day.strftime("%d/%m/%Y"), "ref": ref if dirn == "out" else "", "note": note.strip(),
+               "doc_date": day.strftime("%d/%m/%Y"), "ref": ref if dirn == "out" else "", "note": fx_note.strip(),
                "created_by": CURRENT_USER.get("username", ""), "deleted": False}
         if dirn == "in": new["amount_vnd"] = round(fc * rate)
         calc_new, _, e = fx_ledger_replay(rows + [{**new, "id": 10**18}], method)
