@@ -109,10 +109,6 @@ def render(
             st.button("← Về Hồ sơ chứng từ", key="dossier_home", on_click=navigate,
                       args=(back, has_hub and not pending_dossier))
     if mode in {"payment_invoice", "invoice", "collect"}:
-        if has_hub and mode == "payment_invoice":
-            with st.container(horizontal=True, gap="small"):
-                st.button("Xuất hóa đơn", key="dossier_invoice", on_click=navigate, args=("invoice",))
-                st.button("Thu khách", key="dossier_collect", on_click=navigate, args=("collect",))
         render_payments(section=mode)
         return
     if mode == "supplier_pay":
