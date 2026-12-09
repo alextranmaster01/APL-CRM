@@ -250,6 +250,132 @@ def _dash_order_alerts(alerts, visible_customer, clean_key):
     return rows
 
 
+# ===== T5 (05/12, anh Alex duyệt demo/tab-dashboard.html): lối vào 4 ô + màn chi tiết kín tới thanh dưới. Chỉ vẽ. =====
+# --dash-off = phần trên + dưới vùng thân (thanh đầu app, thanh hành động, thanh dưới, lề); đo trên app ở 1600×900.
+T5_CSS = """<style id="apl-dash-t5">
+:root{--dash-off:179px}
+/* Thanh hành động: tiêu đề nhỏ đầu thanh (quy cách T0), nút 32px, ⋯ vuông */
+.st-key-crm_bar_dash{background:rgba(16,30,48,.82);border:1px solid rgba(187,231,255,.12);border-radius:12px;padding:8px 12px !important;min-height:52px;flex-wrap:nowrap !important}
+.st-key-dash_bar_r{flex-wrap:nowrap !important}
+.dash-ttl{display:flex;flex-direction:column;white-space:nowrap;line-height:1}
+.dash-ttl i{font:600 10.5px/1 "IBM Plex Mono",Consolas,monospace;letter-spacing:.8px;color:#7FB6EA;font-style:normal}
+.dash-ttl b{font-size:16px;font-weight:600;line-height:20px;margin-top:3px;color:#EAF2FB}
+.st-key-crm_bar_dash button{min-height:32px !important;height:32px !important;border-radius:8px !important;font-size:13px !important;padding:0 11px !important}
+.st-key-dash_back button,.st-key-crm_bar_dash [data-testid=stPopover]:has(> div > button p:only-child) button{min-width:32px !important;padding:0 !important}
+.st-key-crm_bar_dash [data-testid=stSegmentedControl] button{height:32px !important}
+.st-key-crm_bar_dash iframe{display:none}
+/* Hàng giãn theo nội dung và dùng phần chiều cao còn trống của màn hình. */
+.st-key-dash_home{flex:none !important;display:flex !important;flex-direction:column;gap:14px !important}
+.st-key-dash_home > :is([data-testid=stLayoutWrapper],[data-testid=stHorizontalBlock]),
+.st-key-dash_home [data-testid=stHorizontalBlock],
+.st-key-dash_home [data-testid=stColumn] > div,
+.st-key-dash_home [data-testid=stLayoutWrapper]:has(> [class*="st-key-dash_tile_"]),
+.st-key-dash_home [class*="st-key-dash_tile_"]{flex-grow:1 !important}
+.st-key-dash_home [data-testid=stHorizontalBlock]{align-items:stretch !important;gap:14px !important}
+.st-key-dash_home [data-testid=stColumn]{min-width:0}
+[class*="st-key-dash_tile_"]{
+    --dash-accent:#8cc8ff;
+    position:relative;container-type:inline-size;background:#111e30;border:1px solid #30425a;
+    border-radius:12px;padding:16px !important;transition:border-color .16s,background .16s
+}
+.st-key-dash_tile_tong{background:linear-gradient(145deg,#193454,#111e30 72%)}
+.st-key-dash_tile_dieuhanh{--dash-accent:#ffad92}
+.st-key-dash_tile_baocao{--dash-accent:#79e2c6}
+.st-key-dash_tile_giaodich{--dash-accent:#ffd48b}
+[class*="st-key-dash_tile_"]:hover{border-color:var(--dash-accent);background-color:#192a40}
+[class*="st-key-dash_tile_"]:has(button:focus-visible){outline:2px solid #8CC8FF;outline-offset:-2px}
+@media(prefers-reduced-motion:reduce){[class*="st-key-dash_tile_"]{transition:none}}
+[class*="st-key-dash_tile_"] [data-testid=stElementContainer]:has(.stButton){position:absolute !important;inset:0;width:100% !important;z-index:3;margin:0 !important}
+[class*="st-key-dash_tile_"] .stButton,[class*="st-key-dash_tile_"] .stButton button{width:100% !important;height:100% !important;opacity:0;cursor:pointer}
+[class*="st-key-dash_tile_"] :is([data-testid=stElementContainer],.stMarkdown,.stMarkdown > div,[data-testid=stMarkdownContainer]):has(.dash-tile){
+    flex:1 0 auto !important;display:flex;flex-direction:column;margin:0 !important
+}
+.st-key-crm_bar_dash [data-testid=stPopover] button:has(p:only-child) [data-testid=stIconMaterial]{display:none}
+.dash-tile{flex:1 0 auto;display:flex;flex-direction:column;gap:12px;color:#edf4ff;overflow-wrap:anywhere}
+.dash-tile .hd{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px}
+.dash-tile .ic,.dash-tile .go{
+    display:grid;place-items:center;width:32px;height:32px;border-radius:8px;
+    background:#22354c;color:var(--dash-accent);font-size:17px
+}
+.dash-tile .hd b{font-size:16px;font-weight:700;display:block}
+.dash-tile .hd span:not(.go){color:#b1c2d7;font-size:12px}
+.dash-tile .nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dash-tile .nums div{background:#0d1929;border-radius:8px;padding:8px 10px}
+.dash-tile .nums small{color:#b1c2d7;font-size:12px;display:block}
+.dash-tile .nums b{font-size:clamp(16px,4.8cqi,27px);font-weight:700;line-height:1.15;display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+.dash-tile .lst{display:grid;gap:4px;font-size:12px;color:#b1c2d7;margin-top:auto}
+.dash-tile .lst div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #2b3d54;padding-top:5px}
+.dash-tile .lst b{color:#edf4ff;font-weight:600;text-align:end}
+.dash-tile figure{margin:0;min-width:0}
+.dash-tile .viz{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.dash-tile .viz svg{display:block;width:100%;height:54px;background:#0d1929;border-radius:6px}
+.st-key-dash_tile_tong .viz svg{height:76px}
+.st-key-dash_tile_dieuhanh .viz svg{height:24px}
+.dash-tile .viz em{font-style:normal;font-size:12px;color:#c6d6e8;background:#23344a;border-radius:5px;padding:3px 7px}
+.dash-tile .cap{color:#b1c2d7;font-size:12px;margin-top:4px}
+@container(max-width:275px){.dash-tile .nums{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}}
+.dash-tile .bad{color:#ff9d9f !important}.dash-tile .ok{color:#79e2c6 !important}.dash-tile .warn{color:#ffd48b !important}
+/* Detail panels stop at their own content. Dashboard charts and KPI sizes are unchanged. */
+:is(.st-key-dash_rp_tabs,.st-key-dash_pt_tabs){background:rgba(17,32,51,.88) !important;border-radius:12px !important}
+html body .stApp .st-key-dash_overview.st-key-dash_overview :is([class*="st-key-card_dash_"],[class*="st-key-dashbox_"]){border:1px solid rgba(187,231,255,.12) !important;border-radius:12px !important;background:rgba(17,32,51,.88) !important;padding:10px 12px !important}
+:is(.st-key-dash_ex_nav,.st-key-dash_ex_main){background:rgba(17,32,51,.88);border:1px solid rgba(187,231,255,.12);border-radius:12px;padding:10px 12px !important}
+.st-key-crm_bar_dash [data-testid=stElementContainer]:has(iframe){position:absolute !important;width:0 !important;height:0 !important;overflow:hidden}
+html body .stApp .st-key-dash_overview.st-key-dash_overview div.crm-kpi.crm-kpi{border:1px solid rgba(187,231,255,.12) !important;border-radius:12px !important;background:rgba(17,32,51,.88) !important;padding:10px 12px !important;min-height:78px !important}
+html body .stApp .st-key-dash_overview.st-key-dash_overview [data-testid=stColumn]:first-child div.crm-kpi.crm-kpi{border-left:1px solid rgba(187,231,255,.12) !important;padding-left:12px !important}
+.st-key-dash_ex_nav [role=radiogroup] label{height:36px;padding:0 10px !important;border-radius:8px;margin:0 !important;width:100%;color:#9FB4CB}
+.st-key-dash_ex_nav [role=radiogroup] label > div:first-child{display:none}
+.st-key-dash_ex_nav [role=radiogroup] label:has(input:checked){background:rgba(47,155,255,.14);color:#fff;box-shadow:inset 2px 0 0 #2F9BFF}
+.st-key-dash_ex_nav [role=radiogroup] label:hover{background:rgba(47,155,255,.08)}
+</style>"""
+
+
+def _dash_esc_hook(st):
+    """Esc = bấm nút ← về lối vào Dashboard (bỏ qua khi đang gõ hoặc đang mở menu/hộp chọn). Gắn 1 lần vào trang."""
+    import streamlit.components.v1 as components
+    components.html("""<script>const w = window.parent; if (!w.__dashEsc) { w.__dashEsc = 1; const s = w.document.createElement('script');
+      s.textContent = "document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; " +
+        "if (document.querySelector('[data-testid=stPopoverBody],[role=dialog],[data-baseweb=popover]')) return; " +
+        "const t = document.activeElement; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return; " +
+        "const b = document.querySelector('.st-key-dash_back button'); if (b) b.click(); });";
+      w.document.head.appendChild(s); }</script>""", height=0)
+
+
+def _dash_tile_html(_esc, icon, name, sub, lines, viz, cap, nums):
+    """1 ô lối vào: tên · 3 dòng nổi bật · hình nhỏ có chú thích · 3 số chính. lines/nums = [(nhãn, giá trị, lớp màu)]."""
+    lst = "".join(f'<div>{_esc(a)}<b class="{c}">{_esc(b)}</b></div>' for a, b, c in lines)
+    num = "".join(f'<div><small>{_esc(a)}</small><b class="{c}">{_esc(b)}</b></div>' for a, b, c in nums)
+    chart = f'<div class="viz">{viz}</div>' if viz else ""
+    return (f'<div class="dash-tile"><div class="hd"><div class="ic" aria-hidden="true">{icon}</div><div><b>{_esc(name)}</b>'
+            f'<span>{_esc(sub)}</span></div><span class="go" aria-hidden="true">↗</span></div><div class="nums">{num}</div>'
+            f'<figure>{chart}<figcaption class="cap">{_esc(cap)}</figcaption></figure><div class="lst">{lst}</div></div>')
+
+
+def _dash_bars_svg(values, colors):
+    """Cột nhỏ (không chữ) cho ô lối vào: values = [[giá trị cột trong nhóm]] theo nhóm."""
+    top = max([v for g in values for v in g] + [1])
+    n, out, w = len(values), [], 600
+    gw = w / max(n, 1)
+    for i, group in enumerate(values):
+        bw = gw * .6 / max(len(group), 1)
+        for j, v in enumerate(group):
+            h = max(v, 0) / top * 104
+            out.append(f'<rect x="{i * gw + gw * .2 + j * bw:.1f}" y="{116 - h:.1f}" width="{bw * .9:.1f}" height="{h:.1f}" rx="3" fill="{colors[j % len(colors)]}"/>')
+    return f'<svg viewBox="0 0 600 120" preserveAspectRatio="none">{"".join(out)}</svg>'
+
+
+def _dash_split_svg(parts):
+    """Thanh chia phần: parts = [(giá trị, màu)]."""
+    total = sum(max(v, 0) for v, _ in parts) or 1
+    x, out = 0.0, []
+    for v, color in parts:
+        w = max(v, 0) / total * 600
+        out.append(f'<rect x="{x:.1f}" y="40" width="{w:.1f}" height="40" fill="{color}" opacity=".85"/>')
+        x += w
+    if not any(v > 0 for v, _ in parts):
+        out.append('<rect x="0" y="40" width="600" height="40" fill="rgba(187,231,255,.08)"/>')
+    return f'<svg viewBox="0 0 600 120" preserveAspectRatio="none">{"".join(out)}</svg>'
+
+
 @crm_tab_fragment
 def render(
     CURRENT_USER,
@@ -306,16 +432,46 @@ def render(
     vn_now,
     win_rate_table,
 ):
-    # --- 1. HEADER & ADMIN RESET ---
-    st.markdown('<div class="crm-hero"><h1>Dashboard</h1></div>', unsafe_allow_html=True)
+    # --- 1. LỐI VÀO + THANH (T5, anh Alex duyệt 05/12: "như Báo giá" – mở tab chỉ thấy 4 ô, bấm ô mới mở màn chi tiết;
+    #     ← / Esc về lối vào). Chỉ đổi cách vẽ: dữ liệu, công thức, quyền giữ nguyên. Trạng thái: st.session_state["hub_dash"].
+    _CAN_PT = can("see_price") or can("see_cost") or can("pay_supplier")
+    _VIEWS = {"tong": ("Tổng quan", True), "dieuhanh": ("Điều hành", True),
+              "baocao": ("Báo cáo quản trị", "Báo cáo quản trị" in _role_pages), "giaodich": ("Giao dịch theo kỳ", _CAN_PT)}
+    _old_to_view = dict(zip(DASH_TABS, ("tong", "dieuhanh", "giaodich")))
+    if not st.session_state.get("_dash_link_restored"):
+        st.session_state["_dash_link_restored"] = True
+        old = st.query_params.get("dash_tab")
+        requested = st.query_params.get("hub_dash") or _old_to_view.get(old)
+        if requested in _VIEWS and _VIEWS[requested][1]:
+            st.session_state["hub_dash"] = requested
 
-    # One row: sub-tabs left; filter + one "more actions" menu right (admin, backup, PO check).
-    _tab_col, _dash_bar = st.columns([3, 2], vertical_alignment="center")
-    with _tab_col:
-        _dt = subtabs("Dashboard", DASH_TABS, "dash_tab")   # 16/11 anh Alex: 3 tab con, mỗi tab vừa 1 màn hình
-    with _dash_bar.container(horizontal=True, horizontal_alignment="right", gap="small"):
+    def open_dash(view=None):
+        st.session_state["hub_dash"] = view
+        for key in ("dash_tab", "hub_dash"):
+            if key in st.query_params:
+                del st.query_params[key]
+        st.session_state.pop("dash_tab", None)
+        if view:
+            st.query_params["hub_dash"] = view
+
+    _hub = st.session_state.get("hub_dash")
+    if _hub not in _VIEWS or not _VIEWS[_hub][1]:
+        _hub = None
+        st.session_state.pop("hub_dash", None)
+    _dt = {"tong": DASH_TABS[0], "dieuhanh": DASH_TABS[1]}.get(_hub)
+    st.html(T5_CSS)
+    with st.container(key="crm_bar_dash", horizontal=True, vertical_alignment="center", gap="small"):
+        _bl = st.container(key="dash_bar_l", horizontal=True, vertical_alignment="center", gap="small", width="content")
+        _br = st.container(key="dash_bar_r", horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="small")
+    with _bl:
+        if _hub:
+            st.button("←", key="dash_back", help="Về Dashboard (Esc)", on_click=open_dash)
+            _dash_esc_hook(st)
+        st.markdown(f'<div class="dash-ttl"><i>{"DASHBOARD" if _hub else "APL ERP"}</i><b>{_esc(_VIEWS[_hub][0]) if _hub else "Dashboard"}</b></div>',
+                    unsafe_allow_html=True)
+    with _br:
         _filter_slot = st.container(width="content")
-        with st.popover("Thao tác khác"):
+        with st.popover("⋯", help="Việc ít dùng"):
             if "Quản lý PO" in NAV_PAGES:
                 note("Kiểm tra PO và dòng nghi trùng tại Quản lý PO.")
                 if st.button("➡️ Mở Quản lý PO", key="dash_to_po"):
@@ -325,17 +481,19 @@ def render(
             if "Người dùng" in NAV_PAGES and st.button("📦 Đến sao lưu / nhật ký", key="dash_manage_backup"):
                 _go_page("Người dùng")
                 st.rerun()
-    if _dt == DASH_TABS[2]:   # Giao dịch theo kỳ: 1 báo cáo riêng, không cần nạp dữ liệu Dashboard bên dưới
-        if can("see_price") or can("see_cost") or can("pay_supplier"):
-            with st.container(border=True, key="pt_box"): render_period_trade()
-        else: st.caption("Vai trò hiện tại không có quyền xem giao dịch theo kỳ.")
+    if _hub == "giaodich":   # Giao dịch theo kỳ: 1 báo cáo riêng, không cần nạp dữ liệu Dashboard bên dưới
+        with st.container(key="dash_view_pt"): render_period_trade()
+        return
+    if _hub == "baocao":
+        with st.container(key="dash_view_rp"): render_report()
+        return
     if _dt == DASH_TABS[1]:
-        if "Báo cáo quản trị" in _role_pages:
-            with st.expander("📈 Báo cáo quản trị – tuần / tháng / quý / năm, lãi dự kiến vs thực tế", expanded=False): render_report()
-        if can("see_price"): render_exec_panel()   # 5 chỉ số điều hành + Top rủi ro (06/11)
+        if can("see_price"):
+            render_exec_panel()
         if can("see_price") or can("see_cost") or can("pay_supplier"):
             if st.toggle("📊 KPI lợi nhuận · dòng tiền · công nợ · tồn kho", key="kpi_t12_on", value=False):
-                with st.container(border=True, key="kpi_box"): render_kpi_cards()
+                with st.container(border=True, key="kpi_box"):
+                    render_kpi_cards()
     if _dt != DASH_TABS[2]:
         # --- 2. LOAD DATA ---
         # Doanh thu = PO khách hàng (tự cập nhật ngay khi lưu PO), Chi phí mua = PO nhà cung cấp,
@@ -448,6 +606,95 @@ def render(
         # 16/11: lãi theo bảng chi phí PO (giá mua thật) cùng phạm vi dòng + cùng chi bổ sung, để so với lãi theo giá khai HQ
         profit_th = (prof_th["Amount"].sum() + (profit_total - prof["Amount"].sum())) if profit_total is not None else None
         margin_th = (profit_th / margin_base * 100) if profit_th is not None and margin_base > 0 else None
+
+        # --- 2b. MÀN LỐI VÀO (T5): 4 ô, số lấy từ đúng các hàm/biến đang dùng ở màn chi tiết, không tính lại theo cách khác ---
+        if _hub is None:
+            _ctx = globals()
+            _SP, _SC = can("see_price"), can("see_cost")
+            _scoped = _ctx.get("MY_CUSTOMERS", ()) if CURRENT_USER.get("role") == "Sales" else ()
+            _vis = lambda c: not _scoped or any(_ctx["customer_match"](s, c) for s in _scoped)
+            _al = _dash_order_alerts((cached_alerts() or {}) if "Tracking" in NAV_PAGES else {}, _vis, clean_key)
+            _n_late = sum(r["Trạng thái"] == "Quá hạn" for r in _al)
+            _n_soon = sum(r["Trạng thái"] == "Sắp hạn" for r in _al)
+            _lock = "🔒"
+            tiles = []
+            # Tổng quan
+            _named = rev[rev["Who"].astype(str).str.strip() != ""] if _SP and not rev.empty else rev.iloc[0:0]
+            _top = _named.groupby("Who")["Amount"].sum().sort_values(ascending=False) if not _named.empty else None
+            _mr, _mc = _dash_month_totals(rev), _dash_month_totals(cost)
+            _months = sorted(set(_mr) | set(_mc))[-3:]
+            tiles.append(("tong", _dash_tile_html(
+                _esc, "▥", "Tổng quan", "Doanh thu, chi phí, lợi nhuận, cảnh báo đơn, phải thu",
+                [("Cảnh báo đơn cần xử lý", f"{len(_al)} PO" if "Tracking" in NAV_PAGES else _lock, "bad" if _al else ""),
+                 ("Quá hạn / sắp hạn", f"{_n_late} / {_n_soon}" if "Tracking" in NAV_PAGES else _lock, ""),
+                 ("Khách lớn nhất", (f"{_top.index[0]} · {_top.iloc[0] / revenue_total:.0%}" if revenue_total else _top.index[0]) if _top is not None and len(_top) else "—", "")],
+                _dash_bars_svg([[float(_mr.get(m, 0)) if _SP else 0, float(_mc.get(m, 0)) if _SC else 0] for m in _months], ["#2F9BFF", "#2EC4B6"]) if _months else "",
+                (" · ".join(f"T{m[5:]}" for m in _months) + ": doanh thu (xanh), chi phí (ngọc)") if _months else "Chưa có dữ liệu theo tháng",
+                [(f"Doanh thu · {year_label}", _vnd_compact(revenue_total) if _SP else _lock, ""),
+                 ("Lợi nhuận sau phí", (_vnd_compact(profit_th) if profit_th is not None else "—") if _SP and _SC else _lock, ""),
+                 ("Biên lợi nhuận", (f"{margin_th:.1f}%".replace(".", ",") if margin_th is not None else "—") if _SP and _SC else _lock, "")])))
+            # Điều hành
+            _x = None
+            if _SP:
+                try: _x = _ctx["exec_summary"]()
+                except Exception: _x = None
+            _pay = can("pay_supplier")
+            tiles.append(("dieuhanh", _dash_tile_html(
+                _esc, "◎", "Điều hành", "Rủi ro tuần, hàng về, mục tiêu, khu vực, tỷ lệ trúng, Sales",
+                [("Biên lợi nhuận PO tháng (dự toán)", f"{_x['m_pct']:.1f}%" if _x and _SC else "—", ""),
+                 ("Tiền kẹt công nợ quá hạn", fmt_short(_x["ar_late"]) if _x else "—", "bad" if _x and _x["ar_late"] else ""),
+                 ("Hàng về quá hạn / sắp hạn", f"{_n_late} / {_n_soon}" if "Tracking" in NAV_PAGES else _lock, "")],
+                _dash_split_svg([(_n_late, "#F2666F"), (_n_soon, "#F4C46A")]),
+                f"Đơn cần xử lý: quá hạn {_n_late} (đỏ) · sắp hạn {_n_soon} (vàng)",
+                [("Rủi ro tuần này", f"{len(_x['risks'])}" if _x else "—", "bad" if _x and _x["risks"] else ""),
+                 ("Đơn trễ", f"{_x['late_n']}" if _x else "—", "bad" if _x and _x["late_n"] else ""),
+                 ("Phải trả NCC quá hạn", (fmt_short(_x["ap_late"]) if _pay else _lock) if _x else "—", "bad" if _x and _pay and _x["ap_late"] else "")])))
+            # Báo cáo quản trị + Giao dịch theo kỳ: cùng hàm report_data của Báo cáo quản trị
+            _rd = _rd_m = None
+            _rk = st.session_state.get("rep_kind") or "Tháng"
+            if _VIEWS["baocao"][1] or _CAN_PT:
+                try:
+                    _a, _b = _ctx["period_range"](_rk, today)
+                    _rd = _ctx["report_data"](_a, _b, today) if _VIEWS["baocao"][1] else None
+                    _am, _bm = _ctx["period_range"]("Tháng", today)
+                    _rd_m = _rd if _rk == "Tháng" and _rd is not None else _ctx["report_data"](_am, _bm, today)
+                except Exception:
+                    _rd = _rd_m = None
+            m_ = lambda v: _vnd_compact(v)
+            if _VIEWS["baocao"][1]:
+                _has_profit_bars = _rd and any(_rd[k] > 0 for k in ("profit_exp", "profit_real"))
+                tiles.append(("baocao", _dash_tile_html(
+                    _esc, "≋", "Báo cáo quản trị", "Tuần / tháng / quý / năm · lãi dự kiến so với thực tế",
+                    [("Kỳ đang xem", {"Năm": "Năm nay"}.get(_rk, f"{_rk} này"), ""),
+                     ("Báo giá trong kỳ", f"{_rd['n_quote']} BG · {_rd['n_quote_cust']} khách" if _rd else "—", ""),
+                     ("Chênh lãi thực − dự kiến", m_(_rd["profit_real"] - _rd["profit_exp"]) if _rd else "—", "")],
+                    _dash_bars_svg([[float(_rd["profit_exp"])], [float(_rd["profit_real"])]], ["#2F9BFF"]) if _has_profit_bars else "",
+                    ("Lãi dự kiến (trái) · Lãi thực (phải)" if _has_profit_bars else
+                     "Lãi dự kiến và lãi thực đều bằng 0" if _rd and not (_rd["profit_exp"] or _rd["profit_real"]) else
+                     "So sánh lãi dự kiến và lãi thực theo kỳ"),
+                    [("Doanh số PO", m_(_rd["revenue"]) if _rd else "—", ""),
+                     ("Lãi dự kiến", m_(_rd["profit_exp"]) if _rd else "—", ""),
+                     ("Lãi thực", m_(_rd["profit_real"]) if _rd else "—", "ok" if _rd and _rd["profit_real"] > 0 else "")])))
+            if _CAN_PT:
+                tiles.append(("giaodich", _dash_tile_html(
+                    _esc, "▤", "Giao dịch theo kỳ", "Đơn khách, chi tiết mặt hàng, mua và trả NCC",
+                    [("Kỳ mặc định", "Tháng này", ""),
+                     ("Đơn khách tháng này", f"{_rd_m['n_po']} PO · {_rd_m['n_po_cust']} khách" if _rd_m else "—", ""),
+                     ("Đã thu tháng này", (m_(_rd_m["received"]) if _SP else _lock) if _rd_m else "—", "")],
+                    "".join(f"<em>{s}</em>" for s in ("Đơn hàng khách", "Chi tiết mặt hàng", "PO NCC đặt trong kỳ", "Trả NCC", "Theo NCC")),
+                    "Xuất Excel từ màn chi tiết",
+                    [("Doanh số tháng", (m_(_rd_m["revenue"]) if _SP else _lock) if _rd_m else "—", ""),
+                     ("Đã trả NCC", (m_(_rd_m["paid_sup"]) if _pay else _lock) if _rd_m else "—", ""),
+                     ("Số PO khách", f"{_rd_m['n_po']}" if _rd_m else "—", "")])))
+            with st.container(key="dash_home"):
+                for i in range(0, len(tiles), 2):
+                    row = tiles[i:i + 2]
+                    widths = [3, 2] if i == 0 else [1] * len(row)
+                    for col, (vid, html) in zip(st.columns(widths, gap="small"), row):
+                        with col.container(key=f"dash_tile_{vid}"):
+                            st.markdown(html, unsafe_allow_html=True)
+                            st.button(f"Mở {_VIEWS[vid][0]}", key=f"dash_open_{vid}", on_click=open_dash, args=(vid,))
+            return
 
         # --- 3. KPI CARDS ---
         def kpi(col, label, value, note, tone="", tip="", cls="", extra=""):
