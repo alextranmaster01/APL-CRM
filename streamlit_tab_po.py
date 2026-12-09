@@ -574,7 +574,8 @@ def _render():
             font-size: 15px;
         }
         html body .stApp .st-key-po_create_files [data-testid="stFileUploaderDropzone"] {
-            min-height: 126px !important;
+            min-height: 64px !important;
+            padding-block: 8px !important;
             max-height: none !important;
             background: #142031 !important;
             border: 1px dashed #6683A0 !important;
