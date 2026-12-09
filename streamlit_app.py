@@ -580,8 +580,14 @@ def _st_base(f):
     return f
 def _crm_install_grids():
     """Bọc lại bản gốc mỗi lần chạy (server không khởi động lại vẫn lấy code mới)."""
-    st.dataframe = _wrap_rows(_st_base(st.dataframe))
-    st.data_editor = _typed_editor(_wrap_rows(_st_base(st.data_editor), editor=True))
+    from crm_grid_scroll import with_scrollbar_room
+    from streamlit.delta_generator import DeltaGenerator
+    root_frame = _st_base(st.dataframe)
+    root_editor = _st_base(st.data_editor)
+    DeltaGenerator.dataframe = with_scrollbar_room(_st_base(DeltaGenerator.dataframe), method=True)
+    DeltaGenerator.data_editor = with_scrollbar_room(_st_base(DeltaGenerator.data_editor), method=True)
+    st.dataframe = _wrap_rows(with_scrollbar_room(root_frame))
+    st.data_editor = _typed_editor(_wrap_rows(with_scrollbar_room(root_editor), editor=True))
 # 22/11 fix race nhiều người dùng: wrapper đọc globals của lượt chạy đã gắn nó. Gắn ở đây thì phiên khác gọi bảng khi lượt này
 # chưa chạy tới `def can` -> NameError 'can'. Nên ở đây chỉ gắn lần đầu; gắn lại mỗi lượt ngay sau `def can` (đủ hàm phụ thuộc).
 if not hasattr(st.dataframe, "_crm_orig"): _crm_install_grids()

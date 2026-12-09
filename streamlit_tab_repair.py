@@ -270,8 +270,12 @@ def render(
         attachments = st.expander("Nhập Excel và đính kèm ảnh", expanded=False) if editable else st.container()
         sheet_panel = sheet.container(key="repair_sheet_title")
         with sheet_panel:
-            st.markdown('<h4 class="repair-section-title">Dòng hàng sửa chữa</h4>', unsafe_allow_html=True)
-            st.caption(f"Khách hàng: {project['customer']} · Dòng mới mặc định ngày nhận hôm nay.")
+            from html import escape
+            customer = escape(str(project["customer"]))
+            st.markdown('<div class="repair-sheet-heading">'
+                        '<h4 class="repair-section-title">Dòng hàng sửa chữa</h4>'
+                        f'<p>Khách hàng: {customer} · Dòng mới mặc định ngày nhận hôm nay.</p></div>',
+                        unsafe_allow_html=True)
         files = attachments.container(key="repair_sheet_files")
         if editable and not original:
             excel = files.file_uploader("Nhập dòng từ Excel", type=["xlsx"], key="repair_grid_excel_" + batch_key)
@@ -477,8 +481,13 @@ def render(
         .st-key-repair_project_identity {border-inline-start:3px solid #2f9bff;}
         .st-key-repair_project_identity strong {display:block;font-size:20px;color:#f0f6ff;}
         .st-key-repair_project_identity span {display:block;font-size:13px;color:#adc2da;}
+        .st-key-repair_sheet_title .repair-sheet-heading {display:grid;gap:4px;min-width:0;padding-block:2px 4px;}
         .st-key-repair_sheet_title .repair-section-title {
-            display:block;font-size:15px;font-weight:650;line-height:22px;padding-block:4px 8px;
+            display:block;font-size:15px;font-weight:650;line-height:22px!important;padding:0!important;margin:0!important;
+        }
+        .st-key-repair_sheet_title .repair-sheet-heading p {
+            margin:0!important;padding:0!important;font-size:13px;line-height:18px!important;color:#adc2da;
+            white-space:normal;overflow-wrap:anywhere;
         }
         .st-key-repair_sheet_files {background:#122439;}
         .st-key-repair_sheet_files:empty {display:none;}
