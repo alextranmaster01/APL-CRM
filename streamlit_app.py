@@ -14043,8 +14043,9 @@ def data_orphans(cust_orders, sup_orders, sup_pays, payments, decls, decl_lines,
             add("Tracking NCC không có PO NCC", "crm_tracking", safe_str(t.get("po_no")), safe_str(t.get("partner")))
     return out
 
-def render_report():
-    with page_head("TỔNG QUAN · BÁO CÁO QUẢN TRỊ", "Báo cáo quản trị", help="Tuần / tháng / quý / năm: báo giá, PO, trả NCC, thuế, thu tiền, lãi dự kiến và lãi thực tế."):
+def render_report(bar=None):
+    """bar (T5 05/12): ô trên thanh hành động của Dashboard để đặt chọn kỳ; None = tự vẽ tiêu đề như cũ. Chỉ đổi cách vẽ."""
+    with (bar if bar is not None else page_head("TỔNG QUAN · BÁO CÁO QUẢN TRỊ", "Báo cáo quản trị", help="Tuần / tháng / quý / năm: báo giá, PO, trả NCC, thuế, thu tiền, lãi dự kiến và lãi thực tế.")):
         kind = subtabs("Kỳ", REPORT_PERIODS, "rep_kind", index=1)
         ref = st.date_input("Trong kỳ chứa ngày", value=vn_now().date(), format="DD/MM/YYYY", key="rep_ref", label_visibility="collapsed", width=150,
                             help="Trong kỳ chứa ngày")
@@ -14058,12 +14059,12 @@ def render_report():
             [("🏦 Đã trả NCC", m(d["paid_sup"]), "VND thực trả"), ("🛃 Thuế NK", m(d["import_tax"]), "theo tờ khai"),
              ("🧮 VAT nhập", m(d["vat_in"]), "khấu trừ (trừ DN chế xuất)"), ("🚚 Cước + phí", m(d["freight"]), "theo tờ khai"),
              ("💵 Đã thu", m(d["received"]), "khách đã trả trong kỳ")]]
-    for row in rows:
-        for col, (t, v, sub) in zip(st.columns(len(row)), row): col.metric(t, v, sub, delta_color="off", border=True)
-    x1, x2 = st.columns(2)
-    x1.metric("🔴 Khách nợ quá hạn", m(d["overdue"]), "đến hôm nay", delta_color="off", border=True)
-    x2.metric("🟠 Sắp thu ≤ 30 ngày", m(d["due_30"]), "theo hạn trên hóa đơn", delta_color="off", border=True)
-    t1, t2, t3, t4, t5 = st.tabs(["📊 Lãi theo PO", "💸 Dòng tiền 8 tuần", "🧾 Đối soát công nợ PO", "🔩 Giá vốn từng item", "🔗 Kiểm tra liên kết"])
+    # T5 05/12: 12 chỉ số xếp đều 6 + 6 (cũ 5 + 5 + 2 lệch), số liệu giữ nguyên.
+    _cells = rows[0] + rows[1] + [("🔴 Khách nợ quá hạn", m(d["overdue"]), "đến hôm nay"), ("🟠 Sắp thu ≤ 30 ngày", m(d["due_30"]), "theo hạn trên hóa đơn")]
+    with st.container(key="dash_rp_kpis"):
+        for row in (_cells[:6], _cells[6:]):
+            for col, (t, v, sub) in zip(st.columns(6, gap="small"), row): col.metric(t, v, sub, delta_color="off", delta_arrow="off", border=True)
+    t1, t2, t3, t4, t5 = st.container(border=True, key="dash_rp_tabs").tabs(["📊 Lãi theo PO", "💸 Dòng tiền 8 tuần", "🧾 Đối soát công nợ PO", "🔩 Giá vốn từng item", "🔗 Kiểm tra liên kết"])
     import erp_returns as _ret   # T08: bảng crm_returns chưa tạo -> None, giữ nguyên báo cáo cũ
     _rets = _ret.read_returns(supabase) if can("see_price") or can("see_cost") else None
     with t1:
@@ -14706,7 +14707,7 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
         done_mode = mode == PO_DONE   # 15/11 lịch sử thống nhất: PO giao đủ + thu đủ tự vào đây, dùng chung bảng/hồ sơ của PO khách
         if done_mode: mode = "PO khách"
         if customer_header is not None:
-            filt = st.popover("🔍 Lọc", help="Lọc danh sách theo khách / năm / tháng / sale / tình trạng", use_container_width=True)
+            filt = st.popover("⏷ Lọc", help="Lọc danh sách theo khách / năm / tháng / sale / tình trạng", use_container_width=True)
             with filt:
                 keyword = search_box("po_search_kw", "Tìm số PO, khách, NCC, mã hàng, specs, HEV code…", width="stretch")
         else:
@@ -14760,7 +14761,7 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
             _here = [g for g in visible if (customer_header is None or not _is_done(g)) and (g["stage"] == "Chỉ doanh số / chưa theo dõi" or placing_level(g["placing"]) != "done")]
             _n_else = len(visible) - len(_here)
             if _n_else:
-                with (customer_header[1] if customer_header is not None else st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_stage_bar")):
+                with ((customer_header[1] or filt) if customer_header is not None else st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_reg_stage_bar")):
                     # 16/11 anh Alex: ẩn mặc định PO đã đặt đủ NCC làm anh tưởng mất PO (4P HP) → mặc định HIỆN ĐỦ, bật công tắc mới lọc
                     _only = st.toggle(f"{'Chưa đặt đủ NCC' if customer_header is not None else 'Chỉ PO chưa đặt đủ NCC'} ({len(_here)})", key="po_reg_only_stage",
                                       help=f"Ẩn {_n_else} PO đã đặt đủ NCC (đang ở Tracking / Hóa đơn). Mặc định hiện mọi PO đã lưu.")
@@ -14794,9 +14795,11 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
         _pill_css = []
         for _name, _dark, _light, _tab in PO_STAGE_SCALE:
             _idx = _pill_names.index(_name) + 1
-            _pill_css.append(f'.st-key-po_customer_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(7)) > [data-testid="stColumn"]:nth-child({_idx}) button {{background:linear-gradient(180deg,{_dark} 0%,color-mix(in srgb,{_dark} 78%,#000) 100%)!important;border-color:{_light}!important;color:#fff!important;}}')
+            # 05/12 T1 (anh duyệt demo): nút màu to → chip nhỏ có chấm màu giai đoạn (giữ màu thang)
+            _pill_css.append(f'.st-key-po_chip_{_idx} button p::before {{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;vertical-align:1px;background:{_light};}}')
+            if not _pill_counts.get(_name): _pill_css.append(f'.st-key-po_chip_{_idx} button {{opacity:.55;}}')
         _active_idx = _pill_names.index(_pill_stage) + 1 if _pill_stage in _pill_names else 1
-        _pill_css.append(f'.st-key-po_customer_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(7)) > [data-testid="stColumn"]:nth-child({_active_idx}) button {{outline:2px solid currentColor;outline-offset:-3px;}}')
+        _pill_css.append(f'.st-key-po_chip_{_active_idx} button {{background:#152740!important;border-color:#284466!important;color:#EAF2FB!important;opacity:1!important;}}')
         st.markdown("<style>" + "".join(_pill_css) + "</style>", unsafe_allow_html=True)
         if _pill_stage in _pill_labels and not _focus:
             visible = [g for g in visible if po_where(g, _is_done(g)) == _pill_labels[_pill_stage]]
@@ -14872,7 +14875,10 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
         st.session_state["_po_action_panel"] = ""
         # 15/11 anh Alex: gõ đúng số PO chỉ lọc, tick dòng mới mở chi tiết
     _fs = st.session_state.pop("_po_focus_select", None)     # đến từ hồ sơ PO / Việc của tôi: chọn sẵn đúng PO
-    if _fs and mode == "PO khách":
+    _hub_identity = st.session_state.pop("_po_hub_identity", None)
+    if _hub_identity and mode == "PO khách" and (_hub_identity, "") in identities:
+        st.session_state["_po_reg_selected"] = (_hub_identity, "")
+    elif _fs and mode == "PO khách":
         _g = next((g for g in visible if po_key(g["number"]) == po_key(_fs)), None)
         if _g: st.session_state["_po_reg_selected"] = (_g["key"], "")
     elif _fs and mode == "PO NCC":            # việc "Đặt NCC": chọn sẵn PO NCC + mở khung 🏭 kiểm item / file / xác nhận
@@ -14915,7 +14921,7 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
     if "_stage" in _df:   # 16/11 anh Alex: CẢ DÒNG PO tô màu theo công đoạn (thang màu ở trên), không tốn cột chữ
         _bg = {f"{PO_STAGE_ICON[n]} {n}": c for n, c, *_ in PO_STAGE_SCALE}
         _st = list(_df.pop("_stage"))
-        _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}d9;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
+        _df = _df.style.apply(lambda r: [f"background-color:{_bg[_st[r.name]]}4d;color:#ffffff;font-weight:600" if _st[r.name] in _bg else ""] * len(r), axis=1)
     if not _one:   # 22/11 Master-Detail: đang mở hồ sơ PO -> ẩn hẳn bảng danh sách, quay lại bằng ← Quay lại danh sách / Esc
         if mode == "PO khách" and keyword.strip() and (can("see_price") or can("see_cost")):
             from erp_search_preview import po_sale_rows, po_buy_rows, render_buy_preview
@@ -14958,7 +14964,7 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
             _t_item, _t_ncc, _t_pay, _t_file = st.tabs(_tlab, default=_tlab[3] if done_mode else None)   # PO hoàn tất: mở sẵn file như trước
             with _t_item:
                 if chosen["rows"]:
-                    st.dataframe(po_tint(pd.DataFrame(chosen["rows"]).assign(**{CUSTOMS_EN_COL: [customs_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]], VAT_NAME_COL: [vat_name_of(r.get("item_code"), r.get("item_name")) for r in chosen["rows"]]}).reindex(columns=["item_code", "item_name", "specs", CUSTOMS_EN_COL, VAT_NAME_COL, "qty", "unit_price", "total_price", "has_logo", "customs_method", "eta"]), chosen["number"]), hide_index=True, width="stretch")
+                    st.dataframe(po_item_table(chosen["rows"], chosen["number"]), hide_index=True, width="stretch")
                 else: st.caption("PO chưa có item.")
             with _t_ncc:
                 if linked:
@@ -15439,15 +15445,23 @@ def _period_kho_compute():
 def _period_kho_snapshot(versions, bucket):
     return _period_kho_compute()
 
-def render_period_trade():
+def render_period_trade(bar=None, main=None):
+    """bar/main (T5 05/12): ô trái / ô nút chính trên thanh hành động của Dashboard. Có bar: kỳ ở thanh, Năm/Tháng/Khách/NCC vào ⏷ Lọc,
+    ⬇ Excel lên thanh. Cùng key widget, cùng công thức; None = vẽ như cũ."""
     import unicodedata
     from erp_period_report import period_range, period_trade_report, to_xlsx
     see_price, see_cost, see_pay = can("see_price"), can("see_cost"), can("pay_supplier")
-    st.markdown("#### 🧾 Giao dịch theo kỳ: đơn hàng khách · item · mua NCC · trả NCC")
+    if bar is None: st.markdown("#### 🧾 Giao dịch theo kỳ: đơn hàng khách · item · mua NCC · trả NCC")
     today = vn_now().date()
     _ptk = ["Tháng này", "Tháng trước", "Năm nay", "Năm trước", "Chọn"]
-    kind = st.segmented_control("Kỳ", _ptk, **({} if url_restore("pt_kind", _ptk) else {"default": "Tháng này"}), key="pt_kind") or "Tháng này"
-    c = [None] + st.columns([1, 1, 1.6, 1.6, 2], vertical_alignment="bottom")
+    kind = (bar or st).segmented_control("Kỳ", _ptk, **({} if url_restore("pt_kind", _ptk) else {"default": "Tháng này"}), key="pt_kind",
+                                         label_visibility="collapsed" if bar is not None else "visible") or "Tháng này"
+    if bar is not None:
+        _nf = sum(1 for k_, d_ in (("pt_cust", "Tất cả"), ("pt_sup", "Tất cả")) if st.session_state.get(k_, d_) != d_)
+        _pop = bar.popover("⏷ Lọc" + (f" · {_nf}" if _nf else ""), help="Năm · Tháng (khi Kỳ = Chọn) · Khách hàng · Nhà cung cấp")
+        c = [None, _pop, _pop, _pop, _pop, _pop]
+    else:
+        c = [None] + st.columns([1, 1, 1.6, 1.6, 2], vertical_alignment="bottom")
     y = c[1].selectbox("Năm", list(range(today.year, today.year - 8, -1)), key="pt_year", disabled=kind != "Chọn")
     m = c[2].selectbox("Tháng", ["Cả năm"] + list(range(1, 13)), key="pt_month", disabled=kind != "Chọn")
     d0, d1, label = period_range(kind, today, y, None if m == "Cả năm" else m)
@@ -15489,11 +15503,11 @@ def render_period_trade():
            "Giá mua (VND)", "Thành tiền (VND)", "Dự kiến (VND)", "Đã trả (VND)", "Giá trị đặt mua (VND)", "Giá mua cho đơn khách trong kỳ", "Đã trả trong kỳ", "Chờ trả đến hạn trong kỳ", "Số tiền ngoại tệ")}
     cfg.update({c_: st.column_config.DateColumn(format="DD/MM/YYYY") for c_ in ("Ngày PO", "Ngày đặt", "Hạn trả", "Ngày trả")})
     tag = re.sub(r"[^A-Za-z0-9]+", "_", unicodedata.normalize("NFKD", label.replace("Đ", "D").replace("đ", "d")).encode("ascii", "ignore").decode()).strip("_")
-    st.download_button(f"⬇️ Xuất Excel · {label} ({len(sheets)} sheet)", lambda: to_xlsx({"Tổng hợp": pd.DataFrame([{"Kỳ": label, "Từ": d0, "Đến": d1,
+    (main or st).download_button(f"⬇ Excel · {len(sheets)} sheet" if main is not None else f"⬇️ Xuất Excel · {label} ({len(sheets)} sheet)", lambda: to_xlsx({"Tổng hợp": pd.DataFrame([{"Kỳ": label, "Từ": d0, "Đến": d1,
                        **{a: b for a, b in S.items() if (see_price or a not in ("Doanh số", "Lãi gộp", "Doanh số có giá mua"))
                           and (see_cost or a not in ("Giá mua NCC", "Lãi gộp", "Đặt mua NCC", "Dòng chưa có giá mua", "Doanh số có giá mua")) and (see_pay or a not in ("Đã trả NCC", "Chờ trả đến hạn"))}}]), **sheets}),
                        f"GIAO_DICH_{tag}_{vn_now():%Y%m%d_%H%M}.xlsx", key="pt_dl", type="primary")
-    for t_, (name, d) in zip(st.tabs([f"{n} ({len(d)})" for n, d in sheets.items()]), sheets.items()):
+    for t_, (name, d) in zip((st.container(border=True, key="dash_pt_tabs") if bar is not None else st).tabs([f"{n} ({len(d)})" for n, d in sheets.items()]), sheets.items()):
         with t_:
             if d.empty: st.caption(f"Không có dữ liệu trong {label.lower()}."); continue
             st.dataframe(d, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(d)), column_config=cfg)
