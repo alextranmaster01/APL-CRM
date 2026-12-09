@@ -256,6 +256,8 @@ DATA_CHANGES_20261106 = {
 # Compare the approved dossier renderer versions rather than excluding them.
 DATA_CHANGES_20261106 -= {"render_payments", "render_supplier_payments", "render_receipts"}
 DATA_CHANGES_20261106 -= {"render_delivery_batch_preview"}
+# The approved PO renderer now uses the exact pinned reference below.
+DATA_CHANGES_20261106.discard("render_po_register")
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
 
