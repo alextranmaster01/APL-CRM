@@ -278,6 +278,8 @@ STAGING_REFERENCES = {
     # Released Tracking statuses and supplier PO replacement-part export.
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
+    # Verified Offline payment workspace routing; exact source, not a blanket exemption.
+    "4040e70bacc1d9d9f0af7632da079b27ffa642ed": ("render_payments",),
     # PR #522: exact print-only renderer, pinned rather than exempted from the AST guard.
     "adeb84bbd07f3627c1c6f35d9a52a5c88ce83ef0": ("render_po_print_preview",),
     # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.

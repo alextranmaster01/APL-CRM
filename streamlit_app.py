@@ -15968,7 +15968,38 @@ def render_payments(one=False, section="payment_invoice"):
         _m = df_pay_active["po_no"].apply(po_key) == po_key(one_job().get("po"))
         if _m.any(): df_pay_active = df_pay_active[_m]
     _docs_po = docs_by_po()
-    if not one and section != "invoice":
+    _single_view = False
+    if section == "payment_invoice" and not one:
+        _single_view = True
+        _recs = df_pay.to_dict("records") if not df_pay.empty else []
+        _n_urg = sum(1 for row in _recs if urgent_waiting(row))
+        _n_done = sum(1 for row in _recs if is_paid_row(row))
+        _labels = {"pay": f"Cập nhật TT · {len(df_pay_active)}", "inv": "Xuất HĐ cuối tháng",
+                   "aging": "Tuổi nợ", "rcp": "Phiếu thu", "urg": f"Giao gấp · {_n_urg}", "done": f"Đã thu · {_n_done}"}
+        _opts = ["pay", "inv", "aging", "rcp"] + (["urg"] if _n_urg else []) + ["done"]
+        _focus = st.session_state.get("_workflow_focus") or {}
+        if _focus.get("kind") == "payment" and st.session_state.get("_pay_stage_focus_seen") is not _focus:
+            st.session_state["_pay_stage_focus_seen"] = _focus
+            st.session_state["pay_stage_view"] = "pay"
+        if st.session_state.get("pay_stage_view") not in _opts:
+            st.session_state["pay_stage_view"] = "pay"
+        _view = st.segmented_control("Mục thanh toán", _opts, format_func=_labels.get,
+                                     key="pay_stage_view", label_visibility="collapsed") or "pay"
+        if _view in ("aging", "rcp"):
+            _receipts = receipt_rows()
+            if _view == "aging":
+                render_aging(pays_net(_recs, _receipts))
+            else:
+                render_receipts(_recs, _receipts)
+            return
+        if _view == "urg":
+            render_urgent_wait()
+            return
+        if _view == "done":
+            render_paid_done(df_pay)
+            return
+        section = "invoice" if _view == "inv" else "collect"
+    if not one and section != "invoice" and not _single_view:
         _rcp = receipt_rows()
         render_aging(pays_net(df_pay.to_dict("records") if not df_pay.empty else [], _rcp))
         render_receipts(df_pay.to_dict("records") if not df_pay.empty else [], _rcp)
@@ -15978,7 +16009,7 @@ def render_payments(one=False, section="payment_invoice"):
     # khung LUÔN hiện (ô nhập không tự biến mất khi hết đơn chờ – tránh mất trạng thái ô đang nhập)
     if not one and section != "collect":
       with st.expander(f"🧾 Xuất hoá đơn cuối tháng – {sum(len(v) for v in _wait.values())} đơn đã giao chờ hoá đơn · {len(_wait)} khách",
-                     expanded=bool(_wait) and datetime.now().day >= INVOICE_REMIND_DAY):
+                     expanded=_single_view or (bool(_wait) and datetime.now().day >= INVOICE_REMIND_DAY)):
         ihint(st, "Đơn giao xong (có bằng chứng) tự vào đây. Cuối tháng: chọn khách → tick các PO cùng 1 hoá đơn → nhập số + ngày HĐ → "
                    "hạn thanh toán tự tính theo điều khoản của khách.")
         _ic = po_pick_one("Tìm khách hàng / PO đang chờ xuất hóa đơn",list(_wait),key="inv_cus",
@@ -16041,7 +16072,7 @@ def render_payments(one=False, section="payment_invoice"):
                 st.session_state["sel_pay_row"] = _matches[0]
                 st.session_state.pop("_workflow_focus", None)
                 _pay_focus_open = True
-        if _payment_table_fold(f"💸 Cập nhật thanh toán ({len(df_pay_active)} PO)", "pay_active", "sel_pay_row", "payment_action_grid", force_open=_pay_focus_open or (one and "_erp_section_pay_active" not in st.session_state)):
+        if _payment_table_fold(f"💸 Cập nhật thanh toán ({len(df_pay_active)} PO)", "pay_active", "sel_pay_row", "payment_action_grid", force_open=_single_view or _pay_focus_open or (one and "_erp_section_pay_active" not in st.session_state)):
             _pay_action = st.container()
             ihint(st, "Tick PO để cập nhật thanh toán ngay.")
             _pay_selected = action_grid(po_stage_style(df_pay_active.drop(columns=[c for c in ["id", "created_at"] if c in df_pay_active.columns]), ("po_no",), legend="hd"),
@@ -16101,7 +16132,7 @@ def render_payments(one=False, section="payment_invoice"):
                     note("Cần hủy hoặc sửa công nợ? Liên hệ kế toán/quản trị; không xóa riêng dòng thanh toán khỏi PO.")
     else:
         st.success("👏 Tuyệt vời! Không còn đơn nào nợ tiền/chưa xử lý.")
-    if not one: render_paid_done(df_pay)
+    if not one and not _single_view: render_paid_done(df_pay)
 
 def render_bbgh():
     """🚚 Tạo biên bản giao (15/11: chuyển từ Hóa đơn › Chứng từ về Tracking › Đếm ngược – biên bản là bước GIAO HÀNG).
