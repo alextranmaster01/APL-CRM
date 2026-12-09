@@ -94,19 +94,19 @@ def render_attachment_menu(host, st, get_service, job, documents=()):
                 if unresolved:
                     st.caption(f"{unresolved} tệp chưa xác minh được thư mục. Có thể mở tệp đã gắn bên dưới.")
             for ref in refs:
-                _render_repair_file_link(st, ref)
+                _render_repair_file_link(st, ref, location=title)
 
 
-def _render_repair_file_link(st, ref):
+def _render_repair_file_link(st, ref, *, location):
     with st.container(horizontal=True, gap="small"):
-        st.link_button("Mở tệp · " + ref["name"], ref["url"])
+        st.link_button("Mở tệp · " + ref["name"], ref["url"], help=location)
         st.link_button("Tải xuống", "https://drive.google.com/uc?export=download&id=" + ref["id"],
-                       help="Tải " + ref["name"] + " qua Google Drive; dùng quyền Drive hiện tại.")
+                       help=location + " · Tải " + ref["name"] + " qua Google Drive.")
 
 
 def render_repair_file_links(st, files):
     for ref in attachment_files(files):
-        _render_repair_file_link(st, ref)
+        _render_repair_file_link(st, ref, location="Chứng từ dự án")
 
 
 def remember_repair_saved_files(st, project_key, actor, files, jobs=()):
