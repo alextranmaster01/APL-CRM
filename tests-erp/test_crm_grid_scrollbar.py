@@ -19,6 +19,12 @@ def test_empty_and_single_nonwide_tables_keep_their_existing_viewport():
 def test_same_gutter_for_root_and_container_controls_without_creating_rows():
     data = pd.DataFrame({"a":[1],"b":[2]})
     edit = with_scrollbar_room(lambda d, **kw: (len(d), kw["height"]))
-    group = with_scrollbar_room(lambda self, d, **kw: (len(d), kw["height"]), method=True)
+    group = with_scrollbar_room(lambda self, data, **kw: (len(data), kw["height"]), method=True)
     assert edit(data, height="content") == group(object(), data=data, height="content") == (1, 82)
     assert edit(data, height=70, num_rows="dynamic") == (1, 88)
+
+
+def test_dict_rows_and_dynamic_empty_editors_get_scrollbar_space():
+    assert grid_with_scrollbar_room({"a":[1], "b":[2]}, {"height":"auto"})["height"] == 82
+    blank = pd.DataFrame({"a":[], "b":[]})
+    assert grid_with_scrollbar_room(blank, {"height":"auto", "num_rows":"dynamic"})["height"] == 82
