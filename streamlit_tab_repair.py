@@ -1,7 +1,7 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import hub_back, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
-from erp_repair_folders import render_attachment_menu
+from erp_repair_folders import render_attachment_menu, render_repair_saved_files, remember_repair_saved_files, render_repair_file_links
 
 @crm_tab_fragment
 def render(
@@ -60,10 +60,14 @@ def render(
         if not safe_str(row.get("item_name")) or not safe_str(row.get("customer")): errors.append("Điền tên hàng và khách hàng.")
         if to_float(row.get("qty")) <= 0: errors.append("Số lượng phải lớn hơn 0.")
         if to_float(row.get("repair_cost")) < 0: errors.append("Giá sửa không được âm.")
-        dates = {k:parse_date(row.get(k)) for k in ("received_on","sent_on","expected_return_on","returned_on","delivered_on","warranty_claim_on")}
+        dates = {k:parse_date(row.get(k)) for k in ("received_on","planned_sent_on","sent_on","expected_return_on","returned_on","delivered_on","warranty_claim_on")}
         if not dates["received_on"]: errors.append("Chọn ngày nhận hàng từ khách.")
+        if dates["planned_sent_on"] and dates["received_on"] and dates["planned_sent_on"] < dates["received_on"]:
+            errors.append("Ngày dự kiến gửi sửa không được trước ngày nhận từ khách.")
+        if dates["planned_sent_on"] and dates["expected_return_on"] and dates["expected_return_on"] < dates["planned_sent_on"]:
+            errors.append("Ngày dự kiến nhận về không được trước ngày dự kiến gửi sửa.")
         if dates["sent_on"] and not safe_str(row.get("supplier")): errors.append("Chọn NCC trước khi ghi ngày gửi sửa.")
-        for later,earlier in (("sent_on","received_on"),("expected_return_on","sent_on"),("returned_on","sent_on"),("returned_on","received_on"),("delivered_on","returned_on")):
+        for later,earlier in (("sent_on","received_on"),("returned_on","sent_on"),("returned_on","received_on"),("delivered_on","returned_on")):
             if dates[later] and dates[earlier] and dates[later] < dates[earlier]: errors.append(f"Ngày {later} không được trước {earlier}.")
         if dates["delivered_on"] and not dates["returned_on"]: errors.append("Ghi ngày nhận về trước khi trả khách.")
         if dates["delivered_on"] and not safe_str(row.get("delivery_method")): errors.append("Chọn phương thức gửi trả khách.")
@@ -72,7 +76,7 @@ def render(
                 names = {"received_on": "Ngày nhận từ khách", "sent_on": "Ngày gửi sửa thực tế",
                          "returned_on": "Ngày thực tế nhận về", "delivered_on": "Ngày gửi trả khách",
                          "warranty_claim_on": "Ngày yêu cầu bảo hành"}
-                tip = ("Chưa gửi thì để trống; ghi lịch gửi dự kiến vào Ghi chú." if key == "sent_on"
+                tip = ("Chưa gửi thì để trống; điền lịch vào Ngày dự kiến gửi sửa." if key == "sent_on"
                        else "Chưa nhận về thì để trống; điền lịch vào Ngày dự kiến nhận về." if key == "returned_on"
                        else "Chỉ điền sau khi việc này thực sự diễn ra.")
                 errors.append(f"{names[key]} không được ở tương lai. {tip}")
@@ -97,6 +101,7 @@ def render(
         "customer": ("Khách hàng", "Customer"),
         "supplier": ("Nhà cung cấp sửa", "NCC", "Supplier"),
         "received_on": ("Ngày nhận từ khách", "Nhận từ khách"),
+        "planned_sent_on": ("Ngày dự kiến gửi sửa", "Dự kiến gửi sửa"),
         "sent_on": ("Ngày gửi sửa thực tế", "Ngày gửi đi sửa", "Gửi sửa"),
         "expected_return_on": ("Ngày dự kiến nhận về", "Hẹn nhận về"),
         "returned_on": ("Ngày thực tế nhận về", "Nhận về"),
@@ -110,7 +115,7 @@ def render(
         "return_due_on": ("Hạn cam kết trả khách", "Hạn trả khách"),
         "note": ("Ghi chú", "Note", "Notes"),
     }
-    date_fields = ("received_on", "sent_on", "expected_return_on", "returned_on",
+    date_fields = ("received_on", "planned_sent_on", "sent_on", "expected_return_on", "returned_on",
                    "warranty_claim_on", "delivered_on", "return_due_on")
     results = {None: "Chưa có kết quả", True: "Sửa thành công", False: "Không sửa được"}
     methods = ["", "Taxi", "Xe ghép", "CPN", "Giao tận nơi", "Lái xe công ty", "Khác"]
@@ -267,13 +272,15 @@ def render(
                         st.error(f"Không đọc được Excel: {exc}")
             ihint(st, "Thêm dòng trực tiếp hoặc dùng sheet đầu của Excel với tiêu đề ở dòng 1. Đặt cột Serial No ở dạng Text để giữ số 0 đầu.")
         config = {field: st.column_config.TextColumn(repair_columns[field][0]) for field in fields}
+        config["planned_sent_on"] = st.column_config.TextColumn(repair_columns["planned_sent_on"][0],
+            help="Lịch gửi dự kiến, có thể nhập trước. Không đổi trạng thái của phiếu.")
         config["sent_on"] = st.column_config.TextColumn(repair_columns["sent_on"][0],
-            help="Chỉ điền khi đã gửi hàng cho NCC. Nếu chưa gửi, để trống và ghi lịch dự kiến trong Ghi chú.")
+            help="Chỉ điền khi đã gửi hàng cho NCC. Nếu chưa gửi, để trống và dùng cột Ngày dự kiến gửi sửa.")
         config["expected_return_on"] = st.column_config.TextColumn(repair_columns["expected_return_on"][0],
             help="Ngày kế hoạch, có thể ở tương lai và lưu ngay khi ngày thực tế còn trống.")
         config["returned_on"] = st.column_config.TextColumn(repair_columns["returned_on"][0],
             help="Chỉ điền sau khi nhận được hàng sửa về; không lấy ngày dự kiến điền thay.")
-        st.caption("Chưa gửi hoặc chưa nhận về: để trống các ngày thực tế. Có thể lưu ngày dự kiến nhận về trước; ghi lịch dự kiến gửi trong Ghi chú.")
+        st.caption("Chưa gửi hoặc chưa nhận về: để trống các ngày thực tế. Có thể lưu trước ngày dự kiến gửi sửa và ngày dự kiến nhận về.")
         config["job_key"] = st.column_config.TextColumn("Phiếu đã lưu")
         # Dropdowns retain historical and Excel values so they can be corrected in place.
         def options(field, defaults):
@@ -300,9 +307,11 @@ def render(
                         raise ValueError("Mỗi lần tối đa 4 ảnh, mỗi ảnh không quá 5 MB.")
                     target = existing if existing is not None else additions[0]
                     saved_images = list(images)
+                    selected_hashes = set()
                     for photo in photos:
                         data = photo.getvalue()
                         digest = hashlib.sha256(data).hexdigest()
+                        selected_hashes.add(digest)
                         if any(item.get("sha256") == digest for item in saved_images):
                             continue
                         image = Image.open(io.BytesIO(data)).convert("RGB")
@@ -325,6 +334,9 @@ def render(
                         st.error(error)
                 else:
                     st.session_state.pop(slot, None)
+                    if photos:
+                        receipt_images = [ref for ref in saved_images if ref.get("sha256") in selected_hashes]
+                        remember_repair_saved_files(st, project["project_key"], CURRENT_USER["username"], receipt_images, [target["job_key"]])
                     st.toast(f"Đã lưu {len(additions) + int(existing is not None)} phiếu.")
                     return target["job_key"]
         if images and st.toggle(f"Xem ảnh hàng ({len(images)})", key="repair_show_photos_" + batch_key):
@@ -401,6 +413,7 @@ def render(
             st.session_state["repair_tbl__pick"]=None
             st.session_state["repair_new_open"]=False
         show=groups.get(project_key,[])
+        render_repair_saved_files(st, get_drive_service, project, show, CURRENT_USER["username"], st.session_state.get("repair_tbl__pick"))
         _ptools = st.container(key="repair_projtools")
         with _ptools:
             if editable:
@@ -428,8 +441,7 @@ def render(
                         except Exception: old=[]
                     for d in old:
                         if d.get("file_id"): known.setdefault(d["file_id"],d)
-                for fid,d in known.items():
-                    st.link_button("📄 "+safe_str(d.get("file_name") or fid),"https://drive.google.com/file/d/"+fid+"/view")
+                render_repair_file_links(st, list(known.values()))
                 if editable:
                     with st.form("repair_project_docs_"+project_key):
                         uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","heic","heif","pdf"],accept_multiple_files=True)
@@ -438,21 +450,25 @@ def render(
                         try:
                             if not uploads: raise ValueError("Chọn file.")
                             if len(uploads)>10 or any(f.size>20*1024*1024 for f in uploads): raise ValueError("Tối đa 10 file, mỗi file 20 MB.")
-                            new=list(docs); hashes={d.get("sha256") for d in known.values()}
+                            new=list(docs); saved=[]; by_hash={d.get("sha256"): d for d in known.values()}
                             for f in uploads:
                                 data=f.getvalue(); digest=hashlib.sha256(data).hexdigest()
-                                if digest in hashes: continue
+                                if digest in by_hash:
+                                    saved.append(by_hash[digest]); continue
                                 ext=f.name.rsplit(".",1)[-1].lower()
                                 _,fid=upload_to_drive_structured(io.BytesIO(data),["GIAO_NHAN","PROJECTS",project_key],digest[:20]+"."+ext,public=False)
                                 if not fid: raise ValueError("File chưa lưu được lên Drive.")
-                                new.append(dict(file_id=fid,file_name=f.name,sha256=digest)); hashes.add(digest)
+                                attachment = dict(file_id=fid, file_name=f.name, sha256=digest)
+                                new.append(attachment); saved.append(attachment); by_hash[digest] = attachment
                             result=supabase.table("crm_repair_projects").update(dict(documents=new,updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
                             if not result.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
+                            _RUN_CACHE.pop("crm_repair_projects", None)
+                            remember_repair_saved_files(st, project_key, CURRENT_USER["username"], saved)
                             st.toast("Đã lưu chứng từ."); rerun_local(st)
                         except Exception as e: st.error(str(e))
         if not st.session_state.get("repair_tbl__pick"): st.markdown("**Danh sách item**")   # 22/11: đang mở phiếu -> danh sách ẩn, bỏ luôn tiêu đề
         labels = {"job_key":"Phiếu","item_name":"Name","specs":"Specs","serial_no":"Serial No","qty":"SL","unit":"ĐVT","customer":"Khách hàng","supplier":"NCC",
-                  "received_on":"Nhận từ khách","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","return_due_on":"Hạn trả khách","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
+                  "received_on":"Nhận từ khách","planned_sent_on":"Dự kiến gửi sửa","sent_on":"Gửi sửa","expected_return_on":"Hẹn nhận về","returned_on":"Nhận về","return_due_on":"Hạn trả khách","repair_cost":"Giá sửa","delivered_on":"Trả khách","delivery_method":"Cách trả"}
         display=[]
         for r in show:
             record={label:r.get(c) for c,label in labels.items() if c != "repair_cost" or can("see_cost")}
@@ -491,8 +507,9 @@ def render(
             import erp_ui_kit as UIK
             _rs=[("Nhận hàng từ khách","received_on"),("Gửi NCC sửa","sent_on"),("Nhận hàng sửa về","returned_on"),("Trả khách","delivered_on")]
             _rd=[parse_date(original.get(k)) for _,k in _rs]
+            _plan = {"sent_on": parse_date(original.get("planned_sent_on")), "returned_on": parse_date(original.get("expected_return_on"))}
             _rn=next((i for i,d in enumerate(_rd) if not d),len(_rs))
-            UIK.timeline(st,f"Tiến độ phiếu {selected}",[(n,(f"{d:%d/%m/%Y}" if d else (f"Dự kiến {safe_str(original.get('expected_return_on'))}" if k=="returned_on" and original.get("expected_return_on") else "")),
+            UIK.timeline(st,f"Tiến độ phiếu {selected}",[(n,(f"{d:%d/%m/%Y}" if d else (f"Dự kiến {_plan[k]:%d/%m/%Y}" if _plan.get(k) else "")),
                                                           "done" if d else "doing" if i==_rn else "todo") for i,((n,k),d) in enumerate(zip(_rs,_rd))],horizontal=True)
         if warranty["end"]:
             (st.success if warranty["days"]>=0 else st.warning)(f"Bảo hành từ {warranty['start']:%d/%m/%Y} đến {warranty['end']:%d/%m/%Y} · " + (f"còn {warranty['days']} ngày" if warranty["days"]>=0 else f"đã hết {-warranty['days']} ngày"))
@@ -588,6 +605,8 @@ def render(
                                     draft["uploaded"][cache_key]=dict(file_id=fid,file_name=p.name,sha256=sig[i])
                             for payload,i in payloads: payload["images"]=[draft["uploaded"][(cust,day.year,i)]]
                             db_insert("crm_repair_jobs",[p for p,_ in payloads])
+                            remember_repair_saved_files(st, project_key, CURRENT_USER["username"],
+                                [a for payload, _ in payloads for a in payload["images"]], [payload["job_key"] for payload, _ in payloads])
                             st.session_state.pop(slot,None); st.session_state.pop(edit_slot,None)
                             st.session_state["_repair_new_close"]=True
                             st.session_state["repair_tbl__v"]=st.session_state.get("repair_tbl__v",0)+1
