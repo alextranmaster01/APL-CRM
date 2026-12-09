@@ -35,7 +35,7 @@ opts = dict(DOC_MOVE_COLS=(), DOC_ROOT="CRM_CHUNG_TU", DOC_TABLE="crm_documents"
     toolbar=nullcontext, load_data=lambda name:pd.DataFrame(),
     search_box=lambda key, label, **kw:st.text_input(label, key=key),
     recovery_locked_doc_ids=empty, st=st, pd=pd,
-    render_payments=payments)
+    render_payments=payments, entry_hub=None)
 raw = inspect.unwrap(render)
 raw(**{name:opts.get(name, empty) for name in inspect.signature(raw).parameters})
 """
@@ -129,3 +129,15 @@ def test_doc_review_opens_direct_supplement_form_for_correct_po():
     at.button(key="dossier_all").click().run()
     assert not at.exception
     assert len([b for b in at.button if b.label == "Mở hồ sơ"]) == 2
+
+
+def test_payment_focus_survives_with_offline_entry_enabled():
+    at = AppTest.from_string(APP.replace("entry_hub=None", "entry_hub=lambda *a, **kw: None"))
+    at.session_state["focus_fixture"] = True
+    at.session_state["_workflow_focus"] = {"kind":"payment", "po":"P-001", "customer":"A", "entity":"X"}
+    at.run()
+    assert not at.exception
+    assert at.button(key="dossier_invoice").key and at.button(key="dossier_collect").key
+    at.button(key="dossier_home").click().run()
+    assert not at.exception
+    assert at.session_state["_dossier_selected"] == ("P-001","a","x")
