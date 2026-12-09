@@ -658,6 +658,12 @@ def _render():
     if multi_spreadsheets and not read_separate_pos:
         c_in3.caption("Đang nhập một PO: chỉ đọc dữ liệu từ tệp đọc được đầu tiên. Bật tùy chọn trên để nhập nhiều PO.")
 
+    independent_input = (tuple(file.file_id for file in uploaded_files), cust_name, po_date.isoformat()) if read_separate_pos else None
+    prior_independent_input = st.session_state.get("_po_independent_input")
+    if prior_independent_input is not None and prior_independent_input != independent_input:
+        st.session_state.pop("_po_load_batch", None)
+        st.session_state.pop("_po_independent_input", None)
+
     # --- 3.2 LOGIC TỰ ĐỘNG LOAD CẤU HÌNH TỪ LỊCH SỬ ---
     # VAT ở đây = VAT tính CHI PHÍ trên giá mua (khách chế xuất: VAT đầu vào không lấy lại được). Khách thường mặc định 0%.
     d_tax, d_end, d_buy, d_vat, d_mgmt, d_pay = 0.0, 0.0, 0.0, (10.0 if cust_name and is_epe_customer(cust_name) else 0.0), 0.0, 0.0
@@ -704,6 +710,7 @@ def _render():
                         key="btn_load_po_action", type="primary", width="content" if new_po_form else "stretch") or _fq:
         st.session_state.pop("_po_load_batch", None)
         st.session_state.pop("_po_load_batch_saved", None)
+        st.session_state.pop("_po_independent_input", None)
         if not uploaded_files and not _fq:
             st.error("Chưa upload file PO!")
         else:
@@ -752,6 +759,8 @@ def _render():
                         eff_cust = max(hits, key=len) if hits else ""
                 if batch:
                     st.session_state["_po_load_batch"] = batch
+                    if separate_sources:
+                        st.session_state["_po_independent_input"] = independent_input
                 elif df_po.empty:
                     if not msgs: st.warning("⚠️ Không tìm thấy file Excel/CSV/PDF dữ liệu trong các file đã upload.")
                 elif not eff_cust:
