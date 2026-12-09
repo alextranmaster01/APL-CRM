@@ -259,6 +259,8 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
+    # Exact approved tab-switch search helper; retain the all-function guard.
+    "33797e29449957edb04c92ccae605ebdbad3692c": ("_gsearch_cancel_on_page_change",),
     "16a19e780527a0d56de185859cd7a49331e090c2": ("render_po_follow", "render_delivery_batch_preview"),
     "a8de6f9ad6efd9f423266fee9b117e8b354839eb": ("render_delivery_batch_preview",),
     "599d90d552b999e83c1e7ced97acaf033a9b6d93": ("doc_link_po", "doc_save", "save_declaration"),
@@ -536,3 +538,10 @@ def test_po_print_preview_never_posts_delivery(monkeypatch, save_requested, fold
     expected_link = "https://drive.google.com/drive/folders/FOLDER-EXACT"
     assert folder_links == ([expected_link] if save_requested and folder_available else [])
     assert row == original
+
+
+def test_header_search_tab_isolation_regression():
+    from runpy import run_path
+
+    regressions = run_path(str(ROOT / "test_search_tab_navigation.py"))
+    regressions["test_shared_search_is_cancelled_only_when_leaving_its_owner"]()

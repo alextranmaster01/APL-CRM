@@ -11209,6 +11209,20 @@ def po_open(q):
     """Mở hồ sơ (gọi từ hàng đợi / cảnh báo / ô tìm)."""
     st.session_state["_po_open"] = safe_str(q); st.session_state.pop("_po_pick", None)
 
+def _gsearch_cancel_on_page_change(state, new_page):
+    """A normal tab change must not carry a previous tab's header search."""
+    owner = state.get("_gsearch_page")
+    query = state.get("gsearch")
+    if not query or owner == new_page:
+        return
+    for key in (state.get("_page_search_keys") or {}).get(owner, {}):
+        if state.get(key) == query:
+            state[key] = ""
+    state["gsearch"] = ""
+    for key in ("_gsearch_page", "_gsearch_origin", "_gs_mode", "_gs_auto", "_gs_record"):
+        state.pop(key, None)
+
+
 def _gsearch_go():
     """Gõ ở 🔍 chung: lọc luôn danh sách của tab đang mở (mọi ô lọc tab đó đã đăng ký qua search_box)."""
     q = safe_str(st.session_state.get("gsearch"))
@@ -15233,7 +15247,7 @@ if st.session_state.get("_v4_last_page") != _nav:
         st.session_state["ondemand_stock_open"] = False
     st.session_state["_v4_menu_open"] = False
     st.session_state["_v4_last_page"] = _nav
-    if safe_str(st.session_state.get("gsearch")): _gsearch_go()   # ô chung giữ từ khóa khi đổi tab
+_gsearch_cancel_on_page_change(st.session_state, _nav)
 # R1: top navigation and native sidebar are sufficient; remove redundant hamburger.
 _menu_open = False
 st.session_state["_v4_menu_open"] = False
