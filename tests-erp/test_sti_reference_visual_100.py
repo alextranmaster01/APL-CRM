@@ -278,6 +278,8 @@ STAGING_REFERENCES = {
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
     # PR #522: exact print-only renderer, pinned rather than exempted from the AST guard.
     "adeb84bbd07f3627c1c6f35d9a52a5c88ce83ef0": ("render_po_print_preview",),
+    # Verified draft and order guard, plus compact stock geometry; exact source, not a blanket exemption.
+    "b83619b44017a306210cf812c4af58641075a52e": ("render_po_print_preview", "confirm_supplier_order", "kho_grid_geometry"),
     # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.
     # 28/11: quote_sync_editor đổi tiếp (dòng xoá hết dữ liệu bỏ hẳn) -> đã khai báo ở danh sách hàm được sửa phía trên.
 }
