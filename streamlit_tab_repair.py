@@ -307,9 +307,11 @@ def render(
                         raise ValueError("Mỗi lần tối đa 4 ảnh, mỗi ảnh không quá 5 MB.")
                     target = existing if existing is not None else additions[0]
                     saved_images = list(images)
+                    selected_hashes = set()
                     for photo in photos:
                         data = photo.getvalue()
                         digest = hashlib.sha256(data).hexdigest()
+                        selected_hashes.add(digest)
                         if any(item.get("sha256") == digest for item in saved_images):
                             continue
                         image = Image.open(io.BytesIO(data)).convert("RGB")
@@ -333,7 +335,8 @@ def render(
                 else:
                     st.session_state.pop(slot, None)
                     if photos:
-                        remember_repair_saved_files(st, project["project_key"], CURRENT_USER["username"], saved_images, [target["job_key"]])
+                        receipt_images = [ref for ref in saved_images if ref.get("sha256") in selected_hashes]
+                        remember_repair_saved_files(st, project["project_key"], CURRENT_USER["username"], receipt_images, [target["job_key"]])
                     st.toast(f"Đã lưu {len(additions) + int(existing is not None)} phiếu.")
                     return target["job_key"]
         if images and st.toggle(f"Xem ảnh hàng ({len(images)})", key="repair_show_photos_" + batch_key):
