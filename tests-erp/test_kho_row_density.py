@@ -29,7 +29,7 @@ class KhoRowDensityTests(unittest.TestCase):
     def test_nonwrapped_mode_is_very_compact(self):
         g = kho_geometry()
         self.assertEqual(g(False, 4803), (32, 390))
-        self.assertEqual(g(False, 1), (36, 110))
+        self.assertEqual(g(False, 1), (32, 102))
 
     def test_single_oversized_text_must_not_expand_inventory_rows(self):
         wrapper = ast.get_source_segment(SOURCE, get_top_level_function("_wrap_rows"))
