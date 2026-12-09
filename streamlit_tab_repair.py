@@ -418,7 +418,7 @@ def render(
                     st.link_button("📄 "+safe_str(d.get("file_name") or fid),"https://drive.google.com/file/d/"+fid+"/view")
                 if editable:
                     with st.form("repair_project_docs_"+project_key):
-                        uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","pdf"],accept_multiple_files=True)
+                        uploads=st.file_uploader("Tải ảnh hoặc PDF",type=["png","jpg","jpeg","webp","heic","heif","pdf"],accept_multiple_files=True)
                         do_upload=st.form_submit_button("Lưu chứng từ dự án")
                     if do_upload:
                         try:
