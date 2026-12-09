@@ -233,18 +233,34 @@ def render(
                 max_page = (len(rows) - 1) // 15 + 1
                 if state.get("dossier_page", 1) > max_page:
                     state["dossier_page"] = 1
-                page = st.number_input("Trang", min_value=1, max_value=max_page, step=1, key="dossier_page") if max_page > 1 else 1
-                widths = [1.2, 1.7, 1.1, .8, 1.6, 1.1]
-                for c, label in zip(st.columns(widths), ("Số PO", "Khách / pháp nhân", "Hóa đơn", "Chứng từ", "Tình trạng", "")):
-                    c.caption(label)
-                for e, status in rows[(page-1)*15:page*15]:
-                    c = st.columns(widths, vertical_alignment="center")
-                    c[0].text(e["po"] or "Không có PO")
-                    c[1].text(e["customer"] or "Chưa rõ khách"); c[1].caption(e["entity"] or "Chưa rõ pháp nhân")
-                    c[2].text(", ".join(sorted(e["invoices"])) or "—")
-                    c[3].text(str(len(e["docs"])))
-                    c[4].text(status)
-                    c[5].button("Mở hồ sơ", key="dossier_open_" + repr(e["key"]), on_click=open_dossier, args=(e["key"],), width="stretch")
+                pagebar, _spacer = st.columns([1, 5], gap="small", vertical_alignment="center")
+                page = pagebar.number_input("Trang", min_value=1, max_value=max_page, step=1, key="dossier_page") if max_page > 1 else 1
+                shown = rows[(page-1)*15:page*15]
+                ids = [e["key"] for e, _label in shown]
+                import hashlib
+                sig = hashlib.sha256(repr(ids).encode("utf-8")).hexdigest()[:20]
+                rev = state.get("_dossier_grid_rev", 0)
+                table_key = f"dossier_table_{sig}_{rev}"
+                def choose_dossier():
+                    selected_row = state.get(table_key, {}).get("selection", {})
+                    chosen_rows, chosen_cells = selected_row.get("rows", []), selected_row.get("cells", [])
+                    cell = chosen_cells[0] if chosen_cells else None
+                    idx = (chosen_rows[0] if chosen_rows else cell[0] if isinstance(cell, (list, tuple))
+                           else cell.get("row") if isinstance(cell, dict) else None)
+                    if isinstance(idx, int) and 0 <= idx < len(ids):
+                        open_dossier(ids[idx])
+                        state["_dossier_grid_rev"] = rev + 1
+                table = [{
+                    "Số PO": e["po"] or "Không có PO",
+                    "Khách hàng": e["customer"] or "Chưa rõ khách",
+                    "Pháp nhân": e["entity"] or "Chưa rõ pháp nhân",
+                    "Hóa đơn": ", ".join(sorted(e["invoices"])) or "—",
+                    "Chứng từ": len(e["docs"]),
+                    "Tình trạng": status,
+                } for e, status in shown]
+                st.dataframe(pd.DataFrame(table), key=table_key, hide_index=True, width="stretch",
+                             height="content", row_height=32, on_select=choose_dossier,
+                             selection_mode=["single-row", "single-cell"])
             st.button("⋯ Thùng rác & sao lưu", key="dossier_admin", on_click=navigate, args=("admin",))
             return
         st.button("← Tất cả hồ sơ", key="dossier_all", on_click=navigate, args=("documents", True))
