@@ -1206,7 +1206,7 @@ def _render():
                             rerun_local(st)
                         clone_history = _qh_clone_col.button("📋 Nhân bản", key="btn_clone_old_quote", use_container_width=True)
                         df_full = pd.DataFrame(full_data)
-                        show_cols = [c for c in ["No", "Item code", "Item name", "Specs", CAT_COL, "Q'ty", "Buying price(VND)", "AP price(VND)",
+                        show_cols = [c for c in ["No", "Item code", "Item name", "Specs", CAT_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)", "AP price(VND)",
                                                  LIST_COL, "Unit price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)", "Supplier", "Leadtime"] if c in df_full.columns]
                         # Chọn item TRÚNG PO -> Quản lý PO: giữ cấu hình và giá của đúng phiên bản báo giá này
                         try: _oc_idx = quote_outcomes_index(fetch_all_rows("crm_quote_outcomes"))
@@ -1215,7 +1215,8 @@ def _render():
                         _ocs = [_oc_idx.get((_qc, _qb, quote_item_key(it.get("Item code"), it.get("Item name"), it.get("Specs")))) for it in full_data]
                         if _quick_edit:
                             show_cols = [c for c in show_cols if c not in ("AP price(VND)", "Total price(VND)", "Profit(VND)", "Profit(%)")]
-                        _pick = df_full[show_cols].copy()
+                        _can_history_cost = can("see_cost")
+                        _pick = df_full[[c for c in show_cols if _can_history_cost or not c.startswith("Buying price(")]].copy()
  
                         _sts = [outcome_state(o, hist_row.get("date")) for o in _ocs]
                         _nw = _sts.count("won")
@@ -1225,7 +1226,7 @@ def _render():
                         _nl = _sts.count("lost") + _sts.count("expired")
                         _history_summary_bar.caption(f"{len(_ocs)} item · ✅ trúng {_nw} · ❌ trượt {_nl} · ⏳ chờ PO {len(_ocs) - _nw - _nl}")
                         # Native numeric money cells keep thousands separators after every edit.
-                        _history_money_cols = [c for c in ("Buying price(VND)", "AP price(VND)", LIST_COL,
+                        _history_money_cols = [c for c in ("Buying price(RMB)", "Buying price(VND)", "AP price(VND)", LIST_COL,
                                                             "Unit price(VND)", "Total price(VND)", "Profit(VND)") if c in _pick.columns]
                         for _c in _pick.columns:
                             if _c in _history_money_cols:
@@ -1233,6 +1234,33 @@ def _render():
                             elif _c != "Chọn": _pick[_c] = _pick[_c].apply(lambda v: (f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}")
                                                                            if isinstance(v, (int, float)) and not isinstance(v, bool) else safe_str(v))
                         _history_money_cfg = {c: st.column_config.NumberColumn(c, format="localized") for c in _history_money_cols}
+                        if _can_history_cost and not config_loaded.get("full_data"):
+                            from erp_quote_import_cost import is_inventory_history, matched_import_costs, needs_stock_reference
+                            _import_rows = [r for r in hist_rows.to_dict("records")
+                                            if safe_str(r.get("item_code")) or safe_str(r.get("item_name"))]
+                            if len(_import_rows) == len(_pick) and any(is_inventory_history(r) for r in _import_rows):
+                                _legacy_mask = [is_inventory_history(r) for r in _import_rows]
+                                for _currency in ("RMB", "VND"):
+                                    _cost_col = f"Buying price({_currency})"
+                                    if _cost_col in _pick:
+                                        _pick[_cost_col] = _pick[_cost_col].mask(_pick[_cost_col].eq(0) & _legacy_mask)
+                                if any(needs_stock_reference(r) for r in _import_rows):
+                                    try:
+                                        _stock_query = supabase.table("crm_purchases").select(
+                                            "customer,po_no,po_date,hev_code,item_code,specs,qty,po_unit_price_vnd,"
+                                            "buying_price_rmb,buying_price_vnd,exchange_rate"
+                                        ).eq("customer", _qd_c).eq("po_no", _qd_q).eq("po_date", _qd_d[:10]).limit(1000)
+                                        _stock_exact = _stock_query.execute().data or []
+                                        _stock_costs = matched_import_costs(_import_rows, _stock_exact if len(_stock_exact) < 1000 else [])
+                                    except Exception:
+                                        _stock_costs = []
+                                    if any(_stock_costs):
+                                        for _currency in ("RMB", "VND"):
+                                            _ref_label = f"Giá kho đối chiếu ({_currency})"
+                                            _pick[_ref_label] = [r.get("buying_price_" + _currency.lower()) or None for r in _stock_costs]
+                                            _history_money_cfg[_ref_label] = st.column_config.NumberColumn(
+                                                _ref_label, format="localized", help="Dòng Kho trùng giao dịch; không phải giá đã lưu trong báo giá.")
+                                    st.caption("Ô giá mua trống: báo giá nhập cũ không lưu giá mua. Giá kho đối chiếu, nếu có, hiển thị riêng và không thay đổi số liệu báo giá.")
                         _pick_ed = st.data_editor(_pick, hide_index=True, width="stretch", key=f"qh_pick_{sel_quote_hist}",
                                                   height=min(680, max(300, 80 + 68 * len(_pick))),
                                                   disabled=[c for c in _pick.columns if c not in
