@@ -3074,6 +3074,10 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             paste_pick_note(grid_unknown, {"Supplier": "NCC", CAT_COL: QUOTE_SHEET_LABELS[CAT_COL], UNIT_COL: QUOTE_SHEET_LABELS[UNIT_COL]},
                             strict=(CAT_COL,), opts=grid_picks)
             sync_quote_drafts()
+            if not is_service and can("see_cost") and can("see_price"):
+                from erp_quote_internal_profit import render as render_internal_quote_profit
+                render_internal_quote_profit(st, lambda: st.session_state.quote_df.to_dict("records"), grid_params,
+                                             allowed=True, is_active=quote_row_active, hang_g_state=hang_g_state)
 
         save_quote_draft()
         if not needs_page_refresh: st.session_state.pop("_quote_grid_refresh", None)   # lượt vẽ cả trang: đã mới, khỏi chạy lại
