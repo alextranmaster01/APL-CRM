@@ -386,10 +386,11 @@ def render(
                         raw_records.append(d)
                     st.session_state["_inv_kinfo"] = (kinfo["format"], len(raw_records))
                     if to_hist and any(to_float(d.get("po_unit_price_vnd")) > 0 for d in raw_records):
+                        from erp_quote_import_cost import history_import_cost_fields
                         st.session_state["_inv_hist_src"] = [{"customer": d.get("customer", ""), "date": d.get("po_date", "")[:10],
                                                               "quote_no": d.get("po_no", ""), "code": d.get("hev_code") or d.get("item_code", ""),
                                                               "name": d.get("item_name", ""), "specs": d.get("specs", ""), "qty": to_float(d.get("qty")) or 1.0,
-                                                              "unit_price": to_float(d.get("po_unit_price_vnd"))}
+                                                              "unit_price": to_float(d.get("po_unit_price_vnd")), **history_import_cost_fields(d)}
                                                              for d in raw_records if to_float(d.get("po_unit_price_vnd")) > 0]
 
                     if raw_records:
