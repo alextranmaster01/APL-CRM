@@ -624,6 +624,27 @@ def _render():
   color: #EAF2FB; background: rgba(47,155,255,.07); border: 1px solid rgba(130,170,255,.16); max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .q-chip i { font-style: normal; color: #8FA6C1; }
 .q-chip-w { border-color: rgba(255,181,71,.45); color: #FFB547; }
+
+/* Phone only: keep action groups reachable without horizontal page scrolling. */
+@media (max-width:600px) {
+  .st-key-q_focus_top { position:static !important; flex-wrap:wrap !important; width:100% !important; min-width:0 !important; }
+  .st-key-q_focus_top > div:has(> :is(.st-key-q_focus_l,.st-key-q_focus_mid,.st-key-q_focus_r)) {
+    flex:1 1 100% !important; width:100% !important; min-width:0 !important; max-width:100% !important; margin-left:0 !important;
+  }
+  .st-key-q_focus_top :is(.st-key-q_focus_l,.st-key-q_focus_mid,.st-key-q_focus_r,.st-key-q_focus_info,
+      .st-key-q_focus_actions,.st-key-q_focus_src,.q-chips) {
+    flex-wrap:wrap !important; width:auto !important; min-width:0 !important; max-width:100% !important;
+  }
+  .st-key-q_focus_l > div:has(> .st-key-q_focus_info),
+  .st-key-q_focus_info > div:has(> .st-key-q_focus_chips) {
+    flex:1 1 100% !important; width:100% !important; min-width:0 !important; max-width:100% !important;
+  }
+  .st-key-q_focus_top :is(.st-key-q_focus_mid,.st-key-q_focus_r) > div { min-width:0 !important; max-width:100% !important; }
+  .st-key-q_focus_mid { padding-left:0; border-left:none; }
+  .st-key-q_focus_src [data-testid="stRadio"] [role="radiogroup"] { flex-wrap:wrap !important; }
+  .st-key-q_focus_top :is(.stButton,[data-testid="stPopover"]) button { max-width:100% !important; }
+}
+
 .st-key-q_editor_settings_toggle button { background: transparent !important; }
 .st-key-q_focus_top [data-testid="stSegmentedControl"] button, .st-key-q_focus_top [data-testid="stButtonGroup"] button { padding: 0 11px !important; }
 .st-key-q_focus_src [data-testid="stRadio"] [role="radiogroup"] { gap: 2px !important; padding: 2px; border-radius: 9px; border: 1px solid rgba(130,170,255,.17); flex-wrap: nowrap !important; }
