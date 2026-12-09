@@ -14969,6 +14969,33 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
             import erp_ui_kit as UIK
             UIK.timeline(st, "Tiến độ 8 bước", UIK.flow_steps(_fs or []))
         with _pm:   # 22/11 Single-Task: 1 bảng tại 1 thời điểm (tab), thay cho 4 mục xổ xuống chồng nhau
+            if mode == "PO khách" and not selected[1] and chosen["source"] == "PO đã lưu" and can("see_cost") and can("see_price"):
+                from hashlib import sha256 as _recon_hash
+                import erp_po_internal_reconciliation as _poi
+
+                def _read_po_reconciliation():
+                    cus, po = chosen["customer"], chosen["number"]
+                    refs = sorted({safe_str(o.get("quote_ref")) for o in chosen["rows"]} - {""})
+                    logs = [r for ref in refs for r in quote_log_rows(ref, exact=True)]
+                    baseline = _poi.baseline(chosen["rows"], logs, hang_g_state)
+                    out = {"baseline": baseline}
+                    if baseline is None:
+                        return out
+                    invoices = chosen["payments"]
+                    pids = list({str(p["id"]) for p in invoices if p.get("id")})
+                    evidence = fetch_rows("crm_receipts", filters={"payment_id": pids}) if pids else []
+                    docs = fetch_rows("crm_documents", filters={"customer": cus, "po_no": po}) if invoices else []
+                    out["receipts"] = _poi.receipts(cus, po, baseline["entity"], invoices, evidence, docs)
+                    sup_numbers = sorted({safe_str(o.get("po_number")) for o in chosen["suppliers"]} - {""})
+                    if sup_numbers:
+                        sup_pos = fetch_rows("db_supplier_orders", filters={"po_number": sup_numbers})
+                        sup_pay = fetch_rows("crm_supplier_payments", filters={"supplier_po": sup_numbers})
+                        out["paid_ncc"] = _poi.paid_ncc(cus, po, sup_pos, sup_pay)
+                    return out
+
+                _recon_key = (_recon_hash(repr((CURRENT_USER.get("username"), chosen["key"])).encode()).hexdigest()[:18])
+                if _poi.render(st, _read_po_reconciliation, allowed=True, key="po_int_recon_" + _recon_key):
+                    return
             _n_ncc = len({safe_str(r.get('po_number')) for r in linked})
             _tlab = [f"Item · {len(chosen['rows'])}", f"PO NCC · {_n_ncc}", f"Hóa đơn · thu tiền · {len(_pays)}", "File & chứng từ"]
             _t_item, _t_ncc, _t_pay, _t_file = st.tabs(_tlab, default=_tlab[3] if done_mode else None)   # PO hoàn tất: mở sẵn file như trước
