@@ -53,6 +53,7 @@ def render(
     urgent_waiting,
     vn_now,
     drive_context=None,
+    entry_hub=None,
 ):
     state = st.session_state
     focus = state.get("_workflow_focus") or {}
@@ -65,14 +66,17 @@ def render(
               "documents" if focus.get("group") == "doc_review" else
               "payment_invoice" if focus.get("kind") == "payment" else None)
     route_focus(st, "docs_view_mode", focus, target)
+    has_hub = entry_hub is not None
     if state.pop("_ondemand_doc_find", False):
         state.pop("_dossier_selected", None)
+        if has_hub:
+            state["docs_view_mode"] = "lookup"
+    list_views = {"documents", "lookup", "recent"}
     mode = state.get("docs_view_mode")
-    if mode not in {"documents", "add", "admin", "invoice", "collect", "supplier_pay", "payment_invoice"} or (mode == "supplier_pay" and not supplier_access):
-        mode = "documents"
+    allowed = list_views | {"add", "admin", "invoice", "collect", "supplier_pay", "payment_invoice", "hub"}
+    if mode not in allowed or (mode == "supplier_pay" and not supplier_access) or (mode == "hub" and not has_hub):
+        mode = "hub" if has_hub else "documents"
 
-    title, action = st.columns([4, 1], vertical_alignment="center")
-    title.subheader("Hồ sơ chứng từ")
     def navigate(view, clear=False):
         if clear:
             state.pop("_dossier_selected", None)
@@ -80,17 +84,34 @@ def render(
         state.pop("_doc_dl", None)
         state.pop("_dossier_file", None)
         set_view(st, "docs_view_mode", view)
-    action.button("＋ Thêm chứng từ", key="dossier_add", type="primary", on_click=navigate,
-                  args=("add", mode != "documents"), width="stretch")
-    if mode == "documents":
-        with st.container(horizontal=True, gap="small"):
-            st.button("Xuất hóa đơn", key="dossier_invoice", on_click=navigate, args=("invoice",))
-            st.button("Thu khách", key="dossier_collect", on_click=navigate, args=("collect",))
-            if supplier_access:
-                st.button("Trả NCC", key="dossier_supplier", on_click=navigate, args=("supplier_pay",))
-    else:
-        st.button("← Về Hồ sơ chứng từ", key="dossier_home", on_click=navigate, args=("documents",))
+    if mode != "hub":
+        title, action = st.columns([4, 1], vertical_alignment="center")
+        title.subheader({
+            "documents": "Chứng từ theo PO", "lookup": "Tra cứu chứng từ",
+            "recent": "Gần đây", "payment_invoice": "Thanh toán",
+            "supplier_pay": "Trả NCC", "add": "Thêm chứng từ",
+        }.get(mode, "Hồ sơ chứng từ") if has_hub else "Hồ sơ chứng từ")
+        if not has_hub or mode in list_views:
+            action.button("＋ Thêm chứng từ", key="dossier_add", type="primary", on_click=navigate,
+                          args=("add", mode not in list_views), width="stretch")
+        if not has_hub and mode == "documents":
+            with st.container(horizontal=True, gap="small"):
+                st.button("Xuất hóa đơn", key="dossier_invoice", on_click=navigate, args=("invoice",))
+                st.button("Thu khách", key="dossier_collect", on_click=navigate, args=("collect",))
+                if supplier_access:
+                    st.button("Trả NCC", key="dossier_supplier", on_click=navigate, args=("supplier_pay",))
+        else:
+            pending_dossier = bool(state.get("_dossier_pending_focus"))
+            back = "documents" if not has_hub or pending_dossier else (
+                "payment_invoice" if mode in {"invoice", "collect"} else "hub"
+            )
+            st.button("← Về Hồ sơ chứng từ", key="dossier_home", on_click=navigate,
+                      args=(back, has_hub and not pending_dossier))
     if mode in {"payment_invoice", "invoice", "collect"}:
+        if has_hub and mode == "payment_invoice":
+            with st.container(horizontal=True, gap="small"):
+                st.button("Xuất hóa đơn", key="dossier_invoice", on_click=navigate, args=("invoice",))
+                st.button("Thu khách", key="dossier_collect", on_click=navigate, args=("collect",))
         render_payments(section=mode)
         return
     if mode == "supplier_pay":
@@ -131,6 +152,33 @@ def render(
             _, _, missing = po_doc_missing(p, e["docs"])
             return "Thiếu " + ", ".join(missing) if missing else ("Đủ chứng từ" if e["invoices"] else "Chờ xuất hóa đơn")
         return "Chưa có chứng từ" if not e["docs"] else "Có chứng từ"
+
+    recent_docs = sorted(
+        _live,
+        key=lambda row: (parse_date(row.get("doc_date")) or pd.Timestamp.min.date(), str(row.get("id"))),
+        reverse=True,
+    )[:5] if mode in {"hub", "recent"} else []
+    if mode == "hub":
+        pos = [e for e in entries if e["po"]]
+        missing = sum(stage(e).startswith(("Thiếu", "Chưa có")) for e in pos)
+        status = f"{len(_live)} chứng từ · {missing} PO thiếu"
+        if not _docs_ok:
+            status = "Chưa xác minh được danh sách chứng từ"
+        tiles = [
+            dict(id="documents", icon="📎", label="Chứng từ theo PO", hint="Biên bản giao hàng và hóa đơn",
+                 count=len(pos) if _docs_ok else None, warn=f"{missing} thiếu" if _docs_ok and missing else None),
+            dict(id="payment_invoice", icon="🧾", label="Thanh toán", hint="Xuất hóa đơn và ghi thu tiền", count=len(_pays)),
+            dict(id="lookup", icon="🗂", label="Tra cứu chứng từ", hint="Lọc, tải về và sửa chứng từ", count=len(_live) if _docs_ok else None),
+        ]
+        if supplier_access:
+            tiles.append(dict(id="supplier_pay", icon="🏭", label="Trả NCC", hint="Lịch trả, UNC và quỹ ngoại tệ"))
+        tiles.append(dict(id="recent", icon="🕒", label="Gần đây", hint="Chứng từ và hóa đơn mới nhất",
+                          count=len(recent_docs) if _docs_ok else None))
+        entry_hub("hoa_don", "HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & Chứng từ", sub=status,
+                  help="Tệp gốc lưu riêng tư trên Drive theo pháp nhân, năm, khách hàng và PO.",
+                  new=dict(label="Thêm chứng từ", on_click=navigate, args=("add", True)) if _docs_ok else None,
+                  tiles=[dict(tile, on_click=navigate, args=(tile["id"], True)) for tile in tiles])
+        return
 
     if mode == "add":
         k = state.get("_dossier_selected")
@@ -198,7 +246,7 @@ def render(
                         _render_links(st, urls)
         return
 
-    if mode == "documents":
+    if mode in list_views:
         pending_focus = state.pop("_dossier_pending_focus", None)
         if pending_focus:
             choices = [e for e in entries_by_po.get(po_key(pending_focus["po"]), ())
@@ -222,7 +270,15 @@ def render(
                 years = sorted(set().union(*(e["years"] for e in entries)), reverse=True) if entries else []
                 f_y = st.selectbox("Năm", [""] + years, key="doc_f_year", format_func=lambda v: v or "Tất cả năm", width=150)
                 only = st.toggle("Chỉ PO còn thiếu", key="dossier_missing")
-            rows = search_dossiers(entries, f_q, f_e, f_y)
+            base_entries = entries
+            if has_hub and mode == "documents":
+                base_entries = [e for e in base_entries if e["po"]]
+            elif mode == "recent":
+                rank = {str(row["id"]): i for i, row in enumerate(recent_docs) if row.get("id") is not None}
+                scored = [(min(scores), e) for e in base_entries
+                          if (scores := [rank[str(row["id"])] for row in e["docs"] if str(row.get("id")) in rank])]
+                base_entries = [e for _, e in sorted(scored, key=lambda item: item[0])]
+            rows = search_dossiers(base_entries, f_q, f_e, f_y)
             rows = [(e, stage(e)) for e in rows]
             if only:
                 rows = [(e, label) for e, label in rows if label.startswith("Thiếu") or label == "Chưa có chứng từ"]
@@ -270,7 +326,7 @@ def render(
                                       on_click=open_dossier, args=(e["key"],), width="stretch")
             st.button("⋯ Thùng rác & sao lưu", key="dossier_admin", on_click=navigate, args=("admin",))
             return
-        st.button("← Tất cả hồ sơ", key="dossier_all", on_click=navigate, args=("documents", True))
+        st.button("← Tất cả hồ sơ", key="dossier_all", on_click=navigate, args=(mode, True))
         st.subheader(selected["po"] or "Chứng từ chưa gắn PO")
         st.caption(f'{selected["customer"] or "Chưa rõ khách"} · {selected["entity"] or "Chưa rõ pháp nhân"} · {stage(selected)}')
         p = next(iter(selected["payments"]), {})
@@ -352,7 +408,7 @@ def render(
     if _recovery_locked_docs:
         note("Chứng từ thuộc bản chụp xoá PO/Reset được giữ riêng. Dùng Khôi phục từ backup để khôi phục toàn bộ; không khôi phục hay xoá hẳn riêng lẻ.")
     _docs_kept = [r for r in _docs if not is_true(r.get("purged"))]
-    if mode == "documents":
+    if mode in list_views:
         with st.expander("Sửa thông tin, tải nhiều tệp hoặc chuyển vào thùng rác", expanded=False):
             _ec = ["doc_type", "doc_no", "doc_date", "entity", "customer", "po_no", "amount", "note"]
             df_d = pd.DataFrame([{"id": r["id"], "pick": False, **{c: r.get(c) for c in _ec},
