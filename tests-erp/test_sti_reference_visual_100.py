@@ -262,6 +262,8 @@ CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_202
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
+    # Approved private read-only PO panel; exact Main renderer, not an exemption.
+    "987fe68a48dc039435f8570e07800697c4909ccc": ("render_po_register",),
     "2f914fb57c5334a474a666fddbe5cbbfcee8809f": ("render_delivery_batch_preview",),
     "674e778d9b7a1cb9a1601e64bfc7c56b232badd7": ("render_payments", "render_supplier_payments", "render_receipts"),
     "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
