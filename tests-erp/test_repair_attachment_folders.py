@@ -53,7 +53,10 @@ class MenuUI:
     def button(self,*a,**k): return self.click
     def info(self,*a): self.messages.extend(a)
     def caption(self,*a): pass
-    def link_button(self,label,url): self.links.append((label,url))
+    def container(self,*a,**k):
+        from contextlib import nullcontext
+        return nullcontext()
+    def link_button(self,label,url,**kwargs): self.links.append((label,url))
 
 def test_menu_no_drive_before_click_and_never_reuses_other_row_or_project_link():
     ui=MenuUI()
@@ -64,7 +67,12 @@ def test_menu_no_drive_before_click_and_never_reuses_other_row_or_project_link()
                       "PA":folder("PA","Photos"),"PP":folder("PP","Project docs")})
     a=dict(job_key="A",images=[dict(file_id="A")])
     render_attachment_menu(ui,ui,get,a,[dict(file_id="paper")])
-    assert not calls and all("/file/d/" in u for _,u in ui.links)
+    assert not calls
+    assert {u for _,u in ui.links} == {
+        "https://drive.google.com/file/d/A/view", "https://drive.google.com/file/d/paper/view",
+        "https://drive.google.com/uc?export=download&id=A",
+        "https://drive.google.com/uc?export=download&id=paper",
+    }
     ui.click=True
     render_attachment_menu(ui,ui,get,a,[dict(file_id="paper")])
     assert len(calls)==1 and {u.rsplit("/",1)[1] for _,u in ui.links if "/folders/" in u}=={"PA","PP"}
