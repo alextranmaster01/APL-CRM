@@ -101,9 +101,17 @@ def render(
                 if supplier_access:
                     st.button("Trả NCC", key="dossier_supplier", on_click=navigate, args=("supplier_pay",))
         else:
+            pending_dossier = bool(state.get("_dossier_pending_focus"))
+            back = "documents" if not has_hub or pending_dossier else (
+                "payment_invoice" if mode in {"invoice", "collect"} else "hub"
+            )
             st.button("← Về Hồ sơ chứng từ", key="dossier_home", on_click=navigate,
-                      args=("hub" if has_hub else "documents", True))
+                      args=(back, has_hub and not pending_dossier))
     if mode in {"payment_invoice", "invoice", "collect"}:
+        if has_hub and mode == "payment_invoice":
+            with st.container(horizontal=True, gap="small"):
+                st.button("Xuất hóa đơn", key="dossier_invoice", on_click=navigate, args=("invoice",))
+                st.button("Thu khách", key="dossier_collect", on_click=navigate, args=("collect",))
         render_payments(section=mode)
         return
     if mode == "supplier_pay":
