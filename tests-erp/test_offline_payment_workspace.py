@@ -11,7 +11,7 @@ def test_payment_workspace_selects_only_active_read_only_section():
                     and any(isinstance(v, ast.Compare) and isinstance(v.left, ast.Name) and v.left.id == "section"
                             and any(isinstance(c, ast.Constant) and c.value == "payment_invoice" for c in v.comparators)
                             for v in n.test.values))
-    parameters = ast.arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], defaults=[])
+    parameters = ast.arguments(posonlyargs=[], args=[ast.arg(arg='section'), ast.arg(arg='one')], kwonlyargs=[], kw_defaults=[], defaults=[])
     # The actual block is exercised with only the functions it should use.
     wrap = ast.FunctionDef(name="route", args=parameters, decorator_list=[], body=[selected], returns=None, type_comment=None)
     code = compile(ast.fix_missing_locations(ast.Module(body=[wrap], type_ignores=[])), "<payment workspace>", "exec")
@@ -30,5 +30,5 @@ def test_payment_workspace_selects_only_active_read_only_section():
                    render_aging=lambda *args:seen.append("aging"), render_receipts=lambda *args:seen.append("rcp"),
                    render_urgent_wait=lambda *args:seen.append("urg"), render_paid_done=lambda *args:seen.append("done"))
         exec(code,env)
-        env["route"]()
+        env["route"]("payment_invoice", False)
         assert seen == [mode]
