@@ -2768,6 +2768,10 @@ def _render():
             total = subtotal + round(subtotal * tax / 100)
             st.caption(f"{len(st.session_state.quote_df)} hạng mục · Tổng {'gồm VAT ' if tax else ''}{local_fmt_vnd(total)} VND")
             sync_quote_drafts()
+            if not is_service and can("see_cost") and can("see_price"):
+                from erp_quote_internal_profit import render as render_internal_quote_profit
+                render_internal_quote_profit(st, lambda: st.session_state.quote_df.to_dict("records"), grid_params,
+                                             allowed=True, is_active=quote_row_active)
 
         save_quote_draft()
         if not needs_page_refresh: st.session_state.pop("_quote_grid_refresh", None)   # lượt vẽ cả trang: đã mới, khỏi chạy lại
