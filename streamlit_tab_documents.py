@@ -222,9 +222,12 @@ def render(
                     state["_dossier_file_view_rev"] = rev + 1
                 def choose_file():
                     sel = state.get(key, {}).get("selection", {})
-                    where = sel.get("rows", [])
-                    if where and isinstance(where[0], int) and 0 <= where[0] < len(ids):
-                        select_file(ids[where[0]])
+                    where, cells = sel.get("rows", []), sel.get("cells", [])
+                    cell = cells[0] if cells else None
+                    idx = (where[0] if where else cell[0] if isinstance(cell, (tuple, list))
+                           else cell.get("row") if isinstance(cell, dict) else None)
+                    if isinstance(idx, int) and 0 <= idx < len(ids):
+                        select_file(ids[idx])
                 st.dataframe(pd.DataFrame([{
                     "Loại chứng từ": safe_str(r.get("doc_type")),
                     "Số chứng từ": safe_str(r.get("doc_no")),
@@ -234,7 +237,7 @@ def render(
                     "Pháp nhân": safe_str(r.get("entity")),
                     "Tệp": safe_str(r.get("file_name")),
                 } for r in shown]), hide_index=True, width="stretch", height="content", row_height=32,
-                    key=key, on_select=choose_file, selection_mode="single-row")
+                    key=key, on_select=choose_file, selection_mode=["single-row", "single-cell"])
                 with st.expander("Mở chứng từ bằng nút (bàn phím / trợ năng)", expanded=False):
                     for r, file_id in zip(shown, ids):
                         st.button("Mở tệp · " + safe_str(r.get("file_name")), key=f"doc_file_open_{mode}_{file_id}",
