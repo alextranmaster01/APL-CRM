@@ -7,21 +7,24 @@ GUTTER_PX = 18
 def grid_with_scrollbar_room(data, options):
     """Account for the scrollbar band without adding an empty data row."""
     original = data if hasattr(data, "columns") else getattr(data, "data", data)
-    cols = list(getattr(original, "columns", ()))
+    cols = list(original) if isinstance(original, dict) else list(getattr(original, "columns", ()))
     shape = getattr(original, "shape", ())
     if not cols and isinstance(original, (list, tuple)) and original:
         if isinstance(original[0], dict):
             cols = list(original[0])
     config = options.get("column_config") or {}
     if cols:
-        cols = [c for c in (options.get("column_order") or cols) if config.get(c, True) is not None]
+        order = options.get("column_order")
+        cols = [c for c in (cols if order is None else order) if config.get(c, True) is not None]
     ncols = len(cols) if cols or hasattr(original, "columns") else (shape[1] if len(shape) > 1 else 0)
     try:
-        nrows = len(original)
+        nrows = max((len(v) if hasattr(v, "__len__") and not isinstance(v, (str, bytes)) else 1
+                     for v in original.values()), default=0) if isinstance(original, dict) else len(original)
     except TypeError:
         return options
     height = options.get("height", "auto")
-    if not nrows or not ncols or height == "stretch":
+    dynamic = options.get("num_rows") == "dynamic"
+    if (not nrows and not dynamic) or not ncols or height == "stretch":
         return options
     if ncols == 1:
         cfg = config.get(cols[0], {}) if cols else {}
@@ -38,7 +41,7 @@ def grid_with_scrollbar_room(data, options):
         row_height = options.get("row_height") or 32
         if not isinstance(row_height, int) or row_height <= 0:
             return options
-        count = nrows + int(options.get("num_rows") == "dynamic")
+        count = nrows + int(dynamic)
         base = min(720, 32 + row_height * count)
     else:
         return options
