@@ -8147,7 +8147,7 @@ def rfq_auto_header(fobj, customers, cust_name="", quote_no="", entity=""):
                 if c: out["customer"] = c; break
         except Exception: pass
     if not safe_str(quote_no).strip() and entity:
-        stem = re.sub(r"\.(xlsx|xlsm|xls|csv|pdf)$", "", name, flags=re.I)
+        stem = re.sub(r"\.(xlsx|xlsm|xls|csv|pdf|docx?)$", "", name, flags=re.I)
         stem = re.sub(r"^(QT|RFQ|QUOTE|QUOTATION|BG)[-_ ]+", "", stem, flags=re.I)
         stem = re.sub(r"[-_ ]*\d{6,}$", "", stem).strip(" -_") or "BG"
         out["quote_no"] = entity_quote_no(entity, stem[:40])

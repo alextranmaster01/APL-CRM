@@ -2076,7 +2076,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     _q_rfq_open = (not manual_source) and bool(st.session_state.get("q_rfq_open", not _q_rfq_has_rows))
     if not manual_source:
         _q_top_src.button("📎 Upload RFQ" if not _q_rfq_open else "▴ Thu gọn RFQ", key="q_rfq_toggle",
-                          help="Mở lại ô tải file RFQ (Excel / CSV / PDF / Ảnh)" if not _q_rfq_open else "Ẩn ô tải RFQ cho bảng rộng chỗ",
+                          help="Mở lại ô tải file RFQ (Excel / CSV / PDF / Word / Ảnh)" if not _q_rfq_open else "Ẩn ô tải RFQ cho bảng rộng chỗ",
                           on_click=lambda v=not _q_rfq_open: st.session_state.__setitem__("q_rfq_open", v))
     if _q_rfq_open:
         cf2 = st.container(key="q_rfq_box")   # 20/11 (duyệt): chế độ Import -> ô tải RFQ hiện thẳng, không giấu trong menu
@@ -2085,7 +2085,8 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         def _remember_rfq():
             _q_shadow["rfq_upload"] = (_rfq_key, st.session_state.get(_rfq_key))
 
-        rfq = cf2.file_uploader("Upload RFQ (Excel / CSV / PDF / Ảnh)", type=["xlsx", "xls", "csv", "pdf", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
+        rfq = cf2.file_uploader("Upload RFQ (Excel / CSV / PDF / Word / Ảnh)",
+                                type=["xlsx", "xls", "csv", "pdf", "docx", "doc", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
                                 key=_rfq_key, on_change=_remember_rfq)
         if rfq is not None:
             _q_shadow["rfq_upload"] = (_rfq_key, rfq)
