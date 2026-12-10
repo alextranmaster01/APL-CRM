@@ -1358,9 +1358,23 @@ def notify(text, level="warn", key=None):
     lst[key or text] = {"text": text, "level": level}
 
 def search_clear(*keys):
-    """✕ trên chip lọc: bỏ chữ ở ô lọc của tab + ô 🔍 chung."""
-    for k in keys: st.session_state[k] = ""
-    st.session_state["gsearch"] = ""
+    """Cancel search, clear mirrored filters and restore the navigation that preceded it."""
+    state = st.session_state
+    for k in keys: state[k] = ""
+    state["gsearch"] = ""
+    _gsearch_go()
+    origin = state.pop("_gsearch_origin", None)
+    if origin:
+        page, saved = origin
+        for k, (present, value) in saved.items():
+            if present:
+                state[k] = value
+            else:
+                state.pop(k, None)
+        if state.get("main_nav") != page and page in globals().get("NAV_PAGES", ()):
+            state["_pending_nav"] = page
+    state.pop("_gs_record", None)
+    state.pop("_po_open", None)
 
 OPEN_NEW_W = 420
 def open_or_new(key, placeholder):
@@ -11081,7 +11095,28 @@ def _gsearch_go():
     q = safe_str(st.session_state.get("gsearch"))
     st.session_state["_gsearch_page"] = st.session_state.get("main_nav")
     st.session_state["_gsearch_revision"] = st.session_state.get("_gsearch_revision", 0) + 1
-    for k in (st.session_state.get("_page_search_keys") or {}).get(st.session_state.get("main_nav"), {}): st.session_state[k] = q
+    page = st.session_state.get("main_nav")
+    registered = st.session_state.get("_page_search_keys") or {}
+    if q:
+        if "_gsearch_origin" not in st.session_state:
+            # Search navigation can open a new view, but never snapshot drafts or business data.
+            nav_keys = ("quote_view_mode", "quote_editor_back", "_panel_q", "_q_open_draft", "qh_sel", "_qh_sel_seen",
+                        "qh_cust", "qh_year", "qh_month", "_qh_autoload", "po_view_mode", "hub_po", "_po_mode_next",
+                        "tracking_view_mode", "hub_tracking", "_po_tracking_number", "_po_tracking_customer",
+                        "_prj_list_next", "projects_view_mode", "hub_prj", "_repair_list_next", "repair_view_mode",
+                        "hub_repair", "hub_hoa_don", "docs_view_mode", "_ondemand_doc_find", "ondemand_doc_section",
+                        "ondemand_stock_open", "_inv_workflow", "hub_kho", "master_view_mode", "hub_md",
+                        "ondemand_users_view", "hub_today", "hub_dash", "hub_chi_phi")
+            st.session_state["_gsearch_origin"] = (
+                page, {k: (k in st.session_state, st.session_state.get(k)) for k in nav_keys})
+        for k in registered.get(page, {}): st.session_state[k] = q
+    else:
+        for keys in registered.values():
+            for k in keys: st.session_state[k] = ""
+        st.session_state.pop("_gs_mode", None)
+        st.session_state.pop("_gs_auto", None)
+    if q and page == "Người dùng" and st.session_state.get("ondemand_users_view", "hub") == "hub":
+        st.session_state["ondemand_users_view"] = "accounts"
 
 GS_TARGET = {"cust": ("Quản lý PO", "_po_kw_next"), "item": ("Kho hàng", "search_pur"), "serial": ("Giao nhận & sửa chữa", "repair_search")}
 def _gs_pick(kind, val):
@@ -11100,9 +11135,12 @@ def _gs_pick(kind, val):
 
 def _gs_business_hits(q):
     from erp_global_search import search
+    from erp_search_detail import linked_quote_pos
     scoped = CURRENT_USER["role"] == "Sales" and bool(MY_CUSTOMERS)
     shared = {"crm_items", "crm_item_aliases", "crm_suppliers", "crm_import_data", "crm_misa_stock"}
     def visible(table, row):
+        if table in {"crm_repair_projects", "crm_repair_jobs"} and is_true(row.get("archived")):
+            return False
         if not scoped: return True
         customer = safe_str(row.get("customer") or row.get("customer_name") or row.get("partner"))
         if table == "crm_customers": customer = safe_str(row.get("short_name"))
@@ -11110,14 +11148,22 @@ def _gs_business_hits(q):
         if table in shared: return True
         # Customer-less rows cannot safely be attributed by a potentially reused PO.
         return False
-    return search(q, fetch_all_rows, NAV_PAGES, visible=visible, pay_supplier=can("pay_supplier"))
+    page = st.session_state.get("main_nav") or ""
+    scope = "Issue" if page == "Việc hôm nay" and st.session_state.get("hub_today") == "issue" else page
+    prices = {"see_price": can("see_price"), "see_cost": can("see_cost")}
+    hits = search(q, fetch_all_rows, NAV_PAGES, scope=scope, visible=visible, pay_supplier=can("pay_supplier"), **prices)
+    if scope == "Báo giá" and "Quản lý PO" in NAV_PAGES:
+        linked = linked_quote_pos(q, hits.get("Báo giá", ()), fetch_rows, visible, **prices)
+        if linked:
+            hits["PO gắn đúng báo giá"] = linked
+    return hits
 
 
 def _gs_open_record(hit):
     page, row = hit["page"], hit["row"]
     # Open the result using its own identifier, even when found via an alias.
     query = next((safe_str(row.get(f)) for f in
-                  ("quote_no", "po_number", "po_no", "sku", "item_code", "alias_code", "serial_no", "project_code")
+                  ("quote_no", "po_number", "po_no", "sku", "item_code", "alias_code", "serial_no", "project_code", "project_key")
                   if safe_str(row.get(f))), hit["query"])
     st.session_state["gsearch"] = query
     st.session_state["_gsearch_page"] = page
@@ -11195,33 +11241,9 @@ def gsearch_record_dialog(hit):
 
 
 def gsearch_hits(q, per=6):
-    """Kết quả mọi nguồn được cấp quyền, dùng cache phân trang của fetch_all_rows."""
-    Q, out = norm_key(q), {}
-    if not Q: return out
-    gs = _gs_groups(); allowed = {po_key(g["number"]) for g in gs}
-    U = safe_str(q).upper()
-    po = [g for g in gs if Q in norm_key(g["number"])][:per] or global_search(q)[:per]
-    out["📄 PO khách"] = [(f"{g['number']} · {g['customer']}", "po", g["number"]) for g in po]
-    out["🏭 PO NCC"] = list({po_key(r.get("po_number")): (f"{safe_str(r.get('po_number'))} · {safe_str(r.get('supplier'))} (PO khách {safe_str(r.get('customer_po'))})", "po", safe_str(r.get("po_number")))
-                             for r in fetch_rows("db_supplier_orders", ("po_number", "supplier", "customer_po")) if Q in norm_key(r.get("po_number")) and po_key(r.get("customer_po")) in allowed}.values())[:per]
-    out["🧾 Hóa đơn"] = [(f"HĐ {safe_str(p.get('invoice_no'))} · PO {safe_str(p.get('po_no'))}", "po", safe_str(p.get("invoice_no")))
-                        for p in fetch_rows("crm_payments", ("po_no", "invoice_no")) if Q in norm_key(p.get("invoice_no")) and po_key(p.get("po_no")) in allowed][:per]
-    if "Quản lý PO" in NAV_PAGES:
-        cs = sorted({safe_str(g["customer"]) for g in gs if Q in norm_key(g["customer"])})
-        out["👤 Khách"] = [(f"{c} · xem PO", "cust", c) for c in cs[:per]]
-    if "Kho hàng" in NAV_PAGES:
-        its = {}
-        for r in fetch_all_rows("crm_purchases"):
-            if Q in norm_key(r.get("item_code")) or Q in norm_key(r.get("item_name")):
-                its.setdefault(safe_str(r.get("item_code")) or safe_str(r.get("item_name")), safe_str(r.get("item_name")))
-                if len(its) >= per: break
-        out["📦 Mã hàng"] = [(f"{c} · {n}"[:70], "item", c) for c, n in its.items()]
-    if "Giao nhận & sửa chữa" in NAV_PAGES:
-        out["🔧 Serial / phiếu"] = [(f"{safe_str(r.get('serial_no')) or safe_str(r.get('job_key'))} · {safe_str(r.get('item_name'))} · {safe_str(r.get('customer'))}"[:70], "serial", safe_str(r.get("serial_no")) or safe_str(r.get("job_key")))
-                                   for r in fetch_all_rows("crm_repair_jobs") if not r.get("archived") and (Q in norm_key(r.get("serial_no")) or Q in norm_key(r.get("job_key")))][:per]
-    for label, records in _gs_business_hits(q).items():
-        out[f"🔎 {label}"] = [(h["label"], "record", h) for h in records]
-    return {k: v for k, v in out.items() if v}
+    """The header reads only authorized sources for the current tab."""
+    return {f"🔎 {label}": [(h["label"], "record", h) for h in records]
+            for label, records in _gs_business_hits(q).items() if records}
 
 ITEM_CODE_JUNK = {"", "na", "none", "null", "nan", "0"}
 def item_trade_history(q, groups, purchases=(), pick=None):
@@ -11352,10 +11374,9 @@ def gs_mode(nav, q, prev):
     """A/B: đang xem DANH SÁCH lọc được của tab (lượt trước có search_box) -> 'tab' (🔍 chỉ lọc tab + 1 dòng chỗ khác);
     còn lại (trang chính tab, đang mở 1 hồ sơ/báo giá…) -> 'full' (CHỈ hiện kết quả tìm, ẩn phần đang mở; ✕/Esc quay lại). Giữ nguyên tới khi đổi chữ/trang."""
     m = st.session_state.get("_gs_mode")
-    if m and tuple(m[:2]) == (nav, q): return m[2]
-    mode = "tab" if any(p == nav for p, _ in prev) else "full"
-    st.session_state["_gs_mode"] = (nav, q, mode)
-    return mode
+    if m and tuple(m[:2]) == (nav, q) and m[2] == "open":
+        return "open"
+    return "tab" if nav == "Người dùng" else "full"
 
 def render_gsearch_results(q, mode="full"):
     """Trả True khi màn chỉ hiện kết quả tìm (B) -> phần trang bên dưới không vẽ."""
@@ -11364,34 +11385,31 @@ def render_gsearch_results(q, mode="full"):
     if not q: return False
     nav = st.session_state.get("main_nav")
     keys = tuple((st.session_state.get("_page_search_keys") or {}).get(nav, {}))
-    exact, groups = SV.build(q, gsearch_hits(q))
-    if mode == "open":   # đang xem 1 kết quả vừa mở: chỉ 1 nút nhỏ quay lại danh sách kết quả
+    if mode == "open":
         st.button(f"← Kết quả tìm “{q[:30]}”", key="gs_back_full", on_click=lambda: st.session_state.update(_gs_mode=(nav, q, "full")))
         return False
-    if mode == "tab":
-        other = SV.other_pages(groups, nav)
-        with st.container(key="gs_tab_line", horizontal=True, vertical_alignment="center", gap="small"):
-            st.caption(f"🔍 Đang lọc tab theo “{_esc(q[:40])}”" + (" · có ở:" if other else " · không có ở trang khác"))
-            for p, ts in other.items():
-                n = sum(c for _, c in ts)
-                st.button(f"{NAV_LABELS.get(p, p)} · {n}", key=f"gs_other_{p}", help=", ".join(f"{t} {c}" for t, c in ts),
-                          on_click=gs_show_list, args=(p, q, ts[0][0]))
-            st.button("🔎 Toàn hệ thống", key="gs_go_full", on_click=lambda: st.session_state.update(_gs_mode=(nav, q, "full")))
+    if mode == "tab" and nav == "Người dùng":
         return False
+    from erp_search_detail import matched_details
+    hits = gsearch_hits(q)
+    detail_rows, detail_entries = matched_details(hits)
+    exact, groups = SV.build(q, hits)
     with st.container(border=True, key="global_search_results"):
-        title, clear = st.columns([5, 1], vertical_alignment="center")
-        title.html(f'<h3 style="margin:0;padding:0 0 6px;line-height:1.4;white-space:normal;overflow-wrap:anywhere">Kết quả tìm: {_esc(q)}</h3>')
-        clear.button("✕ Xóa tìm", key="gs_table_clear", on_click=search_clear, args=keys, shortcut="Esc", help="Quay lại màn đang làm (phím Esc)")
+        st.html(f'<h3 style="margin:0;padding:0 0 6px;line-height:1.4;white-space:normal;overflow-wrap:anywhere">Kết quả tìm: {_esc(q)}</h3>')
+        if detail_rows:
+            df = pd.DataFrame(detail_rows)
+            order = ["Mã item", "Tên item", "Quy cách", "Giá mua (VND)", "Giá mua (RMB)", "Giá bán (VND)",
+                     "PO khách", "PO NCC", "NCC", "Báo giá", "Khách hàng", "Nguồn"]
+            cols = [c for c in order if c in df and (df[c].notna() & df[c].ne("")).any()]
+            cfg = {c: st.column_config.NumberColumn(format="localized") for c in cols if c.startswith("Giá ")}
+            k = "gs_item_detail_" + hashlib.sha1(repr((q, detail_entries)).encode()).hexdigest()[:12]
+            st.dataframe(df[cols], hide_index=True, width="stretch", selection_mode=ROW_PICK, _crm_fit=True,
+                         column_config=cfg, key=k, on_select=lambda: _gs_table_pick(k, detail_entries))
+            return True
         if exact:
-            st.markdown("**🎯 Khớp chính xác**")
             with st.container(horizontal=True, gap="small"):
                 for i, (label, kind, value) in enumerate(exact[:6]):
                     st.button(f"Mở {label[:60]}", key=f"gs_exact_{i}", type="primary", on_click=_gs_pick, args=(kind, value))
-            if len(exact) == 1 and st.session_state.get("_gs_auto") != q:   # đúng 1 bản ghi khớp số/mã -> mở luôn
-                st.session_state["_gs_auto"] = q
-                if exact[0][1] in ("po", "record"): _gs_pick(exact[0][1], exact[0][2])
-        with st.expander("📦 Item & lịch sử giá", expanded=not exact):
-            if not render_item_history(q): st.caption("Không có item khớp.")
         if not groups and not exact: st.caption("Không tìm thấy dữ liệu phù hợp trong phạm vi tài khoản được xem.")
         # 04/12 anh Alex: 1 cột dọc theo luồng (thứ tự SV.TYPES), tiêu đề + nút cùng 1 hàng, bảng vừa số dòng, ẩn cột trống, gộp dòng trùng
         for i, (t, page, n, top) in enumerate(groups):
@@ -11409,9 +11427,40 @@ def render_gsearch_results(q, mode="full"):
 def render_gsearch():
     """One shared search input; results are rendered below the header as tables."""
     q = safe_str(st.session_state.get("gsearch"))
+    nav = st.session_state.get("main_nav") or ""
+    scope_label = "Toàn hệ thống (theo quyền)" if nav == "Kho hàng" else NAV_LABELS.get(nav, nav)
     with st.popover(f"🔍 {q[:14]}" if q else "🔍"):
-        st.text_input("Tìm", key="gsearch", placeholder="Tên, item, specs, code, PO, khách, serial…", label_visibility="collapsed", on_change=_gsearch_go)
-        if q: ihint(st, "Kết quả dạng bảng ở bên dưới thanh đầu trang.")
+        st.caption(f"Phạm vi: {scope_label}")
+        st.text_input("Tìm", key="gsearch", placeholder=f"Tìm trong {scope_label}…", label_visibility="collapsed", on_change=_gsearch_go)
+    if q:
+        keys = tuple((st.session_state.get("_page_search_keys") or {}).get(nav, {}))
+        st.button("✕ Xóa tìm", key="gs_header_clear", on_click=search_clear, args=keys,
+                  help="Hủy tìm kiếm và quay lại màn trước (Esc)", width="content")
+    import streamlit.components.v1 as components
+    components.html(r"""<script>
+    const d = window.parent.document;
+    if (!d.getElementById('crm-search-escape')) {
+        const script = d.createElement('script');
+        script.id = 'crm-search-escape';
+        script.textContent = `window.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return;
+            const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+            const cancel = document.querySelector('.st-key-gs_header_clear button');
+            if (!visible(cancel) || cancel.disabled) return;
+            const search = document.querySelector('.st-key-gsearch');
+            const searchOverlay = search?.closest('[data-testid="stPopoverBody"], [data-baseweb="popover"]');
+            const overlays = [...document.querySelectorAll('[data-testid="stPopoverBody"], [role="dialog"], [role="listbox"], [data-baseweb="popover"], .apl-q-open, .q-review-on')];
+            if (overlays.some(el => visible(el) && (el.matches('.apl-q-open, .q-review-on') ||
+                     (!el.contains(search) && !searchOverlay?.contains(el))))) return;
+            if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]') && !search?.contains(event.target)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (visible(searchOverlay)) document.querySelector('.st-key-crm_hdr_tools [data-testid="stPopoverButton"]')?.click();
+            cancel.click();
+        }, true);`;
+        d.head.appendChild(script);
+    }
+    </script>""", height=0)
 # UX 06/11: thanh "Việc cần làm" – vào từ cảnh báo chỉ thấy 1 việc + 3 bước, không nhiễu
 FOCUS_STEPS = {
     "tracking": ("Trang Tracking › tab 📦 THEO DÕI", ["Tìm số PO ở ô lọc", "Đổi trạng thái / ETA (Delivered cần ảnh)", "Bấm Lưu"]),
@@ -15014,6 +15063,8 @@ if st.session_state.get("_v4_last_page") != _nav:
     st.session_state["_v4_menu_open"] = False
     st.session_state["_v4_last_page"] = _nav
 _gsearch_cancel_on_page_change(st.session_state, _nav)
+from erp_expenses import _esc_hook
+_esc_hook(st)
 # R1: top navigation and native sidebar are sufficient; remove redundant hamburger.
 _menu_open = False
 st.session_state["_v4_menu_open"] = False

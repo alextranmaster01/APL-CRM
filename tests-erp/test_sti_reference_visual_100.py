@@ -258,12 +258,20 @@ DATA_CHANGES_20261106 -= {"render_payments", "render_supplier_payments", "render
 DATA_CHANGES_20261106 -= {"render_delivery_batch_preview"}
 # The approved PO renderer now uses the exact pinned reference below.
 DATA_CHANGES_20261106.discard("render_po_register")
+# Search parity: verify the exact functions used by the already reviewed Staging.
+# Do not exempt them from the all-function comparison.
+SCOPED_SEARCH_FUNCTIONS = (
+    "search_clear", "_gsearch_go", "_gs_business_hits", "_gs_open_record",
+    "gsearch_hits", "gs_mode", "render_gsearch_results", "render_gsearch",
+)
+DATA_CHANGES_20261106.difference_update(SCOPED_SEARCH_FUNCTIONS)
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
 
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
+    "09b6547e2068d63bdf020d0a9e9a7c119a1474e0": SCOPED_SEARCH_FUNCTIONS,
     # Exact approved tab-switch search helper; retain the all-function guard.
     "274af4f89e08e293579c65096211a179a897bb36": ("_gsearch_cancel_on_page_change",),
     # Approved private read-only PO panel; exact Main renderer, not an exemption.

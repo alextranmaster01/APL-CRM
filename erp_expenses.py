@@ -571,16 +571,30 @@ def _picked(st, pd, df, key, money_cols, hint, cfg=None, style=None, back=False)
     return cur
 
 def _esc_hook(st):
-    """Phím Esc = bấm nút "Bỏ chọn" cuối cùng đang hiện (bảng con trong cùng). Gắn 1 lần vào trang, không gọi DB."""
+    """Esc dùng cùng nút quay lại của màn hiện tại, ưu tiên nút chi tiết."""
     import streamlit.components.v1 as components
-    # Script chạy trong trang chính (không phải iframe) để vẫn sống khi iframe bị bỏ ở lần vẽ sau.
-    components.html("""<script>const w = window.parent; if (!w.__crmEsc) { w.__crmEsc = 1; const s = w.document.createElement('script');
-      s.textContent = "document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; " +
-        "if (document.querySelector('[data-testid=stPopoverBody],[role=dialog],[data-baseweb=popover]')) return; " +   // 22/11: Esc đang đóng menu ⋯ / hộp chọn thì KHÔNG quay lại danh sách
-        "const t = document.activeElement; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return; " +
-        "const b = [...document.querySelectorAll('button')].filter(x => x.innerText.includes('(Esc)') && x.offsetParent); " +
-        "if (b.length) b[b.length - 1].click(); }, true);";
-      w.document.head.appendChild(s); }</script>""", height=0)
+    components.html(r"""<script>
+    const w = window.parent, d = w.document;
+    if (!w.__crmEsc) {
+        w.__crmEsc = true;
+        d.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return;
+            const visible = el => el.getClientRects().length && w.getComputedStyle(el).visibility === 'visible';
+            const overlays = '[data-testid="stPopoverBody"], [role="dialog"], [role="listbox"], [data-baseweb="popover"], .apl-q-open, .q-review-on';
+            if ([...d.querySelectorAll(overlays)].some(visible)) return;
+            if (d.activeElement?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')) return;
+            const buttons = [...d.querySelectorAll('[data-testid="stMain"] button')]
+                .filter(button => !button.disabled && visible(button));
+            const detail = buttons.filter(button => button.closest('[class*="st-key-pickv_"], [class*="__esc"], .st-key-prj_create_back, .st-key-close_panel_inv')
+                || /^(?:(?:←|✖).*\(Esc\)|← (?:Quay lại danh sách|Về tổng quan))/.test(button.textContent.trim()));
+            const back = detail.at(-1) || buttons.find(button => /^←/.test(button.textContent.trim()));
+            if (!back) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            back.click();
+        }, true);
+    }
+    </script>""", height=0)
 
 def _extra_by(expenses, year):
     """Chi bổ sung theo cấp: {(khách, PO): tiền}, {khách: tiền}, [dòng chung công ty]. Không gọi DB."""
