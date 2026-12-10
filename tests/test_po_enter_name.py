@@ -30,6 +30,10 @@ st.toggle('Change editor width', key='change_width')
 st.toggle('Switch PO', key='switch_po')
 st.session_state.po_no_input = 'QA-B' if st.session_state.switch_po else 'QA-A'
 df_show = st.session_state.po_main_df.copy()
+# Change the rendered frame as well as the width so the native widget
+# re-registers even in suites that stub column configuration.
+if st.session_state.change_width:
+    df_show["Layout fixture"] = "second render"
 col_cfg = {CUSTOMS_EN_COL: st.column_config.TextColumn(width=250 if st.session_state.change_width else 180)}
 g_end = g_buy = g_tax = g_vat = g_mgmt = g_pay = 0
 native = st.data_editor

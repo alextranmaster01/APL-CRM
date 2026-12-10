@@ -1101,7 +1101,11 @@ def _render():
                                      key=_po_grid_key, on_change=_capture_po_grid)
         _po_pending_edit = st.session_state.pop("_po_pending_grid_edit", None)
         _po_grid_replayed = False
-        if _po_pending_edit and _po_pending_edit[0] == _po_grid_context:
+        if _po_pending_edit and _po_pending_edit[0] != _po_grid_context:
+            # Reject an edit submitted against a different PO or row order,
+            # even if Streamlit happens to reuse the native widget ID.
+            edited_po = df_show
+        elif _po_pending_edit:
             _po_grid_delta, _po_previous_writable = _po_pending_edit[1:]
             # On an unchanged widget the native result already includes the edit.
             if not (st.session_state.get(_po_grid_key) or {}).get("edited_rows"):
