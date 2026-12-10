@@ -1,7 +1,7 @@
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import route_focus, set_view
-from erp_document_dossier import (build_dossiers, dossier_key, document_folder_members, document_positions,
-                                  folder_url, resolve_document_entity, search_dossiers)
+from erp_document_dossier import (build_dossiers, dossier_key, document_positions, folder_url,
+                                  resolve_document_entity, search_dossiers, verified_document_folder)
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -172,7 +172,7 @@ def render(
         tiles.append(dict(id="recent", icon="🕒", label="Gần đây", hint="Chứng từ và hóa đơn mới nhất",
                           count=len(recent_docs) if _docs_ok else None))
         entry_hub("hoa_don", "HOÁ ĐƠN · CHỨNG TỪ", "Hóa đơn & Chứng từ", sub=status,
-                  help="Tệp gốc lưu riêng tư trên Drive theo pháp nhân, năm, khách hàng và PO.",
+                  help="Tệp gốc lưu riêng tư trên Drive theo pháp nhân, năm/tháng chứng từ, khách hàng và PO.",
                   new=dict(label="Thêm chứng từ", on_click=navigate, args=("add", True)) if _docs_ok else None,
                   tiles=[dict(tile, on_click=navigate, args=(tile["id"], True)) for tile in tiles])
         return
@@ -280,7 +280,8 @@ def render(
             a1, a2, a3 = grid_row(n=3)
             n_type = a1.selectbox("Loại chứng từ *", list(DOC_TYPES))
             n_no = a2.text_input("Số chứng từ / số hoá đơn", help="Hoá đơn: bỏ trống -> lấy số HĐ đã nhập ở Hóa đơn & Chứng từ › Thanh toán của PO")
-            n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY")
+            n_date = a3.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY",
+                                   help="Thư mục Drive dùng năm/tháng của ngày này, không dùng ngày tải tệp.")
             b1, b2, b3 = grid_row(n=3)
             fixed_entity = po_context["entity"] if po_context and po_context["entity"] in ENTITIES else ""
             n_ent = b1.selectbox("Pháp nhân *", [""] + ENTITIES, index=([""] + ENTITIES).index(fixed_entity), disabled=bool(fixed_entity))
@@ -302,7 +303,7 @@ def render(
                 exact = by_key.get(dossier_key(n_po, cus, n_ent))
                 invoices = exact["invoices"] if exact else set()
                 no = n_no.strip() or (next(iter(invoices)) if n_type == "Hóa đơn GTGT" and len(invoices) == 1 else "")
-                miss = [x for x, v in (("file", n_files), ("pháp nhân", n_ent), ("khách hàng", cus)) if not v]
+                miss = [x for x, v in (("file", n_files), ("ngày chứng từ", n_date), ("pháp nhân", n_ent), ("khách hàng", cus)) if not v]
                 if n_type == "Hóa đơn GTGT" and not no: miss.append("số hoá đơn")
                 if miss: st.error("Thiếu: " + ", ".join(miss) + ". Chưa lưu gì.")
                 elif len(positions := document_positions({"po_no": n_po})) > 1:
@@ -420,16 +421,18 @@ def render(
             if need:
                 with st.expander("Bổ sung chứng từ còn thiếu cho PO này", expanded=True):
                     with st.form("f_dossier_missing_add", clear_on_submit=True):
-                        c1, c2 = st.columns([1, 2])
+                        c1, c2, c3 = st.columns([1, 1, 2])
                         kind = c1.selectbox("Loại chứng từ cần bổ sung", need, key="dossier_missing_kind")
-                        files = c2.file_uploader("Tệp chứng từ", accept_multiple_files=True, key="dossier_missing_files")
+                        doc_day = c2.date_input("Ngày chứng từ *", value=vn_now().date(), format="DD/MM/YYYY",
+                                                key="dossier_missing_date", help="Thư mục Drive dùng năm/tháng của ngày này.")
+                        files = c3.file_uploader("Tệp chứng từ", accept_multiple_files=True, key="dossier_missing_files")
                         if st.form_submit_button("Lưu vào đúng hồ sơ PO này", type="primary"):
                             no = safe_str(p.get("invoice_no")).strip() if kind == "Hóa đơn GTGT" else ""
-                            if not files or (kind == "Hóa đơn GTGT" and not no):
-                                st.error("Chưa đủ tệp hoặc số hóa đơn. Chưa lưu gì.")
+                            if not files or not doc_day or (kind == "Hóa đơn GTGT" and not no):
+                                st.error("Chưa đủ tệp, ngày chứng từ hoặc số hóa đơn. Chưa lưu gì.")
                             else:
                                 ok, error = doc_link_po([selected["po"]], files, kind, selected["customer"],
-                                                        no, entity=selected["entity"])
+                                                        no, doc_date=doc_day, entity=selected["entity"])
                                 if ok:
                                     state["_doc_msg"] = f'Đã lưu {kind} cho PO {selected["po"]}.'
                                     rerun_local(st)
@@ -447,6 +450,7 @@ def render(
             return
         st.write("**Chứng từ của PO**" if selected["po"] else "**Chứng từ**")
         folder_members = {}
+        drive_checked, drive_service = False, None
         for idx, r in enumerate(_view, 1):
             name, kind, date, link, download = st.columns([3, 2, 1, 1.4, 1.15], vertical_alignment="center")
             name.text(safe_str(r.get("file_name"))); name.caption(safe_str(r.get("doc_no")))
@@ -454,15 +458,16 @@ def render(
             link_url = folder_url(r)
             if link_url and selected["po"] and len(document_positions(r)) > 1 and drive_context:
                 get_service, root, escape = drive_context
-                path = tuple(doc_folder(r["entity"], r["customer"], selected["po"], r["doc_date"]))
-                if path not in folder_members:
+                args = (r["entity"], r["customer"], selected["po"], r["doc_date"])
+                paths = [doc_folder(*args), doc_folder(*args, include_month=False)]
+                if not drive_checked:
+                    drive_checked = True
                     try:
-                        srv = get_service()
-                        folder_members[path] = document_folder_members(srv, root, path, escape) if srv else ("", set())
+                        drive_service = get_service()
                     except Exception:
-                        folder_members[path] = ("", set())
-                target, targets = folder_members[path]
-                if target and (target == r["folder_id"] or r["file_id"] in targets):
+                        pass
+                target = verified_document_folder(drive_service, root, paths, r, escape, folder_members)
+                if target:
                     link.link_button(f"Mở thư mục PO · {idx}", folder_url({**r, "folder_id":target}), width="stretch")
                 else:
                     link.link_button(f"Mở nơi lưu bản gốc · {idx}", link_url, width="stretch")

@@ -3526,7 +3526,7 @@ def prj_upload_files(code, files, sub=None):
 
 # =============================================================================
 # HOÁ ĐƠN & CHỨNG TỪ (user 26/10): hoá đơn, biên bản nghiệm thu / giao hàng… là dữ liệu CỰC KỲ quan trọng.
-# File gốc: Google Drive CRM_CHUNG_TU/<Pháp nhân>/<Năm>/<Khách>/<PO> – RIÊNG TƯ (không mở 'ai có link'), KHÔNG ghi đè file cũ.
+# File mới: Google Drive CRM_CHUNG_TU/<Pháp nhân>/<Năm>/<Tháng>/<Khách>/<PO> – RIÊNG TƯ, không ghi đè file cũ.
 # Bản sao: máy anh Alex chạy DONG_BO_MEGA.bat (rclone copy Drive -> Mega, 1 chiều, KHÔNG xoá bên nào).
 # Thông tin tra cứu: bảng crm_documents (DB chặn lệnh DELETE). Xoá trong app = cho vào 🗑 Thùng rác (cờ deleted) -> khôi phục được;
 # file Drive không bao giờ bị app xoá. Mỗi file có mã SHA-256: chặn tải trùng + kiểm file sao lưu còn nguyên vẹn.
@@ -3536,9 +3536,12 @@ DOC_TYPES = {"Hóa đơn GTGT": "HD", "Biên bản nghiệm thu": "BBNT", "Biên
              "Hợp đồng": "HDONG", "PO khách hàng": "PO", "Tờ khai hải quan": "TKHQ", "Ủy nhiệm chi (trả NCC)": "UNC", "Chứng từ khác": "CT"}
 DOC_MOVE_COLS = ("entity", "customer", "po_no", "doc_date")       # đổi các cột này -> chuyển file sang đúng thư mục mới
 
-def doc_folder(entity, customer, po_no, doc_date):
+def doc_folder(entity, customer, po_no, doc_date, *, include_month=True):
     d = parse_date(doc_date)
-    return [DOC_ROOT, safe_fname(entity or "CHUA_RO_PHAP_NHAN"), str(d.year if d else vn_now().year),
+    if d is None or pd.isna(d):
+        d = vn_now().date()
+    buckets = [str(d.year), f"{d.month:02d}"] if include_month else [str(d.year)]
+    return [DOC_ROOT, safe_fname(entity or "CHUA_RO_PHAP_NHAN"), *buckets,
             safe_fname(customer or "CHUA_RO_KHACH"), safe_fname(po_key(po_no) or "KHONG_PO")]
 
 def doc_file_name(doc_type, doc_no, doc_date, orig):
@@ -3649,7 +3652,8 @@ def doc_zip(rows):
             data, src = doc_get(r)
             ok = src == "OK"
             if data is not None:
-                z.writestr("/".join(doc_folder(r.get("entity"), r.get("customer"), r.get("po_no"), r.get("doc_date"))[1:] + [safe_str(r.get("file_name")) or f"{r.get('id')}"]), data)
+                # Keep the existing ZIP layout; it also contains legacy Drive files.
+                z.writestr("/".join(doc_folder(r.get("entity"), r.get("customer"), r.get("po_no"), r.get("doc_date"), include_month=False)[1:] + [safe_str(r.get("file_name")) or f"{r.get('id')}"]), data)
             bad += not ok
             idx.append({"Loại": r.get("doc_type"), "Số CT": r.get("doc_no"), "Ngày": r.get("doc_date"), "Pháp nhân": r.get("entity"),
                         "Khách": r.get("customer"), "PO": r.get("po_no"), "Số tiền": r.get("amount"), "Ghi chú": r.get("note"), "Tên file": r.get("file_name"),
@@ -3756,8 +3760,10 @@ def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount
             if not srv:
                 raise ValueError("Drive chưa kết nối")
             path_for = lambda p: doc_folder(row["entity"], row["customer"], p, row["doc_date"])
+            legacy_path_for = lambda p: doc_folder(row["entity"], row["customer"], p, row["doc_date"], include_month=False)
             ensure_document_po_folders(srv, ROOT_FOLDER_ID, row, list(joined.values()), path_for,
-                lambda path: get_or_create_folder_hierarchy(srv, path, ROOT_FOLDER_ID, public=False), drive_q)
+                lambda path: get_or_create_folder_hierarchy(srv, path, ROOT_FOLDER_ID, public=False), drive_q,
+                legacy_path_for)
             add = [joined[k] for k in joined.keys() - current.keys()]
             if add:
                 rid = row.get("id")
