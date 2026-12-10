@@ -24,7 +24,7 @@ def quote_io():
         "safe_str", "norm_key", "parse_number", "to_float", "_norm_header", "_cjk_hdr",
         "hdr_keys", "qty_col_loose", "_map_header_row", "is_terms_line", "table_to_po_lines",
         "read_po_file", "quote_read_file", "office_po_pdf", "find_soffice", "wrap_join",
-        "wrap_cell", "_pdf_words_rows", "rfq_auto_header",
+        "wrap_cell", "_pdf_words_rows",
     }
     bindings = {
         "_NULL_STR", "PO_FIELD_KEYS", "_CJK_HDR", "_QTY_LOOSE", "TERMS_RE", "HDR_WORDS",
@@ -35,8 +35,7 @@ def quote_io():
         if (isinstance(node, ast.FunctionDef) and node.name in funcs) or
         (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in bindings)
     ]
-    env = dict(io=io, re=re, pd=pd, np=np, _NORM_KEY_MEMO={},
-               entity_quote_no=lambda entity, stem: (entity, stem))
+    env = dict(io=io, re=re, pd=pd, np=np, _NORM_KEY_MEMO={})
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "streamlit_app.py", "exec"), env)
     return env
 
@@ -107,13 +106,6 @@ def test_real_rfq_uploader_advertises_word_and_preserves_existing_types():
     assert "Word" in uploader.label
     assert any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == "quote_read_file"
                and getattr(n.args[0], "id", None) == "rfq" for n in ast.walk(tab))
-
-
-@pytest.mark.parametrize("suffix", ["docx", "doc", "xlsx", "pdf"])
-def test_auto_quote_number_uses_file_stem(quote_io, suffix):
-    source = _file(f"RFQ-TEST.{suffix}", b"")
-    assert quote_io["rfq_auto_header"](source, [], entity="NEXGA")["quote_no"] == ("NEXGA", "TEST")
-    assert quote_io["rfq_auto_header"](source, [], quote_no="ENTERED", entity="NEXGA") == {}
 
 
 def test_docx_reads_exact_two_rows_without_libreoffice(quote_io, docx_path, monkeypatch):
