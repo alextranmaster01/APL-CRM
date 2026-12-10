@@ -531,6 +531,11 @@ def _wrap_rows(fn):
                 # Đặt cao = tiêu đề + đủ dòng (tối đa 10, nhiều hơn thì cuộn dọc) + chỗ cho thanh cuộn ngang.
                 n = min(len(df) + (kw.get("num_rows") == "dynamic"), 10)
                 kw["height"] = (n + 1) * kw["row_height"] + 3 + 16
+            # The quotation editor's explicit viewport cap does not include
+            # the native horizontal scrollbar; reserve its band after sizing.
+            if str(kw.get("key") or "").startswith("main_editor_"):
+                from crm_grid_scroll import grid_with_scrollbar_room
+                kw = grid_with_scrollbar_room(data, kw)
             result = fn(data, *a, **kw)
             if _blank and isinstance(result, pd.DataFrame):   # trả lại giá trị trống GỐC (None / "") -> người gọi so sánh không thấy đổi giả
                 for c in _blank:
