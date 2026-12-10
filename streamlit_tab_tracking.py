@@ -373,7 +373,7 @@ def render(
         _fr0 = options
         _o_fol = _erp_section_fold("⏱️ Danh sách PO đến hạn / đếm ngược", "tracking_follow", expanded=True, box=_fr0, short="⏱️ PO đến hạn")
         _o_bb = _erp_section_fold("🚚 Tạo biên bản giao (in cho khách ký)", "tracking_bbgh", expanded=_focus.get("kind") == "bbgh", box=_fr0, short="🚚 Biên bản giao")
-        if _o_fol: render_po_follow()
+        if _o_fol: render_po_follow(options, actions)
         if _o_bb: render_bbgh()
         return
 
