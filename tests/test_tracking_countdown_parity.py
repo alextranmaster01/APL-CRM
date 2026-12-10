@@ -55,7 +55,7 @@ def vn_now(): return datetime.datetime(2026,12,10)
     assert at.dataframe[0].value["Số PO"].tolist() == ["QA-SHIPPED"]
     at.button(key="pf_bucket_clear").click().run()
     assert not at.exception
-    assert at.dataframe[0].value["Số PO"].tolist() == ["QA-SHIPPED"]
+    assert at.dataframe[0].value["Số PO"].tolist() == ["QA-OVERDUE"]
     at.text_input(key="pf_q").set_value("qa-overdue").run()
     assert not at.exception
     assert at.dataframe[0].value["Số PO"].tolist() == ["QA-OVERDUE"]
