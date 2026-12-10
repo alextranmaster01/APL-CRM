@@ -17,19 +17,25 @@ def test_review_replaces_composer_and_closing_restores_draft():
                    and ast.unparse(n.test) == "view_mode == 'editor'")
     review = next(n for n in render.body
                   if isinstance(n, ast.FunctionDef) and n.name == "render_customer_review")
-    quote_rows = [{"No": 1, "Item name": "QA", "Q'ty": 2, "Unit price(VND)": 50000,
+    helper = next(n for n in render.body
+                  if isinstance(n, ast.FunctionDef) and n.name == "customer_item_rows")
+    entry = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text()
+    fields = next(n for n in ast.parse(entry).body
+                  if isinstance(n, ast.FunctionDef) and n.name == "quote_item_fields")
+    dataframe_base = next(n for n in ast.parse(entry).body
+                          if isinstance(n, ast.FunctionDef) and n.name == "_st_base")
+    quote_rows = [{"No": 1, "Item name": "QA · QA", "Q'ty": 2, "Unit price(VND)": 50000,
                    "Total price(VND)": 100000, "Buying price(VND)": 30000}]
     script = f"""
 import pandas as pd
+import re
 from types import SimpleNamespace
 import streamlit as st
 state = st.session_state
 view_mode = "editor"
 state.setdefault("quote_df", pd.DataFrame({quote_rows!r}))
 draft_queue = SimpleNamespace(pending=False)
-customer_item_rows = lambda df: df
-safe_str = str
-_st_base = lambda f: f
+safe_str = lambda v: "" if pd.isna(v) else str(v)
 local_parse_money = float
 local_fmt_vnd = lambda n: f"{{float(n):,.0f}}"
 fmt_num = lambda n: f"{{float(n):g}}"
@@ -38,8 +44,12 @@ IMAGE_COL = "Image"
 def review():
     state.update(show_review=True, _q_review_snapshot=("12 tháng", "APL",
         ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)"), 8))
-def demo():
 """
+    script += ast.get_source_segment(entry, fields) + "\n"
+    script += ast.get_source_segment(entry, dataframe_base) + "\ndef demo():\n"
+    # Mirror the real early route: dependencies below the gate are not initialized.
+    if helper.lineno < gate.lineno:
+        script += "    " + ast.get_source_segment(source, helper) + "\n"
     script += "    " + ast.get_source_segment(source, review) + "\n"
     script += "    " + ast.get_source_segment(source, gate) + """
     st.data_editor(state.quote_df)
@@ -55,6 +65,7 @@ demo()
     assert len(at.dataframe) == 1
     preview = at.dataframe[0].value
     assert "Buying price(VND)" not in preview.columns
+    assert preview["Item name"].iloc[0] == "QA"
     assert preview["Total price(VND)"].tolist() == ["100,000", "100,000"]
     assert any("108,000 VND" in m.value for m in at.markdown)
     at.button(key="q_close_review").click().run()
