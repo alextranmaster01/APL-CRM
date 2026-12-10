@@ -1238,10 +1238,40 @@ def _render():
         _slot_po = sel_slot("po")
         _ec = po_stage_colors().get(po_key((st.session_state.get("_po_edit_identity") or ("", ""))[1]))   # 17/11: PO đã lưu → khung bảng mang màu công đoạn
         if _ec: st.markdown(f"<style>.st-key-po_edit_tint [data-testid=stDataFrame]{{border-left:6px solid {_ec}!important;box-shadow:inset 0 0 0 1px {_ec}, 0 0 0 1px {_ec}99!important;border-radius:10px}}</style>", unsafe_allow_html=True)
+        # An Enter event belongs to the previous grid. Streamlit hashes data and
+        # layout into the widget ID, so read that event before building a new grid.
+        from crm_quote_draft import apply_grid_edits
+        _po_grid_key = f"po_editor_fix_string_fmt_{st.session_state.get('po_editor_ver', 0)}"
+        _po_grid_context = (
+            _po_grid_key, cust_name, st.session_state.get("po_no_input"),
+            tuple(tuple(safe_str(v) for v in row)
+                  for row in df_show[["No", "Item code", "Item name", "SPECS"]].itertuples(index=False, name=None)),
+        )
+        _po_grid_writable = {
+            c for c in df_show if c not in col_cfg or
+            (col_cfg[c] is not None and not col_cfg[c].get("disabled"))
+        }
+        def _capture_po_grid():
+            delta = st.session_state.get(_po_grid_key)
+            if isinstance(delta, dict) and delta.get("edited_rows"):
+                st.session_state["_po_pending_grid_edit"] = (_po_grid_context, delta, _po_grid_writable)
+
         with st.container(key="po_edit_tint"):
-          edited_po = st.data_editor(df_show, column_config=col_cfg, width="stretch", height=min(600, 35 * (len(df_show) + 1) + 40), hide_index=True,   # co theo số dòng (user 26/10)
+          edited_po = st.data_editor(df_show, column_config=col_cfg, width="stretch", height=min(600, 35 * (len(df_show) + 1) + 40), hide_index=True,
                                      _crm_edit_costs=True, _crm_cost_pct=lambda: po_cost_pct_bar((g_end, g_buy, g_tax, g_vat, g_mgmt, g_pay)),
-                                     key=f"po_editor_fix_string_fmt_{st.session_state.get('po_editor_ver', 0)}")
+                                     key=_po_grid_key, on_change=_capture_po_grid)
+        _po_pending_edit = st.session_state.pop("_po_pending_grid_edit", None)
+        _po_grid_replayed = False
+        if _po_pending_edit and _po_pending_edit[0] != _po_grid_context:
+            # Reject an edit submitted against a different PO or row order,
+            # even if Streamlit happens to reuse the native widget ID.
+            edited_po = df_show
+        elif _po_pending_edit:
+            _po_grid_delta, _po_previous_writable = _po_pending_edit[1:]
+            # On an unchanged widget the native result already includes the edit.
+            if not (st.session_state.get(_po_grid_key) or {}).get("edited_rows"):
+                edited_po = apply_grid_edits(edited_po, _po_grid_delta, _po_grid_writable & _po_previous_writable, False)
+                _po_grid_replayed = True
 
         # Sync Logic – 17/11: cột chọn dán cả cột từ Excel → tự khớp tên (1 hàm chung paste_pick)
         _pick = {"Supplier": supplier_options(), CAT_COL: PRODUCT_CATS, LOGO_COL: LOGO_OPTS, DECL_COL: CUSTOMS_PROVIDERS}
@@ -1319,7 +1349,7 @@ def _render():
                 st.session_state.po_main_df = recalculate_po_logic_final(st.session_state.po_main_df)
                 if _po_fixed: bump_po_editor()
                 rerun_local(st)
-            if _po_fixed: bump_po_editor(); rerun_local(st)   # bảng hiện ngay tên chuẩn (Có logo, DHL…) thay chữ vừa dán
+            if _po_fixed or _po_grid_replayed: bump_po_editor(); rerun_local(st)   # bảng hiện ngay tên chuẩn (Có logo, DHL…) thay chữ vừa dán
 
         _po = st.session_state.po_main_df
         _po_sel = _po["✅"].apply(is_true) if "✅" in _po.columns else pd.Series(False, index=_po.index)
