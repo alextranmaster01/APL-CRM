@@ -2,6 +2,7 @@ from streamlit.testing.v1 import AppTest
 
 APP = """
 import inspect
+from datetime import datetime
 from contextlib import nullcontext
 import pandas as pd
 import streamlit as st
@@ -35,7 +36,7 @@ opts = dict(DOC_MOVE_COLS=(), DOC_ROOT="CRM_CHUNG_TU", DOC_TABLE="crm_documents"
     toolbar=nullcontext, load_data=lambda name:pd.DataFrame(),
     search_box=lambda key, label, **kw:st.text_input(label, key=key),
     recovery_locked_doc_ids=empty, st=st, pd=pd,
-    render_payments=payments, entry_hub=None)
+    render_payments=payments, entry_hub=None, vn_now=lambda:datetime(2026,12,10))
 raw = inspect.unwrap(render)
 raw(**{name:opts.get(name, empty) for name in inspect.signature(raw).parameters})
 """
