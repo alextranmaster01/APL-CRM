@@ -544,6 +544,58 @@ def _render():
         return
 
     _q_edit_cm = None
+    def render_customer_review(warranty, entity, customer_cols, vat_out):
+        st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
+                    + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
+        valid_cols = [c for c in customer_cols if c in st.session_state.quote_df.columns]
+        if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
+            valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
+        df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
+        total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
+        total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
+        for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
+            if c in df_review.columns: df_review[c] = df_review[c].apply(local_fmt_vnd)
+        if "Q'ty" in df_review.columns: df_review["Q'ty"] = df_review["Q'ty"].apply(fmt_num)
+        df_review = pd.concat([df_review, pd.DataFrame([{"No": "TOTAL", "Q'ty": fmt_num(total_qty), "Total price(VND)": local_fmt_vnd(total_price)}])], ignore_index=True)
+        df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
+        df_review["No"] = df_review["No"].astype(str)
+        if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
+        _st_base(st.dataframe)(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
+                     height=min(36 + 32 * len(df_review) + 3 if IMAGE_COL not in df_review else 68 * len(df_review) + 40, 720), column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
+                                                                                "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
+        if vat_out:
+            _vat_amt = round(total_price * vat_out / 100)
+            st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
+                        f'💰 TỔNG GỒM VAT: {local_fmt_vnd(total_price + _vat_amt)} VND</div>', unsafe_allow_html=True)
+        else: st.markdown(f'<div class="total-view">💰 TỔNG CỘNG: {local_fmt_vnd(total_price)} VND (chưa gồm VAT)</div>', unsafe_allow_html=True)
+
+    if (view_mode == "editor" and state.get("show_review") and state.get("_q_review_snapshot")
+            and not state.quote_df.empty):
+        def close_quote_review():
+            state.show_review = False
+            state.pop("_q_review_snapshot", None)
+
+        st.button("← Quay lại sửa (Esc)", key="q_close_review", on_click=close_quote_review)
+        st.html('<span class="q-review-on" hidden></span>')
+        from streamlit.components.v1 import html as _review_html
+        _review_html(r"""<script>
+(() => {
+  const w = window.parent, d = w.document, k = "__aplExclusiveQuoteReview";
+  if (w[k]) w.removeEventListener("keydown", w[k], true);
+  w[k] = e => {
+    if (e.key !== "Escape" || e.repeat || !d.querySelector(".q-review-on")) return;
+    const b = d.querySelector(".st-key-q_close_review button");
+    if (!b || b.disabled) return;
+    e.preventDefault(); e.stopImmediatePropagation(); b.click();
+  };
+  w.addEventListener("keydown", w[k], true);
+})();
+</script>""", height=0)
+        render_customer_review(*state["_q_review_snapshot"])
+        if draft_queue.pending:
+            st.fragment(sync_quote_drafts)()
+        return
+
     if view_mode == "editor":
         # FOCUS (04/12, anh Alex duyệt): 1 thanh trên duy nhất. Trái: ← · tên báo giá · chip thông tin · ⚙.
         # Giữa: chế độ xem + nguồn + Matching. Phải: ⋯ (việc ít dùng) · Review · Lưu · Xuất. Chỉ đổi CHỖ đặt nút, thứ tự chạy giữ nguyên.
@@ -663,8 +715,6 @@ def _render():
 .st-key-q_cost_legacy { display: none !important; }
 .st-key-q_sync_status { margin-top: -6px !important; } .st-key-q_sync_status p { font-size: 11.5px !important; text-align: right; opacity: .65; margin: 0; }
 /* Review = 1 màn hình: ẩn vùng soạn + nút soạn; chỉ còn ← · tên · Quay lại sửa (Esc) · Lưu · Xuất */
-[data-testid="stMain"]:has(.q-review-on) :is(.st-key-q_edit_area, .st-key-q_focus_info, .st-key-q_focus_mid, .st-key-q_btn_review, .st-key-q_focus_r [data-testid="stPopover"]) { display: none !important; }
-[data-testid="stMain"]:has(.q-review-on) .st-key-q_close_review button { color: #8FD0FF !important; }
 /* tick dòng -> thanh thao tác NỔI giữa đáy màn hình (Xoá · Nhân bản · Vị trí · NCC · Ảnh) */
 .st-key-selbar_sel_q { position: fixed !important; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 999; width: max-content !important; max-width: calc(100vw - 40px);
   flex-wrap: nowrap !important; background: #152740 !important; border: 1px solid rgba(47,155,255,.45) !important; border-radius: 14px !important;
@@ -1665,17 +1715,9 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     w.setTimeout(() => root.classList.remove("apl-q-open"), 80);   // để ô đang gõ blur/commit xong
   };
   const onKey = e => { if (isOpen() && e.key === "Escape" && !e.repeat) root.classList.remove("apl-q-open"); };
-  // FOCUS 2: đang xem trước (Review) -> Esc = "Quay lại sửa" (chặn Esc khác, vd bỏ tick dòng)
-  const onReviewKey = e => {
-    if (e.key !== "Escape" || e.repeat || !d.querySelector(".q-review-on")) return;
-    if (e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable=true]")) return;
-    const b = d.querySelector(".st-key-q_close_review button");
-    if (b) { e.preventDefault(); e.stopImmediatePropagation(); b.click(); }
-  };
   w.addEventListener("click", onClick, true);
   d.addEventListener("keydown", onKey, true);
-  w.addEventListener("keydown", onReviewKey, true);
-  w[marker] = () => { w.removeEventListener("click", onClick, true); d.removeEventListener("keydown", onKey, true); w.removeEventListener("keydown", onReviewKey, true); };
+  w[marker] = () => { w.removeEventListener("click", onClick, true); d.removeEventListener("keydown", onKey, true); };
 })();
 </script>""".replace("__FLIP__", str(int(st.session_state.get("_q_settings_flip", 0)))), height=0)
 
@@ -3373,37 +3415,10 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         # FOCUS: REVIEW · XUẤT · LƯU lên thanh trên (cùng thứ tự chạy, chỉ đổi chỗ hiện); bản xem trước / kết quả xuất vẫn hiện dưới bảng
         c_rev = c_sv = _q_top_actions
         if c_rev.button("Review", key="q_btn_review", help="Xem bản khách hàng nhìn thấy"):
-            st.session_state.show_review = True
-        # 20/11 (duyệt): 1 hàng 3 nút chính REVIEW · XUẤT · LƯU, không còn popover thứ 3; "Đóng bản xem trước" chỉ hiện khi đang xem trước
+            state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out)
+            state.show_review = True
+            rerun_local(st)
         c_exp = c_rev
-        if st.session_state.get("show_review") and c_rev.button("✕ Quay lại sửa (Esc)", key="q_close_review", type="tertiary"):
-            st.session_state.show_review = False
-
-        if st.session_state.get('show_review', False):
-            st.html('<span class="q-review-on"></span>')   # FOCUS 2: CSS ẩn vùng SOẠN + nút soạn trên thanh trên khi đang xem trước
-            st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
-                        + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
-            valid_cols = [c for c in CUSTOMER_COLS if c in st.session_state.quote_df.columns]
-            if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
-                valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
-            df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
-            total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
-            total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
-            for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
-                if c in df_review.columns: df_review[c] = df_review[c].apply(local_fmt_vnd)
-            if "Q'ty" in df_review.columns: df_review["Q'ty"] = df_review["Q'ty"].apply(fmt_num)
-            df_review = pd.concat([df_review, pd.DataFrame([{"No": "TOTAL", "Q'ty": fmt_num(total_qty), "Total price(VND)": local_fmt_vnd(total_price)}])], ignore_index=True)
-            df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
-            df_review["No"] = df_review["No"].astype(str)
-            if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
-            _st_base(st.dataframe)(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
-                         height=min(36 + 32 * len(df_review) + 3 if IMAGE_COL not in df_review else 68 * len(df_review) + 40, 720), column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
-                                                                                    "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
-            if vat_out:
-                _vat_amt = round(total_price * vat_out / 100)
-                st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
-                            f'💰 TỔNG GỒM VAT: {local_fmt_vnd(total_price + _vat_amt)} VND</div>', unsafe_allow_html=True)
-            else: st.markdown(f'<div class="total-view">💰 TỔNG CỘNG: {local_fmt_vnd(total_price)} VND (chưa gồm VAT)</div>', unsafe_allow_html=True)
 
         if st.session_state.get("_q_ap_warn"):   # giữ nhắc AP qua rerun sau khi lưu
             st.warning(st.session_state.pop("_q_ap_warn"))
