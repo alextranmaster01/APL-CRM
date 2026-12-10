@@ -1936,7 +1936,8 @@ def _render():
         def _remember_rfq():
             _q_shadow["rfq_upload"] = (_rfq_key, st.session_state.get(_rfq_key))
 
-        rfq = cf2.file_uploader("Upload RFQ (Excel / CSV / PDF / Ảnh)", type=["xlsx", "xls", "csv", "pdf", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
+        rfq = cf2.file_uploader("Upload RFQ (Excel / CSV / PDF / Word / Ảnh)",
+                                type=["xlsx", "xls", "csv", "pdf", "docx", "doc", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
                                 key=_rfq_key, on_change=_remember_rfq)
         if rfq is not None:
             _q_shadow["rfq_upload"] = (_rfq_key, rfq)
