@@ -306,6 +306,12 @@ OFFLINE_PORT_DEFS = {
     "entry_hub": "57b2b79a15ef4362954d6f8761b9c1e5a13c3fdb72d8ac81bdd4ade27f821a94",
     "hub_go": "b099d7d971130c46b5c4a2314c8a08d5cfce13662f611c5ad406c9bd4dbc34c8",
     "po_item_table": "f09460399ec546058f50e33e3364807581816e14063e0e49665d6afd162656d7",
+    # Tracking countdown toolbar, with existing filter reset and delivery handlers.
+    "render_po_follow": "506e8c734244abcb3294dafa2072d002d5ab67c351920787f4ffbf3126a727b0",
+    # Document-dated Drive buckets; legacy ZIP layout and validated shortcuts.
+    "doc_folder": "3e1f00bb3801426e4424a564c865739b6a1745df776066bec5551442b704ac0d",
+    "doc_link_po": "60daa5935d7409a023f80e8b9ed40a809b40522ac090d3df2c94eefbf059543f",
+    "doc_zip": "7018bea5f2c24eb0734d79db4f4d038988f1d6ca9d33376e2f154f878f331f6f",
     # Tab-scoped search and price masking (tests/test_global_search_wiring.py).
     "_gs_business_hits": "8883700be1095a556ec6aa2c152d2dc75d39b1b8eb6beff9637cbdbeba944b4b",
     "render_gsearch_results": "7050e82d7e0dca973e5a283e03d2933833f3da61117b228fc8c7f232c256d220",

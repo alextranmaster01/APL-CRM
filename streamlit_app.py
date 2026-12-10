@@ -16654,17 +16654,11 @@ def render_po_print_preview(selected, rows):
         else: st.caption("Không có PDF; có thể in từ bản xem trước hoặc Excel.")
 
 
-def render_po_follow():
+def render_po_follow(options, actions):
     import datetime as _dt
     rows, err = po_follow_rows()
     today = vn_now().date()   # giờ VN (Cloud chạy UTC: 0h–7h VN là ngày hôm trước)
-    heading, sync = action_bar("follow")
-    with heading:
-        sec("TRACKING · ĐẾM NGƯỢC GIAO HÀNG", "PO cần giao",
-            help=f"Mọi PO đang mở ở 1 chỗ: PO có sẵn (đồng bộ từ file theo dõi PO, KHÔNG cần báo giá) + PO xác nhận trong app. "
-                 f"Hạn giao = ngày PO + {FOLLOW_LEAD_DAYS} ngày (sửa được ở cột Hạn giao). Màu càng gắt càng gần hạn. "
-                 f"Chọn số PO để xem item và cập nhật giao hàng; giao sau hạn app ghi rõ trễ bao nhiêu ngày.")
-    with sync:
+    with options:
         q = search_box("pf_q", "Tìm PO, khách, mã, tên hàng…", width=260)
     if st.session_state.get("_follow_err"):
         st.caption(f"⚠️ PO vừa xác nhận chưa vào được bảng đếm ngược: {st.session_state.pop('_follow_err')}")
@@ -16674,7 +16668,8 @@ def render_po_follow():
     if not rows:
         st.caption("Chưa có PO nào – bấm ⟳ Đồng bộ PO để lấy PO từ file theo dõi."); return
 
-    render_delivery_batch_preview(rows)
+    with actions.popover("Đợt giao hàng", help="Tạo đợt giao hoặc mở lịch sử giao hàng"):
+        render_delivery_batch_preview(rows)
     for r in rows: r["_lv"], r["_lbl"], r["_n"] = follow_status(r, today)
     open_rows = [r for r in rows if r["_lv"] not in ("done", "late")]
     order_groups = po_follow_groups(rows, today)
@@ -16682,38 +16677,41 @@ def render_po_follow():
     chips = [("overdue", "⛔ Quá hạn"), ("today", "🔴 Hạn hôm nay"), ("crit", "🔴 1–3 ngày"), ("high", "🟠 4–7 ngày"),
              ("mid", "🟡 8–14 ngày"), ("ok", "🟢 > 14 ngày"), ("none", "⚪ Chưa có hạn")]
     late_n = sum(1 for g in order_groups if not g["pending"] and any(r["_lv"] == "late" for r in g["items"]))
-    # Every KPI is a button; clicking it immediately narrows the actual PO list below.
-    ihint(st, "Chọn nhóm hạn giao → tick PO → xử lý ngay.")
     _follow_filters = [(level, label, cnt[level]) for level, label in chips if cnt[level]]
     _follow_filters += [("delivered", "✅ Đã giao", sum(not g["pending"] for g in order_groups))]
-    with st.container(key="pf_buckets", horizontal=True, gap="small", vertical_alignment="center"):   # 16/11: 1 hàng nút gọn thay lưới thanh full chiều ngang
-        for _level, _label, _n in _follow_filters:
-            if st.button(f"{_label} · {_n}", key=f"pf_bucket_{_level}",
-                         type="primary" if st.session_state.get("_pf_bucket") == _level else "secondary"):
-                st.session_state["_pf_bucket"] = _level
-                st.session_state["pf_view"] = "Đã giao" if _level == "delivered" else "Chưa giao"
-                clear_action_grid("pf_detail_po", "pf_action_grid")
-                st.session_state.pop("_pf_modal_last_po", None)
-                st.rerun()
-        if st.session_state.get("_pf_bucket") and st.button("✕ Bỏ lọc", key="pf_bucket_clear", help="Hiện tất cả PO"):
-            st.session_state.pop("_pf_bucket", None)
-            st.session_state["pf_view"] = "Chưa giao"
-            clear_action_grid("pf_detail_po", "pf_action_grid")
-            st.session_state.pop("_pf_modal_last_po", None)
-            st.rerun()
 
-    v1, v2 = (lambda c: (c, c))(st.container(key="pf_viewbar", horizontal=True, gap="medium", vertical_alignment="center"))
-    view = v1.radio("Hiển thị", ["Chưa giao", "Đã giao", "Tất cả"], horizontal=True, key="pf_view", label_visibility="collapsed", width="content")
+    def choose_follow_bucket(level, restore_default=False):
+        if level:
+            st.session_state["_pf_bucket"] = level
+            st.session_state["pf_view"] = "Đã giao" if level == "delivered" else "Chưa giao"
+        else:
+            st.session_state.pop("_pf_bucket", None)
+            if restore_default:
+                st.session_state["pf_view"] = "Chưa giao"
+        clear_action_grid("pf_detail_po", "pf_action_grid")
+        st.session_state.pop("_pf_modal_last_po", None)
+
+    bar = st.container(key="pf_viewbar", horizontal=True, gap="small", vertical_alignment="center")
+    view = bar.segmented_control("Hiển thị", ["Chưa giao", "Đã giao", "Tất cả"],
+                                 default="Chưa giao", key="pf_view", label_visibility="collapsed",
+                                 width="content", on_change=choose_follow_bucket, args=(None,)) or "Chưa giao"
     custs = sorted({safe_str(r.get("customer")) for r in rows if safe_str(r.get("customer"))}, key=str.lower)
-    cust_f = v2.multiselect("Khách", custs, key="pf_cust", placeholder="Lọc theo khách…", label_visibility="collapsed", width=320)
     _mine = globals().get("MY_CUSTOMERS") or []
-    only_mine = st.toggle(f"👤 Khách của tôi ({len(_mine)} khách)", value=mine_default(), key="pf_mine", disabled=not _mine,
-                          help="Chỉ hiện PO của khách bạn đang phụ trách (gán ở Master data › Khách hàng › ⋯ › 👤 Gán Sales)") if _mine else False
+    with bar.popover("Lọc PO", help="Nhóm hạn giao và khách hàng"):
+        cust_f = st.multiselect("Khách hàng", custs, key="pf_cust", placeholder="Tất cả khách hàng")
+        only_mine = st.toggle(f"Khách của tôi ({len(_mine)} khách)", value=mine_default(), key="pf_mine", disabled=not _mine) if _mine else False
+        st.caption("Nhóm hạn giao")
+        for _level, _label, _n in _follow_filters:
+            st.button(f"{_label} · {_n}", key=f"pf_bucket_{_level}",
+                      type="primary" if st.session_state.get("_pf_bucket") == _level else "secondary", width="stretch",
+                      on_click=choose_follow_bucket, args=(_level,))
+        if st.session_state.get("_pf_bucket"):
+            st.button("Bỏ lọc hạn giao", key="pf_bucket_clear", on_click=choose_follow_bucket, args=(None, True))
     chosen_groups = [g for g in order_groups if (g["pending"] if view == "Chưa giao" else not g["pending"] if view == "Đã giao" else True)]
     _pf_bucket = st.session_state.get("_pf_bucket")
     if _pf_bucket:
         chosen_groups = [g for g in chosen_groups if (not g["pending"] if _pf_bucket == "delivered" else g["level"] == _pf_bucket)]
-        st.info(f"Đang lọc {len(chosen_groups)} PO trong nhóm **{dict(chips).get(_pf_bucket, 'Đã giao')}**. Chọn số PO để xem các item và xử lý ngay tại đây.")
+        bar.caption(f"{dict(chips).get(_pf_bucket, 'Đã giao')} · {len(chosen_groups)} PO")
     show = [r for g in chosen_groups for r in g["items"]]
     if (_ojf := one_job()).get("kind") == "follow":   # chế độ 1 việc: chỉ PO đang xử lý
         show = [r for g in order_groups for r in g["items"] if po_key(r.get("po_no")) == po_key(_ojf["po"])] or show
@@ -16737,12 +16735,11 @@ def render_po_follow():
     if not groups: return
     options = [json.dumps(g["key"],ensure_ascii=False) for g in groups]
     workflow_focus_selection("follow", options, "pf_detail_po", key_fn=lambda key: json.loads(key))
-    ihint(st, "Tick hoặc bấm vào một PO để mở ngay việc cần làm.")
-    selected = action_grid(po_stage_style(pd.DataFrame([{"Số PO":g["key"][1] or "(chưa có số)", "Khách":g["key"][0],
-                               "Tình trạng giao hàng":g["status"], "Hạn giao":g["deadline"],
-                               "Tiến độ":g["label"]} for g in groups]), ("Số PO",), legend="trk"),
+    selected = action_grid(pd.DataFrame([{"Số PO":g["key"][1] or "(chưa có số)", "Khách hàng":g["key"][0],
+                               "Hạn giao":g["deadline"], "Tiến độ":g["label"],
+                               "Tình trạng giao hàng":g["status"]} for g in groups]),
                            options, "pf_detail_po", "pf_action_grid",
-                           height=min(620, max(160, 38 + 35 * len(groups))))
+                           row_height=34, height=min(620, max(160, 38 + 34 * len(groups))))
     if selected is None:
         st.session_state.pop("_pf_modal_last_po", None)
         return
