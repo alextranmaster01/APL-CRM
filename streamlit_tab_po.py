@@ -636,8 +636,13 @@ def _render():
         if _other_po_customers:
             st.warning("⚠️ Số PO này đã tồn tại ở KHÁCH HÀNG KHÁC: " + ", ".join(_other_po_customers)
                        + ". Hãy kiểm tra trước khi lưu; hệ thống vẫn sử dụng khóa (Khách hàng, PO).")
+    def remember_po_date_choice():
+        # Reset/open a different PO advances po_upload_ver; do not carry a manual choice across drafts.
+        st.session_state["_po_manual_date_upload_ver"] = st.session_state.get("po_upload_ver", 0)
+
     po_date = c_inD.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key="po_date_val",
-                               help="Ngày trên PO của khách – doanh số tính theo ngày này (file có cột PO date thì tự điền)")
+                               on_change=remember_po_date_choice,
+                               help="Ngày PO dùng cho doanh số và thư mục Drive. Nếu chưa đổi ngày, app lấy ngày hợp lệ từ tệp PO.")
     uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)",
                                          type=None, accept_multiple_files=True, key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
     if new_po_form:
@@ -999,7 +1004,10 @@ def _render():
                     file_po = next((p for p in df_po["po_no"] if p), "")
                     if file_po: st.session_state["_pending_po_no"] = file_po
                     file_date = po_file_date(df_po["po_date"]) if "po_date" in df_po.columns else None
-                    if file_date: st.session_state["_pending_po_date"] = file_date
+                    if file_date and st.session_state.get("_po_manual_date_upload_ver") != st.session_state.get("po_upload_ver", 0):
+                        st.session_state["_pending_po_date"] = file_date
+                    elif file_date and file_date != po_date:
+                        msgs.append(f"Đã giữ Ngày PO đã chọn {po_date:%d/%m/%Y}; ngày trong tệp là {file_date:%d/%m/%Y}.")
                     if eff_cust != cust_name: st.session_state["_pending_po_cust"] = eff_cust
                     if _fq:
                         st.session_state["_po_quote_ref"] = _fq["quote_no"]
