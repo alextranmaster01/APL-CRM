@@ -16674,10 +16674,14 @@ def render_po_follow(options, actions):
     _follow_filters = [(level, label, cnt[level]) for level, label in chips if cnt[level]]
     _follow_filters += [("delivered", "✅ Đã giao", sum(not g["pending"] for g in order_groups))]
 
-    def choose_follow_bucket(level):
-        st.session_state["_pf_bucket"] = level
+    def choose_follow_bucket(level, restore_default=False):
         if level:
+            st.session_state["_pf_bucket"] = level
             st.session_state["pf_view"] = "Đã giao" if level == "delivered" else "Chưa giao"
+        else:
+            st.session_state.pop("_pf_bucket", None)
+            if restore_default:
+                st.session_state["pf_view"] = "Chưa giao"
         clear_action_grid("pf_detail_po", "pf_action_grid")
         st.session_state.pop("_pf_modal_last_po", None)
 
@@ -16696,7 +16700,7 @@ def render_po_follow(options, actions):
                       type="primary" if st.session_state.get("_pf_bucket") == _level else "secondary", width="stretch",
                       on_click=choose_follow_bucket, args=(_level,))
         if st.session_state.get("_pf_bucket"):
-            st.button("Bỏ lọc hạn giao", key="pf_bucket_clear", on_click=choose_follow_bucket, args=(None,))
+            st.button("Bỏ lọc hạn giao", key="pf_bucket_clear", on_click=choose_follow_bucket, args=(None, True))
     chosen_groups = [g for g in order_groups if (g["pending"] if view == "Chưa giao" else not g["pending"] if view == "Đã giao" else True)]
     _pf_bucket = st.session_state.get("_pf_bucket")
     if _pf_bucket:
