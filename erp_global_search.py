@@ -29,6 +29,7 @@ SOURCES = (
     ('crm_customs_decl', 'Tờ khai', 'Tracking'),
     ('crm_customs_lines', 'Hàng trên tờ khai', 'Tracking'),
     ('crm_repair_jobs', 'Sửa chữa / serial', 'Giao nhận & sửa chữa'),
+    ('crm_repair_projects', 'Hồ sơ sửa chữa', 'Giao nhận & sửa chữa'),
     ('crm_delivery_logs', 'Giao nhận', 'Giao nhận & sửa chữa'),
     ('crm_payments', 'Hóa đơn / thanh toán', 'Hóa đơn & Chứng từ'),
     ('crm_documents', 'Chứng từ', 'Hóa đơn & Chứng từ'),
@@ -46,7 +47,7 @@ SOURCES = (
     ('crm_customs_valuation_batches', 'Đợt phân bổ nhập khẩu', 'Tracking'),
     ('crm_company_expenses', 'Chi phí', 'Chi phí'),
 )
-FIELDS = set('customer customer_name customer_po partner supplier supplier_name short_name eng_name name title number po_no po_number supplier_po item_code item_name specs specification specifications sku alias_code code hev_code imv_code part_number model serial_no job_key quote_no invoice_no doc_no doc_type file_name awb awb_no tracking_no ref_no project_code project_name description note notes hs_code hs name_vn name_en cust_code supp_code customer_code tax_code brand manufacturer unit status date history_id'.split())
+FIELDS = set('customer customer_name customer_po partner supplier supplier_name short_name eng_name name title number po_no po_number supplier_po item_code item_name specs specification specifications sku alias_code code hev_code imv_code part_number model serial_no job_key quote_no invoice_no doc_no doc_type file_name awb awb_no tracking_no ref_no project_code project_key project_name description note notes hs_code hs name_vn name_en cust_code supp_code customer_code tax_code brand manufacturer unit status date history_id'.split())
 FIELDS.update('part_no part_no_ manufacturer_part_number item_description product_name product_code ma_hang ten_hang quy_cach hs_description declaration_no shipment_no bill_no draft_key decl_no declaration_no customer_key current_po supplier_name item_description'.split())
 CODE_FIELDS = ('sku', 'item_code', 'alias_code', 'hev_code', 'imv_code', 'part_number')
 NESTED = {'config_data', 'items', 'rows', 'lines', 'quote_df', 'data', 'order_data', 'full_data', 'params', 'line_items'}
@@ -102,14 +103,35 @@ def item_codes(row):
     return codes
 
 
-def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier=False):
+# Read-model pages only get records directly relevant to their workspace.
+RELATED_TABLES = {
+    "Dashboard": {"db_customer_orders", "db_supplier_orders", "crm_payments", "crm_receipts", "crm_company_expenses"},
+    "Báo cáo quản trị": {"db_customer_orders", "db_supplier_orders", "crm_payments", "crm_company_expenses"},
+    "Trung tâm công việc": {"crm_tracking", "crm_po_follow", "crm_project_tasks", "crm_issues", "crm_payments"},
+    "Việc hôm nay": {"crm_tracking", "crm_po_follow", "crm_project_tasks", "crm_issues", "crm_payments"},
+}
+def source_in_scope(scope, table, page, pages):
+    if page not in pages:
+        return False
+    if scope == "Issue":
+        return "Việc hôm nay" in pages and table == "crm_issues"
+    if scope is None:
+        return True  # Existing library callers may explicitly supply their own pages.
+    if scope not in pages:
+        return False
+    return scope == "Kho hàng" or page == scope or table in RELATED_TABLES.get(scope, ())
+
+
+def search(query, fetch, pages, *, scope=None, visible=lambda table, row: True, pay_supplier=False, see_price=False, see_cost=False):
     """Return all matching rows, plus references sharing an exact item/alias code.
 
     No global result limit. Source access and row visibility are applied BEFORE
     expanding references, so hidden rows cannot seed related results.
     """
+    from erp_search_preview import item_matches, preview_unit_price, purchase_preview
+    from erp_search_detail import detail_record
     if not key(query): return {}
-    sources = [(t, label, page) for t, label, page in SOURCES if page in pages
+    sources = [(t, label, page) for t, label, page in SOURCES if source_in_scope(scope, t, page, pages)
                and (t != 'crm_supplier_payments' or pay_supplier)]
     rows = {t: [r for r in fetch(t) if visible(t, r)] for t, _, _ in sources}
     codes = set()
@@ -171,9 +193,18 @@ def search(query, fetch, pages, *, visible=lambda table, row: True, pay_supplier
             if i in selected[t]:
                 title = ' · '.join(dict.fromkeys(str(r.get(f)) for f in
                     ('quote_no', 'po_number', 'po_no', 'invoice_no', 'sku', 'alias_code', 'item_code',
-                     'item_name', 'name', 'short_name', 'project_code', 'serial_no', 'customer', 'partner', 'specs') if r.get(f)))
-                hits.append({'table': t, 'page': page, 'label': title or label,
-                             'row': projection(r), 'query': query, 'direct': i in direct_ids})
+                     'item_name', 'name', 'short_name', 'project_code', 'project_key', 'project_name', 'serial_no', 'customer', 'partner', 'specs') if r.get(f)))
+                hit = {'table': t, 'page': page, 'label': title or label,
+                       'row': projection(r), 'query': query, 'direct': i in direct_ids}
+                if see_price and t == "db_customer_orders" and item_matches(query, r):
+                    hit["sale_preview"] = preview_unit_price(t, r, see_price=True)
+                    hit["sale_preview_date"] = str(r.get("order_date") or "")
+                if see_cost and t in {"db_supplier_orders", "crm_purchases"} and item_matches(query, r):
+                    if (buy := purchase_preview(t, r, see_cost=True)) is not None:
+                        hit["buy_preview"] = buy
+                if i in direct_ids and (detail := detail_record(query, t, r, see_cost=see_cost, see_price=see_price)):
+                    hit["detail"] = detail
+                hits.append(hit)
         if hits:
             hits.sort(key=lambda h: not h['direct'])
             out[label] = hits
