@@ -491,6 +491,12 @@ def _render():
                                  "data": json.dumps(entry["payload"])}, recovery=entry)
         return
 
+    def customer_item_rows(qdf):
+        fields = ["Item name", "Item code", "Specs"]
+        data = qdf.reindex(columns=fields)
+        clean = [quote_item_fields(*values) for values in data.itertuples(index=False, name=None)]
+        return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
+
     def render_customer_review(warranty, entity, customer_cols, vat_out):
         st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
                     + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
@@ -2931,12 +2937,6 @@ def _render():
     vat_out = quote_vat_out(params)
     _img_on = bool(params.get("image"))
     q_imgs = lambda qdf: quote_line_images(qdf, st.session_state.setdefault("_q_img_cache", {})) if _img_on else {}   # ảnh đã tải giữ lại cho lần xuất sau
-
-    def customer_item_rows(qdf):
-        fields = ["Item name", "Item code", "Specs"]
-        data = qdf.reindex(columns=fields)
-        clean = [quote_item_fields(*values) for values in data.itertuples(index=False, name=None)]
-        return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
 
     def build_quote_workbook(qdf, export_number):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
