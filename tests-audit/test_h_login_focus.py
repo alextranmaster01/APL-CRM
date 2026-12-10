@@ -51,7 +51,7 @@ def test_lh06_missing_docs_row_goes_to_po_filtered_doc_tab():
     assert ss["_pending_nav"] == "Hóa đơn & Chứng từ" and ss["_workflow_focus"]["group"] == "doc_review"
     assert 'with st.form("f_dossier_missing_add"' in SRC
     assert 'doc_link_po([selected["po"]], files, kind, selected["customer"],' in SRC
-    assert 'no, entity=selected["entity"]' in SRC
+    assert 'no, doc_date=doc_day, entity=selected["entity"]' in SRC
 
 
 def test_lh07_po_dialog_no_dead_end_when_only_payment_exists():

@@ -223,7 +223,7 @@ def document_po_folder(srv, root, path, file_id, escape):
         return ""
     return folder if folder in original.get("parents", []) or _shortcut_id(srv, folder, file_id) else ""
 
-def ensure_document_po_folders(srv, root, row, positions, path_for, create_private_folder, escape):
+def ensure_document_po_folders(srv, root, row, positions, path_for, create_private_folder, escape, legacy_path_for=None):
     """One original with verified shortcut targets, preserving all previously linked PO numbers."""
     old_positions = document_positions(row)
     first = old_positions[0] if old_positions else ""
@@ -233,12 +233,20 @@ def ensure_document_po_folders(srv, root, row, positions, path_for, create_priva
     original = srv.files().get(fileId=row["file_id"], fields="parents,trashed").execute()
     if original.get("trashed") or canonical not in original.get("parents", []):
         raise ValueError("original had moved or is not active")
-    path = path_for(first)
-    base = find_drive_folder(srv, root, path[:-1], escape)
     info = srv.files().get(fileId=canonical, fields="name,parents,trashed").execute()
-    # Legacy folder names with a list of PO numbers can still be linked without moving their original.
-    names = {path_for(p)[-1] for p in old_positions} | {path_for(row.get("po_no"))[-1]}
-    if not base or base not in info.get("parents", []) or info.get("trashed") or info.get("name") not in names:
+    # Use the original's verified parent to keep old PO shortcut groups together.
+    # Do not migrate originals or mint links outside the document's known scope.
+    base = ""
+    for path_candidate in (path_for, legacy_path_for):
+        if path_candidate is None:
+            continue
+        parent = find_drive_folder(srv, root, path_candidate(first)[:-1], escape)
+        names = {path_candidate(p)[-1] for p in old_positions} | {path_candidate(row.get("po_no"))[-1]}
+        if (parent and parent in info.get("parents", []) and not info.get("trashed")
+                and info.get("name") in names):
+            base, path_for = parent, path_candidate
+            break
+    if not base:
         raise ValueError("original is outside the expected customer/year/entity path")
     result = {}
     for po in positions:
@@ -264,3 +272,17 @@ def document_folder_members(srv, root, path, escape):
     ids = {(x.get("shortcutDetails") or {}).get("targetId") for x in
            _drive_children(srv, folder, q, "id,shortcutDetails(targetId)") if x.get("id")}
     return folder, ids
+
+
+def verified_document_folder(srv, root, paths, row, escape, cache):
+    """Resolve a new or old PO folder only when it has this original/shortcut."""
+    for candidate in dict.fromkeys(map(tuple, paths)):
+        if candidate not in cache:
+            try:
+                cache[candidate] = document_folder_members(srv, root, candidate, escape) if srv else ("", set())
+            except Exception:
+                cache[candidate] = ("", set())
+        folder, targets = cache[candidate]
+        if folder and (folder == row["folder_id"] or row["file_id"] in targets):
+            return folder
+    return ""
