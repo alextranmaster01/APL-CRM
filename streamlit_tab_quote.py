@@ -491,6 +491,57 @@ def _render():
                                  "data": json.dumps(entry["payload"])}, recovery=entry)
         return
 
+    def render_customer_review(warranty, entity, customer_cols, vat_out):
+        st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
+                    + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
+        valid_cols = [c for c in customer_cols if c in st.session_state.quote_df.columns]
+        if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
+            valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
+        df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
+        total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
+        total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
+        for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
+            if c in df_review.columns: df_review[c] = df_review[c].apply(local_fmt_vnd)
+        if "Q'ty" in df_review.columns: df_review["Q'ty"] = df_review["Q'ty"].apply(fmt_num)
+        df_review = pd.concat([df_review, pd.DataFrame([{"No": "TOTAL", "Q'ty": fmt_num(total_qty), "Total price(VND)": local_fmt_vnd(total_price)}])], ignore_index=True)
+        df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
+        df_review["No"] = df_review["No"].astype(str)
+        if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
+        st.dataframe(df_review, width="stretch", hide_index=True, column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
+                                                                                "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
+        if vat_out:
+            _vat_amt = round(total_price * vat_out / 100)
+            st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
+                        f'💰 TỔNG GỒM VAT: {local_fmt_vnd(total_price + _vat_amt)} VND</div>', unsafe_allow_html=True)
+        else: st.markdown(f'<div class="total-view">💰 TỔNG CỘNG: {local_fmt_vnd(total_price)} VND (chưa gồm VAT)</div>', unsafe_allow_html=True)
+
+    if (view_mode == "editor" and state.get("show_review") and state.get("_q_review_snapshot")
+            and not state.quote_df.empty):
+        def close_quote_review():
+            state.show_review = False
+            state.pop("_q_review_snapshot", None)
+
+        st.button("← Quay lại sửa (Esc)", key="q_close_review", on_click=close_quote_review)
+        st.html('<span class="q-review-on" hidden></span>')
+        from streamlit.components.v1 import html as _review_html
+        _review_html(r"""<script>
+(() => {
+  const w = window.parent, d = w.document, k = "__aplExclusiveQuoteReview";
+  if (w[k]) w.removeEventListener("keydown", w[k], true);
+  w[k] = e => {
+    if (e.key !== "Escape" || e.repeat || !d.querySelector(".q-review-on")) return;
+    const b = d.querySelector(".st-key-q_close_review button");
+    if (!b || b.disabled) return;
+    e.preventDefault(); e.stopImmediatePropagation(); b.click();
+  };
+  w.addEventListener("keydown", w[k], true);
+})();
+</script>""", height=0)
+        render_customer_review(*state["_q_review_snapshot"])
+        if draft_queue.pending:
+            st.fragment(sync_quote_drafts)()
+        return
+
     if view_mode == "editor":
         qh_l, qh_r = action_bar("quote")
         with qh_l:
@@ -3044,35 +3095,11 @@ def _render():
         st.divider()
         c_rev = c_sv = st.container(horizontal=True, vertical_alignment="center", gap="small")
         if c_rev.button("🔍 REVIEW BÁO GIÁ"):
-            st.session_state.show_review = True
-        # 20/11 (duyệt): 1 hàng 3 nút chính REVIEW · XUẤT · LƯU, không còn popover thứ 3; "Đóng bản xem trước" chỉ hiện khi đang xem trước
+            state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out)
+            state.show_review = True
+            rerun_local(st)
         c_exp = c_rev
-        if st.session_state.get("show_review") and c_rev.button("✕ Đóng bản xem trước", key="q_close_review"):
-            st.session_state.show_review = False
 
-        if st.session_state.get('show_review', False):
-            st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
-                        + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
-            valid_cols = [c for c in CUSTOMER_COLS if c in st.session_state.quote_df.columns]
-            if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
-                valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
-            df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
-            total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
-            total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
-            for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
-                if c in df_review.columns: df_review[c] = df_review[c].apply(local_fmt_vnd)
-            if "Q'ty" in df_review.columns: df_review["Q'ty"] = df_review["Q'ty"].apply(fmt_num)
-            df_review = pd.concat([df_review, pd.DataFrame([{"No": "TOTAL", "Q'ty": fmt_num(total_qty), "Total price(VND)": local_fmt_vnd(total_price)}])], ignore_index=True)
-            df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
-            df_review["No"] = df_review["No"].astype(str)
-            if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
-            st.dataframe(df_review, width="stretch", hide_index=True, column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
-                                                                                    "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
-            if vat_out:
-                _vat_amt = round(total_price * vat_out / 100)
-                st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
-                            f'💰 TỔNG GỒM VAT: {local_fmt_vnd(total_price + _vat_amt)} VND</div>', unsafe_allow_html=True)
-            else: st.markdown(f'<div class="total-view">💰 TỔNG CỘNG: {local_fmt_vnd(total_price)} VND (chưa gồm VAT)</div>', unsafe_allow_html=True)
 
         if st.session_state.get("_q_ap_warn"):   # giữ nhắc AP qua rerun sau khi lưu
             st.warning(st.session_state.pop("_q_ap_warn"))
