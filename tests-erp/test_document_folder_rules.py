@@ -36,6 +36,7 @@ def test_exact_link_po_writes_canonical_private_path_and_blocks_bad_scope():
     from io import BytesIO
     from pathlib import Path
     from types import SimpleNamespace
+    import pandas as pd
     app = next(p/"streamlit_app.py" for p in Path(__file__).resolve().parents if (p/"streamlit_app.py").exists())
     tree = ast.parse(app.read_text(encoding="utf-8"))
     names = {"doc_link_po", "doc_save", "doc_sha", "doc_folder", "doc_file_name"}
@@ -45,7 +46,7 @@ def test_exact_link_po_writes_canonical_private_path_and_blocks_bad_scope():
         uploaded.append((path,name))
         return "file-1","folder-1"
     rows = [order("P","B","Y-Q"), order("P","A","X-Q")]
-    scope = dict(st=SimpleNamespace(session_state={}), DOC_TYPES={"Hóa đơn GTGT":"HD"}, DOC_TABLE="docs",
+    scope = dict(st=SimpleNamespace(session_state={}), pd=pd, DOC_TYPES={"Hóa đơn GTGT":"HD"}, DOC_TABLE="docs",
                  DOC_ROOT="CRM_CHUNG_TU", ENTITIES=["X","Y"], vn_now=lambda:datetime(2026,12,8),
                  po_key=lambda s:str(s or "").strip().upper(), safe_str=lambda s:str(s or ""), is_true=bool,
                  safe_fname=lambda s:s, parse_date=lambda s:datetime.strptime(s,"%d/%m/%Y"),
@@ -57,9 +58,9 @@ def test_exact_link_po_writes_canonical_private_path_and_blocks_bad_scope():
     link=scope["doc_link_po"]
     assert not link(["P"],[f],"Hóa đơn GTGT","C","HD-01",date(2026,12,8),entity="X")[0]
     assert uploaded==inserted==[]
-    assert link(["P"],[f],"Hóa đơn GTGT","A","HD-01",date(2026,12,8))[0]
-    assert uploaded[0][0]==["CRM_CHUNG_TU","X","2026","A","P"]
+    assert link(["P"],[f],"Hóa đơn GTGT","A","HD-01",date(2026,8,20))[0]
+    assert uploaded[0][0]==["CRM_CHUNG_TU","X","2026","08","A","P"]
     assert inserted[0]["folder_id"]=="folder-1"
     existing.append({**inserted[0],"customer":"B","entity":"Y"})
-    assert not link(["P"],[f],"Hóa đơn GTGT","A","HD-01",date(2026,12,8))[0]
+    assert not link(["P"],[f],"Hóa đơn GTGT","A","HD-01",date(2026,8,20))[0]
     assert len(uploaded)==len(inserted)==1
