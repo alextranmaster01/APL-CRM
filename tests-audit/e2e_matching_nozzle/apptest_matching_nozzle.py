@@ -34,31 +34,42 @@ def _cap(self, f):
     if isinstance(f, io.BytesIO): SAVED.append(f.getvalue())
 openpyxl.Workbook.save = _cap
 from streamlit.testing.v1 import AppTest
+from streamlit.testing.v1 import element_tree as _et
+_gws = _et.get_widget_state
+def _safe_gws(node):                         # 12/2026: màn Review xoá key widget đang ẩn (q_line_costs, q_paste_c) -> AppTest bỏ qua, trình duyệt thật không ảnh hưởng
+    try: return _gws(node)
+    except KeyError: return None
+_et.get_widget_state = _safe_gws
 res = {}
 a = AppTest.from_file("streamlit_app.py", default_timeout=300)
 a.secrets["supabase"] = {"url": "http://fake", "key": "fake"}; a.secrets["google_oauth"] = {"client_id": "x", "client_secret": "x", "refresh_token": "x"}
 a.query_params["s"] = "tok-audit_gd"; a.session_state["_pending_nav"] = "Báo giá"; a.session_state["q_cust"] = "AJAX"
 a.session_state["_pending_q_no"] = "NEXGA-ERSA NOZZLE-20261121"
 a.run()
+# 12/2026 Báo giá mở ở màn hub: + Tạo mới → Báo giá hàng mới (Nhập tay) mới có bảng + nút Matching
+for _k in (("quote_hub_create", "hub_quote_new"), ("quote_new_type",)): next(b for b in a.button if b.key in _k).click(); a.run()   # main | staging
+a.session_state["q_cust"] = "AJAX"; a.session_state["q_no"] = "NEXGA-ERSA NOZZLE-20261121"
 a.session_state["quote_df"] = pd.DataFrame([{"Select": False, "No": i + 1, "Item code": n, "Item name": n, "Specs": n, "Q'ty": q}
                                             for i, (n, q) in enumerate([("Nozzle 2.0/4.5", 3), ("Nozzle 2.4/5.0", 1)])])
 a.run()
-btn = lambda lb: next(b for b in a.button if str(b.label).startswith(lb) or b.key == lb)
+btn = lambda *lb: next(b for b in a.button if any(str(b.label).startswith(x) or b.key == x for x in lb))   # nhiều nhãn: main | staging
 btn("btn_q_man_add").click(); a.run()
 q = a.session_state["quote_df"].to_dict("records")
 print([(r["Item code"], r["Buying price(RMB)"], r["Buying price(VND)"], r["Supplier"], r["Unit price(VND)"], r["Cảnh báo"]) for r in q])
-res["2_co_gia_mua_330"] = all(round(float(r["Buying price(RMB)"])) == 330 and round(float(r["Buying price(VND)"])) == 1320000 for r in q)
-res["2_ncc"] = all(r["Supplier"] == "01 AP TC SOURCE" for r in q)
+# 12/2026 (Codex): giá mua từ lịch sử KHÔNG tự điền khi không khớp tuyệt đối – hiện tham khảo 330 RMB + ⚖️ cần xác nhận
+res["2_gia_mua_330_tham_khao"] = all("Giá mua tham khảo 330.00 RMB" in r["Cảnh báo"] and "⚖️" in r["Cảnh báo"] for r in q)
+res["2_khong_tu_dien_gia_mua"] = all(not float(r["Buying price(RMB)"] or 0) for r in q)
 res["2_gia_da_bao_3tr5"] = all(round(float(r["Unit price(VND)"])) == 3500000 for r in q)
 res["2_ghi_nguon"] = all("💡 Giá mua" in r["Cảnh báo"] and "01/11/2026" in r["Cảnh báo"] and "💬 Đã báo 3,500,000" in r["Cảnh báo"] for r in q)
 res["2_khong_lan_size"] = "2.4/5.0" not in q[0]["Cảnh báo"]
-btn("🔍 REVIEW BÁO GIÁ").click(); a.run()
+btn("🔍 REVIEW BÁO GIÁ", "q_btn_review").click(); a.run()
 rv = next(d.value for d in a.dataframe if "Total price(VND)" in d.value.columns and "Buying price(RMB)" not in d.value.columns)
 print(rv.to_string())
 res["1_item_code_specs"] = list(rv["Item code"][:2]) == ["Nozzle 2.0/4.5", "Nozzle 2.4/5.0"] and list(rv["Specs"][:2]) == ["Nozzle 2.0/4.5", "Nozzle 2.4/5.0"]
 res["1_total_khong_none"] = "None" not in rv.iloc[-1].astype(str).tolist() and not rv.iloc[-1].isna().any()
 # 3) XUẤT BÁO GIÁ: file Excel hiện đủ như bảng review (Item code + Specs)
-btn("📤 XUẤT BÁO GIÁ").click(); a.run()
+btn("q_close_review").click(); a.run()      # 12/2026: đang Review chỉ còn Review -> quay lại mới có nút Xuất
+btn("📤 XUẤT BÁO GIÁ", "q_btn_export").click(); a.run()
 if not SAVED: a.run()
 ws = openpyxl.load_workbook(io.BytesIO(SAVED[-1])).active if SAVED else None
 rows = [[c for c in r if c is not None] for r in ws.iter_rows(values_only=True)] if ws else []
@@ -75,6 +86,7 @@ for n, i in (("Nozzle 2.0/4.5", 21999), ("Nozzle 2.4/5.0", 22000)):
     db["crm_purchases"].append({"id": i, "item_code": n, "item_name": n, "specs": n, "buying_price_rmb": 330.0, "exchange_rate": 4000.0, "buying_price_vnd": 1320000.0,
                                 "supplier_name": "01 AP TC SOURCE", "customer": "AJAX", "po_no": "", "created_at": "2026-11-21T08:30:20",
                                 "note": "Giá NCC mới 21/11/2026 – BG NEXGA-ERSA NOZZLE-20261121 (alex)"})
+import streamlit as _st; _st.cache_data.clear()      # DB giả sửa thẳng (không qua app) -> xoá cache như sau khi LƯU thật
 a.session_state["quote_df"] = pd.DataFrame([{"Select": False, "No": i + 1, "Item code": n, "Item name": n, "Specs": n, "Q'ty": q}
                                             for i, (n, q) in enumerate([("Nozzle 2.0/4.5", 3), ("Nozzle 2.4/5.0", 1)])])
 for j, r in enumerate(db.get("crm_quotations_log", [])): r.setdefault("winrate_row_id", 10000 + j)   # RAM DB: dòng XUẤT vừa lưu chưa có cột này
@@ -84,7 +96,7 @@ opt = next((d.value for d in a.get("arrow_data_frame") if "Nguồn" in getattr(d
 if opt is None:
     eds = [e for e in a.get("data_editor")] if hasattr(a, "get") else []
 opt_txt = opt.to_string() if opt is not None else " ".join(str(getattr(e, "value", "")) for e in a.get("data_editor"))
-print(opt_txt[:2000])
+print(opt_txt)
 res["4_co_khung_chon_gia"] = any(b.key == "btn_buyopt_yes" for b in a.button)
 res["4_hien_gia_cu_po_ncc_bg_kho"] = all(t in opt_txt for t in ("PO NCC 01APTC-KCHE4-1-1", "Kho 23/09/2026", "21/11/2026"))
 res["4_lich_su_po_bg"] = "PO VTN00001451" in opt_txt and "BG NEXGA-BG261101-01-20261101-R1" in opt_txt
