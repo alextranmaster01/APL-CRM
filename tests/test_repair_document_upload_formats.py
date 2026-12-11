@@ -66,7 +66,7 @@ def test_existing_project_accepts_standard_attachment_and_preserves_bytes(name):
     raw = SimpleNamespace(name=name, size=len(payload), getvalue=lambda: payload)
     st = FakeSt([raw, raw])
     db = ProjectStore()
-    uploads = []
+    uploads, refreshed = [], []
     def drive(buf, path, stored_name, public):
         uploads.append((buf.read(), path, stored_name, public))
         return "", "qa-file-id"
@@ -75,10 +75,11 @@ def test_existing_project_accepts_standard_attachment_and_preserves_bytes(name):
                qa_status="ok", docs=[], known={}, datetime=datetime, io=io, hashlib=hashlib,
                supabase=db, upload_to_drive_structured=drive, _RUN_CACHE={},
                CURRENT_USER={"username": "qa"}, remember_repair_saved_files=lambda *_: None,
-               rerun_local=lambda _st: None)
+               bump_table=refreshed.append, rerun_local=lambda _st: refreshed.append("rerun"))
     exec(compile(ast.Module([_FORM, _SAVE], []), "<repair attachment form>", "exec"), env)
     h = hashlib.sha256(payload).hexdigest()
     assert st.errors == [] and st.toasts == ["Đã lưu chứng từ."]
+    assert refreshed == ["crm_repair_projects", "rerun"]
     assert uploads == [(payload, ["GIAO_NHAN", "PROJECTS", "QA-REPAIR-ATTACHMENT"],
                         h[:20] + "." + name.rsplit(".", 1)[-1], False)]
     assert db.filters == [("project_key", "QA-REPAIR-ATTACHMENT"), ("updated_at", "old")]

@@ -635,6 +635,9 @@ def render(
                                 result=supabase.table("crm_repair_projects").update(dict(documents=new,updated_at=datetime.utcnow().isoformat()+"Z")).eq("project_key",project_key).eq("updated_at",project["updated_at"]).execute()
                                 if not result.data: raise ValueError("Dự án đã được cập nhật từ phiên khác; tải lại.")
                                 _RUN_CACHE.pop("crm_repair_projects", None)
+                                # Direct PostgREST writes do not bump the shared table cache.
+                                if bump_table is not None:
+                                    bump_table("crm_repair_projects")
                                 remember_repair_saved_files(st, project_key, CURRENT_USER["username"], saved)
                                 st.toast("Đã lưu chứng từ."); rerun_local(st)
                             except Exception as e: st.error(str(e))
