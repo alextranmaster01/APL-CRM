@@ -31,11 +31,11 @@ def _num_hit(q, toks):
     return q in toks or (q.isdigit() and len(q) >= 4 and any(t.isdigit() and len(t) > len(q) and t.endswith(q) for t in toks))
 
 
-def same_item(query, texts):
-    """query = item_identity(...) của dòng báo giá; texts = các ô chữ của dòng nguồn."""
+def same_item(query, texts, toks=None):
+    """query = item_identity(...) của dòng báo giá; texts = các ô chữ của dòng nguồn (toks: đã tách sẵn, để quét nhiều dòng nhanh)."""
     nums, words, cond = query
     if not nums: return False
-    toks = _tokens(*texts)
+    toks = _tokens(*texts) if toks is None else toks
     if cond != (toks & _COND): return False
     if not all(_num_hit(n, toks) for n in nums): return False
     if any(len(n) >= 5 and n in toks for n in nums): return True

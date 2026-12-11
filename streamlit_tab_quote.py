@@ -1012,17 +1012,31 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     return list(found.items())
 
                 quotes_by_item, orders_by_item, buys_by_item = map(index, (history, orders, purchases))
+                # 11/12 anh Alex: "Vòi phun 3510" (cột mã = mã HS 84799090) không khớp vì chỉ so mã/tên tuyệt đối.
+                # Không thấy -> dùng luật khớp chung Báo giá/Tải PO (PH.same_item: số nhận dạng, '3510' = đuôi P/N 213510).
+                _ph_cols = ("item_code", "item_name", "specs", "cust_item_code", "sku", "hev_code", "imv_code")
+                _ph_toks = {}
+                def similar(name_src, rows, q):
+                    toks = _ph_toks.get(name_src)
+                    if toks is None:
+                        toks = _ph_toks[name_src] = [PH._tokens(*(r.get(c) for c in _ph_cols)) for r in rows]
+                    return [(i, r) for i, (r, t) in enumerate(zip(rows, toks)) if PH.same_item(q, (), t)]
                 results = []
                 for item in lines:
                     code, name, specs = (item.get(key, "") for key in ("code", "name", "specs"))
                     lookup_keys = list(keys([code, *item.get("codes", {}).values()], name, specs))
                     code_keys = [key for key in lookup_keys if key[0] == "code"]
                     lookup_keys = code_keys or lookup_keys
-                    quotes = sorted(matches(quotes_by_item, lookup_keys),
-                                    key=lambda pair: parse_date(pair[1].get("date")) or datetime.min.date(), reverse=True)
-                    po_rows = [(i, row) for i, row in matches(orders_by_item, lookup_keys)
+                    quote_hits, order_hits, buy_hits = (matches(src, lookup_keys) for src in (quotes_by_item, orders_by_item, buys_by_item))
+                    if not (quote_hits or order_hits):
+                        q = PH.item_identity(" ".join([code, *item.get("codes", {}).values()]), name, specs)
+                        quote_hits, order_hits = similar("q", history, q), similar("o", orders, q)
+                        buy_hits = buy_hits or similar("k", purchases, q)
+                        code_keys = []      # khớp theo tên/quy cách, không phải mã tuyệt đối
+                    quotes = sorted(quote_hits, key=lambda pair: parse_date(pair[1].get("date")) or datetime.min.date(), reverse=True)
+                    po_rows = [(i, row) for i, row in order_hits
                                if safe_str(row.get("po_number") or row.get("po_no")) and safe_str(row.get("customer"))]
-                    buy_rows = [r for _, r in matches(buys_by_item, lookup_keys)
+                    buy_rows = [r for _, r in buy_hits
                                 if kho_buy_vnd(r) > 0 or to_float(r.get("buying_price_rmb")) > 0]
                     latest = pick_latest_buy(buy_rows) if see_cost and buy_rows else {}
                     base = {"Sheet": item.get("sheet"), "Dòng Excel": item.get("excel_row"),
