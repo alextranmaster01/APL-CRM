@@ -977,6 +977,7 @@ def _entry_panel(st, pd, client, insert, refresh, user, today, io, base64, custo
         if mode == 'Nhập tay':
             _manual_entry(st, client, insert, refresh, user, today, io, base64, customers, pos, key)
         else:
+            _document_entry(st, pd, client, insert, refresh, user, today, customers, pos)
             _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, customers, pos)
 
 def _manual_entry(st, client, insert, refresh, user, today, io, base64, customers, pos, key, level=None, fixed_cus=None, prefix='exp'):
@@ -1075,6 +1076,88 @@ def _template(pd, io, customers, pos):
         pd.DataFrame([{'Tên khách hàng': c, 'PO khách': p} for c in customers for p in pos.get(str(c).strip().casefold(), [])],
                      columns=['Tên khách hàng', 'PO khách']).to_excel(w, index=False, sheet_name='PO theo khách')
     return buf.getvalue()
+
+def document_confirmation_key(data, filename, rows):
+    fingerprint = json.dumps((hashlib.sha256(data).hexdigest(), filename, batch_key(rows)),
+                             ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(fingerprint.encode()).hexdigest()
+
+
+def _check_document_period(client, rows):
+    # Bypass the regular UI settings cache for the final confirmation.
+    import erp_period_lock as lock
+    try:
+        settings = (client.table(lock.SETTINGS_TABLE).select("key,value")
+                    .eq("key", lock.SETTING_KEY).execute().data or [])
+    except Exception as exc:
+        raise ValueError("Chưa xác minh được kỳ kế toán; thử lại trước khi lưu.") from exc
+    lock_date = lock.lock_date(settings)
+    if settings and str(settings[0].get("value") or "").strip() and not lock_date:
+        raise ValueError("Ngày khóa kỳ không hợp lệ; chưa lưu khoản chi.")
+    lock.check("crm_company_expenses", "insert", lock_date, payload=rows)
+
+
+def _document_entry(st, pd, client, insert, refresh, user, today, customers, pos):
+    """Reviewable PDF/Word/image import, kept separate from the existing Excel path."""
+    from expense_document_import import read_document
+    st.markdown('**Nhập PDF, Word hoặc ảnh khoản chi**')
+    upload = st.file_uploader('Tệp khoản chi (.pdf, .doc, .docx, .png, .jpg, .webp)',
+                              type=['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp'], key='expense_document')
+    if upload is None:
+        return
+    raw = upload.getvalue()
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        source, ocr = read_document(raw, upload.name)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    draft = pd.DataFrame(source).reindex(columns=TEMPLATE_COLS).fillna('')
+    st.caption('Mỗi dòng là một khoản chi. Cột Số tiền là đơn giá; kiểm tra từng ô trước khi lưu.')
+    edited = st.data_editor(draft, key='expense_document_editor_' + digest,
+                            hide_index=True, width='stretch', num_rows='dynamic')
+    missing = []
+    for i, row in enumerate(edited.to_dict('records'), 1):
+        for field in ('Phân loại', 'Chi tiết', 'Số tiền'):
+            if _blank(row.get(field)):
+                missing.append(f'Dòng {i}: thiếu {field}')
+    good, errors = prepare(edited.to_dict('records'), customers, pos, today)
+    issues = missing + [f'Dòng {i}: {message}' for i, message in errors]
+    if issues:
+        st.error('Chưa thể lưu: ' + ' · '.join(issues))
+        return
+    try:
+        rows = normalize(good)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    total = sum(Decimal(row['amount']) for row in rows)
+    st.dataframe(pd.DataFrame(display_rows(rows)), hide_index=True, width='stretch')
+    st.caption(f'Xem trước {len(rows)} khoản · {money(total)} VND')
+    key = document_confirmation_key(raw, upload.name, rows)
+    saved = st.session_state.setdefault('_expense_document_saved_previews', [])
+    if key in saved:
+        st.info('Đợt nhập này đã lưu. Mở sổ chi phí để kiểm tra.')
+        return
+    confirmed = not ocr or st.checkbox('Tôi đã đối chiếu số tiền với tệp gốc',
+                                       key='expense_document_confirm_' + key)
+    if st.button('💾 Lưu khoản chi từ tệp', key='expense_document_save_' + key,
+                 disabled=not confirmed, type='primary'):
+        if not confirmed:
+            return
+        try:
+            _check_document_period(client, rows)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        if _save_batch(st, client, insert, refresh, user, rows):
+            st.session_state['_expense_document_saved_previews'] = (saved + [key])[-32:]
+            st.session_state.update(_exp_saved_msg=True,
+                                    _exp_saved_txt=f'Đã lưu {len(rows)} khoản chi từ tệp · {money(total)} VND')
+            refresh()
+            rerun_local(st)
+
+
 
 def _excel_entry(st, pd, client, insert, refresh, user, today, io, base64, customers, pos):
     guide = ('1) Tải mẫu → mỗi dòng 1 khoản chi: Tên khách hàng, Phân loại, Chi tiết, Số tiền (bắt buộc); Chi phí cho = Đơn hàng / Khách hàng / Chung công ty '
