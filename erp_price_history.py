@@ -125,14 +125,21 @@ def reference_candidates(code, name, specs, rows, minimum=75, limit=8):
         return "warranty" if "warranty" in t or "bao hanh" in t else "repair" if "repair" in t or "sua chua" in t else "other"
     target = norm(specs) or norm(code)
     if not target: return []
-    out = []
+    # 11/12 anh Alex: có số nhận dạng (cỡ 2.0/4.5, mã 213510) thì luật khớp chung same_item quyết định:
+    # khác cỡ (2.4/5.0 vs 2.0/4.5) KHÔNG gợi ý dù chữ giống 76.9%; cùng hàng tên dài (Kho "Nozzle 2.0/4.5 (213510) …") vẫn giữ.
+    q = item_identity(code, name, specs)
+    out, seen = [], set()
     for r in rows:
         if not (r.get("buy_vnd", 0) > 0 or (r.get("buy_rmb", 0) > 0 and r.get("rate", 0) > 0)): continue
         texts = list(r.get("texts") or []) + ["", "", ""]
         if service(name) != service(texts[1]): continue
         source = norm(texts[2]) or norm(texts[0])
         if not source: continue
+        k = (r.get("src"), r.get("id"))
+        if r.get("id") is not None and k in seen: continue
+        if q[0] and not same_item(q, r.get("texts") or ()): continue
         score = round(100 * SequenceMatcher(None, target, source, autojunk=False).ratio(), 1)
-        if score < minimum: continue
+        if score < minimum and not q[0]: continue
+        seen.add(k)
         out.append(dict(r, similarity=score, source_code=texts[0], source_name=texts[1], source_specs=texts[2]))
-    return sorted(out, key=lambda r: (r["similarity"], _key_date(r)), reverse=True)[:limit]
+    return sorted(out, key=lambda r: (_key_date(r), r["similarity"]), reverse=True)[:limit]
