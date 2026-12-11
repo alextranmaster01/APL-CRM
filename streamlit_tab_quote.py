@@ -624,13 +624,21 @@ def _render():
             _q_top_match = st.container(key="q_focus_match", width="content")
             _q_top_warn = st.container(key="q_focus_warn", width="content")
         with qh_r:
-            _q_pop = st.popover("⋯", help="Lịch sử · Nháp · Số tự động · KH mới · Thao tác dòng · Xoá bảng")
+            _q_quick = st.container(key="q_quote_quick_actions", horizontal=True, vertical_alignment="center",
+                                    horizontal_alignment="right", gap="small", width="content")
+            with _q_quick:
+                st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
+                          help="Tìm, mở lại, sửa báo giá đã lưu")
+                st.button("📝 Nháp", key="tool_q_drafts", on_click=go, args=("drafts",))
+                _q_quick_preview = st.container(width="content")
+                _q_quick_clear = st.container(width="content")
+            _q_pop = st.popover("⋯", help="Số tự động · KH mới · Thao tác dòng")
             _q_menu = _q_pop.container(key="q_more_menu", gap="small")   # 05/12: khung có tên để CSS làm menu dạng danh sách gọn
-            _q_more, _q_more_rows, _q_more_end = _q_menu.container(key="q_more_a"), _q_menu.container(key="q_more_rows"), _q_menu.container(key="q_more_end")
+            _q_more, _q_more_rows = _q_menu.container(key="q_more_a"), _q_menu.container(key="q_more_rows")
             _q_top_actions = st.container(key="q_focus_actions", horizontal=True, vertical_alignment="center", gap="small", width="content")
         st.markdown("""<style>
 /* FOCUS (04/12): trang Soạn thảo báo giá. Giữ màu theme (#0A1626 / #2F9BFF / Inter); chỉ bố cục. */
-.st-key-q_focus_top { position: sticky; top: 0; z-index: 50; flex-wrap: nowrap !important; row-gap: 8px !important;
+.st-key-q_focus_top { position: sticky; top: 0; z-index: 50; flex-wrap: wrap !important; row-gap: 8px !important;
   padding: 8px 10px !important; margin: 0 0 4px !important; border-radius: 14px; background: var(--crm-glass-solid);
   border: 1px solid var(--crm-edge, rgba(130,170,255,.17)); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
 .st-key-q_focus_top button, .st-key-q_focus_top [data-testid="stPopover"] button { min-height: 34px !important; height: 34px !important;
@@ -639,11 +647,13 @@ def _render():
 .st-key-q_focus_l, .st-key-q_focus_mid { flex: 0 1 auto !important; flex-wrap: nowrap !important; min-width: 0 !important; }
 /* 05/12 anh Alex: màn hẹp thì ⋯ · Review · Lưu · Xuất bị xếp dọc (thanh trên cao ~200px, Lưu tụt xuống). Nay nhóm phải KHÔNG co,
    nhóm giữa co lại và dòng cảnh báo tự cắt "…" (di chuột vào ⓘ vẫn xem đủ). */
-.st-key-q_focus_r { flex: 0 0 auto !important; margin-left: auto !important; flex-wrap: nowrap !important; width: auto !important; }
+.st-key-q_focus_r { flex: 0 1 auto !important; margin-left: auto !important; flex-wrap: wrap !important; width: auto !important; max-width: 100%; }
+.st-key-q_quote_quick_actions { flex-wrap: wrap !important; max-width: 100%; }
+.st-key-q_focus_r > div:has(> .st-key-q_quote_quick_actions) { min-width: 0 !important; max-width: 100%; }
 .st-key-q_focus_actions { flex-wrap: nowrap !important; }
 /* khối con nằm trong lớp bọc của Streamlit -> lớp bọc mới là phần tử flex: đặt co/giãn cho lớp bọc */
-.st-key-q_focus_top > div:has(> .st-key-q_focus_r) { flex: 0 0 auto !important; width: auto !important; min-width: max-content !important; margin-left: auto !important; }
-.st-key-q_focus_top > div:has(> .st-key-q_focus_mid) { flex: 0 3 auto !important; min-width: 0 !important; overflow: hidden; }
+.st-key-q_focus_top > div:has(> .st-key-q_focus_r) { flex: 0 1 auto !important; width: auto !important; min-width: 0 !important; max-width: 100%; margin-left: auto !important; }
+.st-key-q_focus_top > div:has(> .st-key-q_focus_mid) { flex: 0 0 auto !important; min-width: min-content !important; overflow: visible; }
 .st-key-q_focus_top > div:has(> .st-key-q_focus_l) { flex: 0 0 auto !important; min-width: max-content !important; }
 .st-key-q_focus_rows_menu { flex-direction: column !important; align-items: stretch !important; gap: 2px !important; }
 .st-key-q_focus_rows_menu > * { width: 100% !important; }
@@ -676,8 +686,6 @@ def _render():
 .st-key-q_more_menu [data-testid="stExpander"] summary p { font-size: 13px !important; font-weight: 500 !important; }
 .st-key-q_more_rows [data-testid="stCaptionContainer"] p { font-size: 10.5px !important; letter-spacing: .08em; color: #8FA6C1 !important; margin: 6px 10px 2px !important; }
 .st-key-q_more_rows { border-top: 1px solid rgba(130,170,255,.14); padding-top: 4px; margin-top: 4px; }
-.st-key-q_more_end { border-top: 1px solid rgba(130,170,255,.14); padding-top: 4px; margin-top: 2px; }
-.st-key-q_more_end button p { color: #FF8A8A !important; }
 .st-key-q_focus_mid { padding-left: 10px; border-left: 1px solid rgba(130,170,255,.17); }
 .q-focus-title { display: flex; flex-direction: column; line-height: 1.15; max-width: 300px; }
 .q-focus-title span { font: 600 10.5px/1.2 'IBM Plex Mono', Consolas, monospace; letter-spacing: .06em; color: #8FA6C1; }
@@ -753,9 +761,6 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
 [data-testid="stMainBlockContainer"]:has(.st-key-selbar_sel_q) { padding-bottom: 150px !important; }
 .st-key-q_sel_slot:has(.st-key-selidle_sel_q), .st-key-q_sel_slot:empty { display: none !important; }
 </style>""", unsafe_allow_html=True)
-        _q_more.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
-                       help="Tìm, mở lại, sửa báo giá đã lưu", width="stretch")
-        _q_more.button("📝 Nháp", key="tool_q_drafts", on_click=go, args=("drafts",), width="stretch")
         # FOCUS 2: mỗi lúc 1 việc. Mọi phần SOẠN (cấu hình, bảng, thẻ gợi ý…) vào 1 vùng; mở Review thì vùng này ẩn hẳn, Esc quay lại.
         _q_edit_cm = st.container(key="q_edit_area")
         _q_edit_cm.__enter__()
@@ -1800,9 +1805,10 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         state.q_input_source = source
         clear_quote_history_selection()
 
-    _q_more_end.button("🗑 Xoá bảng đang làm",
-                   help="Xóa các dòng, pháp nhân, khách hàng và số báo giá để bắt đầu lại",
-                   on_click=clear_working_quote)
+    with _q_quick_clear.popover("🗑 Xoá bảng đang làm",
+                                help="Chỉ xoá bảng đang soạn, không xoá báo giá đã lưu"):
+        st.caption("Xoá toàn bộ nội dung đang soạn? Báo giá đã lưu không bị ảnh hưởng.")
+        st.button("Xác nhận xoá bảng", key="q_clear_working_confirm", on_click=clear_working_quote)
 
     def link_quote_df(df, kho=None):
         """Điền mã nội bộ của khách / SKU / NCC cho các dòng (từ Kho + mã đã học) – xem link_cust_info."""
@@ -3428,13 +3434,15 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         excel_print_setup(ws, header_row=h_row, last_col=n_cols)
         return wb, ("form mặc định – ⚠️ KHÔNG tải được template AAA-QUOTATION từ Drive" if tmpl_id else "form mặc định (chưa có template AAA-QUOTATION)")
 
-    if not st.session_state.quote_df.empty:
+    _q_has_rows = not st.session_state.quote_df.empty
+    if _q_quick_preview.button("Preview báo giá", key="q_btn_review", disabled=not _q_has_rows,
+                              help="Xem bản khách hàng nhìn thấy"):
+        state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out, quote_day)
+        state.show_review = True
+        rerun_local(st)
+    if _q_has_rows:
         # FOCUS: REVIEW · XUẤT · LƯU lên thanh trên (cùng thứ tự chạy, chỉ đổi chỗ hiện); bản xem trước / kết quả xuất vẫn hiện dưới bảng
         c_rev = c_sv = _q_top_actions
-        if c_rev.button("Review", key="q_btn_review", help="Xem bản khách hàng nhìn thấy"):
-            state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out, quote_day)
-            state.show_review = True
-            rerun_local(st)
         c_exp = c_rev
 
         if st.session_state.get("_q_ap_warn"):   # giữ nhắc AP qua rerun sau khi lưu
