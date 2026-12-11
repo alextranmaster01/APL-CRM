@@ -557,9 +557,14 @@ def _render():
                 help=("Thêm hạng mục sửa chữa, vật tư hoặc dịch vụ và tự nhập giá vốn (VND)." if is_service else
                       "Chọn khách, nhập hạng mục, đặt giá rồi lưu hoặc xuất báo giá."))
         with qh_r:
-            st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
-                      help="Tìm, mở lại, sửa báo giá đã lưu")
-            st.button("📝 Nháp", key="tool_q_drafts", on_click=go, args=("drafts",))
+            _q_quick = st.container(key="q_quote_quick_actions", horizontal=True, vertical_alignment="center",
+                                    horizontal_alignment="right", gap="small", width="content")
+            with _q_quick:
+                st.button("🗂 Lịch sử báo giá", key="tool_q_hist", on_click=go, args=("history",),
+                          help="Tìm, mở lại, sửa báo giá đã lưu")
+                st.button("📝 Nháp", key="tool_q_drafts", on_click=go, args=("drafts",))
+                _q_quick_preview = st.container(width="content")
+                _q_quick_clear = st.container(width="content")
             _q_more = st.popover("⋯ Thao tác khác")
         if browser_result and browser_result.get("unavailable"):
             st.warning("Lưu nháp trên trình duyệt chưa khả dụng. Hãy đợi đồng bộ trước khi tải lại trang.")
@@ -1665,9 +1670,10 @@ def _render():
         state.q_input_source = source
         clear_quote_history_selection()
 
-    _q_more.button("🗑 Xoá bảng đang làm",
-                   help="Xóa các dòng, pháp nhân, khách hàng và số báo giá để bắt đầu lại",
-                   on_click=clear_working_quote)
+    with _q_quick_clear.popover("🗑 Xoá bảng đang làm",
+                                help="Chỉ xoá bảng đang soạn, không xoá báo giá đã lưu"):
+        st.caption("Xoá toàn bộ nội dung đang soạn? Báo giá đã lưu không bị ảnh hưởng.")
+        st.button("Xác nhận xoá bảng", key="q_clear_working_confirm", on_click=clear_working_quote)
 
     def link_quote_df(df, kho=None):
         """Điền mã nội bộ của khách / SKU / NCC cho các dòng (từ Kho + mã đã học) – xem link_cust_info."""
@@ -3129,13 +3135,15 @@ def _render():
         excel_print_setup(ws, header_row=h_row, last_col=n_cols)
         return wb, ("form mặc định – ⚠️ KHÔNG tải được template AAA-QUOTATION từ Drive" if tmpl_id else "form mặc định (chưa có template AAA-QUOTATION)")
 
-    if not st.session_state.quote_df.empty:
+    _q_has_rows = not st.session_state.quote_df.empty
+    if _q_quick_preview.button("Preview báo giá", key="q_btn_review", disabled=not _q_has_rows,
+                              help="Xem bản khách hàng nhìn thấy"):
+        state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out)
+        state.show_review = True
+        rerun_local(st)
+    if _q_has_rows:
         st.divider()
         c_rev = c_sv = st.container(horizontal=True, vertical_alignment="center", gap="small")
-        if c_rev.button("🔍 REVIEW BÁO GIÁ"):
-            state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out)
-            state.show_review = True
-            rerun_local(st)
         c_exp = c_rev
 
 
