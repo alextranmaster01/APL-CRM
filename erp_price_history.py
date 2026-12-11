@@ -9,6 +9,7 @@ import unicodedata
 from datetime import date
 
 _SPLIT = re.compile(r"[\s,;:()\[\]{}|\"'*]+")
+_SIZE = re.compile(r"\d+(?:[.,]\d+)?(?:[/x×*]\d+(?:[.,]\d+)?)+")
 _COND = {"copy", "used", "new", "original", "oem", "refurbished", "2nd"}
 
 
@@ -125,9 +126,10 @@ def reference_candidates(code, name, specs, rows, minimum=75, limit=8):
         return "warranty" if "warranty" in t or "bao hanh" in t else "repair" if "repair" in t or "sua chua" in t else "other"
     target = norm(specs) or norm(code)
     if not target: return []
-    # 11/12 anh Alex: có số nhận dạng (cỡ 2.0/4.5, mã 213510) thì luật khớp chung same_item quyết định:
-    # khác cỡ (2.4/5.0 vs 2.0/4.5) KHÔNG gợi ý dù chữ giống 76.9%; cùng hàng tên dài (Kho "Nozzle 2.0/4.5 (213510) …") vẫn giữ.
+    # 11/12 anh Alex: khác cỡ (2.4/5.0 vs 2.0/4.5) KHÔNG gợi ý dù chữ giống 76.9%; cùng hàng theo same_item
+    # (Kho "Nozzle 2.0/4.5 (213510) …") vẫn giữ dù chữ giống thấp. Model gần giống (iMat1330L/P) vẫn tham khảo theo tỷ lệ chữ.
     q = item_identity(code, name, specs)
+    sizes = {t for t in _tokens(code, name, specs) if _SIZE.fullmatch(t)}   # 2.0/4.5, 10x20: kích thước phải trùng hẳn
     out, seen = [], set()
     for r in rows:
         if not (r.get("buy_vnd", 0) > 0 or (r.get("buy_rmb", 0) > 0 and r.get("rate", 0) > 0)): continue
@@ -137,9 +139,11 @@ def reference_candidates(code, name, specs, rows, minimum=75, limit=8):
         if not source: continue
         k = (r.get("src"), r.get("id"))
         if r.get("id") is not None and k in seen: continue
-        if q[0] and not same_item(q, r.get("texts") or ()): continue
+        toks = _tokens(*(r.get("texts") or ()))
+        if not sizes <= toks: continue
+        same = bool(q[0]) and same_item(q, r.get("texts") or ())
         score = round(100 * SequenceMatcher(None, target, source, autojunk=False).ratio(), 1)
-        if score < minimum and not q[0]: continue
+        if score < minimum and not same: continue
         seen.add(k)
         out.append(dict(r, similarity=score, source_code=texts[0], source_name=texts[1], source_specs=texts[2]))
     return sorted(out, key=lambda r: (_key_date(r), r["similarity"]), reverse=True)[:limit]
