@@ -7,7 +7,7 @@ import os
 import re
 import time
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock
@@ -34,9 +34,15 @@ class Rerun(BaseException):
 @pytest.fixture
 def flow():
     import quote_approval as QA
+    from crm_quote_business_date import parse_quote_business_date, quote_history_path
+    from quote_revision_choice import bind_save_confirmation, check_save_confirmation, quote_revision_choice, overwrite_rows
     ns = dict(pd=pd, np=np, re=re, json=json, io=io, time=time, datetime=datetime,
         unicodedata=unicodedata, QA=QA, CIT_DEFAULT=20., NONDEDUCT_DEFAULT=['GAP','End user','Buyer'],
-        CAT_COL='Loại hàng', TAX_PCT_COL='Thuế NK %', vn_now=datetime.now)
+        CAT_COL='Loại hàng', TAX_PCT_COL='Thuế NK %', vn_now=lambda: datetime(2026, 12, 10, 23, 30),
+        quote_day=date(2026, 12, 10), parse_quote_business_date=parse_quote_business_date,
+        quote_history_path=quote_history_path, quote_revision_choice=quote_revision_choice,
+        bind_save_confirmation=bind_save_confirmation, check_save_confirmation=check_save_confirmation,
+        overwrite_rows=overwrite_rows, _q_save_choice=None, _q_pending=None)
     ns.update(_NULL_STR=frozenset(('nan','none','null','nat','')), _NORM_KEY_MEMO={})
     for node in TREE.body:
         if isinstance(node, ast.Assign):
@@ -48,7 +54,7 @@ def flow():
     selected = {'safe_str','parse_number','to_float','norm_key','safe_fname','quote_line_junk',
         'quote_ap_missing','line_param','local_parse_money','clean_number_for_db','is_true',
         'quote_base','quote_rev_num','quote_export_stem','quote_content_sig','plan_quote_save','filter_quote_hist',
-        '_QuoteUnchanged','_QuoteNoTaken','quote_nego_save','quote_has_input_errors'}
+        '_QuoteSaveNeedsDecision','quote_nego_save','quote_has_input_errors'}
     for node in ast.walk(TREE):
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in selected:
             node = copy.deepcopy(node)
@@ -59,6 +65,8 @@ def flow():
         'Unit price(VND)':100000, 'Total price(VND)':200000, 'Buying price(VND)':50000, 'Profit(VND)':100000}]))
     db = []
     events = []
+    uploads = []
+    ns['test_uploads'] = uploads
     st = Mock(session_state=state)
     st.rerun.side_effect = Rerun
     button = Mock()
@@ -67,12 +75,14 @@ def flow():
         assert table == 'crm_quotations_log'
         db.extend(copy.deepcopy(rows)); events.append('db_saved')
     def upload(*args):
+        uploads.append((args[1], args[2]))
         events.append('drive_history'); return ('test-folder', None)
     ns['rerun_local'] = lambda st: st.rerun()   # 20/11: app import rerun_local trong _render(); test chạy node rời nên phải nạp
     ns.update(st=st, c_sv=button, c_exp=button, cust_name='TOREX', customer_code='TOREX',
         quote_no='QUOTE_TOREX-Panel check-R1', _q_other_cust=[], _me='test', params={}, nondeduct=[],
         is_service=False, entity='APL', warranty='', q_input_source='', _q_auto=True, _q_then_export=True,
-        can=lambda _: False, audit=Mock(), _q_block_msg='', HANG_G_ON='__hang_g', HANG_G_AMT='__hang_g_amt', HANG_G_REASON='__hang_g_reason', target_columns=("Loại giá target", "Giá target (USD)"),
+        can=lambda _: False, audit=Mock(), _q_block_msg="", HANG_G_ON="__hang_g", HANG_G_AMT="__hang_g_amt", HANG_G_REASON="__hang_g_reason",
+        target_columns=("Loại giá target", "Giá target (USD)"),
         _quote_save_lock=nullcontext, _read_table=lambda t: copy.deepcopy(db), quote_log_rows=lambda q, **kw: copy.deepcopy(db), db_insert=insert,
         _bump=Mock(), clear_data_cache=Mock(),
         customs_save=Mock(), learn_aliases=Mock(return_value=0), upload_to_drive_structured=upload,
@@ -91,6 +101,24 @@ def run_quote_action(node, ns):
 def save(ns):
     try: run_quote_action(SAVE, ns)
     except Rerun: pass
+
+def choose_version(ns):
+    state = ns["st"].session_state
+    ns["_q_pending"] = state.pop("_q_confirm_save")
+    ns["_q_save_choice"] = "version"
+    save(ns)
+    ns["_q_save_choice"] = None
+    ns["_q_pending"] = None
+
+
+def run_export(ns):
+    for text in ("export_number = st.session_state.pop('_q_export_go', '')",
+                 "_q_export_day_value = st.session_state.pop('_q_export_date', None)",
+                 "_q_export_allow_drive = st.session_state.pop('_q_export_allow_drive', True)"):
+        run(node_with(text, ast.Assign), ns)
+    run(next(node for node in ast.walk(TREE) if isinstance(node, ast.If)
+             and isinstance(node.test, ast.Name) and node.test.id == 'export_number'), ns)
+
 
 def test_export_button_requests_save_before_export(flow):
     ns, db, events = flow
@@ -124,7 +152,8 @@ def test_export_unchanged_does_not_duplicate(flow):
     save(ns)
     ns['st'].session_state.pop('_q_export_go', None)
     save(ns)
-    assert len(db) == 1 and ns['st'].session_state.get('_q_export_go'), ns['st'].error.call_args_list
+    assert len(db) == 1 and not ns['st'].session_state.get('_q_export_go')
+    assert ns["st"].session_state["_q_confirm_save"].decision.quote_no == ns["quote_no"]
 
 @pytest.mark.parametrize('field,value', [
     ('Unit price(VND)', 110000), ('Leadtime', '6WKS'), ('Loại hàng', 'Machine'),
@@ -136,7 +165,9 @@ def test_changed_quote_creates_next_revision(flow, field, value):
     ns['st'].session_state.pop('_q_export_go')
     ns['st'].session_state.quote_df.loc[0, field] = value
     save(ns)
-    assert len(db) == 2, ns['st'].error.call_args_list
+    assert len(db) == 1 and not ns["st"].session_state.get("_q_export_go")
+    choose_version(ns)
+    assert len(db) == 2
     assert db[1]['quote_no'] == 'QUOTE_TOREX-Panel check-R2'
     assert ns['st'].session_state['_q_export_go'] == 'QUOTE_TOREX-Panel check-R2'
 
@@ -169,9 +200,7 @@ def test_pending_approval_still_blocks_customer_export(flow):
     ns.update(CURRENT_USER={'role':'Sales'}, qa_approvals=lambda: [],
         qa_cfg=lambda: {'enabled':True, 'min_pct':90, 'scope':'total'}, qa_block_msg=lambda *a:'approval required')
     ns['build_quote_workbook'] = Mock()
-    run(node_with("export_number = st.session_state.pop('_q_export_go', '')", ast.Assign), ns)
-    run(next(node for node in ast.walk(TREE) if isinstance(node, ast.If)
-             and isinstance(node.test, ast.Name) and node.test.id == 'export_number'), ns)
+    run_export(ns)
     ns['build_quote_workbook'].assert_not_called()
     assert events == ['db_saved','drive_history']
     assert ns['st'].error.called
@@ -182,12 +211,10 @@ def test_next_run_exports_file_only_after_saved_history(flow):
     ns.update(CURRENT_USER={'role':'Admin'}, qa_approvals=lambda: [], xlsx_to_pdf=lambda data: b'pdf')
     workbook = Mock()
     workbook.save.side_effect = lambda out: out.write(b'xlsx-test')
-    ns['build_quote_workbook'] = lambda df, number: (workbook, 'test template')
+    ns['build_quote_workbook'] = lambda df, number, day=None: (workbook, 'test template')
     ns['st'].spinner.return_value = nullcontext()
     ns['st'].columns.side_effect = lambda n, **kw: [ns['st']] * (n if isinstance(n, int) else len(n))   # 26/11 (#419-#421): 3 nút xuất chia 3 cột
-    run(node_with("export_number = st.session_state.pop('_q_export_go', '')", ast.Assign), ns)
-    run(next(node for node in ast.walk(TREE) if isinstance(node, ast.If)
-             and isinstance(node.test, ast.Name) and node.test.id == 'export_number'), ns)
+    run_export(ns)
     assert events == ['db_saved', 'drive_history', 'drive_history', 'drive_history'], ns['st'].error.call_args_list
     assert [call.kwargs['file_name'] for call in ns['st'].download_button.call_args_list] == [
         'QUOTE_TOREX-Panel check-R1.xlsx', 'QUOTE_TOREX-Panel check-R1.pdf',
@@ -221,3 +248,40 @@ def test_invalid_identity_blocks_export(flow, field, value):
     save(ns)
     assert not db and not events and not ns['st'].session_state.get('_q_export_go')
     assert ns['st'].error.called
+
+
+
+def test_selected_august_date_used_in_history_and_all_exports(flow):
+    ns, db, events = flow
+    ns["quote_day"] = date(2026, 8, 20)
+    save(ns)
+    assert db[0]["date"] == "2026-08-20"
+    assert json.loads(db[0]["config_data"])["quote_saved_at"].startswith("2026-12-10")
+    # Mimic browser crossing a rerun before file export; exports must use the saved date.
+    ns["quote_day"] = date(2026, 12, 11)
+    ns.update(CURRENT_USER={"role": "Admin"}, qa_approvals=lambda: [], xlsx_to_pdf=lambda data: b"pdf")
+    workbook = Mock()
+    workbook.save.side_effect = lambda out: out.write(b"xlsx-test")
+    days = []
+    def build(df, number, day):
+        days.append(day)
+        return workbook, "test template"
+    ns["build_quote_workbook"] = build
+    ns["st"].spinner.return_value = nullcontext()
+    ns["st"].columns.side_effect = lambda n, **kw: [ns["st"]] * (n if isinstance(n, int) else len(n))
+    run_export(ns)
+    assert days == [date(2026, 8, 20)]
+    uploads = ns["test_uploads"]
+    assert len(uploads) == 3
+    assert all(path == ["QUOTATION_HISTORY", "TOREX", "2026", "AUG", "QUOTE_TOREX-Panel check-R1"] for path, _ in uploads)
+
+
+def test_date_only_change_is_not_treated_as_unchanged(flow):
+    ns, db, _ = flow
+    save(ns)
+    ns["quote_day"] = date(2026, 8, 20)
+    save(ns)
+    assert len(db) == 1
+    choose_version(ns)
+    assert [(row["date"], row["quote_no"]) for row in db] == [
+        ("2026-12-10", "QUOTE_TOREX-Panel check-R1"), ("2026-08-20", "QUOTE_TOREX-Panel check-R2")]
