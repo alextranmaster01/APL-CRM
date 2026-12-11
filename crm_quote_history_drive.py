@@ -1,7 +1,7 @@
 """Read-only lookup of saved quote exports; no Streamlit or database dependency."""
 
 
-def find_history_files(customer, number, *, get_service, root_folder_id, escape_query, sanitize_name, export_stem):
+def find_history_files(customer, number, *, get_service, root_folder_id, escape_query, sanitize_name, export_stem, expected_day=None):
     """Return customer folders, exact revision exports, error text and exact folder ID."""
     import re
     srv = get_service()
@@ -33,9 +33,14 @@ def find_history_files(customer, number, *, get_service, root_folder_id, escape_
         def folders(parent):
             return list_all(f"'{escape_query(parent)}' in parents and "
                             "mimeType='application/vnd.google-apps.folder' and trashed=false", "id,name")
+        if expected_day is not None:
+            from crm_quote_business_date import quote_history_path
+            _, _, year_name, month_name, _ = quote_history_path(customer, sanitize_name(number), expected_day)
         for customer_id in customers:
-            for year in folders(customer_id):
-                for month in folders(year["id"]):
+            years = folders(customer_id) if expected_day is None else child(customer_id, year_name)
+            for year in years:
+                months = folders(year["id"]) if expected_day is None else child(year["id"], month_name)
+                for month in months:
                     # Only exact quotation folders may be opened, never a month.
                     parents = [f["id"] for f in child(month["id"], sanitize_name(number))]
                     for parent in parents:

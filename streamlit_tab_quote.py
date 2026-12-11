@@ -17,6 +17,7 @@ def _render():
     from crm_quote_draft import DraftQueue, apply_grid_edits, browser, edit_digest, recovery_status
     from crm_nexga_category import infer_category as infer_nexga_category
     from crm_quote_history_drive import find_history_files
+    from crm_quote_business_date import parse_quote_business_date, put_quote_business_date, quote_history_path, unique_quote_folder
     from hashlib import sha256
     from uuid import uuid4
     global CUSTOMER_COLS, FORMULA_HELP, PN_MATCH_TAG, QUOTE_MODES, ROUND_OPTS, _, _B, _F
@@ -96,7 +97,7 @@ def _render():
     _draft_inputs = ("f_ap", "f_unit", "target_pct", "q_round", "q_nondeduct",
                      *(f"input_{key}" for key in cost_fields))
     editor_widgets = (
-        "q_input_source", "q_entity", "q_cust", "q_no", "q_warranty", "q_full_cols", "input_vat",
+        "q_input_source", "q_entity", "q_cust", "q_no", "q_issue_date", "q_warranty", "q_full_cols", "input_vat",
         "q_vat_on", "q_vat_rate", "q_nego_on", "q_remark_on", "q_image_on", "q_cit_on_sales",
         "q_target_on", "q_show_replacement", "q_hang_g_on", "rfq_append", "nk_short", "nk_name", "nk_term",
         *(f"q_cat_default_{mode}" for mode in QUOTE_MODES), *_draft_inputs,
@@ -162,11 +163,12 @@ def _render():
         # Detach the previous editor from its saved drafts. The queue and database
         # retain their draft keys so a new quotation cannot overwrite them.
         reset_keys = (*editor_widgets, *(f"pct_{field}" for field in cost_fields),
-                      "_pending_q_cust", "_pending_q_no", "_pending_q_entity", "_pending_q_warranty",
+                      "_pending_q_cust", "_pending_q_no", "_pending_q_entity", "_pending_q_warranty", "_pending_q_issue_date",
                       "_q_cfg_cust", "_q_costs_active", "_q_tax_seen", "_q_restore_costs", "_q_reset_source",
                       "_q_entry_context", "_draft_saved_hash", "_skip_draft_once", "_quote_browser_recovery",
                       "_quote_project", "_quote_kho_origin", "quote_code_labels", "loaded_quote_id",
-                      "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log")
+                      "_q_confirm_save", "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log",
+                      "_q_export_go", "_q_export_date", "_q_export_allow_drive", "_q_drive_overwrite_warn")
         for key in reset_keys:
             state.pop(key, None)
             _q_shadow.pop(key, None)
@@ -338,6 +340,7 @@ def _render():
         state.quote_df = pd.DataFrame(data.get("rows", []))
         quote_restore_costs(data)
         state["_pending_q_no"] = data.get("quote_no", "")
+        state["_pending_q_issue_date"] = parse_quote_business_date(data.get("quote_date")) or vn_now().date()
         for field in ("entity", "warranty"):
             if field in data:
                 state[f"_pending_q_{field}"] = data[field]
@@ -550,9 +553,11 @@ def _render():
         clean = [quote_item_fields(*values) for values in data.itertuples(index=False, name=None)]
         return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
 
-    def render_customer_review(warranty, entity, customer_cols, vat_out):
+    def render_customer_review(warranty, entity, customer_cols, vat_out, review_day=None):
         st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
                     + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
+        if review_day:
+            st.caption(f"Ngày báo giá: {review_day:%d/%m/%Y}")
         valid_cols = [c for c in customer_cols if c in st.session_state.quote_df.columns]
         if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
             valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
@@ -1373,13 +1378,14 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     _qh_menu_slot = _qh_top_actions.container(width="content")
 
                     # Read existing Drive files only; never regenerate or save a quotation here.
-                    _history_drive_key = ("_qh_drive_files_v4_exact", sel_quote_hist)
+                    _history_issue_date = parse_quote_business_date(config_loaded.get("quote_date"))
+                    _history_drive_key = ("_qh_drive_files_v5_exact_date", sel_quote_hist, _history_issue_date)
                     if st.session_state.get("_qh_drive_current") != _history_drive_key:
                         with st.spinner("Đang tìm file báo giá đã lưu…"):
                             st.session_state["_qh_drive_result"] = find_history_files(
                                 _sel_quote_customer, _sel_quote_no, get_service=get_drive_service,
                                 root_folder_id=ROOT_FOLDER_ID, escape_query=drive_q, sanitize_name=safe_fname,
-                                export_stem=quote_export_stem,
+                                export_stem=quote_export_stem, expected_day=_history_issue_date,
                             )
                         st.session_state["_qh_drive_current"] = _history_drive_key
                     _drive_customers, _drive_matches, _drive_error, _exact_folder_id = st.session_state["_qh_drive_result"]
@@ -1643,6 +1649,8 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                             display_name = (quote_base(saved_number)[len(saved_prefix):]
                                             if saved_number.startswith(saved_prefix) else saved_number)
                             st.session_state["_pending_q_no"] = "" if clone_history else display_name
+                            saved_day = parse_quote_business_date(config_loaded.get("quote_date")) or parse_quote_business_date(hist_row.get("date"))
+                            st.session_state["_pending_q_issue_date"] = (saved_day if not clone_history else None) or vn_now().date()
                             st.session_state["_pending_q_cust"] = _hc; st.session_state["_q_cfg_cust"] = _hc   # giữ cấu hình phí của bản này
                             st.session_state["_pending_q_entity"] = config_loaded.get("entity") if config_loaded.get("entity") in ENTITIES else ""
                             st.session_state["_pending_q_warranty"] = config_loaded.get("warranty") or WARRANTY_DEFAULT
@@ -1654,7 +1662,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                             if clone_history:
                                 st.toast(f"Đã nhân bản {hist_row['quote_no']} thành báo giá mới.", icon="📋")
                             else:
-                                st.toast(f"Đã mở {hist_row['quote_no']} để sửa – đổi giá rồi bấm 💾 LƯU (tự thành bản -R mới)", icon="📝")
+                                st.toast(f"Đã mở {hist_row['quote_no']} để sửa – bấm 💾 LƯU rồi chọn ghi đè hoặc tạo phiên bản mới", icon="📝")
                             st.rerun()
                     else:
                         # Báo giá rất cũ không có full_data: hiển thị các dòng log trong DB
@@ -1689,7 +1697,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     if "q_input_source" in st.session_state:   # rerun trước khi radio được vẽ -> Streamlit dọn state widget, nguồn tự về Nhập tay
         st.session_state["q_input_source"] = st.session_state["q_input_source"]
     if st.session_state.get("_pending_q_cust"): st.session_state["q_cust"] = st.session_state.pop("_pending_q_cust")
-    for _k in ("q_entity", "q_warranty"):        # nạp báo giá cũ / bản nháp -> pháp nhân + bảo hành của bản đó
+    for _k in ("q_entity", "q_warranty", "q_issue_date"):  # nạp đúng ngày, pháp nhân và bảo hành của nháp/bản cũ
         if f"_pending_{_k}" in st.session_state: st.session_state[_k] = st.session_state.pop(f"_pending_{_k}")
     if st.session_state.get("q_warranty") not in WARRANTY_OPTS: st.session_state["q_warranty"] = WARRANTY_DEFAULT
     # FOCUS: dòng thông tin cũ (khung viền riêng) -> chip gọn trên thanh trên; nút ⚙ mở khung Thông tin & Công thức như cũ
@@ -1753,6 +1761,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                               help="Nhập tên báo giá. App tự thêm tên khách hàng và phiên bản.").strip()
     quote_no = quote_export_stem(cust_name, typed_name) if cust_name and typed_name else typed_name
     warranty = c_w.selectbox("🛡 Bảo hành", WARRANTY_OPTS, key="q_warranty", help="In trên báo giá gửi khách; lưu cùng lịch sử báo giá")
+
+    quote_day = _editor_settings.date_input(
+        "Ngày báo giá", value=vn_now().date(), format="DD/MM/YYYY", key="q_issue_date",
+        help="Ngày in trên báo giá và dùng để lưu thư mục Drive, không phải ngày thao tác.",
+    )
 
     def suggest_quote_no():
         prefix = f"BG{vn_now().strftime('%y%m%d')}-"
@@ -1851,6 +1864,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                          + _q_chip("Khách", cust_name or "Chưa chọn", f"Khách hàng · mã {customer_code or '—'} · Pháp nhân {entity or 'chưa chọn'} · Bảo hành {warranty}", warn=not cust_name)
                          + _q_chip("VAT", f"{_cost_value('vat'):g}%", f"Thuế NK {_cost_value('tax'):g}% · VAT {_cost_value('vat'):g}%")
                          + _q_chip("RMB", _q_rate_txt, "Tỷ giá RMB")
+                         + (_q_chip("Ngày", f"{quote_day:%d/%m/%Y}", "Ngày báo giá") if quote_day else "")
                          + '</div>')
     _cfg_bar = _editor_settings.container()
     # FOCUS 2: bỏ tiêu đề "Cấu hình chi phí & Công thức giá" (đè lên nhãn vùng "Chi phí"); 2 nhãn vùng Chi phí / Công thức giá đã đủ
@@ -2455,6 +2469,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         "inputs": {k: st.session_state[k] for k in _draft_inputs if k in st.session_state},
         "customer": cust_name, "quote_no": typed_name, "mode": quote_mode,
         "entity": entity, "warranty": warranty, "owner": draft_owner,
+        "quote_date": quote_day.isoformat() if quote_day else None,
     }
 
     def quote_draft_payload():
@@ -3259,7 +3274,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     _img_on = bool(params.get("image"))
     q_imgs = lambda qdf: quote_line_images(qdf, st.session_state.setdefault("_q_img_cache", {})) if _img_on else {}   # ảnh đã tải giữ lại cho lần xuất sau
 
-    def build_quote_workbook(qdf, export_number):
+    def build_quote_workbook(qdf, export_number, export_day):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
         Đã chọn pháp nhân + có form QUOTE-<PN> -> điền form của pháp nhân (theo nhãn / tên cột).
         Chưa chọn pháp nhân: template 'AAA-QUOTATION' nếu có; không có thì tự tạo form chuẩn."""
@@ -3281,7 +3296,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                           "note": safe_str(r.get(REMARK_COL)) if params.get("remark") else "",
                           "leadtime": safe_str(r.get("Leadtime")) or LEADTIME_DEFAULT, "category": safe_str(r.get(CAT_COL)), "image": imgs.get(i)}
                          for i, r in enumerate(qdf.to_dict("records"))]
-                info = {"quote_no": export_number, "date": vn_now().date(), "vat_out": vat_out, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
+                info = {"quote_no": export_number, "date": export_day, "vat_out": vat_out, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
@@ -3346,6 +3361,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             put_warranty(ws, warranty, skip=(start, start + n - 1))
             quote_autofit_sheet(ws, start - 1, start + n - 1, tc)
             put_document_number(ws, export_number, header_row=start - 1)
+            put_quote_business_date(ws, export_day, header_row=start - 1)
             excel_print_setup(ws, header_row=start - 1)
             return wb, "template AAA-QUOTATION"
         wb = Workbook(); ws = wb.active; ws.title = "QUOTATION"
@@ -3353,7 +3369,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         ws.append(["QUOTATION / BẢNG BÁO GIÁ"]); ws["A1"].font = Font(bold=True, size=16)
         ws.append(["Khách hàng:", cust_name]); ws.append(["Số báo giá:", export_number])
         ws.cell(ws.max_row, 2).data_type = "s"
-        ws.append(["Ngày:", datetime.now().strftime("%d/%m/%Y")]); ws.append(["Loại:", "Sửa chữa & Dịch vụ" if is_service else "Hàng mới"])
+        ws.append(["Ngày:", export_day.strftime("%d/%m/%Y")]); ws.append(["Loại:", "Sửa chữa & Dịch vụ" if is_service else "Hàng mới"])
         ws.append([])
         lbls = st.session_state.get("quote_code_labels") or []
         has2 = False   # trống -> không in cột
@@ -3416,7 +3432,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         # FOCUS: REVIEW · XUẤT · LƯU lên thanh trên (cùng thứ tự chạy, chỉ đổi chỗ hiện); bản xem trước / kết quả xuất vẫn hiện dưới bảng
         c_rev = c_sv = _q_top_actions
         if c_rev.button("Review", key="q_btn_review", help="Xem bản khách hàng nhìn thấy"):
-            state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out)
+            state["_q_review_snapshot"] = (warranty, entity, tuple(CUSTOMER_COLS), vat_out, quote_day)
             state.show_review = True
             rerun_local(st)
         c_exp = c_rev
@@ -3424,7 +3440,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         if st.session_state.get("_q_ap_warn"):   # giữ nhắc AP qua rerun sau khi lưu
             st.warning(st.session_state.pop("_q_ap_warn"))
         # 16/11 anh Alex: báo giá Torex có file trên Drive (đã XUẤT) nhưng không có trong Lịch sử vì chưa bấm 💾 LƯU.
-        # Từ nay XUẤT = tự LƯU LỊCH SỬ trước (bản sửa đổi -R1… nếu đổi, không đổi thì giữ bản cũ), lưu được rồi mới xuất file / lên Drive.
+        # XUẤT đi qua cùng luồng lưu; khi số đã tồn tại, phải chọn cách lưu trước khi xuất.
         quote_input_errors = quote_has_input_errors(st.session_state.quote_df)
         # FOCUS 2: nút bị khoá thì nói rõ dòng nào chặn (cùng điều kiện quote_has_input_errors, chỉ để hiện)
         _q_rows_chk = st.session_state.quote_df.to_dict("records") if quote_input_errors else []
@@ -3445,6 +3461,8 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                         disabled=quote_input_errors) and not quote_input_errors:
             st.session_state.update(_q_autosave=True, _q_export_next=True)
         export_number = st.session_state.pop("_q_export_go", "")
+        _q_export_day_value = st.session_state.pop("_q_export_date", None)
+        _q_export_allow_drive = st.session_state.pop("_q_export_allow_drive", True)
         if export_number:
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
@@ -3454,11 +3472,16 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             elif not QA.can_send(_qa_rows, _qa, qa_approvals(), cust_name, role=CURRENT_USER.get("role", "")): st.error(qa_block_msg(_qa_rows, _qa))
             else:
                 try:
-                    wb, how = build_quote_workbook(st.session_state.quote_df, export_number)
+                    export_day = parse_quote_business_date(_q_export_day_value)
+                    if export_day is None:
+                        raise ValueError("Chưa xác nhận ngày của phiên bản lưu. Bấm Xuất báo giá lại.")
+                    wb, how = build_quote_workbook(st.session_state.quote_df, export_number, export_day)
                     out = io.BytesIO(); wb.save(out); data_bytes = out.getvalue()
                     fname = quote_export_stem(cust_name, export_number) + ".xlsx"
-                    path_list = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper(), safe_fname(export_number)]
-                    lnk, _ = upload_to_drive_structured(io.BytesIO(data_bytes), path_list, fname)
+                    path_list = quote_history_path(cust_name, safe_fname(export_number), export_day)
+                    lnk = ""
+                    if _q_export_allow_drive:
+                        lnk, _ = upload_to_drive_structured(io.BytesIO(data_bytes), path_list, fname)
                     st.success(f"✅ Đã xuất báo giá: {fname} (dùng {how})")
                     if not lnk: st.warning("⚠️ CHƯA lưu được lên Google Drive – bấm 📥 Tải File để giữ bản báo giá.")
                     _export_folder, _export_xlsx, _export_pdf = st.columns(3, gap="medium", vertical_alignment="center")
@@ -3469,8 +3492,9 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                         pdf = xlsx_to_pdf(data_bytes)
                     if pdf:
                         pname = fname[:-5] + ".pdf"
-                        try: upload_to_drive_structured(io.BytesIO(pdf), path_list, pname)
-                        except Exception: pass
+                        if _q_export_allow_drive:
+                            try: upload_to_drive_structured(io.BytesIO(pdf), path_list, pname)
+                            except Exception: pass
                         _export_pdf.download_button("📄 Tải PDF", data=pdf, file_name=pname, mime="application/pdf", key="dl_quote_pdf", type="primary", width="stretch")
                     else:
                         st.caption("Máy chủ chưa có LibreOffice nên chưa tạo được PDF – mở file Excel › In › Lưu PDF (đã đặt sẵn A4, vừa trang, chữ rõ).")
@@ -3543,8 +3567,34 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                                 and safe_str(h.get("created_by")) not in ("", _me)})
         if _same_q and not _q_other_cust:
             st.caption(f"ℹ️ Báo giá {quote_no.strip()} đã lưu trước đó" + (f" (bởi {', '.join(_q_other_user)})" if _q_other_user else "") +
-                       " – nếu sửa nội dung, app sẽ tạo phiên bản mới.")
+                       " – khi lưu có thể chọn ghi đè hoặc tạo phiên bản mới.")
+        from quote_revision_choice import (bind_save_confirmation, check_save_confirmation,
+                                           overwrite_rows, quote_revision_choice)
         _q_auto, _q_then_export = st.session_state.pop("_q_autosave", False), st.session_state.pop("_q_export_next", False)
+        _q_pending = st.session_state.get("_q_confirm_save")
+        _q_save_choice = None
+        if _q_pending:
+            with st.container(key="card_q_overwrite", border=True):
+                st.warning(f"Báo giá **{_q_pending.decision.quote_no}** đã tồn tại. Anh muốn lưu thế nào?")
+                _q_old_day = parse_quote_business_date(_q_pending.decision.business_date)
+                _q_changed_day = not _q_old_day or _q_old_day != quote_day
+                if _q_changed_day:
+                    st.info("Không ghi đè nếu đổi ngày báo giá. Giữ ngày cũ để ghi đè, hoặc chọn Tạo phiên bản mới để lưu theo ngày đã chọn.")
+                _q_buttons = st.container(horizontal=True, gap="small")
+                if _q_buttons.button("Ghi đè bản này", key="btn_q_overwrite_yes", type="primary", disabled=quote_input_errors or _q_changed_day):
+                    _q_save_choice = "overwrite"
+                if _q_buttons.button("Tạo phiên bản mới", key="btn_q_overwrite_version", disabled=quote_input_errors):
+                    _q_save_choice = "version"
+                if _q_buttons.button("Hủy", key="btn_q_overwrite_no"):
+                    _q_save_choice = "cancel"
+                if _q_save_choice:
+                    st.session_state.pop("_q_confirm_save", None)
+                if _q_save_choice == "cancel":
+                    rerun_local(st)
+
+        class _QuoteSaveNeedsDecision(Exception):
+            def __init__(self, pending):
+                self.pending = pending
         def _q_save_stock(rows, qno):
             """16/11 anh Alex: LƯU báo giá = lưu luôn giá mua vào Kho (hàng mới / NCC mới / giá mới -> thêm dòng, giá cũ giữ lịch sử). -> (số dòng, No thiếu NCC)"""
             fresh = _read_table("crm_purchases")
@@ -3581,7 +3631,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             return ((f" 💲 Đã lưu {n} giá mua mới vào Kho." if n else "")
                     + (f" ⚠️ Dòng {', '.join(no_ncc)} chưa có NCC nên chưa lưu giá vào Kho – điền NCC ở khung bên dưới." if no_ncc else ""))
         if (c_sv.button("💾 Lưu", key="q_btn_save", help=_q_block_msg or "Lưu Lịch sử báo giá (quan trọng) · lưu luôn giá mua mới vào Kho", disabled=quote_input_errors)
-                or _q_auto) and not quote_input_errors:
+                or _q_auto or _q_save_choice in {"overwrite", "version"}) and not quote_input_errors:
             if _q_auto: st.caption("📤 Xuất báo giá: đang lưu Lịch sử báo giá trước…")
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             _target_invalid = []
@@ -3595,6 +3645,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             if not cust_name: st.error("Chọn khách!")
             elif not customer_code: st.error("Khách chưa có mã nội bộ. Bổ sung cust_code tại Master Data trước khi lưu báo giá.")
             elif not quote_no.strip(): st.error("Nhập Số Báo Giá trước khi lưu!")
+            elif not quote_day: st.error("Chọn ngày báo giá trước khi lưu!")
             elif _q_other_cust: st.error(f"Số báo giá {quote_no.strip()} đã dùng cho khách {', '.join(_q_other_cust)} – bấm 'Tạo Số Báo Giá tự động' để lấy số mới.")
             elif all(quote_line_junk(r) for r in st.session_state.quote_df.to_dict("records")): st.error("Báo giá chưa có dòng hàng nào!")
             elif _target_invalid: st.error(f"Dòng {', '.join(_target_invalid)}: chọn loại giá target và nhập giá VND lớn hơn 0.")
@@ -3618,12 +3669,13 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                                           "code_labels": st.session_state.get("quote_code_labels") or [], "nondeduct": nondeduct,
                                           "input_source": q_input_source, "full_data": full_data_list,
                                           "stock_origin": st.session_state.get("_quote_kho_origin") if (st.session_state.get("_quote_kho_origin") or {}).get("customer") == cust_name else None}
+                config_dict["quote_date"] = quote_day.isoformat()
                 # 17/11: bảng full_data chỉ ghi ở DÒNG ĐẦU (trước: mọi dòng chép cả bảng -> 200 item = 200 x bảng -> DB timeout)
                 config_json = json.dumps(config_dict, ensure_ascii=False)
                 config_light = json.dumps({k: v for k, v in config_dict.items() if k != "full_data"}, ensure_ascii=False)
                 import uuid
                 history_id_gen = f"{cust_name}_{int(time.time())}_{uuid.uuid4().hex[:6]}"      # 2 người lưu cùng giây không chung history_id
-                now_str = vn_now().strftime("%Y-%m-%d")
+                now_str = quote_day.isoformat()
                 recs = []
                 for r in _q_rows:
                     def get_num(key): return local_parse_money(r.get(key, 0))
@@ -3647,34 +3699,47 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                         "category": safe_str(r.get(CAT_COL)), "created_by": _me,
                         "config_data": config_light if recs else config_json
                     })
+                _q_committed_no = ""
                 try:
-                    # Lịch sử KHÔNG ghi đè: số đã có + nội dung đổi -> bản sửa đổi …-R1, -R2; giống hệt bản mới nhất -> không lưu thêm
-                    with _quote_save_lock():     # đọc thẳng DB (không cache) trong khoá -> người lưu sau thấy ngay số người trước vừa lưu
+                    # Check old snapshot and all edited fields under the shared save lock.
+                    _q_digest_rows = [{k:v for k,v in row.items() if k != "history_id"} for row in recs]
+                    _q_token = None
+                    if _q_save_choice:
+                        _q_token, _q_then_export = check_save_confirmation(_q_pending, _q_digest_rows, _me, _q_save_choice)
+                    with _quote_save_lock():
                         family = quote_base(quote_no)
                         _fresh = [h for h in quote_log_rows(family)
                                   if quote_base(h.get("quote_no")).casefold() == family.casefold()
                                   and not safe_str(h.get("history_id")).startswith("IMP-")]
-                        _taken = sorted({safe_str(h.get("customer")) for h in _fresh
-                                         if safe_str(h.get("customer")).casefold() != cust_name.casefold()})
-                        if _taken: raise _QuoteNoTaken(", ".join(_taken))
-                        latest = max(_fresh, key=lambda h: quote_rev_num(h.get("quote_no")), default=None)
-                        version = 1
-                        if latest:
-                            latest_no = latest["quote_no"]
-                            latest_rows = [h for h in _fresh if h.get("history_id") == latest.get("history_id")]
-                            delivery = lambda rows: sorted(
-                                (safe_str(h.get("item_code")), safe_str(h.get("item_name")),
-                                 safe_str(h.get("specs")), safe_str(h.get("leadtime")) or LEADTIME_DEFAULT,
-                                 safe_str(h.get("category"))) for h in rows
-                            )
-                            if (quote_content_sig(latest_rows) == quote_content_sig(recs)
-                                    and delivery(latest_rows) == delivery(recs)):
-                                raise _QuoteUnchanged(latest_no)
-                            version = (quote_rev_num(latest_no) or 1) + 1
-                            family = quote_base(latest_no)
-                        save_no = f"{family}-R{version}"
-                        for rr in recs: rr["quote_no"] = save_no
-                        for _i in range(0, len(recs), 100): db_insert("crm_quotations_log", recs[_i:_i + 100])
+                        _q_decision = quote_revision_choice(_fresh, cust_name, quote_no, _q_save_choice, _q_token)
+                        if _q_decision.action == "confirm":
+                            raise _QuoteSaveNeedsDecision(bind_save_confirmation(_q_decision, _q_digest_rows, _me, _q_then_export))
+                        save_no = _q_decision.quote_no
+                        _q_actual_saved_at = vn_now().isoformat()
+                        for _q_accepted_row in recs:
+                            _q_accepted_cfg = json.loads(_q_accepted_row["config_data"])
+                            _q_accepted_cfg["quote_saved_at"] = _q_actual_saved_at
+                            _q_accepted_row["config_data"] = json.dumps(_q_accepted_cfg, ensure_ascii=False)
+                        _q_is_overwrite = _q_decision.action == "overwrite"
+                        if _q_is_overwrite:
+                            recs, _q_before = overwrite_rows(_q_decision, recs, _fresh, period_lock(), selected_day=quote_day)
+                            history_id_gen = _q_decision.history_id
+                            now_str = recs[0]["date"]
+                            _q_response = _raw_supabase.rpc("crm_quote_overwrite_v1", dict(
+                                p_history_id=history_id_gen, p_actor=_me, p_expected=_q_before, p_rows=recs,
+                            )).execute().data
+                            if not isinstance(_q_response, dict) or (_q_response.get("history_id"), _q_response.get("rows")) != (history_id_gen, len(recs)):
+                                raise ValueError("Chưa xác minh kết quả ghi đè. Mở lại Lịch sử trước khi thử tiếp.")
+                            _QUOTE_FULL.pop(history_id_gen, None)
+                        else:
+                            for rr in recs: rr["quote_no"] = save_no
+                            for _i in range(0, len(recs), 100): db_insert("crm_quotations_log", recs[_i:_i + 100])
+                    _q_committed_no = save_no
+                    if _q_is_overwrite:
+                        audit("ghi đè báo giá", "crm_quotations_log", f"{cust_name} · {save_no} · {_q_response.get('backup_id')}")
+                    _bump("crm_quotations_log"); clear_data_cache()
+                    if _q_is_overwrite:
+                        st.session_state.pop("_q_confirm_save", None)
                     customs_save(_q_rows)   # tên khai HQ -> bảng gốc, PO / Kho / Invoice(HQ) dùng lại
                     _n_kho, _no_ncc = _q_save_stock(_q_rows, save_no)
                     _stock_origin = st.session_state.get("_quote_kho_origin")
@@ -3707,70 +3772,70 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     for c in required_cols_order:
                         if c not in df_save.columns: df_save[c] = ""
                     xlsx_buffer = io.BytesIO(); df_save[required_cols_order].to_excel(xlsx_buffer, index=False); xlsx_buffer.seek(0)
-                    path_list_hist = ["QUOTATION_HISTORY", cust_name, datetime.now().strftime("%Y"), datetime.now().strftime("%b").upper(), safe_fname(save_no)]
-                    lnk, _ = upload_to_drive_structured(xlsx_buffer, path_list_hist, f"HIST_{safe_fname(save_no)}_{safe_fname(cust_name)}_{int(time.time())}.xlsx")
+                    path_list_hist = quote_history_path(cust_name, safe_fname(save_no), now_str)
+                    _q_hist_prefix = f"HIST_{safe_fname(save_no)}_{safe_fname(cust_name)}_"
+                    _q_history_file = _q_hist_prefix + f"{int(time.time())}.xlsx"
+                    lnk = ""
+                    if not _q_is_overwrite:
+                        lnk, _ = upload_to_drive_structured(xlsx_buffer, path_list_hist, _q_history_file)
+                    else:
+                        # Never update the first global match; scope the exact history key to this dossier.
+                        try:
+                            _q_srv = get_drive_service()
+                            if not _q_srv:
+                                raise ValueError("chưa kết nối Drive")
+                            def _q_drive_children(parent, name):
+                                result = _q_srv.files().list(
+                                    q=f"'{drive_q(parent)}' in parents and name='{drive_q(name)}' "
+                                      "and mimeType='application/vnd.google-apps.folder' and trashed=false",
+                                    fields="nextPageToken,files(id)", pageSize=2,
+                                ).execute()
+                                return [] if result.get("nextPageToken") else [f["id"] for f in result.get("files", [])]
+                            _q_folder = unique_quote_folder(ROOT_FOLDER_ID, path_list_hist, _q_drive_children)
+                            _q_found = _q_srv.files().list(
+                                q=f"'{_q_folder}' in parents and name contains '{drive_q(_q_hist_prefix)}' and trashed=false",
+                                fields="nextPageToken,files(id,name)", pageSize=100,
+                            ).execute()
+                            _q_hits = [_q_f for _q_f in _q_found.get("files", [])
+                                       if re.fullmatch(re.escape(_q_hist_prefix)+r"\d{9,12}\.xlsx", _q_f.get("name", ""))]
+                            if _q_found.get("nextPageToken") or len(_q_hits) != 1:
+                                raise ValueError("không tìm thấy duy nhất tệp lịch sử trong thư mục báo giá")
+                            _q_media = MediaIoBaseUpload(xlsx_buffer, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", resumable=True)
+                            _q_srv.files().update(fileId=_q_hits[0]["id"], media_body=_q_media).execute()
+                            lnk = f"https://drive.google.com/drive/folders/{_q_folder}"
+                        except Exception as _q_drive_error:
+                            st.session_state["_q_drive_overwrite_warn"] = f"Đã ghi đè lịch sử DB {save_no}, nhưng chưa đồng bộ tệp Drive: {_q_drive_error}"
                     st.session_state["_q_match_msg"] = (f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + "!"
                                + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "") + _q_stock_msg(_n_kho, _no_ncc)
                                + (f"  \n📂 [Folder Lịch Sử]({lnk})" if lnk else ""))
-                    _bump("crm_quotations_log"); clear_data_cache()
                     import crm_hang_g as _HG   # Hàng G: nhật ký từng dòng đã đổi (người, lúc, bật/tắt, trước/sau, lý do)
                     if can("see_cost"): _HG.flush_audit(audit, _q_rows, save_no, cust_name, st.session_state)
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = bool(_no_ncc)   # chỉ mở khung kho khi còn dòng thiếu NCC
-                    st.session_state.pop("_q_overwrite_ask", None)
-                    st.session_state["_quote_saved_msg"] = f"Đã lưu báo giá {save_no}."
+                    st.session_state.pop("_q_confirm_save", None)
+                    st.session_state["_quote_saved_msg"] = f"Đã {'ghi đè' if _q_is_overwrite else 'lưu'} báo giá {save_no}."
                     _qa = qa_cfg()
                     if QA.needs_approval(_q_rows, _qa):
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
-                    if _q_then_export: st.session_state["_q_export_go"] = save_no
+                    if _q_then_export:
+                        st.session_state.update(_q_export_go=save_no, _q_export_date=now_str,
+                                                _q_export_allow_drive=not _q_is_overwrite or bool(lnk))
                     if not _q_then_export:
                         # 27/11 anh Alex: lưu xong Ở LẠI màn soạn (thấy ngay nút XUẤT Excel), không nhảy sang Lịch sử; Lịch sử vẫn chọn sẵn bản vừa lưu.
                         st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"
                     rerun_local(st)
-                except _QuoteUnchanged as e:
-                    _n_kho, _no_ncc = _q_save_stock(_q_rows, str(e))
-                    st.session_state["_q_newbuy_open"] = bool(_no_ncc)
-                    if _q_then_export: st.session_state["_q_export_go"] = str(e)
-                    elif _n_kho or _no_ncc: st.session_state["_q_match_msg"] = f"ℹ️ Lịch sử báo giá không đổi (bản {e})." + _q_stock_msg(_n_kho, _no_ncc)
-                    else:   # 16/11 anh Alex: giá mua + NCC giữ nguyên, lịch sử y hệt -> HỎI có ghi đè không
-                        st.session_state["_q_overwrite_ask"] = {"prev": str(e), "cust": cust_name, "sig": hash(st.session_state.quote_df.to_json())}
+                except _QuoteSaveNeedsDecision as _q_need:
+                    st.session_state["_q_confirm_save"] = _q_need.pending
                     rerun_local(st)
-                except _QuoteNoTaken as e:
-                    st.error(f"Số báo giá {quote_no.strip()} vừa được người khác lưu cho khách {e} – bấm '🔢 Số tự động' để lấy số mới rồi lưu lại.")
                 except Exception as e:
-                    st.error(f"Lỗi lưu DB: {e}")
+                    if _q_committed_no:
+                        st.error(f"Báo giá {_q_committed_no} đã lưu, nhưng bước tiếp theo bị lỗi: {e}. Không lưu lại trước khi kiểm tra Lịch sử.")
+                    else:
+                        st.error(f"Lỗi lưu DB: {e}")
 
-        _ow = st.session_state.get("_q_overwrite_ask")
-        if _ow and (_ow["cust"] != cust_name or _ow["sig"] != hash(st.session_state.quote_df.to_json())):
-            st.session_state.pop("_q_overwrite_ask", None); _ow = None      # bảng đã sửa / đổi khách -> câu hỏi cũ hết hiệu lực
-        if _ow:
-            with st.container(key="card_q_overwrite", border=True):
-                st.warning(f"⚠️ Báo giá **{_ow['prev']}** và giá mua / NCC trong Kho **đã tồn tại, không có gì khác biệt**. Có cần ghi đè không?  \n"
-                           "Ghi đè = cập nhật ngày báo giá và ngày giá mua trong Kho thành hôm nay; không ghi đè = không lưu gì thêm.")
-                _owb = st.container(horizontal=True, gap="small")
-                if _owb.button("✅ Ghi đè", type="primary", key="btn_q_overwrite_yes"):
-                    _rows_ow = [r for r in st.session_state.quote_df.to_dict("records") if not quote_line_junk(r)]
-                    _hist = [h for h in _read_table("crm_quotations_log") if safe_str(h.get("quote_no")) == _ow["prev"] and h.get("id") is not None
-                             and safe_str(h.get("customer")).strip().lower() == cust_name.strip().lower() and not safe_str(h.get("history_id")).startswith("IMP-")]
-                    _kids = quote_same_stock_rows(_rows_ow, _read_table("crm_purchases"), params.get("rate", 0))
-                    _today, _now = vn_now().strftime("%Y-%m-%d"), vn_now().strftime("%Y-%m-%dT%H:%M:%S")
-                    try:
-                        _hids = [h["id"] for h in _hist]
-                        for a in range(0, len(_hids), 200):
-                            supabase.table("crm_quotations_log").update({"date": _today, "created_by": _me}).in_("id", _hids[a:a + 200]).execute()
-                        for a in range(0, len(_kids), 200):
-                            supabase.table("crm_purchases").update({"created_at": _now, "note": f"Giá NCC mới {vn_now():%d/%m/%Y} – BG {_ow['prev']} ({_me}) · ghi đè"}).in_("id", _kids[a:a + 200]).execute()
-                        _bump("crm_quotations_log"); _bump("crm_purchases"); clear_data_cache()
-                        audit("ghi đè báo giá không đổi", "crm_quotations_log", f"{cust_name} · {_ow['prev']} · {len(_hids)} dòng lịch sử · {len(_kids)} giá kho",
-                              before={"date": sorted({safe_str(h.get("date")) for h in _hist}), "kho_ids": _kids}, after={"date": _today})
-                        st.session_state.pop("_q_overwrite_ask", None)
-                        st.session_state["_quote_saved_msg"] = f"Đã ghi đè báo giá {_ow['prev']} ({len(_hids)} dòng) + {len(_kids)} giá mua Kho: ngày {vn_now():%d/%m/%Y}."
-                        rerun_local(st)
-                    except Exception as e: st.error(f"Lỗi ghi đè: {e}")
-                if _owb.button("Không lưu", key="btn_q_overwrite_no"):
-                    st.session_state.pop("_q_overwrite_ask", None)
-                    st.session_state["_quote_saved_msg"] = "Không lưu gì thêm – dữ liệu đã có sẵn."; rerun_local(st)
+        if st.session_state.get("_q_drive_overwrite_warn"):
+            st.warning(st.session_state.pop("_q_drive_overwrite_warn"))
 
     if not _q_panel and not show_quote_grid:
         save_quote_draft()
