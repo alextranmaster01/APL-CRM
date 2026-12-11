@@ -1,3 +1,4 @@
+from hashlib import sha256
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
 from crm_action_hub import hub_back, route_focus, set_view, show_hub
 from crm_tab_fragment import crm_tab_fragment, rerun_local
@@ -474,17 +475,53 @@ def render(
             st.success("🎉 Tất cả đơn hàng đã hoàn tất (Đã qua Lịch Sử).")
 
         if _o_bill:
-            _nb = bill_inbox_sync()
+            # Structured preview does not trigger automatic email assignment.
+            from tracking_bill_import import (
+                extract_pair, office_confirmation_key, save_office_pair, unique_supplier_record,
+            )
+            structured = st.file_uploader("Nhập vận đơn từ Excel/Word (.xlsx, .docx)",
+                                          type=["xlsx", "docx"], key="bill_structured_up")
+            _nb = 0 if structured is not None else bill_inbox_sync()
             if _nb: st.success(f"📧 Tự gán {_nb} bill từ email DHL."); df_track = sv_fetch_data("crm_tracking")
-            _ncc = [r for r in (df_track.to_dict("records") if not df_track.empty else []) if safe_str(r.get("order_type")) == "NCC"]
+            tracking_rows = df_track.to_dict("records") if not df_track.empty else []
+            _ncc = [r for r in tracking_rows if safe_str(r.get("order_type")) == "NCC"]
             _open = [safe_str(r["po_no"]) for r in _ncc if safe_str(r.get("status")) in BILL_OPEN]
+            if structured is not None:
+                raw = structured.getvalue()
+                try:
+                    pair = extract_pair(raw, structured.name, pn_parse)
+                    matched = unique_supplier_record(tracking_rows, pair[0])
+                    st.info(f"PO NCC {pair[0]} → AWB {pair[1]} · ID {matched['id']}")
+                    carrier = st.selectbox("Hãng vận chuyển của tệp Excel/Word",
+                        ["DHL", "FedEx", "UPS", "SF Express", "TNT", "Khác"],
+                        key="bill_structured_car_" + sha256(raw).hexdigest())
+                    key = "btn_bill_structured_save_" + office_confirmation_key(
+                        raw, structured.name, matched, carrier)
+                    if st.button("Gán vận đơn", key=key, type="primary"):
+                        now = vn_now()
+                        save_office_pair(supabase, matched, pair, carrier,
+                            now.strftime("%Y-%m-%d %H:%M"), now.strftime("%d/%m/%Y"),
+                            BILL_OPEN, TRACK_TRANSIT_STATUSES)
+                        st.toast(f"Đã gán {pair[1]} → {pair[0]}", icon="✅")
+                        rerun_local(st)
+                except ValueError as exc:
+                    st.warning(str(exc))
+                except Exception:
+                    st.error("Chưa xác minh được vận đơn. Tải lại Tracking và kiểm tra trước khi thử lại.")
             up_bill = st.file_uploader("Chụp / tải bill hoặc invoice (ảnh, PDF) → tự đọc số PO + AWB", type=["pdf", "png", "jpg", "jpeg"], key="bill_up")
-            if up_bill is not None and st.session_state.get("_bill_f") != up_bill.name:
-                _t = file_text(up_bill.getvalue(), up_bill.name); st.session_state["_bill_f"] = up_bill.name
+            _legacy_digest = sha256(up_bill.getvalue()).hexdigest() if up_bill is not None else None
+            if st.session_state.get("_bill_f") != _legacy_digest:
+                st.session_state["_bill_f"] = _legacy_digest
+                st.session_state.pop("bill_po", None)
+                st.session_state.pop("bill_awb", None)
+            if up_bill is not None and st.session_state.get("_bill_read") != _legacy_digest:
+                _t = file_text(up_bill.getvalue(), up_bill.name); st.session_state["_bill_read"] = _legacy_digest
                 _p = bill_candidates(pn_find(_t), "", _ncc)
                 if _p: st.session_state["bill_po"] = _p[0]
                 if awb_find(_t): st.session_state["bill_awb"] = awb_find(_t)
                 if not _t: st.warning("Không đọc được chữ trong file – nhập tay bên dưới.")
+            if up_bill is None:
+                st.session_state.pop("_bill_read", None)
             b1, b2, b3 = st.columns([2, 2, 1])
             b_po = b1.text_input("Số PO NCC", key="bill_po", placeholder="P26-K7M3X-Q")
             b_awb = b2.text_input("Số bill / AWB", key="bill_awb")
