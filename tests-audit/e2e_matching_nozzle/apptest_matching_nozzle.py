@@ -47,12 +47,12 @@ a.query_params["s"] = "tok-audit_gd"; a.session_state["_pending_nav"] = "Báo gi
 a.session_state["_pending_q_no"] = "NEXGA-ERSA NOZZLE-20261121"
 a.run()
 # 12/2026 Báo giá mở ở màn hub: + Tạo mới → Báo giá hàng mới (Nhập tay) mới có bảng + nút Matching
-for _k in ("quote_hub_create", "quote_new_type"): next(b for b in a.button if b.key == _k).click(); a.run()
+for _k in (("quote_hub_create", "hub_quote_new"), ("quote_new_type",)): next(b for b in a.button if b.key in _k).click(); a.run()   # main | staging
 a.session_state["q_cust"] = "AJAX"; a.session_state["q_no"] = "NEXGA-ERSA NOZZLE-20261121"
 a.session_state["quote_df"] = pd.DataFrame([{"Select": False, "No": i + 1, "Item code": n, "Item name": n, "Specs": n, "Q'ty": q}
                                             for i, (n, q) in enumerate([("Nozzle 2.0/4.5", 3), ("Nozzle 2.4/5.0", 1)])])
 a.run()
-btn = lambda lb: next(b for b in a.button if str(b.label).startswith(lb) or b.key == lb)
+btn = lambda *lb: next(b for b in a.button if any(str(b.label).startswith(x) or b.key == x for x in lb))   # nhiều nhãn: main | staging
 btn("btn_q_man_add").click(); a.run()
 q = a.session_state["quote_df"].to_dict("records")
 print([(r["Item code"], r["Buying price(RMB)"], r["Buying price(VND)"], r["Supplier"], r["Unit price(VND)"], r["Cảnh báo"]) for r in q])
@@ -62,14 +62,14 @@ res["2_khong_tu_dien_gia_mua"] = all(not float(r["Buying price(RMB)"] or 0) for 
 res["2_gia_da_bao_3tr5"] = all(round(float(r["Unit price(VND)"])) == 3500000 for r in q)
 res["2_ghi_nguon"] = all("💡 Giá mua" in r["Cảnh báo"] and "01/11/2026" in r["Cảnh báo"] and "💬 Đã báo 3,500,000" in r["Cảnh báo"] for r in q)
 res["2_khong_lan_size"] = "2.4/5.0" not in q[0]["Cảnh báo"]
-btn("🔍 REVIEW BÁO GIÁ").click(); a.run()
+btn("🔍 REVIEW BÁO GIÁ", "q_btn_review").click(); a.run()
 rv = next(d.value for d in a.dataframe if "Total price(VND)" in d.value.columns and "Buying price(RMB)" not in d.value.columns)
 print(rv.to_string())
 res["1_item_code_specs"] = list(rv["Item code"][:2]) == ["Nozzle 2.0/4.5", "Nozzle 2.4/5.0"] and list(rv["Specs"][:2]) == ["Nozzle 2.0/4.5", "Nozzle 2.4/5.0"]
 res["1_total_khong_none"] = "None" not in rv.iloc[-1].astype(str).tolist() and not rv.iloc[-1].isna().any()
 # 3) XUẤT BÁO GIÁ: file Excel hiện đủ như bảng review (Item code + Specs)
 btn("q_close_review").click(); a.run()      # 12/2026: đang Review chỉ còn Review -> quay lại mới có nút Xuất
-btn("📤 XUẤT BÁO GIÁ").click(); a.run()
+btn("📤 XUẤT BÁO GIÁ", "q_btn_export").click(); a.run()
 if not SAVED: a.run()
 ws = openpyxl.load_workbook(io.BytesIO(SAVED[-1])).active if SAVED else None
 rows = [[c for c in r if c is not None] for r in ws.iter_rows(values_only=True)] if ws else []
