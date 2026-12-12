@@ -394,29 +394,14 @@ def render(st, pd, data, year, customers, ctx):
                  data.get('adjs') or [], today, [e for e in data.get('pending') or [] if not customers or C(e.get('customer')) in {C(c) for c in customers}])
     end = f'{m_}-31'
     due = [i for i in iss if not i['Ngày'] or i['Ngày'].isoformat() <= end]
-    unl = sum(r['Số tiền'] for r in v['cash'] if r['Gắn'] == UNLINKED)
-    if due: st.markdown(f'**Bước tiếp:** {len(due)} việc cần xử lý ở mục ④ bên dưới (xử lý xong tự mất) ▸')
-    elif v['locked']: st.markdown(f'**Tháng {int(m_[5:])} đã chốt** 🔒 · số ghi nhận giữ nguyên.')
-    else: st.markdown('**Bước tiếp:** không còn dòng lệch · bấm 🔒 Chốt ghi nhận tháng ở cuối ▸')
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric('① Thực chi tháng', money(v['total']), f"{short(v['total'])} · {len(v['cash'])} khoản", delta_color='off', delta_arrow='off')
-    k2.metric('② Chi phí ghi nhận vào lãi', money(v['rec_cost']), f"DT ghi nhận {short(v['rec_rev'])}", delta_color='off', delta_arrow='off')
-    k3.metric('③ Chờ ghi nhận', money(v['wait']), 'đã/ sẽ chi, khách chưa trả', delta_color='off', delta_arrow='off')
-    k4.metric('④ Chưa gắn đơn', money(unl), f"{sum(1 for r in v['cash'] if r['Gắn'] == UNLINKED)} khoản", delta_color='off', delta_arrow='off')
-    g = v['groups']
-    parts = ' + '.join(f'{k} {money(g.get(k, 0))}' for k in (FOR_PO, FOR_CUS, FOR_CO, UNLINKED) if g.get(k))
-    if v['src'] is not None:
-        src_sum, diff = sum(v['src'].values()), sum(v['src'].values()) - v['total']
-        line = ' + '.join(f'{k} {money(x)}' for k, x in v['src'].items() if x)
-        (st.success if diff == 0 else st.error)(f"{'✓' if diff == 0 else '✗'} Kiểm tổng: {line or '0'} = **{money(src_sum)}** · chia theo đơn: {parts or '0'} · lệch {money(diff)} đ")
-    elif parts: st.caption(f'Theo đơn: {parts}')
-    by = {}
-    for r in v['cash']:
-        b = by.setdefault((r['Nguồn'], r['Khoản']), {'Nguồn': r['Nguồn'], 'Khoản': r['Khoản'], 'Số khoản': 0, 'Thực chi': 0}); b['Số khoản'] += 1; b['Thực chi'] += r['Số tiền']
-    with st.expander(f'① Thực chi theo khoản · {len(by)} nhóm', expanded=False):   # 22/11 Single-Task: bảng phụ thu gọn, giữ ② là bảng chính
-        if by: st.dataframe(pd.DataFrame(sorted(by.values(), key=lambda b: -b['Thực chi'])), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Thực chi']))
-        else: st.caption('Bắt đầu bằng: ghi trả NCC (Hóa đơn › Trả NCC), tờ khai, hoặc thẻ Nhập chi phí.')
-    st.markdown('**② Theo PO khách · dự kiến ↔ thực tế ↔ ghi nhận**')
+    issue_pick = st.session_state.get("cm_issue__pick")
+    focus = ctx.get("focus") or {}
+    if any(i["key"] == issue_pick for i in due) or (
+        focus.get("po") and ctx.get("_focus_done") is None
+        and any(K(i["PO khách"]) == K(focus["po"]) for i in due)
+    ):
+        _issues_panel(st, pd, due, data, ctx)
+        return
     rows = []
     cash_po, cum_po = {}, {}
     for r in v['ledger']:
@@ -436,24 +421,57 @@ def render(st, pd, data, year, customers, ctx):
                      'Thực chi luỹ kế': cum_po.get(k, 0), 'Khách đã trả': f"{sum(1 for i in its if i['Đã trả %'] >= 1)}/{len(its)} item · {min(paid / rev, 1) * 100:.0f}%" if rev else 'Chưa có bảng chi phí',
                      'Ghi nhận tháng': rec, 'Chờ ghi nhận': sum(i['Chờ ghi nhận'] for i in its)})
     mcols = ['Chi phí dự kiến', 'Chi phí thực', 'Chênh', 'Thực chi tháng', 'Thực chi luỹ kế', 'Ghi nhận tháng', 'Chờ ghi nhận']
-    if rows:
-        df = pd.DataFrame(sorted(rows, key=lambda r: -r['Thực chi tháng']))
-        cur = ctx['picked'](st, pd, df, 'cm_po', mcols, 'Tick 1 PO để xem từng item.', back='Quay lại danh sách PO')
+    from erp_expenses import record_workspace
+    ordered = sorted(rows, key=lambda r: -r["Thực chi tháng"])
+    ids = [(r["Khách"], r["PO khách"]) for r in ordered]
+    if st.session_state.get("cm_po__pick") not in ids:
+        unl = sum(r['Số tiền'] for r in v['cash'] if r['Gắn'] == UNLINKED)
+        if due: st.markdown(f'**Bước tiếp:** {len(due)} việc cần xử lý ở mục ④ bên dưới (xử lý xong tự mất) ▸')
+        elif v['locked']: st.markdown(f'**Tháng {int(m_[5:])} đã chốt** 🔒 · số ghi nhận giữ nguyên.')
+        else: st.markdown('**Bước tiếp:** không còn dòng lệch · bấm 🔒 Chốt ghi nhận tháng ở cuối ▸')
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric('① Thực chi tháng', money(v['total']), f"{short(v['total'])} · {len(v['cash'])} khoản", delta_color='off', delta_arrow='off')
+        k2.metric('② Chi phí ghi nhận vào lãi', money(v['rec_cost']), f"DT ghi nhận {short(v['rec_rev'])}", delta_color='off', delta_arrow='off')
+        k3.metric('③ Chờ ghi nhận', money(v['wait']), 'đã/ sẽ chi, khách chưa trả', delta_color='off', delta_arrow='off')
+        k4.metric('④ Chưa gắn đơn', money(unl), f"{sum(1 for r in v['cash'] if r['Gắn'] == UNLINKED)} khoản", delta_color='off', delta_arrow='off')
+        g = v['groups']
+        parts = ' + '.join(f'{k} {money(g.get(k, 0))}' for k in (FOR_PO, FOR_CUS, FOR_CO, UNLINKED) if g.get(k))
+        if v['src'] is not None:
+            src_sum, diff = sum(v['src'].values()), sum(v['src'].values()) - v['total']
+            line = ' + '.join(f'{k} {money(x)}' for k, x in v['src'].items() if x)
+            (st.success if diff == 0 else st.error)(f"{'✓' if diff == 0 else '✗'} Kiểm tổng: {line or '0'} = **{money(src_sum)}** · chia theo đơn: {parts or '0'} · lệch {money(diff)} đ")
+        elif parts: st.caption(f'Theo đơn: {parts}')
+        by = {}
+        for r in v['cash']:
+            b = by.setdefault((r['Nguồn'], r['Khoản']), {'Nguồn': r['Nguồn'], 'Khoản': r['Khoản'], 'Số khoản': 0, 'Thực chi': 0}); b['Số khoản'] += 1; b['Thực chi'] += r['Số tiền']
+        with st.expander(f'① Thực chi theo khoản · {len(by)} nhóm', expanded=False):   # 22/11 Single-Task: bảng phụ thu gọn, giữ ② là bảng chính
+            if by: st.dataframe(pd.DataFrame(sorted(by.values(), key=lambda b: -b['Thực chi'])), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Thực chi']))
+            else: st.caption('Bắt đầu bằng: ghi trả NCC (Hóa đơn › Trả NCC), tờ khai, hoặc thẻ Nhập chi phí.')
+        st.markdown('**② Theo PO khách · dự kiến ↔ thực tế ↔ ghi nhận**')
+    if ordered:
+        df = pd.DataFrame(ordered)
+        cur, right = record_workspace(
+            st, df, ids, "cm_po", back="Danh sách PO",
+            preview=("PO khách", "Khách", "Chi phí dự kiến", "Chi phí thực", "Chênh", "Thực chi tháng",
+                     "Thực chi luỹ kế", "Khách đã trả", "Ghi nhận tháng", "Chờ ghi nhận"), cfg=ctx["money_cfg"](mcols),
+        )
         if cur is not None:
-            r = df.iloc[cur]
-            its = v['per_po'].get((r['Khách'], r['PO khách']), [])
-            if its:
-                idf = pd.DataFrame([{'Mã hàng': i['Mã hàng'], 'Tên hàng': i['Tên hàng'], 'Trị giá bán': i['Trị giá bán'], 'Chi phí dự kiến': i['Chi phí dự kiến'],
-                                     'Chi phí thực': i['Chi phí'], 'Khách trả': i['Tình trạng'], 'Ghi nhận tháng': i['Ghi nhận CP'], 'Chờ ghi nhận': i['Chờ ghi nhận'],
-                                     'Ngày giao': i['Ngày giao'].strftime('%d/%m/%Y') if i['Ngày giao'] else ''} for i in its])
-                st.dataframe(idf, hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Trị giá bán', 'Chi phí dự kiến', 'Chi phí thực', 'Ghi nhận tháng', 'Chờ ghi nhận']))
-            cmp_ = data['compares'].get((r['Khách'], r['PO khách']))
-            if cmp_:
-                st.dataframe(pd.DataFrame([{k_: c[k_] for k_ in ('Khoản', 'Dự kiến', 'Thực tế', 'Chênh')} for c in cmp_[0]]), hide_index=True, width='stretch',
-                             column_config=ctx['money_cfg'](['Dự kiến', 'Thực tế', 'Chênh']))
-            pl = [x for x in v['cash'] if C(x['Khách']) == C(r['Khách']) and K(x['PO khách']) == K(r['PO khách'])]
-            if pl: st.dataframe(_df(pd, [dict(x, Ngày=x['Ngày'].strftime('%d/%m/%Y') if x['Ngày'] else '') for x in pl],
-                                    ['Ngày', 'Nguồn', 'Khoản', 'NCC', 'PO NCC', 'Số tiền', 'Ghi chú']), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Số tiền']))
+            with right:
+                r = df.iloc[cur]
+                its = v['per_po'].get((r['Khách'], r['PO khách']), [])
+                if its:
+                    idf = pd.DataFrame([{'Mã hàng': i['Mã hàng'], 'Tên hàng': i['Tên hàng'], 'Trị giá bán': i['Trị giá bán'], 'Chi phí dự kiến': i['Chi phí dự kiến'],
+                                         'Chi phí thực': i['Chi phí'], 'Khách trả': i['Tình trạng'], 'Ghi nhận tháng': i['Ghi nhận CP'], 'Chờ ghi nhận': i['Chờ ghi nhận'],
+                                         'Ngày giao': i['Ngày giao'].strftime('%d/%m/%Y') if i['Ngày giao'] else ''} for i in its])
+                    st.dataframe(idf, hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Trị giá bán', 'Chi phí dự kiến', 'Chi phí thực', 'Ghi nhận tháng', 'Chờ ghi nhận']))
+                cmp_ = data['compares'].get((r['Khách'], r['PO khách']))
+                if cmp_:
+                    st.dataframe(pd.DataFrame([{k_: c[k_] for k_ in ('Khoản', 'Dự kiến', 'Thực tế', 'Chênh')} for c in cmp_[0]]), hide_index=True, width='stretch',
+                                 column_config=ctx['money_cfg'](['Dự kiến', 'Thực tế', 'Chênh']))
+                pl = [x for x in v['cash'] if C(x['Khách']) == C(r['Khách']) and K(x['PO khách']) == K(r['PO khách'])]
+                if pl: st.dataframe(_df(pd, [dict(x, Ngày=x['Ngày'].strftime('%d/%m/%Y') if x['Ngày'] else '') for x in pl],
+                                        ['Ngày', 'Nguồn', 'Khoản', 'NCC', 'PO NCC', 'Số tiền', 'Ghi chú']), hide_index=True, width='stretch', column_config=ctx['money_cfg'](['Số tiền']))
+            return
     else: st.caption('Tháng này chưa có PO nào phát sinh tiền chi hoặc khách trả.')
     nb = {}
     for r in v['ledger']:
@@ -479,16 +497,23 @@ def _issues_panel(st, pd, due, data, ctx):
         if focus.get('po') and ctx.get('_focus_done') is None:
             hit = [i for i in due if K(i['PO khách']) == K(focus['po'])]
             if hit and not st.session_state.get('cm_issue__pick'): st.session_state['cm_issue__pick'] = hit[0]['key']
-        cur = ctx['picked'](st, pd, df, 'cm_issue', ['Số tiền'], 'Tick 1 việc để xử lý ngay tại đây.',
-                            {'Việc': None})
-        if cur is None: return
-        i = due[cur]
-        if i['Loại'] == 'Tiền chi chưa gắn đơn': _fix_unlinked(st, i, ctx)
-        elif i['Loại'] == 'Lệch dự kiến': _fix_variance(st, i, ctx)
-        elif i['Loại'] == 'Chi phí chờ đối soát': _fix_pending(st, i, ctx)
-        else:
-            st.caption('PO này khách đã trả nhưng chưa có bảng chi phí nên chưa ghi nhận được chi phí.')
-            if st.button('✏️ Mở Sửa PO để lưu bảng chi phí', key='cm_open_nocost', type='primary'): ctx['open_po'](i['PO khách'], i['Khách'])
+        from erp_expenses import record_workspace
+        cur, right = record_workspace(
+            st, df, [item["key"] for item in due], "cm_issue", back="Danh sách việc",
+            preview=("Loại", "Khách", "PO khách", "NCC", "Khoản", "Số tiền", "Ngày", "Số ngày", "Cách xử lý"),
+            cfg={"Việc": None, **ctx["money_cfg"](["Số tiền"])},
+            on_back=lambda: ctx.update({"_focus_done": True}),
+        )
+        if cur is None:
+            return
+        with right:
+            i = due[cur]
+            if i['Loại'] == 'Tiền chi chưa gắn đơn': _fix_unlinked(st, i, ctx)
+            elif i['Loại'] == 'Lệch dự kiến': _fix_variance(st, i, ctx)
+            elif i['Loại'] == 'Chi phí chờ đối soát': _fix_pending(st, i, ctx)
+            else:
+                st.caption('PO này khách đã trả nhưng chưa có bảng chi phí nên chưa ghi nhận được chi phí.')
+                if st.button('✏️ Mở Sửa PO để lưu bảng chi phí', key='cm_open_nocost', type='primary'): ctx['open_po'](i['PO khách'], i['Khách'])
 
 
 def _fix_unlinked(st, i, ctx):

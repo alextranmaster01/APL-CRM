@@ -5,6 +5,7 @@ All operations are read-only static/AST checks against backed-up staging source.
 """
 from __future__ import annotations
 import ast
+import hashlib
 from pathlib import Path
 import subprocess
 import time
@@ -248,35 +249,32 @@ DATA_CHANGES_20261106 = {
     "target_price_records", "target_price_index", "fill_target_prices",
     # 01/12 anh Alex: giá target đổi đơn vị VND -> USD (chữ hiển thị ở Kho)
     "render_quote_target_prices",
-    # 04/12 anh Alex duyệt (PR #520): chống ghi đè khi 100 người dùng đồng thời – khóa lưu tự gia hạn, khóa cấp mã, chặn lưu đè PO,
-    # phiên bản bảng dùng chung nhiều tiến trình (CLAUDE/concurrency/BAO_CAO_100_USER.md). Không đổi công thức / chức năng.
-    "_TableVersions", "_shared", "_db_lease_acquire", "_SaveLock", "_master_lock", "changed_fields", "prefetch_tables",
-    "quote_full_payload", "_po_ident", "po_doc_version", "po_base_note", "po_guard", "reset_po_workspace", "po_open_saved",
 }
-# Compare the approved dossier renderer versions rather than excluding them.
+# These previously exempted UI entry points now have an exact approved baseline.
 DATA_CHANGES_20261106 -= {"render_payments", "render_supplier_payments", "render_receipts"}
-DATA_CHANGES_20261106 -= {"render_delivery_batch_preview"}
-# The approved PO renderer now uses the exact pinned reference below.
-DATA_CHANGES_20261106.discard("render_po_register")
-# Search parity: verify the exact functions used by the already reviewed Staging.
-# Do not exempt them from the all-function comparison.
-SCOPED_SEARCH_FUNCTIONS = (
-    "search_clear", "_gsearch_go", "_gs_business_hits", "_gs_open_record",
-    "gsearch_hits", "gs_mode", "render_gsearch_results", "render_gsearch",
-)
-DATA_CHANGES_20261106.difference_update(SCOPED_SEARCH_FUNCTIONS)
+DATA_CHANGES_20261106 -= {"_gs_business_hits", "render_gsearch_results", "render_po_register"}
+DATA_CHANGES_20261106 -= {"doc_link_po", "doc_save", "save_declaration"}
+DATA_CHANGES_20261106 -= {"render_po_follow", "render_delivery_batch_preview"}
 ORIGINAL_DEFS = {k: v for k, v in defs(BEFORE).items() if k not in DATA_CHANGES_20261106}
 CURRENT_DEFS = {k: v for k, v in defs(TREE).items() if k not in DATA_CHANGES_20261106}
 
 # These functions had already changed on staging before the PO fix. Compare
 # their exact definitions with that staging revision instead of ignoring them.
 STAGING_REFERENCES = {
-    "09b6547e2068d63bdf020d0a9e9a7c119a1474e0": SCOPED_SEARCH_FUNCTIONS,
     # Exact approved tab-switch search helper; retain the all-function guard.
-    "274af4f89e08e293579c65096211a179a897bb36": ("_gsearch_cancel_on_page_change",),
-    # Approved private read-only PO panel; exact Main renderer, not an exemption.
-    "987fe68a48dc039435f8570e07800697c4909ccc": ("render_po_register",),
-    "2f914fb57c5334a474a666fddbe5cbbfcee8809f": ("render_delivery_batch_preview",),
+    "33797e29449957edb04c92ccae605ebdbad3692c": ("_gsearch_cancel_on_page_change",),
+    "16a19e780527a0d56de185859cd7a49331e090c2": ("render_po_follow", "render_delivery_batch_preview"),
+    "a8de6f9ad6efd9f423266fee9b117e8b354839eb": ("render_delivery_batch_preview",),
+    "599d90d552b999e83c1e7ced97acaf033a9b6d93": ("doc_link_po", "doc_save", "save_declaration"),
+    "06078ae36af705881626f8c279fc02dfabf59994": ("doc_link_po",),
+    # Compare the stage-approved search UI without changing transaction functions.
+    "dd9c175f429679299cc175443797dff11d67ff02": ("_gs_business_hits", "render_gsearch_results", "render_po_register"),
+    "822d55f8038ed7c24833c2b464986d8f4277412b": ("_gs_business_hits", "render_gsearch_results", "render_po_register"),
+    # Offline PO row selection and controls; exact source, not a blanket exemption.
+    "9ee12f24f14ecbcc38c34f276c6c452b366f6916": ("render_po_register",),
+    # Approved read-only internal PO view; keep the exact renderer guard in force.
+    "62196c6e610fce064c216cf6e5287e3d0d43766e": ("render_po_register",),
+    # Dossier release: pin the approved payment renderers, not financial or storage logic.
     "674e778d9b7a1cb9a1601e64bfc7c56b232badd7": ("render_payments", "render_supplier_payments", "render_receipts"),
     "4490dceb9edee5b30047c1be724d5deb4f1b2945": (
         "estimate_after_tax", "put_document_number", "quote_cit_rate",
@@ -286,8 +284,12 @@ STAGING_REFERENCES = {
     # Released Tracking statuses and supplier PO replacement-part export.
     "66d988b4ff238b75281641548e3df760efef8bd2": ("bill_apply", "cust_po_state"),
     "6e3cb85df8ef5a50a7bacd065be7a5a51f69a710": ("supplier_po_export_row",),
+    # Verified Offline payment workspace routing; exact source, not a blanket exemption.
+    "4040e70bacc1d9d9f0af7632da079b27ffa642ed": ("render_payments",),
     # PR #522: exact print-only renderer, pinned rather than exempted from the AST guard.
     "adeb84bbd07f3627c1c6f35d9a52a5c88ce83ef0": ("render_po_print_preview",),
+    # Verified draft and order guard, plus compact stock geometry; exact source, not a blanket exemption.
+    "b83619b44017a306210cf812c4af58641075a52e": ("render_po_print_preview", "confirm_supplier_order", "kho_grid_geometry"),
     # 25/11 hiện mã thay thế (PO replacement) trên báo giá: editor giữ cột khi đồng bộ.
     # 28/11: quote_sync_editor đổi tiếp (dòng xoá hết dữ liệu bỏ hẳn) -> đã khai báo ở danh sách hàm được sửa phía trên.
 }
@@ -297,6 +299,48 @@ for revision, names in STAGING_REFERENCES.items():
         ORIGINAL_DEFS.pop(name, None)
         if name in staging_reference:
             ORIGINAL_DEFS[name] = staging_reference[name]
+
+# Fingerprint only these intentional, reviewed adapters. All other definitions
+# remain compared against the historical/staging references below.
+OFFLINE_PORT_DEFS = {
+    # Read-only grid geometry and entry hubs.
+    "_crm_grid_height": "15c3288243f44f5fcbd4579b344c575daf1e8958d001419e10e366e821437089",
+    "entry_hub": "57b2b79a15ef4362954d6f8761b9c1e5a13c3fdb72d8ac81bdd4ade27f821a94",
+    "hub_go": "b099d7d971130c46b5c4a2314c8a08d5cfce13662f611c5ad406c9bd4dbc34c8",
+    "po_item_table": "f09460399ec546058f50e33e3364807581816e14063e0e49665d6afd162656d7",
+    # Tracking countdown toolbar, with existing filter reset and delivery handlers.
+    "render_po_follow": "506e8c734244abcb3294dafa2072d002d5ab67c351920787f4ffbf3126a727b0",
+    # Document-dated Drive buckets; legacy ZIP layout and validated shortcuts.
+    "doc_folder": "3e1f00bb3801426e4424a564c865739b6a1745df776066bec5551442b704ac0d",
+    "doc_link_po": "60daa5935d7409a023f80e8b9ed40a809b40522ac090d3df2c94eefbf059543f",
+    "doc_zip": "7018bea5f2c24eb0734d79db4f4d038988f1d6ca9d33376e2f154f878f331f6f",
+    # Tab-scoped search and price masking (tests/test_global_search_wiring.py).
+    "_gs_business_hits": "8883700be1095a556ec6aa2c152d2dc75d39b1b8eb6beff9637cbdbeba944b4b",
+    "render_gsearch_results": "7050e82d7e0dca973e5a283e03d2933833f3da61117b228fc8c7f232c256d220",
+    # Explicit per-row Hàng G values; the financial guard also runs separately.
+    "hang_g_parse": "fb428ede160f7613b116662b8610ccfc03e36fcd5a47f083423beed93b9d8e3c",
+    "hang_g_state": "fbca695be1406b6b8ecc4ed762184725d4b2c3a00d0f8f3f6520e32faedfa773",
+    # Guard stale saves, exact customer+PO identity, and concurrent master-data edits.
+    "_master_lock": "963f845027404fa1687b4e9806757cda8213a350748c7cc1bc99ef84c86c19e9",
+    "changed_fields": "11248d227e9a17e73a7cbfe59092a0a9c40ff9494de1f3c816795a31600a927f",
+    "_po_ident": "1b652a8f4321b8a752a23bc39fd063c0f0d05bdca21e3f59dfd4726d98eb13e5",
+    "po_base_note": "b57e4cfef322ee75153b9e6a78259c92bbf59bdd713fce2e7a33ff752184e586",
+    "po_doc_version": "b0741e8a186297f383a9a7769466da0a3b49078fc8514881b353b13d1334c7ee",
+    "po_guard": "6d0d76537178f0bda144f1140ff450b1de0ae181d0c522968455367b5a440848",
+    "po_open_saved": "4f9ad326dfbea51ac4a13e99c2dad646b22417c27d4cf487192b01c1578bb601",
+    "reset_po_workspace": "5fd96396e3854d0d0172aa735eb110bb0b9dcff444a8a3b7ff51bc6d7b9d0913",
+}
+
+def assert_exact_service_sources():
+    expected = ORIGINAL_DEFS.copy()
+    nodes = {n.name: n for n in TREE.body if isinstance(n, ast.FunctionDef)}
+    for name, fingerprint in OFFLINE_PORT_DEFS.items():
+        assert name in nodes, f"Missing Offline port adapter: {name}"
+        digest = hashlib.sha256(ast.unparse(nodes[name]).encode()).hexdigest()
+        assert digest == fingerprint, f"Unexpected change to Offline port adapter: {name}"
+        expected[name] = ast.dump(nodes[name], include_attributes=False)
+    assert CURRENT_DEFS == expected, "A top-level function was added, removed or modified"
+
 
 @pytest.mark.parametrize("case", range(100))
 def test_100_role_safe_reference_ui_regressions(case):
@@ -319,7 +363,7 @@ def test_100_role_safe_reference_ui_regressions(case):
         ), f"{name}: visual redesign must not modify role/menu policy"
 
     # All top-level business/service functions remain unchanged from backup.
-    assert CURRENT_DEFS == ORIGINAL_DEFS, "A top-level function was added, removed or modified"
+    assert_exact_service_sources()
     assert 'for _p in NAV_PAGES:' in SOURCE
     assert 'on_click=SUBT.nav_click, args=(_p,)' in SOURCE   # 27/11 menu trái qua thanh tab phụ (erp_sub_tabs.nav_click)
     assert 'key=f"sb_nav_{ALL_PAGES.index(_p)}"' in SOURCE
@@ -335,8 +379,9 @@ def test_100_role_safe_reference_ui_regressions(case):
     assert 'key="card_dash_sales_trend"' in SOURCE
     assert 'key="card_dash_order_status"' in SOURCE
     assert 'key="card_dash_top_customers"' in SOURCE
-    # 16/11 anh Alex: Dashboard 3 tab con vừa 1 màn hình; PO gần đây / hoạt động / nút tắt bỏ (trùng tab Giao dịch theo kỳ, 🔔, thanh trái)
-    assert 'subtabs("Dashboard", DASH_TABS, "dash_tab")' in SOURCE and '"dash_tab"' in SOURCE.split("URL_KEEP = {", 1)[1].split("}", 1)[0]
+    # Dashboard opens one approved Offline hub view at a time, retaining old share links.
+    assert 'key=f"dash_open_{vid}"' in SOURCE
+    assert 'st.query_params.get("dash_tab")' in SOURCE and 'args=(vid,)' in SOURCE
     assert 'key="dash_ship_row"' in SOURCE
     assert 'if SEE_PRICE and not rev.empty:' in SOURCE
     assert 'if "Tracking" in NAV_PAGES:' in SOURCE
@@ -442,8 +487,8 @@ def test_po_print_preview_never_posts_delivery(monkeypatch, save_requested, fold
             assert data[0]["SL"] == data[0]["SL còn"] == 8
             return SimpleNamespace(to_dict=lambda orient: [{**data[0], "SL": 3}])
         def button(self, label, **kw):
-            assert label == "Lưu bản in"
-            return save_requested
+            assert label in {"Chuẩn bị Excel nháp", "Lưu bản in"}
+            return save_requested and label == "Lưu bản in"
         def caption(self, *args, **kwargs):
             pass
         success = caption

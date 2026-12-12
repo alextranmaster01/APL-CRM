@@ -5,14 +5,14 @@ def po_batch_key(customer, number):
     return customer.strip().casefold(), number.strip().casefold()
 
 
-def group_po_batch(rows, customers, selected_customer, parse_date, default_date):
+def group_po_batch(rows, customers, selected_customer, parse_date, default_date, *, force=False):
     """Return groups for a multi-PO table, or [] for the existing single-PO flow."""
     names = {name.strip().casefold(): name for name in customers}
     file_customers = {r["customer"].strip().casefold() for r in rows if r["customer"].strip()}
     fallback = selected_customer or (next(iter(file_customers)) if len(file_customers) == 1 else "")
     identities = {po_batch_key(r["customer"] or fallback, r["po_no"])
                   for r in rows if r["po_no"]}
-    if len(identities) < 2:
+    if not force and len(identities) < 2:
         return []
 
     groups = {}
@@ -39,3 +39,22 @@ def group_po_batch(rows, customers, selected_customer, parse_date, default_date)
     for group in groups.values():
         group["poDate"] = group["poDate"] or default_date
     return list(groups.values())
+
+def group_po_batch_files(files, customers, selected_customer, parse_date, default_date):
+    """All-or-nothing preview for explicitly selected, independent PO spreadsheets."""
+    result, sources = [], {}
+    for filename, rows in files:
+        if not rows:
+            raise ValueError(f"{filename}: không đọc được dòng hàng. Chưa tạo bản xem trước.")
+        try:
+            groups = group_po_batch(rows, customers, selected_customer, parse_date, default_date, force=True)
+        except ValueError as error:
+            raise ValueError(f"{filename}: {error}") from error
+        for group in groups:
+            key = po_batch_key(group["customer"], group["poNo"])
+            if key in sources:
+                raise ValueError(f"PO {group['poNo']} ({group['customer']}) xuất hiện ở cả "
+                                 f"{sources[key]} và {filename}. Giữ một tệp cho mỗi PO để tránh trùng dòng.")
+            sources[key] = filename
+            result.append(dict(group, sourceFile=filename))
+    return result

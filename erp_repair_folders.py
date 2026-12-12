@@ -97,6 +97,122 @@ def render_attachment_menu(host, st, get_service, job, documents=()):
                 _render_repair_file_link(st, ref, location=title)
 
 
+def offline_project_folder(project_dir, key, relative=None):
+    """Return an existing local directory, without resolving an unapproved path."""
+    from pathlib import Path, PureWindowsPath
+    if not _id(key):
+        return None
+    root = Path(project_dir).resolve()
+    rel = PureWindowsPath(relative) if isinstance(relative, str) and relative else PureWindowsPath(
+        "CHUNG_TU_OFFLINE", "GIAO_NHAN", "PROJECTS", key)
+    if not rel.parts or rel.anchor or any(
+        p in (".", "..") or re.search(r'[<>:"|?*\x00-\x1f]', p) or p.endswith((".", " "))
+        or PureWindowsPath(p).is_reserved() for p in rel.parts
+    ):
+        return None
+    folder = root.joinpath(*rel.parts)
+    try:
+        # Refuse links/junctions, including aliases to another project.
+        if folder.resolve(strict=True) == folder and folder.is_dir():
+            return folder
+    except (ValueError, OSError, RuntimeError):
+        pass
+    return None
+
+
+def project_folder_settings(project_dir, key):
+    """Read the operator-maintained map keyed by immutable repair project ID."""
+    from pathlib import Path
+    root = Path(project_dir).resolve()
+    source = root / "REPAIR_PROJECT_FOLDERS.json"
+    try:
+        if source.resolve(strict=True) != source or source.stat().st_size > 256_000:
+            return {}
+        config = json.loads(source.read_text(encoding="utf-8-sig"))
+        entry = config.get(key) if _id(key) and isinstance(config, dict) else None
+        return entry if isinstance(entry, dict) else {}
+    except (OSError, ValueError, RuntimeError):
+        return {}
+
+
+def render_project_folder_menu(host, st, get_service, project, jobs, project_dir, settings):
+    """Folder access at project level; does not change attachments or database."""
+    import hashlib
+    import os
+    key = project["project_key"]
+    refs = {}
+    for source in [project.get("documents"), *(j.get("images") for j in jobs if j.get("project_key") == key)]:
+        refs.update({f["id"]: f for f in attachment_files(source)})
+    assigned = _id(settings.get("drive_folder_id"))
+    widget = hashlib.sha256(repr((key, assigned, tuple(refs))).encode()).hexdigest()[:20]
+    with host.popover("Mở thư mục", help="Mở hồ sơ của dự án đang xem", icon=":material/folder_open:"):
+        folder = offline_project_folder(project_dir, key, settings.get("local_relative"))
+        browser_host = st.context.headers.get("Host", "").lower().partition(":")[0]
+        can_open_local = folder is not None and os.name == "nt" and browser_host in {"127.0.0.1", "localhost"}
+        slot = "_repair_project_folder_result"
+        with st.container(horizontal=True, gap="small"):
+            if assigned:
+                st.link_button("Google Drive", "https://drive.google.com/drive/folders/" + assigned,
+                               help="Mở thư mục Google Drive của dự án", icon=":material/cloud:")
+            elif refs and get_service:
+                if st.button("Google Drive", key="repair_project_drive_" + widget,
+                             help="Tra thư mục từ tệp đã gắn", icon=":material/cloud:"):
+                    try:
+                        service = get_service()
+                        result = attachment_folders(service, list(refs.values())) if service else None
+                    except Exception:
+                        result = None
+                    st.session_state[slot] = (widget, result)
+            else:
+                st.button("Google Drive", disabled=True, key="repair_project_no_drive_" + widget,
+                          help="Chưa gắn thư mục Drive", icon=":material/cloud:")
+            if st.button("Thư mục trên máy", key="repair_project_explorer_" + widget,
+                         disabled=not can_open_local, icon=":material/folder_open:",
+                         help="Mở trong File Explorer trên máy chạy ERP"):
+                try:
+                    verified = offline_project_folder(project_dir, key, settings.get("local_relative"))
+                    if verified is None or verified != folder:
+                        raise OSError("Thư mục đã thay đổi")
+                    os.startfile(str(verified), "explore")
+                except OSError:
+                    st.error("Không mở được File Explorer. Kiểm tra thư mục trên máy rồi thử lại.")
+        if refs:
+            saved = st.session_state.get(slot)
+            if saved and saved[0] == widget:
+                if saved[1] is None:
+                    st.info("ERP Offline không kết nối được Drive để tra thư mục. Có thể mở tệp đã gắn.")
+                else:
+                    folders, unresolved = saved[1]
+                    for folder in folders:
+                        if folder["id"] != assigned:
+                            st.link_button("Mở trên Drive · " + folder["name"], folder["url"])
+                    if unresolved:
+                        st.caption(f"{unresolved} tệp chưa xác minh được thư mục.")
+            with st.expander("Tệp đã gắn"):
+                for ref in refs.values():
+                    _render_repair_file_link(st, ref, location="Tệp đã gắn")
+        elif not assigned:
+            st.caption("Chưa gắn thư mục Google Drive cho dự án này.")
+        if folder is None:
+            st.caption("Chưa có thư mục trên máy cho dự án này.")
+
+
+def repair_qa_drive_preflight(project_key, database_url, drive_root_id):
+    """Fail closed before any Drive write for synthetic acceptance projects."""
+    if not isinstance(project_key, str) or not project_key.startswith("QA-STG-DRIVE-REPAIR-"):
+        return ""
+    import hashlib
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(str(database_url or "").strip())
+        if parsed.scheme != "https" or parsed.netloc != "qxmmqwrnbfibhvdimusl.supabase.co":
+            return "blocked"
+        root_digest = hashlib.sha256(str(drive_root_id or "").encode("utf-8")).hexdigest()
+        return "ok" if root_digest == "93f17460fe3b72903c4e2ff98aa1b0af8db47c6a0bcc7f17ccec1fb7b44edc6d" else "blocked"
+    except (TypeError, ValueError):
+        return "blocked"
+
+
 def _render_repair_file_link(st, ref, *, location):
     with st.container(horizontal=True, gap="small"):
         st.link_button("Mở tệp · " + ref["name"], ref["url"], help=location)

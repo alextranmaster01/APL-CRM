@@ -2149,11 +2149,11 @@ html body .stApp [data-testid=stStatusWidget] button{order:3 !important}
 html body .stApp [data-testid=stStatusWidget]::after{order:2}
 html body .stApp [data-testid=stStatusWidget] svg{color:rgb(27,19,0) !important;opacity:1 !important}
 html body .stApp [data-testid=stStatusWidget] :is(label,span,p,button){color:rgb(27,19,0) !important;font-weight:700 !important}
-@media (max-width:768px){
+@media (max-width:900px){
 html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock]{flex-wrap:wrap !important;row-gap:4px !important}
 html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]{flex:1 1 calc(50% - 6px) !important;width:calc(50% - 6px) !important;min-width:calc(50% - 6px) !important}
-html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]:has(:is([class*=st-key-q_z2_],.st-key-q_cfg_invoice)){flex:1 1 100% !important;width:100% !important;min-width:100% !important}
-html body .stApp .st-key-q_cfg_box [data-testid=stElementContainer]:has(.q-zone-h){display:none !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stHorizontalBlock] > [data-testid=stColumn]:has(:is(.q-zone-h,.st-key-q_cfg_invoice)){flex:1 1 100% !important;width:100% !important;min-width:100% !important}
+html body .stApp .st-key-q_cfg_box [data-testid=stColumn]:has(.q-zone-2){margin-block-start:8px}
 html body .stApp .st-key-q_cfg_box [class*=st-key-q_z2_]{border-left:0 !important;padding-left:0 !important}
 html body .stApp .st-key-q_cfg_box [data-testid=stWidgetLabel] p{white-space:normal !important}
 }

@@ -22,6 +22,8 @@ def test_review_replaces_composer_and_closing_restores_draft():
     entry = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text()
     fields = next(n for n in ast.parse(entry).body
                   if isinstance(n, ast.FunctionDef) and n.name == "quote_item_fields")
+    dataframe_base = next(n for n in ast.parse(entry).body
+                          if isinstance(n, ast.FunctionDef) and n.name == "_st_base")
     quote_rows = [{"No": 1, "Item name": "QA · QA", "Q'ty": 2, "Unit price(VND)": 50000,
                    "Total price(VND)": 100000, "Buying price(VND)": 30000}]
     script = f"""
@@ -43,7 +45,8 @@ def review():
     state.update(show_review=True, _q_review_snapshot=("12 tháng", "APL",
         ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)"), 8))
 """
-    script += ast.get_source_segment(entry, fields) + "\ndef demo():\n"
+    script += ast.get_source_segment(entry, fields) + "\n"
+    script += ast.get_source_segment(entry, dataframe_base) + "\ndef demo():\n"
     # Mirror the real early route: dependencies below the gate are not initialized.
     if helper.lineno < gate.lineno:
         script += "    " + ast.get_source_segment(source, helper) + "\n"
