@@ -1832,16 +1832,62 @@ def _execute_with_retry(fn, is_write, a, k, tries=3):
 CACHE_TTL = int(st.secrets.get("cache_ttl", 90))
 AUDIT_SKIP = {"crm_audit", "crm_sessions", "crm_quote_drafts"}   # không ghi nhật ký (quá nhiều / chính nó)
 
+class _TableVersions:
+    """04/12 (100 người dùng, nhiều tiến trình): phiên bản bảng DÙNG CHUNG MỌI TIẾN TRÌNH server trên cùng máy.
+    Trước: phiên bản chỉ trong 1 tiến trình -> chạy 2+ tiến trình Streamlit thì người ở tiến trình B đọc cache cũ tới CACHE_TTL giây
+    sau khi người ở tiến trình A ghi (kiểm trùng / đọc-sửa-ghi trên dữ liệu cũ). Nay mỗi lần ghi đặt 1 dấu duy nhất vào ô của bảng
+    trong file ánh xạ bộ nhớ (mmap) mọi tiến trình đọc chung (~1 µs/lần đọc). Không mở được file -> đếm trong tiến trình như cũ.
+    Giá trị chỉ dùng để SO BẰNG (khác = có người ghi -> đọc lại); cùng giao diện dict cũ: ver[t], ver[t] += 1, dict(ver), ver.get(t)."""
+    SLOTS = 8192
+
+    def __init__(self, path=None):
+        import threading
+        self._local, self._lock, self._n, self._mm = collections.defaultdict(int), threading.Lock(), 0, None
+        try:
+            import mmap, os, tempfile, hashlib
+            path = path or os.environ.get("CRM_TABLE_VER_FILE") or os.path.join(
+                tempfile.gettempdir(), "apl_crm_tablever_" + hashlib.md5(str(st.secrets["supabase"]["url"]).encode()).hexdigest()[:12] + ".bin")
+            size = self.SLOTS * 16
+            if not os.path.exists(path) or os.path.getsize(path) < size:
+                with open(path, "ab") as f: f.truncate(size)
+            self._f = open(path, "r+b"); self._mm = mmap.mmap(self._f.fileno(), size); self.path = path
+        except Exception:
+            self._mm = None
+
+    def _slot(self, table):
+        import zlib
+        return (zlib.crc32(str(table).encode()) % self.SLOTS) * 16
+
+    def __getitem__(self, table):
+        if self._mm is None: return self._local[table]
+        import struct
+        hi, lo = struct.unpack_from("<QQ", self._mm, self._slot(table))
+        self._local.setdefault(table, 0)
+        return (hi << 64) | lo
+
+    def get(self, table, default=0): return self[table]
+    def __setitem__(self, table, _value): self.bump(table)        # ver[t] += 1 (cách cũ) = đánh dấu bảng vừa bị ghi
+    def __iter__(self): return iter(list(self._local))
+    def __contains__(self, table): return True
+    def keys(self): return list(self._local)
+    def items(self): return [(t, self[t]) for t in list(self._local)]
+
+    def bump(self, table):
+        import os, struct, time as _t
+        with self._lock:
+            self._local[table] += 1; self._n += 1
+            if self._mm is not None:
+                struct.pack_into("<QQ", self._mm, self._slot(table), _t.time_ns() & (2**64 - 1), ((os.getpid() & 0xFFFFFF) << 32) | (self._n & 0xFFFFFFFF))
 
 
 @st.cache_resource(show_spinner=False)
 def _shared():
     import threading, queue
-    return {"ver": collections.defaultdict(int), "lock": threading.Lock(), "audit_q": queue.Queue(), "audit_thread": None}
+    return {"ver": _TableVersions(), "lock": threading.Lock(), "audit_q": queue.Queue(), "audit_thread": None}
 
 SAVE_LOCK_TABLE = "crm_save_locks"
 
-def _db_lease_acquire(key, ttl=90, wait=30):
+def _db_lease_acquire(key, ttl=90, wait=180):
     """Giữ 1 dòng crm_save_locks (khóa có hạn) trên DATABASE -> 2 máy chủ / 2 tiến trình app cùng lưu cũng phải xếp hàng (08/11).
     Bảng chưa tạo (sql/20261108_khoa_luu.sql) -> None: chỉ còn khóa trong tiến trình như cũ. Quá `wait` giây -> báo người dùng thử lại."""
     import time, uuid
@@ -1850,7 +1896,9 @@ def _db_lease_acquire(key, ttl=90, wait=30):
         if not table_has_col(SAVE_LOCK_TABLE, "lock_key"): return None
     except Exception: return None
     owner, end = uuid.uuid4().hex, time.time() + wait
-    holder = safe_str((CURRENT_USER or {}).get("username")) if isinstance(CURRENT_USER, dict) else ""
+    # 04/12: tên người giữ khóa lấy theo PHIÊN đang chạy (trước: CURRENT_USER của phiên đầu tiên tạo khóa dùng chung -> báo sai người)
+    try: holder = safe_str((st.session_state.get("auth_user") or {}).get("username"))
+    except Exception: holder = ""
     while True:
         now = datetime.now(timezone.utc)
         try:

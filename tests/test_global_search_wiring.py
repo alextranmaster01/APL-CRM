@@ -20,7 +20,7 @@ class SearchWiringTests(unittest.TestCase):
         self.ns={'st':SimpleNamespace(session_state=self.state),
                  'CURRENT_USER':{'role':'Admin'},'MY_CUSTOMERS':[],
                  'NAV_PAGES':{p for _,_,p in SOURCES},'can':lambda p:True,
-                 'safe_str':lambda v: '' if v is None else str(v),
+                 'is_true':bool, 'safe_str':lambda v: '' if v is None else str(v),
                  'norm_key':key,'po_key':key,'_gs_groups':lambda:[],
                  'fetch_all_rows':lambda t:self.db.get(t,[]),
                  'fetch_rows':lambda t,cols=None,filters=None:[r for r in self.db.get(t,[]) if all(r.get(k)==v for k,v in (filters or {}).items())],'global_search':lambda q:[],

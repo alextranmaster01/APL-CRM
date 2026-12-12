@@ -3854,3 +3854,4 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     if not _q_panel and not show_quote_grid:
         save_quote_draft()
         st.fragment(sync_quote_drafts)()
+
