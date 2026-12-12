@@ -53,7 +53,12 @@ def test_rfq_nhieu_item_tu_khop_gia_target():
 
 def test_tab_master_va_reset():
     master = (ROOT / "streamlit_tab_master.py").read_text(encoding="utf-8")
-    assert '("targets", "GIÁ TARGET", False)' in master and "render_price_history_import(target=True)" in master
+    import ast
+    routes = [n for n in ast.walk(ast.parse(master)) if isinstance(n, ast.If)
+              and ast.unparse(n.test) == "mode == 'targets'"]
+    assert len(routes) == 1
+    assert "render_price_history_import(target=True)" in ast.unparse(routes[0])
+    assert "reset_box('md_tgt'," in ast.unparse(routes[0])
     from crm_recovery import ROOTS
     assert ROOTS["md_tgt"] == ("crm_target_prices",) and "crm_target_prices" in ROOTS["master"]
     assert "create table if not exists public.crm_target_prices" in (ROOT / "sql/20261201_gia_target.sql").read_text(encoding="utf-8")

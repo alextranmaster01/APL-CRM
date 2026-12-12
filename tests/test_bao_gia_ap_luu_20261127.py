@@ -18,10 +18,10 @@ class T(unittest.TestCase):
         cb = block(Q, "def on_grid_change():", "if st.__version__")
         self.assertIn('"show_review"', cb)
         self.assertIn('st.session_state["_quote_grid_refresh"] = True', cb)
-        frag = block(Q, "def render_quote_grid():", "st.data_editor(grid_base")
+        frag = block(Q, "def render_quote_grid():", "save_quote_draft()")
         self.assertIn('st.session_state.pop("_quote_grid_refresh", False)', frag)
     def test_luu_xong_o_lai_man_soan(self):
-        save = block(Q, '"💾 LƯU LỊCH SỬ (QUAN TRỌNG)"', "except _QuoteUnchanged")
+        save = block(Q, 'key="q_btn_save"', "except _QuoteSaveNeedsDecision")
         self.assertNotIn('go("history")', save)
     def test_dien_thoai_khong_an_o_chi_phi(self):
         self.assertNotIn("[data-testid=stHorizontalBlock]:has(.q-zone-h){display:none", CSS)

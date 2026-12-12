@@ -19,10 +19,12 @@ def test_confirm_supplier_order_runs_inside_po_lock_and_reads_db():
     assert ".update(payload)" in body
 
 
-def test_quote_overwrite_keys_on_winrate_row_id_and_fails_on_zero_rows():
+def test_quote_overwrite_is_atomic_and_verified():
+    """12/12: ghi đè báo giá chuyển sang RPC nguyên tử crm_quote_overwrite_v1 (Staging #598) – có bản sao lưu,
+    kiểm đúng history_id và số dòng; sai thì báo lỗi, không ghi nửa chừng."""
     src = (ROOT / "streamlit_tab_quote.py").read_text(encoding="utf-8")
-    i = src.index('key="btn_q_overwrite_yes"')
-    block = src[i:i + 3000]
-    assert '"winrate_row_id"' in block
-    assert '.in_(_hkey,' in block
-    assert 'if not _hids: raise ValueError' in block
+    i = src.index('"crm_quote_overwrite_v1"')
+    block = src[i:i + 600]
+    assert "p_expected=_q_before" in block
+    assert '(_q_response.get("history_id"), _q_response.get("rows")) != (history_id_gen, len(recs))' in block
+    assert "raise ValueError" in block

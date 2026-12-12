@@ -97,3 +97,23 @@ def approve_moves(count_rows: Iterable[Mapping], approver: str, day: str) -> lis
     return [{"date": day, "item_code": _s(r.get("item_code")), "qty": _f(r.get("diff")), "kind": "Kiểm kê",
              "ref": _s(r.get("count_id")), "created_by": approver}
             for r in count_rows if _s(r.get("status")) == "pending" and abs(_f(r.get("diff"))) > EPS]
+
+
+def crm_inventory_rows(balance: Mapping, query: str = "", matched_keys=()) -> list:
+    """Read-only inventory view. Use the canonical balance as-is, never historical Q'ty."""
+    import unicodedata
+    def norm(value):
+        text = unicodedata.normalize("NFD", _s(value).casefold().replace("đ", "d"))
+        return "".join(c for c in text if c.isascii() and c.isalnum())
+    wanted = norm(query)
+    match = set(matched_keys)
+    rows = []
+    for code, item in balance.items():
+        if not code or "qty" not in item:
+            continue
+        name = _s(item.get("name"))
+        if wanted and code not in match and wanted not in norm(code) and wanted not in norm(name):
+            continue
+        rows.append({"Mã kho":code, "Tên hàng":name, "Tồn thực tế CRM":item["qty"],
+                     "Đã nhập":item.get("in", 0), "Đã xuất":item.get("out", 0), "Điều chỉnh":item.get("adj", 0)})
+    return sorted(rows, key=lambda row: row["Mã kho"])

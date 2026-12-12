@@ -1,0 +1,21 @@
+/* Màu lưới đồng bộ theme kính mờ của app: lấy đúng màu khung thanh trên (kính --crm-glass trên nền) ≈ #1A2133,
+   viền theo --crm-edge (streamlit_app.py _CSS_VARS["dark"]). CHỈ đổi màu: không đổi kích thước, bố cục, hành vi.
+   Nạp SAU grid.css và <style> của index.html. Gỡ dòng <link> cuối <head> trong index.html là về màu cũ. */
+#grid .sg-root {
+  --sg-bg: #192234;                          /* ô: cùng tông khung kính thanh trên (đặc để cột ghim không lộ chữ khi cuộn ngang) */
+  --sg-head: #1F2A40;                        /* hàng tiêu đề + cột số dòng */
+  --sg-line: rgba(130, 170, 255, .10);       /* kẻ ô nhạt */
+  --sg-border: rgba(130, 170, 255, .17);     /* = --crm-edge */
+  background: var(--sg-bg);
+  border-color: var(--sg-border);
+  border-radius: 14px;
+}
+#grid .sg-c { border-right-color: var(--sg-line); border-bottom-color: var(--sg-line); }
+#grid .sg-row.odd .sg-c { background-color: #1B2437; }
+#grid .sg-header .sg-c { background: var(--sg-head); color: #C3D4E8; border-bottom-color: rgba(130, 170, 255, .22); }
+#grid .sg-c.pin-last { border-right-color: var(--sg-border); box-shadow: 6px 0 10px -8px rgba(0,0,0,.5); }
+#grid .sg-rn { color: #7F96B3; }
+#grid .sg-chk { border-color: rgba(143, 166, 193, .6); }
+#grid .sg-scroll::-webkit-scrollbar-track, #grid .sg-scroll::-webkit-scrollbar-corner { background: var(--sg-bg); }
+#grid .sg-scroll::-webkit-scrollbar-thumb { background: rgba(130, 170, 255, .22); border-color: var(--sg-bg); }
+#grid .sg-scroll::-webkit-scrollbar-thumb:hover { background-color: rgba(130, 170, 255, .34); }

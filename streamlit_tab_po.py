@@ -354,11 +354,43 @@ def _render():
                 po_state[widget_key] = po_state[widget_key]
 
     def open_po_view(view):
-        po_state.po_view_mode = view
+        po_state.po_view_mode = po_state["_po_hub_seen"] = view
+        hub_go("po", None if view == "hub" else view)
         for key in ("_po_reg_selected", "_po_tools_identity"):
             po_state.pop(key, None)
         po_state["_po_action_panel"] = ""
         po_state["_po_reg_version"] = po_state.get("_po_reg_version", 0) + 1
+
+    # 05/12 T1 (anh duyệt demo tab-po bản 2): 1 thanh mỏng · nút ← 32px · tiêu đề nhãn mono + tên 16px. CSS chỉ scope .st-key-po_*.
+    st.markdown("""<style>
+    [class*="st-key-po_ttl"] {flex:0 0 auto!important;width:auto!important;}
+    [class*="st-key-po_ttl"] p {margin:0!important;}
+    [class*="st-key-po_ttl"] [data-testid="stMarkdownContainer"], [class*="st-key-po_ttl"] [data-testid="stMarkdown"] {margin:0!important;}
+    .po-ttl {display:flex;align-items:center;height:32px;gap:8px;white-space:nowrap;margin:0 4px;}
+    .po-ttl small {font:500 10.5px Consolas,"IBM Plex Mono",monospace;color:#8FA6C1;letter-spacing:.6px;text-transform:uppercase;}
+    .po-ttl b {font-size:16px;font-weight:600;color:#EAF2FB;}
+    .po-ttl span {color:#8FA6C1;font-size:12.5px;} .po-ttl span em {font-style:normal;color:#EAF2FB;font-weight:600;}
+    [class*="st-key-po_back_"] button, [class*="st-key-po_bk_"] button {width:32px!important;min-width:32px!important;height:32px!important;min-height:32px!important;padding:0!important;border-radius:8px!important;}
+    .st-key-po_seg {background:#101E30;border:1px solid #1E3352;border-radius:9px;padding:2px!important;gap:2px!important;width:auto!important;flex:0 0 auto!important;}
+    .st-key-po_seg button {height:28px!important;min-height:28px!important;border:0!important;background:transparent!important;color:#8FA6C1!important;padding:0 12px!important;font-size:13px!important;}
+    .st-key-po_seg button p {font-size:13px!important;}
+    .st-key-po_seg [class*="st-key-po_seg_on"] button {background:#152740!important;color:#EAF2FB!important;box-shadow:0 0 0 1px #284466 inset;}
+    .st-key-po_stage_chips button {height:28px!important;min-height:28px!important;border-radius:14px!important;border:1px solid #1E3352!important;background:transparent!important;color:#8FA6C1!important;}
+    .st-key-po_stage_chips button p {font-size:12.5px!important;white-space:nowrap!important;}
+    </style>""", unsafe_allow_html=True)
+
+    def po_title(box, title, sub="", key="po_ttl"):
+        """Tiêu đề trong thanh mỏng: nhãn PO (mono) + tên + số tóm tắt."""
+        box.container(key=key, width="content").markdown(f'<div class="po-ttl"><small>PO</small><b>{_esc(title)}</b>'
+                     + (f'<span>{sub}</span>' if sub else "") + '</div>', unsafe_allow_html=True)
+
+    def po_seg(box, current):
+        """Tab con PO khách | PO NCC | Hoàn tất & lưu trữ (đổi chế độ không qua lối vào)."""
+        seg = box.container(key="po_seg", horizontal=True, vertical_alignment="center", gap=None)
+        for view, label in (("list_customer", "PO khách"), ("list_supplier", "PO NCC"), ("archive", "Hoàn tất & lưu trữ")):
+            on = view == current
+            seg.button(label, key=("po_seg_on_" if on else "po_seg_") + view, disabled=False,
+                       on_click=None if on else open_po_view, args=() if on else (view,))
 
     po_state.setdefault("po_view_mode", "hub")
     register_mode = po_state.pop("_po_mode_next", None)
@@ -373,6 +405,12 @@ def _render():
         else:
             open_po_view("list_supplier" if supplier_focus else "list_customer")
 
+    previous_view = po_state.po_view_mode
+    if previous_view != po_state.get("_po_hub_seen", "hub"):
+        po_state["_po_hub_seen"] = previous_view
+        hub_go("po", None if previous_view == "hub" else previous_view)
+    elif previous_view != "hub" and not po_state.get("hub_po"):
+        open_po_view("hub")
     view_mode = po_state.po_view_mode
     keep_widget_values(register_keys)
     if view_mode != "create":
@@ -384,43 +422,63 @@ def _render():
 
     if view_mode == "hub":
         flow = po_flow_data()
-        open_count = sum(g["source"] == "PO đã lưu" and not po_register_is_done(g, flow)
-                         for g in cached_po_groups())
-        st.markdown("""
-        <style>
-        .st-key-po_action_hub { max-width: 880px; margin-inline: auto; }
-        .st-key-po_hub_create button, .st-key-po_hub_customer button,
-        .st-key-po_hub_supplier button, .st-key-po_hub_archive button {
-            min-height: 96px; border-radius: 16px; font-weight: 650;
-            background: var(--crm-glass); border: 1px solid var(--crm-edge);
-            backdrop-filter: blur(18px) saturate(160%);
-        }
-        .st-key-po_hub_create button {
-            min-height: 70px; padding-inline: 3rem;
-            background: linear-gradient(150deg, #306cec, #2056d6) !important;
-            color: white !important; box-shadow: 0 12px 32px #2056d655;
-        }
-        .st-key-po_hub_customer code {
-            color: #7ab4ff; background: #3876d22e; border-radius: 8px; padding: 4px 12px;
-        }
-        </style>
-        """, unsafe_allow_html=True)
-        with st.container(key="po_action_hub", gap="large"):
-            with st.container(horizontal=True, horizontal_alignment="center"):
-                st.button("＋ Nhập PO mới", key="po_hub_create", type="primary",
-                          on_click=open_po_view, args=("create",))
-            customer_card, supplier_card, archive_card = st.columns(3)
-            customer_card.button(f"📋 PO khách đang xử lý   `{open_count} PO`", key="po_hub_customer",
-                                 on_click=open_po_view, args=("list_customer",), width="stretch")
-            supplier_card.button("🏭 Quản lý PO NCC", key="po_hub_supplier",
-                                 on_click=open_po_view, args=("list_supplier",), width="stretch")
-            archive_card.button("📁 PO Hoàn tất & Lưu trữ", key="po_hub_archive",
-                                on_click=open_po_view, args=("archive",), width="stretch")
-        return
+        _all_groups = cached_po_groups()
+        _open = [g for g in _all_groups if g["source"] == "PO đã lưu" and not po_register_is_done(g, flow)]
+        open_count = len(_open)
+        open_value = sum(to_float(g.get("value")) for g in _open)
+        done = [g for g in _all_groups if po_register_is_done(g, flow)]
+        done_count = len(done)
+        ncc_count = len({safe_str(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number"))})
+        draft = po_state.get("po_main_df")
+        has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
+        def open_recent(customer, number):
+            open_po_view("list_customer")
+            po_state.update(_po_hub_identity=po_register_key(customer, number), _po_kw_next=number, _po_filters_reset_next=True)
 
-    back_key = "po_back_to_register" if view_mode == "create" else "po_back_to_hub"
-    if view_mode != "list_customer":
-        st.button("← Quay lại", key=back_key, on_click=open_po_view, args=("hub",))
+        def completion_day(group):
+            closed = PF.closed_info(flow, group["customer"], group["number"]) or {}
+            if day := parse_date(closed.get("at")):
+                return day
+            dates = [
+                parse_date(row.get(field))
+                for rows, field in (("payments", "payment_date"), ("follows", "delivered_date"),
+                                    ("tracking", "delivered_on"), ("suppliers", "received_on"))
+                for row in group[rows]
+            ]
+            return max((day for day in dates if day), default=group["date"] or datetime.min.date())
+
+        recent = [
+            dict(label=safe_str(group.get("number")), sub=safe_str(group.get("customer")),
+                 value=f"{local_fmt_vnd(group.get('value'))} đ", on_click=open_recent,
+                 args=(group.get("customer"), group.get("number")))
+            for group in sorted(done, key=completion_day, reverse=True)[:5]
+        ]
+        target = entry_hub(
+            "po", "ĐƠN HÀNG", "Quản lý PO", sub=f"{open_count} PO đang xử lý · {local_fmt_vnd(open_value)} đ",
+            new=dict(label="Tiếp tục PO đang sửa" if has_draft else "Nhập PO mới", on_click=open_po_view, args=("create",)),
+            tiles=[
+                dict(id="list_customer", icon="📋", label="PO khách đang xử lý", hint="Đặt NCC, giao hàng và thu tiền", count=open_count),
+                dict(id="list_supplier", icon="🏭", label="PO NCC", hint="Đặt hàng, xác nhận và nhận hàng", count=ncc_count),
+                dict(id="archive", icon="📁", label="Hoàn tất & lưu trữ", hint="PO đã xong và bản lưu có thể khôi phục", count=done_count),
+                dict(id="recent", icon="🕒", label="Gần đây", hint="Các PO hoàn thành mới nhất", count=len(recent)),
+            ],
+        )
+        if target == "recent":
+            _, actions = page_head("ĐƠN HÀNG", "Gần đây", key="po_recent", back="po", both=True)
+            actions.button("Xem tất cả PO hoàn thành", on_click=open_po_view, args=("archive",))
+            if not recent:
+                st.caption("Chưa có PO hoàn thành.")
+                return
+            for i, record in enumerate(recent):
+                number, customer, value = st.columns([2, 3, 2], vertical_alignment="center")
+                number.button(record["label"], key=f"po_recent_{i}", on_click=record["on_click"], args=record["args"])
+                customer.write(record["sub"])
+                value.write(record["value"])
+            return
+        if target is not None:
+            open_po_view(target)
+            st.rerun()
+        return
 
     if view_mode != "create":
         titles = {"list_customer": "Quản lý PO khách", "list_supplier": "Quản lý PO NCC",
@@ -428,17 +486,20 @@ def _render():
 
         @crm_tab_fragment(enabled_by_default=True)
         def _render_po_list():
-            if po_state.po_view_mode != view_mode:
+            if po_state.po_view_mode != view_mode or po_state.get("hub_po") != view_mode:
                 st.rerun()
             if view_mode == "list_customer":
                 _detail_open = bool(po_state.get("_po_reg_selected"))
                 if _detail_open:
-                    st.button("← Quay lại", key=back_key, on_click=open_po_view, args=("hub",))
-                    sec("", "Chi tiết PO", page=True)
+                    with st.container(key="po_detail_bar", horizontal=True, vertical_alignment="center", gap="small"):
+                        # chi tiết PO: nút "← Quay lại danh sách (Esc)" của pick_view (dùng chung) đã có → không thêm ← thứ 2
+                        po_title(st, "Chi tiết PO", key="po_ttl_detail")
                 st.markdown("""<style>
                 .st-key-po_customer_header {background:var(--crm-glass-solid)!important;padding:6px 8px!important;gap:4px!important;}
                 .st-key-po_customer_header [data-testid="stHorizontalBlock"] {flex-wrap:nowrap!important;gap:4px!important;}
                 .st-key-po_customer_header [data-testid="stColumn"] {min-width:0!important;}
+                .st-key-po_customer_header [data-testid="stLayoutWrapper"]:has(> .st-key-po_seg) {flex:0 0 auto!important;width:max-content!important;max-width:100%;}
+                .st-key-po_customer_header .st-key-po_seg {width:max-content!important;max-width:100%;}
                 .st-key-po_customer_header button {padding-inline:4px!important;}
                 .st-key-po_customer_header button p,.st-key-po_customer_header [data-testid="stToggle"] p {white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important;font-size:clamp(10px, .85vw, 14px)!important;}
                 .st-key-po_customer_header [data-testid="stMarkdownContainer"] p {margin:0!important;}
@@ -447,28 +508,32 @@ def _render():
                 </style>""", unsafe_allow_html=True)
                 if _detail_open:
                     st.markdown("<style>.st-key-po_customer_header{display:none!important}</style>", unsafe_allow_html=True)
-                with st.container(border=True, key="po_customer_header", gap="small"):
-                    _back, _title, _filter, _quick, _create = st.columns([0.5, 4.3, 1.1, 2.5, 1.6], gap="small", vertical_alignment="center")
-                    if not _detail_open:
-                        _back.button("←", key=back_key, on_click=open_po_view, args=("hub",), help="Quay lại")
-                    _title_row = _title.container(horizontal=True, vertical_alignment="center", gap="small")
-                    _title_row.markdown("### Quản lý PO khách")
-                    _total_slot = _title_row.empty()
-                    _pill_cols = st.columns([1.1, 1.8, 1.7, 1.7, 1.7, 1.3, 1.4], gap="small", vertical_alignment="center")
+                # 05/12 T1: 1 thanh mỏng (← · tiêu đề · tab con · Lọc · tổng … ＋ Nhập PO mới) + dải chip giai đoạn; công tắc "Chưa đặt đủ NCC" vào ⏷ Lọc
+                with st.container(key="po_customer_header", gap="small"):
+                    left, _create = page_head("QUẢN LÝ PO", "PO khách", key="po", back="po", both=True)
+                    po_seg(left, view_mode)
+                    _filter = left.container(width=110)
+                    _total_slot = left.empty()
+                    with st.container(key="po_stage_chips", horizontal=True, vertical_alignment="center", gap="small"):
+                        _pill_cols = [st.container(key=f"po_chip_{_i}", width="content") for _i in range(1, 8)]
                     if not _detail_open:
                         draft = po_state.get("po_main_df")
                         has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
                         _create.button("Tiếp tục PO đang sửa" if has_draft else "＋ Nhập PO mới", key="po_open_editor",
-                                       type="primary", on_click=open_po_view, args=("create",), width="stretch")
-                render_po_register(bar=_filter, workspace=view_mode, customer_header=(_total_slot, _quick, _pill_cols))
+                                       type="primary", on_click=open_po_view, args=("create",))
+                render_po_register(bar=_filter, workspace=view_mode, customer_header=(_total_slot, None, _pill_cols))
                 return
-            sec("", "Chi tiết PO" if po_state.get("_po_reg_selected") else titles[view_mode], page=True)
             if po_state.get("_po_reg_selected"):
+                with st.container(key="po_detail_bar", horizontal=True, vertical_alignment="center", gap="small"):
+                    # chi tiết PO: nút "← Quay lại danh sách (Esc)" của pick_view (dùng chung) đã có → không thêm ← thứ 2
+                    po_title(st, "Chi tiết PO", key="po_ttl_detail")
                 # Preserve filters while the saved PO detail is open.
                 st.markdown("<style>.st-key-po_bl_hidden{display:none!important}</style>", unsafe_allow_html=True)
                 left = st.container(key="po_bl_hidden")
             else:
-                left, right = action_bar("po")
+                # 05/12 T1: ← · tiêu đề · tab con nằm đầu nhóm TRÁI của thanh hành động (bỏ "← Quay lại" + tiêu đề to)
+                left, right = page_head("QUẢN LÝ PO", titles[view_mode], key="po", back="po", both=True)
+                po_seg(left, view_mode)
                 if view_mode == "list_customer":
                     draft = po_state.get("po_main_df")
                     has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
@@ -480,22 +545,81 @@ def _render():
         return
 
     _po_head_no = safe_str((po_state.get("_po_edit_identity") or ("", ""))[1])
-    sec("", f"{_esc(_po_head_no)} · Chi tiết PO" if _po_head_no else "Tạo PO mới", page=True)
-    _po_bl, _po_br = action_bar("po")
+    draft = po_state.get("po_main_df")
+    new_po_form = not _po_head_no and (draft is None or draft.empty)
+    if new_po_form:
+        st.html("""<style>
+        .st-key-crm_bar_po:has(.st-key-po_load_slot), .st-key-po_create_form {
+            max-width: 1160px;
+            margin-inline: auto;
+        }
+        .st-key-po_create_form { margin-top: 8px; }
+        .st-key-po_create_form :is(.st-key-po_create_fields, .st-key-po_create_files) {
+            box-sizing: border-box;
+            min-height: 0;
+            height: auto;
+            align-self: start;
+            padding: 14px 16px;
+            background: #192234;
+            border: 1px solid #354860;
+            border-radius: 14px;
+        }
+        html body .stApp .st-key-po_create_form h3 {
+            margin: -14px -16px 6px !important;
+            padding: 12px 16px !important;
+            background: #1F2A40;
+            border-bottom: 1px solid #354860;
+            border-radius: 13px 13px 0 0;
+            color: #EFF5FC;
+            font-size: 15px;
+        }
+        html body .stApp .st-key-po_create_files [data-testid="stFileUploaderDropzone"] {
+            min-height: 64px !important;
+            padding-block: 8px !important;
+            max-height: none !important;
+            background: #142031 !important;
+            border: 1px dashed #6683A0 !important;
+            border-radius: 10px;
+        }
+        .st-key-po_create_form button:focus-visible {
+            outline: 2px solid #79BDFF;
+            outline-offset: 2px;
+        }
+        </style>""")
+    # 05/12 T1: ← · tên PO trên thanh mỏng; phải = 🏭 Đặt hàng NCC · ⋯ · 💾 Lưu PO (nút lưu được vẽ vào các ô này khi đã có bảng PO)
+    _po_bl, _po_br = page_head("QUẢN LÝ PO", f"{_po_head_no} · Chi tiết PO" if _po_head_no else "Tạo PO mới",
+                               key="po", back="po", both=True)
     with _po_br:
-        draft = po_state.get("po_main_df")
-        po_import = st.popover("Thao tác khác")
-        if po_import.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
+        _po_side_slot = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content")
+        po_import = more_menu(st, help="Lưu kiểu khác · Cấu hình chi phí · Xoá bảng đang làm")
+        _po_save_slot = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content", key="po_save_slot")
+        if new_po_form:
+            load_slot = st.container(width="content", key="po_load_slot")
+        # Thứ tự trong ⋯: lưu kiểu khác → cấu hình chi phí → xoá (việc mất dữ liệu để cuối)
+        _po_more_save, _po_more_cfg, _po_more_del = po_import.container(), po_import.container(), po_import.container()
+        if _po_more_del.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
             reset_po_workspace(); bump_po_editor()
             st.rerun()
 
     if 'po_main_df' not in st.session_state: st.session_state.po_main_df = pd.DataFrame()
 
-    c_in1, c_in2, c_inD = st.columns([1.2, 1.2, 1])
-    # Upload nằm NGOÀI popover: trên điện thoại popover đóng/unmount khi mở trình chọn file -> file không hiện.
-    c_in3 = st.expander("📎 Tải file PO", expanded=draft is None or draft.empty)
+    if new_po_form:
+        with st.container(key="po_create_form"):
+            info_column, file_column = st.columns(2)
+            c_in2 = info_column.container(key="po_create_fields")
+            c_in2.markdown("### Thông tin PO")
+            with c_in2:
+                c_in1, c_inD = st.columns(2, gap="small")
+            c_in3 = file_column.container(key="po_create_files")
+            c_in3.markdown("### Tệp PO")
+    else:
+        c_in1, c_in2, c_inD = st.columns([1.2, 1.2, 1])
+        c_in3 = st.expander("📎 Tải file PO", expanded=draft is None or draft.empty)
+        load_slot = c_in3
     po_no_input = c_in1.text_input("Số PO", key="po_no_input_val")
-    if c_in1.button("Chưa có PO final · tạo số tạm",key="po_make_temporary"):
+    customer_slot = c_in2.container() if new_po_form else c_in2
+    temporary_slot = c_in2.container() if new_po_form else c_in1
+    if temporary_slot.button("Tạo số PO tạm" if new_po_form else "Chưa có PO final · tạo số tạm", key="po_make_temporary"):
         import uuid
         st.session_state["_pending_po_no"] = f"TAM-{vn_now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
         st.rerun()
@@ -504,7 +628,7 @@ def _render():
     cust_list = cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else []
     _cur = safe_str(st.session_state.get("po_cust_sel"))
     if _cur and _cur not in cust_list: cust_list = cust_list + [_cur]   # khách trên PO cũ chưa có trong danh mục: vẫn giữ, không lỗi
-    cust_name = c_in2.selectbox("Khách Hàng", [""] + cust_list, key="po_cust_sel")
+    cust_name = customer_slot.selectbox("Khách hàng" if new_po_form else "Khách Hàng", [""] + cust_list, key="po_cust_sel")
     # Multiple customers must not silently share one PO identifier: notify user before save.
     if po_no_input.strip() and cust_name:
         from erp_workflow import po_customers_for_number
@@ -512,10 +636,38 @@ def _render():
         if _other_po_customers:
             st.warning("⚠️ Số PO này đã tồn tại ở KHÁCH HÀNG KHÁC: " + ", ".join(_other_po_customers)
                        + ". Hãy kiểm tra trước khi lưu; hệ thống vẫn sử dụng khóa (Khách hàng, PO).")
+    def remember_po_date_choice():
+        # Reset/open a different PO advances po_upload_ver; do not carry a manual choice across drafts.
+        st.session_state["_po_manual_date_upload_ver"] = st.session_state.get("po_upload_ver", 0)
+
     po_date = c_inD.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key="po_date_val",
-                               help="Ngày trên PO của khách – doanh số tính theo ngày này (file có cột PO date thì tự điền)")
-    uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)", type=None, accept_multiple_files=True,key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
-    c_in3.caption("Multi PO (Excel/CSV): điền Số PO trên mỗi dòng hàng. Các dòng cùng khách hàng và số PO sẽ vào cùng một đơn.")
+                               on_change=remember_po_date_choice,
+                               help="Ngày PO dùng cho doanh số và thư mục Drive. Nếu chưa đổi ngày, app lấy ngày hợp lệ từ tệp PO.")
+    uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)",
+                                         type=None, accept_multiple_files=True, key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
+    if new_po_form:
+        c_in3.caption("Excel, CSV, PDF, Word hoặc ảnh. Khi nhập nhiều PO từ Excel hoặc CSV, điền số PO trên từng dòng hàng.")
+    else:
+        c_in3.caption("Multi PO (Excel/CSV): điền Số PO trên mỗi dòng hàng. Các dòng cùng khách hàng và số PO sẽ vào cùng một đơn.")
+
+    # Do not interpret attachments or alternate scans as additional orders.
+    tabular_ext = (".xlsx", ".xls", ".csv")
+    multi_spreadsheets = bool(new_po_form and uploaded_files and len(uploaded_files) >= 2
+                              and all(file.name.lower().endswith(tabular_ext) for file in uploaded_files))
+    read_separate_pos = multi_spreadsheets and c_in3.checkbox(
+        "Mỗi tệp Excel/CSV là một PO riêng",
+        key=f"po_independent_files_{st.session_state.get('po_upload_ver', 0)}",
+        help="Bật để xem trước và lưu nhiều PO mới vào doanh số. Cần cột Số PO trong từng tệp. "
+             "Không lưu tệp đính kèm theo chế độ này; tắt nếu các tệp thuộc cùng một PO.",
+    )
+    if multi_spreadsheets and not read_separate_pos:
+        c_in3.caption("Đang nhập một PO: chỉ đọc dữ liệu từ tệp đọc được đầu tiên. Bật tùy chọn trên để nhập nhiều PO.")
+
+    independent_input = (tuple(file.file_id for file in uploaded_files), cust_name, po_date.isoformat()) if read_separate_pos else None
+    prior_independent_input = st.session_state.get("_po_independent_input")
+    if prior_independent_input is not None and prior_independent_input != independent_input:
+        st.session_state.pop("_po_load_batch", None)
+        st.session_state.pop("_po_independent_input", None)
 
     # --- 3.2 LOGIC TỰ ĐỘNG LOAD CẤU HÌNH TỪ LỊCH SỬ ---
     # VAT ở đây = VAT tính CHI PHÍ trên giá mua (khách chế xuất: VAT đầu vào không lấy lại được). Khách thường mặc định 0%.
@@ -548,7 +700,7 @@ def _render():
             ("VAT", "gvat", d_vat), ("Quản lý", "gmgmt", d_mgmt), ("Payback", "gpay", d_pay),
         )
     )
-    with po_import.expander(f"Cấu hình chi phí · {cost_summary}", expanded=False):
+    with _po_more_cfg.expander(f"Cấu hình chi phí · {cost_summary}", expanded=False):
         st.caption(f"Tự nạp theo khách: {cust_name or 'mặc định'}. Dòng đã báo giá dùng đúng cấu hình của báo giá đó.")
         cg1, cg2, cg3, cg4, cg5, cg6 = st.columns(6)
         g_tax = cg1.number_input("Thuế NK (%)", value=d_tax, step=1.0, key=f"gtax{k_suffix}")
@@ -559,9 +711,11 @@ def _render():
         g_pay = cg6.number_input("Payback (%)", value=d_pay, step=1.0, key=f"gpay{k_suffix}")
     # --- ACTION: TẢI PO (từ file PO, hoặc từ item đã chọn trong 1 báo giá cũ – menu Báo giá › Lịch sử) ---
     _fq = st.session_state.pop("_po_from_quote", None)
-    if c_in3.button("🚀 Tải PO & Load Lịch Sử", key="btn_load_po_action", type="primary", width="stretch") or _fq:
+    if load_slot.button("Tải PO và đối chiếu lịch sử" if new_po_form else "🚀 Tải PO & Load Lịch Sử",
+                        key="btn_load_po_action", type="primary", width="content" if new_po_form else "stretch") or _fq:
         st.session_state.pop("_po_load_batch", None)
         st.session_state.pop("_po_load_batch_saved", None)
+        st.session_state.pop("_po_independent_input", None)
         if not uploaded_files and not _fq:
             st.error("Chưa upload file PO!")
         else:
@@ -579,16 +733,24 @@ def _render():
                     if "." not in f.name.rsplit("/", 1)[-1]:
                         import mimetypes
                         f.name += {"image/jpg": ".jpg", "application/vnd.ms-excel": ".xls"}.get(f.type) or mimetypes.guess_extension(f.type or "") or ""
+                separate_sources = []
                 prio = lambda f: 0 if f.name.lower().endswith(('.xlsx', '.xls', '.csv')) else (1 if f.name.lower().endswith('.pdf') else 2)
                 for f in sorted(uploaded_files or [], key=prio):   # Excel trước, rồi PDF, cuối cùng ảnh chụp (OCR)
                     if not f.name.lower().endswith(('.xlsx', '.xls', '.csv', '.pdf', '.png', '.jpg', '.jpeg','.webp','.bmp','.tif','.tiff','.docx','.doc','.odt','.rtf')): continue
                     with st.spinner(f"Đang đọc {f.name}{' (OCR có thể mất 10-40 giây)...' if f.name.lower().endswith(('.pdf', '.png', '.jpg', '.jpeg')) else '...'}"):
                         d, msg = read_po_file(f, known_codes)
                     if msg: msgs.append(msg)
-                    if not d.empty: df_po = d; break
+                    if read_separate_pos:
+                        separate_sources.append((f.name, d.to_dict("records")))
+                    elif not d.empty:
+                        df_po = d
+                        break
                 for m in msgs: (st.info if m.startswith("🔎") else st.warning)(m)
                 batch = []
-                if not _fq and not df_po.empty and f.name.lower().endswith((".xlsx", ".xls", ".csv")):
+                if separate_sources:
+                    from web.api._po_batch import group_po_batch_files
+                    batch = group_po_batch_files(separate_sources, cust_list, cust_name, po_file_date, po_date.isoformat())
+                elif not _fq and not df_po.empty and f.name.lower().endswith(tabular_ext):
                     from web.api._po_batch import group_po_batch
                     batch = group_po_batch(df_po.to_dict("records"), cust_list, cust_name, po_file_date, po_date.isoformat())
 
@@ -602,6 +764,8 @@ def _render():
                         eff_cust = max(hits, key=len) if hits else ""
                 if batch:
                     st.session_state["_po_load_batch"] = batch
+                    if separate_sources:
+                        st.session_state["_po_independent_input"] = independent_input
                 elif df_po.empty:
                     if not msgs: st.warning("⚠️ Không tìm thấy file Excel/CSV/PDF dữ liệu trong các file đã upload.")
                 elif not eff_cust:
@@ -840,7 +1004,10 @@ def _render():
                     file_po = next((p for p in df_po["po_no"] if p), "")
                     if file_po: st.session_state["_pending_po_no"] = file_po
                     file_date = po_file_date(df_po["po_date"]) if "po_date" in df_po.columns else None
-                    if file_date: st.session_state["_pending_po_date"] = file_date
+                    if file_date and st.session_state.get("_po_manual_date_upload_ver") != st.session_state.get("po_upload_ver", 0):
+                        st.session_state["_pending_po_date"] = file_date
+                    elif file_date and file_date != po_date:
+                        msgs.append(f"Đã giữ Ngày PO đã chọn {po_date:%d/%m/%Y}; ngày trong tệp là {file_date:%d/%m/%Y}.")
                     if eff_cust != cust_name: st.session_state["_pending_po_cust"] = eff_cust
                     if _fq:
                         st.session_state["_po_quote_ref"] = _fq["quote_no"]
@@ -858,7 +1025,9 @@ def _render():
     if batch := st.session_state.get("_po_load_batch"):
         from web.api._po_batch import po_batch_key
         st.subheader(f"Multi PO · {len(batch)} PO · {sum(len(g['items']) for g in batch)} dòng hàng")
-        st.dataframe([{"Số PO": g["poNo"], "Khách hàng": g["customer"], "Ngày PO": g["poDate"],
+        show_source = any(g.get("sourceFile") for g in batch)
+        st.dataframe([{**({"Tệp nguồn": g.get("sourceFile", "")} if show_source else {}),
+                       "Số PO": g["poNo"], "Khách hàng": g["customer"], "Ngày PO": g["poDate"],
                        "Mã hàng": r["code"], "Tên hàng": r["name"], "Số lượng": r["qty"], "Đơn giá": r["price"]}
                       for g in batch for r in g["items"]], hide_index=True, width="stretch")
         save_batch, cancel_batch = st.columns(2)
@@ -1520,13 +1689,14 @@ def _render():
         if saved_group and (saved_group["stage"] == "Closed"
                             or PF.closed_info(po_flow_data(), cust_name, po_state["po_no_input"])):
             supplier_pending = False
-        po_save_menu = st.container(horizontal=True, vertical_alignment="center", gap="small")
-        b_all = po_save_menu
-        b_cost = po_save_menu if saved_before else None
-        po_save_options = po_save_menu.popover("Thao tác khác")
+        # 05/12 T1 (anh duyệt demo): nút lưu lên thanh trên – Lưu PO = nút chính; Đặt hàng NCC = nút phụ; còn lại trong ⋯
+        po_save_menu = _po_save_slot
+        b_all = _po_save_slot
+        b_cost = _po_more_save if saved_before else None
+        po_save_options = _po_more_save
         overwrite = po_save_options.checkbox("Ghi đè nếu PO đã tồn tại", value=False, key="po_overwrite") if saved_before else False
-        b_sales = po_save_options
-        b_ncc = po_save_options
+        b_sales = _po_more_save
+        b_ncc = _po_side_slot
 
         def _blocked():
             if saved_before and not overwrite: st.error("PO đã tồn tại – tick 'Ghi đè' nếu muốn lưu lại."); return True
@@ -1540,6 +1710,17 @@ def _render():
             if link: st.markdown(f"📂 [Link File Drive]({link})")
         if po_state.get("_po_doc_err"):
             st.warning(f"⚠️ {po_state.pop('_po_doc_err')} – thêm tay ở Hóa đơn & Chứng từ.")
+
+        # 05/12 T1: nút lưu nằm trên thanh trên còn cảnh báo đỏ vẫn hiện dưới bảng → thêm toast để thấy ngay (không đổi điều kiện lưu)
+        _check_ready_base, _blocked_base = check_ready, _blocked
+        def check_ready(*a, **k):
+            ok = _check_ready_base(*a, **k)
+            if not ok: st.toast("Chưa lưu được – xem cảnh báo đỏ dưới bảng PO.", icon="⚠️")
+            return ok
+        def _blocked():
+            b = _blocked_base()
+            if b: st.toast("PO đã tồn tại – mở ⋯ tick 'Ghi đè nếu PO đã tồn tại' rồi bấm Lưu lại.", icon="⚠️")
+            return b
 
         # 21/11 anh Alex: chức năng lấy main làm chuẩn -> luôn có Lưu PO (ghi đè được) và Đặt hàng NCC như main
         if b_all.button("💾 Lưu PO (đầy đủ)", type="primary", key="btn_confirm_po", width="stretch",

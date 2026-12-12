@@ -15,6 +15,9 @@ def render(
     supabase,
     url_restore,
     vn_now,
+    entry_hub,
+    hub_go,
+    page_head,
 ):
     from erp_expenses import render as render_company_expenses
     _exp_profit = can("see_cost") and can("see_price")   # Kế toán: chỉ sổ chi phí, không giá vốn/lãi
@@ -35,4 +38,5 @@ html body .stApp.stApp .st-key-apl_expense_readable{padding-bottom:24px !importa
             customers=[safe_str(c.get("short_name")) for c in fetch_all_rows("crm_customers")],
             pos=[(r.get("customer"), r.get("po_number")) for r in fetch_all_rows("db_customer_orders")],
             match=cost_match_ctx() if _exp_profit else None,
-            settle=supplier_settle_ctx() if _exp_profit and can("pay_supplier") else None)   # 21/11: trả NCC ngay ở Chi phí
+            settle=supplier_settle_ctx() if _exp_profit and can("pay_supplier") else None,
+            entry_hub=entry_hub, hub_go=hub_go, page_head=page_head)   # 21/11: trả NCC ngay ở Chi phí

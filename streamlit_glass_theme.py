@@ -177,7 +177,7 @@ STAGING_GLASS_CSS = r"""
  filter:drop-shadow(0 14px 14px rgba(0,0,0,.45)) drop-shadow(0 0 18px rgba(47,155,255,.30));
 }
 [class*="st-key-dash_action_"] button p {color:#F6FAFF !important;font-size:clamp(11px,.8vw,15px) !important;}
-[class*="st-key-card_dash_"] {padding:16px 18px !important;min-height:clamp(250px,18vw,420px) !important;}
+[class*="st-key-card_dash_"] {padding:16px 18px !important;}
 .sti-panel-h {font-size:clamp(14px,1vw,19px);font-weight:600;color:#F6FAFF;margin:0 0 9px;}
 .sti-panel-meta {font-size:11px;color:#C3D2E2;}
 .sti-alert-count {font-size:29px;font-weight:800;color:#F6FAFF;}

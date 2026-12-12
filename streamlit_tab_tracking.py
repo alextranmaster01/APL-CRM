@@ -1,6 +1,6 @@
 from hashlib import sha256
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
-from crm_action_hub import hub_back, route_focus, set_view, show_hub
+from crm_action_hub import route_focus
 from crm_tab_fragment import crm_tab_fragment, rerun_local
 
 @crm_tab_fragment
@@ -18,12 +18,15 @@ def render(
     _erp_section_fold,
     _esc,
     _role_pages,
+    action_grid,
     awb_find,
     bill_apply,
     bill_candidates,
     bill_inbox_rows,
     bill_inbox_sync,
+    cached_po_groups,
     can,
+    clear_action_grid,
     customs_key,
     customs_name_of,
     customs_names,
@@ -35,10 +38,12 @@ def render(
     doc_po_summary,
     docs_by_po,
     drive_img_url,
+    entry_hub,
     fetch_all_rows,
     file_text,
     fold_row,
     follow_mark_delivered,
+    hub_go,
     invoice_rows_needed,
     is_ncc_of,
     is_paid_row,
@@ -49,6 +54,7 @@ def render(
     one_job,
     order_left_txt,
     order_pending,
+    page_head,
     parse_date,
     pd,
     pick_view,
@@ -57,6 +63,8 @@ def render(
     po_delete_btn,
     po_follow_rows,
     po_follow_groups,
+    po_item_table,
+    po_ncc_matching,
     po_key,
     po_pick_one,
     po_register_key,
@@ -66,6 +74,7 @@ def render(
     qc_confirm,
     render_bbgh,
     render_customs_decl,
+    render_delivery_batch_preview,
     render_po_follow,
     render_po_follow_sync,
     render_qc,
@@ -100,60 +109,238 @@ def render(
               "customs": "customs", "qc": "customs"}.get(focus.get("kind"))
     route_focus(st, "tracking_view_mode", focus, target)
     number = state.get("_po_tracking_number")
-    if number and state.get("_tracking_lookup_seen") != number:
-        state._tracking_lookup_seen = number
+    customer = state.get("_po_tracking_customer")
+    lookup = po_register_key(customer, number)
+
+    def clear_lookup_selection():
+        clear_action_grid("_tracking_lookup_pick", "tracking_lookup_grid")
+
+    def close_lookup():
+        for key in ("_po_tracking_number", "_po_tracking_customer", "_tracking_lookup_seen"):
+            state.pop(key, None)
+        clear_lookup_selection()
+
+    if number and state.get("_tracking_lookup_seen") != lookup:
+        clear_lookup_selection()
+        state._tracking_lookup_seen = lookup
         state.tracking_view_mode = "active"
-    if not number:
-        state.pop("_tracking_lookup_seen", None)
-    mode = state.tracking_view_mode
-    left, right = st.columns([3, 1])
-    if mode != "hub":
-        hub_back(st, "tracking_back_to_hub", set_view, (st, "tracking_view_mode", "hub"), where=left)
-    with right:
-        render_po_follow_sync()
-    if mode == "hub":
-        rows, error = po_follow_rows()
-        if error:
-            badge = ""
+    previous = state.tracking_view_mode
+    if previous != state.get("_tracking_view_seen", "hub"):
+        hub_go("tracking", None if previous == "hub" else previous)
+
+    def open_delivery_note():
+        state["_erp_section_tracking_bbgh"] = True
+        hub_go("tracking", "countdown")
+
+    def open_delivery_workspace(customer):
+        state["_erp_section_tracking_follow"] = True
+        state["_erp_section_tracking_bbgh"] = False
+        state["batch_preview_customer"] = safe_str(customer).strip()
+        hub_go("tracking", "countdown")
+
+    def open_recent(customer, po):
+        state["_po_tracking_customer"] = customer
+        state["_po_tracking_number"] = po
+        state.pop("sel_po_act", None)
+        hub_go("tracking", "active")
+
+    def show_items(row):
+        number = safe_str(row.get("po_no"))
+        order_type = safe_str(row.get("order_type"))
+        identity = po_register_key(row.get("partner"), number)
+        if order_type == "KH":
+            group = next((group for group in cached_po_groups() if group["key"] == identity), None)
+            items = group["rows"] if group else []
+        elif order_type == "NCC":
+            items = [
+                item for item in fetch_all_rows("db_supplier_orders")
+                if po_register_key(item.get("supplier"), item.get("po_number")) == identity
+            ]
         else:
+            items = []
+        st.markdown(f"**Item · {len(items)}**")
+        if items:
+            st.dataframe(po_item_table(items, number, supplier=order_type == "NCC"), hide_index=True, width="stretch")
+        else:
+            st.caption("PO chưa có item.")
+
+    def show_receipt_matching(row, tracking):
+        identity = po_register_key(row.get("partner"), row.get("po_no"))
+        supplier_view = row.get("order_type") == "NCC"
+        linked = {}
+        for item in fetch_all_rows("db_supplier_orders"):
+            customer_po = po_register_key(item.get("customer"), item.get("customer_po"))
+            supplier_po = po_register_key(item.get("supplier"), item.get("po_number"))
+            if not all(customer_po) or not all(supplier_po):
+                continue
+            if (supplier_po if supplier_view else customer_po) == identity:
+                linked.setdefault(customer_po, []).append(item)
+
+        st.markdown("**Đối chiếu PO khách – PO NCC**")
+        if not linked:
+            st.caption("Chưa có liên kết giữa PO khách và PO NCC.")
+            return
+
+        tables = []
+        for items in linked.values():
+            supplier_pos = {po_register_key(item.get("supplier"), item.get("po_number")) for item in items}
+            matching_tracking = [
+                record for record in tracking
+                if record.get("order_type") == "NCC"
+                and po_register_key(record.get("partner"), record.get("po_no")) in supplier_pos
+            ]
+            tables.append(po_ncc_matching({items[0]["customer_po"]}, items, matching_tracking))
+        matching = pd.concat(tables, ignore_index=True)
+        matching["Trạng thái"] = [track_status_vi(status, "NCC") if status else "" for status in matching["Trạng thái"]]
+        st.dataframe(matching, hide_index=True, width="stretch")
+
+    tiles = [
+        dict(id="countdown", icon="⏱", label="Đếm ngược giao hàng", hint="PO đến hạn và biên bản giao"),
+        dict(id="active", icon="🚚", label="Theo dõi PO", hint="Trạng thái khách hàng và nhà cung cấp"),
+        dict(id="customs", icon="📦", label="Kiện hàng & HQ", hint="Kiện hàng, QC và Hải quan"),
+        dict(id="recent", icon="🕒", label="Gần đây", hint="Các PO khách hàng mới nhất"),
+    ]
+    recent = []
+    if not state.get("hub_tracking"):
+        rows, error = po_follow_rows()
+        if not error:
             pending = [group for group in po_follow_groups(rows) if group["pending"]]
             overdue = sum(group["level"] == "overdue" for group in pending)
-            badge = f" · `{len(pending)} PO cần giao · {overdue} quá hạn`"
-        show_hub(st, "tracking_view_mode", [
-            ("countdown", "Đếm ngược giao hàng" + badge, True),
-            ("active", "Theo dõi (Active)", False),
-            ("customs", "Kiện hàng & HQ", False),
+            tiles[0].update(count=len(pending), warn=f"{overdue} quá hạn" if overdue else None)
+    if state.get("hub_tracking") in (None, "recent"):
+        tracking = fetch_all_rows("crm_tracking")
+        tiles[1]["count"] = len(tracking)
+        records = sorted(tracking, key=lambda row: safe_str(row.get("id")).zfill(20), reverse=True)
+        recent = [
+            dict(label=safe_str(row["po_no"]), sub=safe_str(row.get("partner")),
+                 status=track_status_vi(row.get("status"), "KH"), value=safe_str(row.get("eta")),
+                 on_click=open_recent, args=(row.get("partner"), row["po_no"]))
+            for row in records if row.get("order_type") == "KH" and row.get("po_no")
+        ][:5]
+        tiles[3]["count"] = len(recent)
+    mode = entry_hub("tracking", "TRACKING", "Theo dõi đơn hàng", tiles=tiles,
+                     new=dict(label="Tạo biên bản giao", on_click=open_delivery_note))
+    state.tracking_view_mode = state["_tracking_view_seen"] = mode or "hub"
+    if number and mode != "active":
+        close_lookup()
+    if mode is None:
+        return
+    label = next(tile["label"] for tile in tiles if tile["id"] == mode)
+    options, actions = page_head("TRACKING", label, back="tracking", key="tracking_workspace",
+                                 both=True, help="Cập nhật trạng thái giao, ngày dự kiến và bằng chứng giao hàng.")
+    if mode == "recent":
+        actions.button("Xem tất cả PO", on_click=hub_go, args=("tracking", "active"))
+        if not recent:
+            st.caption("Chưa có PO gần đây.")
+            return
+        st.markdown("""
+        <style>
+        .st-key-tracking_recent_table,.st-key-tracking_recent_detail {
+            background:#152740;border:1px solid #284466;border-radius:8px;padding:12px;
+        }
+        .st-key-tracking_recent_table {background:#162033;}
+        </style>
+        """, unsafe_allow_html=True)
+        selected = next((record for record in recent if record["args"] == state.get("_tracking_recent_pick")), None)
+        table = st
+        if selected:
+            left, right = st.columns([3, 2], gap="small")
+            table = left
+            with right.container(key="tracking_recent_detail"):
+                st.markdown("**Chi tiết PO**")
+                st.text(selected["label"])
+                st.caption(f"Khách hàng · {selected['sub'] or '—'}")
+                st.caption(f"Trạng thái · {selected['status'] or '—'}")
+                st.caption(f"Ngày dự kiến · {selected['value'] or '—'}")
+                st.button("Mở theo dõi PO", on_click=selected["on_click"], args=selected["args"], type="primary")
+
+            def clear_recent():
+                state.pop("_tracking_recent_pick", None)
+                state["_tracking_recent_grid_version"] = state.get("_tracking_recent_grid_version", 0) + 1
+
+            options.button("← Danh sách gần đây", on_click=clear_recent)
+
+        frame = pd.DataFrame([
+            {"Số PO": record["label"], "Khách hàng": record["sub"],
+             "Trạng thái": record["status"], "Ngày dự kiến": record["value"]}
+            for record in ([selected] if selected else recent)
         ])
+        with table.container(key="tracking_recent_table"):
+            if selected:
+                st.dataframe(frame, hide_index=True, row_height=36, height="auto")
+            else:
+                grid_key = f"tracking_recent_grid_{state.get('_tracking_recent_grid_version', 0)}"
+
+                def select_recent():
+                    index = sel_row(state.get(grid_key, {}))
+                    if index is not None and 0 <= index < len(recent):
+                        state["_tracking_recent_pick"] = recent[index]["args"]
+
+                st.dataframe(frame, hide_index=True, row_height=36, key=grid_key,
+                             selection_mode=ROW_PICK, on_select=select_recent)
+        return
+    if mode == "active" and number:
+        actions.button("Đóng tra cứu PO", key="po_tracking_close", on_click=close_lookup)
+        st.info(f"Đang tra cứu PO {number} · {safe_str(customer)}")
+        tracking = fetch_all_rows("crm_tracking")
+        linked = {
+            po_register_key(row.get("supplier"), row.get("po_number"))
+            for row in fetch_all_rows("db_supplier_orders")
+            if po_register_key(row.get("customer"), row.get("customer_po")) == lookup
+            and row.get("supplier") and row.get("po_number")
+        }
+        related = [
+            row for row in tracking
+            if po_register_key(row.get("partner"), row.get("po_no")) == lookup
+            or (row.get("order_type") == "NCC" and po_register_key(row.get("partner"), row.get("po_no")) in linked)
+        ]
+        if related:
+            ids = [
+                (row.get("id"), row.get("order_type"), po_register_key(row.get("partner"), row.get("po_no")))
+                for row in related
+            ]
+            columns = {
+                "po_no": "Số PO", "partner": "Đối tác", "order_type": "Loại PO",
+                "status": "Trạng thái", "eta": "Ngày dự kiến", "last_update": "Cập nhật lần cuối",
+            }
+            frame = pd.DataFrame(related).reindex(columns=list(columns))
+            frame["status"] = [track_status_vi(row.get("status"), row.get("order_type")) for row in related]
+            selected = state.get("_tracking_lookup_pick")
+            if selected in ids:
+                index = ids.index(selected)
+                options.button("← Kết quả tra cứu", key="tracking_lookup_back", on_click=clear_lookup_selection)
+                left, right = st.columns([2, 3], gap="small")
+                left.dataframe(frame.iloc[[index]], column_config=columns, hide_index=True, width="stretch")
+                with right:
+                    show_receipt_matching(related[index], tracking)
+                    show_items(related[index])
+            else:
+                action_grid(frame, ids, "_tracking_lookup_pick", "tracking_lookup_grid", column_config=columns)
+        else:
+            st.caption("PO này chưa có bản Tracking.")
         return
 
-    if mode == "active" and number:
-        _pc = st.session_state["_po_tracking_customer"]
-        _pn = st.session_state["_po_tracking_number"]
-        st.info(f"Đang tra cứu PO {_pn} · {_pc}. Các bảng Tracking bên dưới vẫn có bộ lọc riêng.")
-        _related = [r for r in fetch_all_rows("crm_tracking") if r.get("order_type") == "KH" and po_register_key(r.get("partner"), r.get("po_no")) == po_register_key(_pc, _pn)]
-        _related_suppliers = {(safe_str(r.get("supplier")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_supplier_orders") if po_register_key(r.get("customer"), r.get("customer_po")) == po_register_key(_pc, _pn)}
-        _related += [r for r in fetch_all_rows("crm_tracking") if r.get("order_type") == "NCC" and (safe_str(r.get("partner")), safe_str(r.get("po_no"))) in _related_suppliers]
-        if _related: st.dataframe(po_stage_style(pd.DataFrame(_related), ("po_no",), legend="trk"), hide_index=True, width="stretch")
-        else: st.caption("PO này chưa có bản Tracking.")
-        if st.button("Đóng tra cứu PO", key="po_tracking_close"):
-            st.session_state.pop("_po_tracking_number", None); st.session_state.pop("_po_tracking_customer", None); rerun_local(st)
-    with st.container():   # tiêu đề 1 hàng riêng (docs/QUY_TAC_BO_CUC.md)
-        sec("TRACKING · GIAO HÀNG", "Theo dõi đơn hàng", page=True,
-            help="Đang theo dõi: cập nhật trạng thái giao, ETA, ảnh bằng chứng (bắt buộc khi Delivered). Thanh toán & xuất HĐ: trang Hóa đơn & Chứng từ "
-                 "(hạn TT tự tính theo payment term). Đơn KH đã giao + đã thu tiền, đơn NCC đã về + có ảnh → tự rời Tracking; xem lại ở Quản lý PO › ✅ Hoàn tất.")
+    if mode != "active" or not state.get("_tracking_pending_grid_po", state.get("sel_po_act")):
+        with actions:
+            render_po_follow_sync()
     _focus = st.session_state.get("_workflow_focus") or {}
     if mode == "customs":
         _customs_focus = _focus.get("kind") == "customs"
         _hq = "Invoice(HQ)" in _role_pages
-        _fr = fold_row("tracking_ship")
-        _o_ship = _erp_section_fold("📦 Kiện hàng & nhận hàng", "tracking_shipments", box=_fr,
-                                    expanded=_customs_focus or bool(st.session_state.get("ship_selected")))
-        _o_ecus = _hq and _erp_section_fold("📑 Tờ khai hải quan (ECUS)", "tracking_ecus", expanded=_customs_focus, box=_fr, short="📑 Tờ khai HQ")
-        _o_val = _hq and _erp_section_fold("🧮 Giá khai hải quan · chọn PO → % → 2 mức lãi → Lưu → Excel", "tracking_customs_valuation", box=_fr, short="🧮 Giá khai HQ")
-        _o_hs = _hq and _erp_section_fold("🔎 Gợi ý mã HS & thuế NK · lịch sử đã khai → ✨ AI → Lưu theo mã hàng", "tracking_hs_suggest", box=_fr, short="🔎 Mã HS & thuế NK")
-        _o_qc = _erp_section_fold("🧪 Kiểm tra chất lượng (QC)", "tracking_qc", expanded=_focus.get("kind") == "qc", box=_fr, short="🧪 QC")
-        if not (_o_ship or _o_ecus or _o_val or _o_hs or _o_qc):
-            ihint(st, "Bắt đầu bằng: bấm 1 mục ở hàng trên ▸ Kiện hàng để nhận hàng theo kiện, Tờ khai HQ để gắn ECUS với PO.")
+        # Offline-style single selection, while preserving existing Tracking handlers and permissions.
+        _views = ["📦 Kiện hàng"] + (["📑 Tờ khai HQ", "🧮 Giá khai HQ", "🔎 Mã HS & thuế"] if _hq else []) + ["🧪 QC"]
+        _want = "🧪 QC" if _focus.get("kind") == "qc" else ("📑 Tờ khai HQ" if _customs_focus and _hq else None)
+        if not _want:
+            st.session_state.pop("_trk_hq_focus_seen", None)
+        elif st.session_state.get("_trk_hq_focus_seen") is not _focus:
+            st.session_state["_trk_hq_focus_seen"] = _focus
+            st.session_state["trk_hq_view"] = _want
+        if st.session_state.get("trk_hq_view") not in _views:
+            st.session_state["trk_hq_view"] = _views[0]
+        _v = options.segmented_control("Mục", _views, key="trk_hq_view", label_visibility="collapsed") or _views[0]
+        _o_ship, _o_ecus, _o_val, _o_hs, _o_qc = (
+            _v == c for c in ("📦 Kiện hàng", "📑 Tờ khai HQ", "🧮 Giá khai HQ", "🔎 Mã HS & thuế", "🧪 QC")
+        )
         if _o_ship: render_shipments()
         if _o_ecus: render_customs_decl()
         if _o_val:
@@ -176,10 +363,18 @@ def render(
         if _o_qc: render_qc()
         return
     if mode == "countdown":
-        _fr0 = fold_row("tracking_follow")
+        st.markdown("""
+        <style>
+        .st-key-crm_bar_tracking_workspace {
+            background:#162033;border:1px solid #284466;border-radius:10px;padding:4px 8px;
+        }
+        .st-key-pf_viewbar {margin-bottom:6px;}
+        </style>
+        """, unsafe_allow_html=True)
+        _fr0 = options
         _o_fol = _erp_section_fold("⏱️ Danh sách PO đến hạn / đếm ngược", "tracking_follow", expanded=True, box=_fr0, short="⏱️ PO đến hạn")
         _o_bb = _erp_section_fold("🚚 Tạo biên bản giao (in cho khách ký)", "tracking_bbgh", expanded=_focus.get("kind") == "bbgh", box=_fr0, short="🚚 Biên bản giao")
-        if _o_fol: render_po_follow()
+        if _o_fol: render_po_follow(options, actions)
         if _o_bb: render_bbgh()
         return
 
@@ -272,22 +467,69 @@ def render(
                 st.session_state.update(_qc_open=safe_str(i0.get("customer_po")), _erp_section_tracking_qc=True)   # bước tiếp: QC đúng hàng vừa về
                 st.toast("Đã ghi hàng về kho → kiểm QC ở khung 🧪 QC (đã mở sẵn đúng PO). Về đủ các PO NCC của PO khách -> app tự báo 'cần giao'.", icon="✅"); time.sleep(0.3); rerun_local(st)
 
-    def _trk_index(pos):
+    def _trk_index(pos, terms):
         """Chữ để tìm của từng PO đang theo dõi: dòng Tracking + dòng hàng PO NCC/PO khách (part no, name, specs, mã đơn, bill…). Chỉ đọc cache."""
-        pos, out = {safe_str(p) for p in pos}, {}
+        pos, out, previews = {safe_str(p) for p in pos}, {}, {}
         for _r in df_track_active.to_dict("records"):
             out.setdefault(safe_str(_r.get("po_no")), []).append(po_row_text(_r))
         for _t, _ks in (("db_supplier_orders", ("po_number", "customer_po")), ("crm_purchases", ("po_no",)), ("db_customer_orders", ("po_number",))):
             for _r in fetch_all_rows(_t):
+                search_text = po_row_text(_r)
+                code = safe_str(_r.get("item_code") or _r.get("part_number") or _r.get("sku"))
+                name = safe_str(_r.get("item_name") or _r.get("description"))
+                specs = safe_str(_r.get("specs") or _r.get("model"))
+                label = " · ".join(dict.fromkeys(value for value in (code, name, specs) if value))
+                item_text = norm_key(" ".join((label, safe_str(_r.get("hev_code")), safe_str(_r.get("imv_code")))))
+                matched_item = bool(label) and any(all(token in item_text for token in term) for term in terms)
                 for _k in _ks:
-                    if safe_str(_r.get(_k)) in pos: out.setdefault(safe_str(_r.get(_k)), []).append(po_row_text(_r))
-        return {k: " ".join(v) for k, v in out.items()}
+                    number = safe_str(_r.get(_k))
+                    if number not in pos:
+                        continue
+                    out.setdefault(number, []).append(search_text)
+                    if matched_item:
+                        supplier_po = _t == "db_supplier_orders" and _k == "po_number"
+                        party = _r.get("supplier") if supplier_po else _r.get("customer")
+                        if party:
+                            key = ("NCC" if supplier_po else "KH", number, norm_key(safe_str(party)))
+                            previews.setdefault(key, set()).add(label)
+        return {k: " ".join(v) for k, v in out.items()}, previews
 
-    with st.container():
-        _fr1 = fold_row("tracking_active")
-        with _fr1: _trk_q = search_box("trk_q", "PO khách / PO NCC / part no / name / specs / mã đơn / bill")   # 16/11 anh Alex: chỉ dùng 🔍 chung góc trên phải, không ô tìm riêng; chip 🔍 chữ ✕ cùng hàng nút
+    with st.container(key="trk_workspace_body"):
+        st.markdown("""
+        <style>
+        .st-key-trk_workspace_body {
+            background:#0a1626;border:1px solid #284466;border-radius:12px;padding:14px;
+        }
+        .st-key-trk_selection_list [data-testid=stMarkdown] {
+            margin-bottom:8px!important;
+        }
+        .st-key-trk_workspace_body .trk-record {
+            background:#152740;border:1px solid #2b4562;border-radius:8px;
+            padding:12px 15px;color:#dbe8f8;
+        }
+        .st-key-trk_workspace_body .trk-record strong {
+            display:block;font-size:22px;font-weight:650;line-height:1.25;color:#f0f6ff;
+        }
+        .st-key-trk_workspace_body .trk-record span {display:block;font-size:13px;color:#adc2da;}
+        .st-key-trk_workspace_body .st-key-trk_form {background:#0a1626;border-color:#2b4562;padding:16px;}
+        .st-key-trk_workspace_body .st-key-trk_selection_list {
+            background:#162033;border:1px solid #2b4562;border-radius:8px;padding:12px;
+        }
+        .st-key-trk_workspace_body .st-key-trk_evidence {background:#122439;border:1px solid #2b4562;border-radius:8px;padding:12px;}
+        .st-key-trk_workspace_body .trk-record {margin-bottom:8px;border-inline-start:3px solid #2f9bff;}
+        .st-key-trk_workspace_body .trk-section-title {
+            display:block;font-size:15px;font-weight:650;line-height:22px;padding-block:4px 8px;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+        _fr1 = options
+        with _fr1: _trk_q = search_box("trk_q", "PO khách / PO NCC / part no / name / specs / mã đơn / bill")
         _o_tbl = _erp_section_fold(("Ẩn" if st.session_state.get("_erp_section_tracking_table", True) else "Hiện") + f" bảng PO · {len(df_track_active)}", "tracking_table", expanded=True, box=_fr1)
         _o_bill = _erp_section_fold("🚚 Bill / vận đơn NCC (AWB)", "tracking_bill", box=_fr1, short="🚚 Bill / AWB")
+        for key in ("trk_list_query", "trk_list_customer", "trk_list_stage"):
+            if key in st.session_state:
+                st.session_state[key] = st.session_state[key]
+        sel_po = None
         if not df_track_active.empty:
             po_list = list(df_track_active['po_no'].unique())
             # Apply row-click selection before reading the selected PO.
@@ -299,41 +541,164 @@ def render(
                 st.session_state.pop("_tracking_focus_context", None)
             workflow_focus_selection("tracking", po_list, "sel_po_act")
             sel_po = st.session_state.get("sel_po_act") if st.session_state.get("sel_po_act") in po_list else None
+            detail = st
+            if sel_po is not None and _o_tbl:
+                list_column, detail = st.columns([3, 2], gap="small")
+                list_side = list_column.container(key="trk_selection_list")
             _trk_view = df_track_active
-            if _trk_q:   # tìm theo PO khách, PO NCC, part no, name, specs, mã đơn, bill… (gõ số in trên kiện cũng ra: pn_parse)
-                _ix, _qs = _trk_index(po_list), [_trk_q] + ([pn_parse(_trk_q)] if pn_parse(_trk_q) else [])
-                _hit = lambda q, t: all(norm_key(w) in t for w in q.split() if norm_key(w))   # không dấu, không phân biệt hoa/thường, bỏ - / . khoảng trắng
-                _keep = {p for p in po_list if p == sel_po or any(_hit(q, norm_key(safe_str(p) + " " + _ix.get(safe_str(p), ""))) for q in _qs)}
-                _trk_view = df_track_active[df_track_active["po_no"].isin(_keep)]
-                if _trk_view.empty:
-                    st.warning(f"Không có PO đang theo dõi khớp “{_trk_q}”. PO đã xong xem ở Quản lý PO › ✅ Hoàn tất.")
-            if sel_po is None and not _trk_view.empty:
-                ihint(st, "Bước tiếp: tick 1 dòng PO ▸ mở form cập nhật trạng thái / nhận hàng ngay dưới bảng.")
             def _trk_unpick():
                 st.session_state["_tracking_pending_grid_po"] = ""   # cơ chế bỏ chọn sẵn có: lần vẽ sau xoá PO đang chọn
-            if _o_tbl and not _trk_view.empty:
+                st.session_state["_tracking_grid_version"] = st.session_state.get("_tracking_grid_version", 0) + 1
+
+            def clear_tracking_search():
+                state.update(trk_q="", trk_list_query="", trk_list_customer="", trk_list_stage="Tất cả PO")
+                if state.get("_gsearch_page") == state.get("main_nav"):
+                    state["gsearch"] = ""
+                    state.setdefault("_gsearch_applied", {})["trk_q"] = state.get("_gsearch_revision", 0)
+                state["_erp_section_tracking_table"] = True
+                state["_erp_section_tracking_bill"] = False
+                _trk_unpick()
+
+            if _trk_q or safe_str(state.get("trk_list_query")).strip() or state.get("trk_list_customer"):
+                options.button("Xóa tìm kiếm", key="trk_clear_search", on_click=clear_tracking_search,
+                               help="Esc · Xóa bộ lọc và trở về bảng PO")
+                import streamlit.components.v1 as components
+                components.html("""<script>
+                const w = window.parent;
+                if (!w.__trackingSearchEscape) {
+                    w.__trackingSearchEscape = true;
+                    w.addEventListener("keydown", function (event) {
+                        if (event.key !== "Escape" || event.repeat) return;
+                        const d = w.document;
+                        const reset = d.querySelector(".st-key-trk_clear_search button");
+                        if (!reset || !reset.getClientRects().length || reset.disabled) return;
+                        const overlays = [...d.querySelectorAll('[data-testid=stPopoverBody],[role=dialog],[data-baseweb=popover]')]
+                            .filter(el => el.getClientRects().length);
+                        const ownSearch = overlays.some(el => el.querySelector(".st-key-trk_list_query"));
+                        if (overlays.length && !ownSearch) return;
+                        if (!ownSearch) {
+                            event.preventDefault();
+                            event.stopImmediatePropagation();
+                        }
+                        w.setTimeout(() => reset.click(), 0);
+                    }, true);
+                }
+                </script>""", height=0)
+            if _o_tbl and (not _o_bill or sel_po is not None):
+                links = ncc_links(fetch_all_rows("db_supplier_orders"))
+                _kids = ncc_children(df_track.to_dict("records"), links)
+                queue = "Tất cả PO"
+                queue_table = list_side if sel_po is not None else st
+                filter_signature = ()
+                if sel_po is None:
+                    controls = st.container(key="trk_list_controls", horizontal=True, vertical_alignment="center", gap="small")
+                    stage_controls = controls.container(width="content")
+                    customers = [
+                        safe_str(row.get("partner")) if row.get("order_type") == "KH"
+                        else links.get(safe_str(row.get("po_no")).upper(), ("", ""))[1]
+                        for row in df_track_active.to_dict("records")
+                    ]
+                    customers = pd.Series(customers, index=df_track_active.index).str.strip()
+                    with controls.popover("Lọc khách hàng"):
+                        customer = st.selectbox(
+                            "Khách hàng", ["", *sorted(set(customers) - {""}, key=str.casefold)],
+                            key="trk_list_customer", format_func=lambda name: name or "Tất cả khách hàng",
+                        )
+                    query = _trk_q
+                    filter_signature = (customer, query)
+                    if customer:
+                        _trk_view = _trk_view.loc[customers.eq(customer)]
+                    if query:
+                        terms = [query]
+                        if parsed := pn_parse(query):
+                            terms.append(parsed)
+                        tokens = [tuple(filter(None, map(norm_key, term.split()))) for term in terms]
+                        index, previews = _trk_index(po_list, [term for term in tokens if term])
+                        keep = set()
+                        for number in _trk_view["po_no"].unique():
+                            text = norm_key(f"{number} {index.get(safe_str(number), '')}")
+                            if any(all(norm_key(word) in text for word in term.split()) for term in terms):
+                                keep.add(number)
+                        _trk_view = _trk_view.loc[_trk_view["po_no"].isin(keep)]
+
+                        def item_preview(row):
+                            key = (row["order_type"], safe_str(row["po_no"]), norm_key(safe_str(row["partner"])))
+                            items = sorted(previews.get(key, ()), key=str.casefold)
+                            text = " | ".join(items[:3])
+                            return text + (f" · +{len(items) - 3} dòng" if len(items) > 3 else "") if items else "—"
+
+                        _trk_view = _trk_view.assign(trk_item_preview=[
+                            item_preview(row) for row in _trk_view.to_dict("records")
+                        ])
+                    lanes = ["Tất cả PO", "Đặt NCC", "Hàng về", "Giao khách", "Thu tiền"]
+                    stages = []
+                    for row in _trk_view.to_dict("records"):
+                        status = safe_str(row.get("status"))
+                        if row.get("order_type") == "NCC":
+                            stage = "Đặt NCC" if status in ("", "Waiting", ORDER_WAIT) else "Hàng về"
+                        elif status == "Delivered":
+                            stage = "Thu tiền"
+                        else:
+                            state_label = po_state_vi(row["po_no"], "KH", status, _kids)
+                            if state_label == "Chờ đặt hàng NCC":
+                                stage = "Đặt NCC"
+                            elif state_label in ("Hàng đã về kho", "Hàng đã ở văn phòng"):
+                                stage = "Giao khách"
+                            else:
+                                stage = "Hàng về"
+                        stages.append(stage)
+                    queue = stage_controls.segmented_control(
+                        "Công đoạn", lanes, default=lanes[0], key="trk_list_stage", label_visibility="collapsed",
+                        format_func=lambda name: f"{name} · {len(stages) if name == lanes[0] else stages.count(name)}",
+                    ) or lanes[0]
+                    _trk_view = _trk_view.assign(trk_stage=stages)
+                    if queue != "Tất cả PO":
+                        _trk_view = _trk_view.loc[_trk_view["trk_stage"].eq(queue)]
+                    if _trk_view.empty:
+                        queue_table.info("Không có PO khớp bộ lọc." if query or customer else "Chưa có PO ở công đoạn này.")
                 show = _trk_view.drop(columns=[c for c in ["id", "created_at"] if c in df_track_active.columns])
-                front = [c for c in ["HẠN GIAO", "po_no", "order_type", "partner", "status", "eta", "TRANG_THAI_TIEN"] if c in show.columns]
+                front = [c for c in ["po_no", "trk_item_preview", "trk_stage", "partner", "status", "HẠN GIAO", "eta", "order_type", "TRANG_THAI_TIEN"] if c in show.columns]
                 show = show[front + [c for c in show.columns if c not in front]]
-                if "proof_image" in show.columns: show["proof_image"] = show["proof_image"].apply(drive_img_url)
                 if "status" in show.columns:
-                    _kids = ncc_children(fetch_all_rows("crm_tracking"), ncc_links(fetch_all_rows("db_supplier_orders")))
                     show["status"] = [po_state_vi(n, t, v, _kids) for n, v, t in zip(show["po_no"], show["status"], show.get("order_type", [""] * len(show)))]
                 if st.session_state.get("sel_po_act"):   # 22/11 anh Alex: đang cập nhật 1 PO -> ẩn nút ẩn/hiện bảng + Bill (vẫn vẽ -> giữ key/state)
                     st.markdown("<style>.st-key-erp_section_btn_tracking_table,.st-key-erp_section_btn_tracking_bill{display:none!important}</style>", unsafe_allow_html=True)
-                with _fr1: show, _, _trk_one = pick_view(show, [safe_str(v) for v in show["po_no"]], safe_str(st.session_state.get("sel_po_act")) or None, _trk_unpick, "tracking", back=True)
+                if not show.empty:
+                    with _fr1:
+                        pick_view(show, [safe_str(v) for v in show["po_no"]], sel_po, _trk_unpick, "tracking", back=True)
+                if sel_po is not None:
+                    show = show.loc[show["po_no"].eq(sel_po)].head(1)
                 # 22/11 Master-Detail: đang mở PO -> ẩn bảng (_grid=None)
-                _tracking_table_height = min(640, max(110, 35 * (len(show) + 1) + 3))   # 16/11: full khung như các bảng khác
-                _trk_key = "tracking_active_select_grid" + ("_one" if _trk_one else "")
+                _tracking_table_height = min(640, 38 + 38 * len(show))
+                version = st.session_state.get("_tracking_grid_version", 0)
+                queue_id = "selected" if sel_po is not None else list(lanes).index(queue)
+                _trk_key = f"tracking_active_select_grid_{queue_id}_{version}"
+                if any(filter_signature):
+                    _trk_key += f"_{hash(filter_signature)}"
                 def _tracking_grid_changed():
-                    if _trk_one: _trk_unpick(); return   # bấm lại dòng đang chọn = bỏ tick -> hiện lại cả bảng
                     if sel_row(st.session_state.get(_trk_key, {})) is None:
-                        st.session_state["_tracking_pending_grid_po"] = ""
-                _grid = None if _trk_one else st.dataframe(po_stage_style(show, ("po_no",)), column_config={"proof_image": st.column_config.ImageColumn("Proof"),
-                                                  "proof_folder": st.column_config.LinkColumn("Thư mục ảnh")},
-                             width="stretch", hide_index=True, height=_tracking_table_height,
-                             on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key=_trk_key)
-                _picked_rows = [] if (_trk_one or (_selr := sel_row(_grid)) is None) else [_selr]
+                        _trk_unpick()
+                column_labels = {
+                    "trk_item_preview": st.column_config.TextColumn("Dòng hàng khớp", width=340,
+                        help="Tối đa 3 dòng hàng khớp từ khóa. Dấu — nghĩa là không có dòng hàng khớp trực tiếp."),
+                    "HẠN GIAO": "Hạn giao", "po_no": "Số PO", "order_type": "Loại PO", "trk_stage": "Công đoạn",
+                    "partner": "Đối tác", "status": "Trạng thái", "eta": "Ngày dự kiến",
+                    "TRANG_THAI_TIEN": "Thanh toán", "last_update": "Cập nhật lần cuối",
+                    "proof_image": None, "proof_folder": None, "proof_files": None, "carrier": "Hãng vận chuyển",
+                    "tracking_no": "Mã vận đơn", "awb": "Mã vận đơn", "note": "Ghi chú",
+                }
+                _grid = None
+                if sel_po is not None and not show.empty:
+                    queue_table.markdown("**PO đang chọn**")
+                    queue_table.container(key="trk_selected_record").dataframe(
+                        show[front], column_config=column_labels, width="stretch", hide_index=True,
+                        height=76, row_height=38,
+                    )
+                elif not show.empty:
+                    _grid = queue_table.dataframe(show, column_config=column_labels,
+                                 width="stretch", hide_index=True, height=_tracking_table_height, row_height=38,
+                                 on_select=_tracking_grid_changed, selection_mode=ROW_PICK, key=_trk_key)
+                _picked_rows = [] if (_grid is None or (_selr := sel_row(_grid)) is None) else [_selr]
                 if _picked_rows:
                     _picked_idx = _picked_rows[0]
                     if isinstance(_picked_idx, int) and 0 <= _picked_idx < len(show):
@@ -346,19 +711,29 @@ def render(
                                 st.session_state["_tracking_pending_grid_po"] = _picked_po
                                 rerun_local(st)
             if sel_po is not None:
-              with st.container(border=True, key="trk_form"):
+              with detail.container(border=True, key="trk_form"):
                 _alert_ctx = st.session_state.get("_tracking_focus_context") or {}
                 if _alert_ctx.get("po") and po_key(_alert_ctx["po"]) == po_key(sel_po):
                     st.info("🎯 CẢNH BÁO: **" + safe_str(_alert_ctx.get("po")) +
                             "** · " + safe_str(_alert_ctx.get("customer")) +
                             ". **Cần làm:** " + safe_str(_alert_ctx.get("next")) +
-                            ". Kiểm tra Trạng thái, ETA và bằng chứng bên dưới; chỉ bấm **💾 LƯU TRẠNG THÁI** sau khi đã xác minh.")
-                st.markdown(f'<span class="crm-eyebrow">CẬP NHẬT · {_esc(sel_po)}</span>', unsafe_allow_html=True)
+                            ". Kiểm tra trạng thái và ngày dự kiến trước khi lưu.")
                 if not _o_tbl and st.button("✖ Bỏ chọn", key="trk_unpick_hidden", help="Bảng đang ẩn: bỏ PO đang chọn"):
                     _trk_unpick(); rerun_local(st)
                 curr = df_track_active[df_track_active['po_no'] == sel_po].iloc[0]
                 otype = safe_str(curr.get("order_type"))
-                st.caption(f"Loại **{otype}** · Hạn giao **{curr.get('HẠN GIAO')}** · Tiền {curr.get('TRANG_THAI_TIEN')}")
+                payment_summary = ""
+                if otype == "KH" and curr.get("status") == "Delivered":
+                    payment_summary = f' · Thanh toán {_esc(safe_str(curr.get("TRANG_THAI_TIEN")))}'
+                st.markdown(
+                    f'<div class="trk-record"><span>{_esc(safe_str(curr.get("partner")))} · {_esc(otype)}</span>'
+                    f'<strong>{_esc(sel_po)}</strong><span>{_esc(safe_str(curr.get("HẠN GIAO")))}'
+                    f'{payment_summary}</span></div>',
+                    unsafe_allow_html=True,
+                )
+
+                show_receipt_matching(curr, df_track.to_dict("records"))
+                show_items(curr)
 
                 # Gợi ý theo workflow
                 if otype == "KH":
@@ -399,34 +774,73 @@ def render(
                         st.info("PO này đã chia kiện: nhận từng item ở tab 🚛 KIỆN HÀNG & HQ › 📦 Kiện hàng để giữ đúng số lượng.")
                     else:
                         _trk_receive(pn)
-                _fc1, _fc2, _fc3 = st.columns(3)
+                if otype == "KH" and st_now != "Delivered":
+                    with st.popover("🚚 Giao hàng", help="Giao đủ hoặc giao một phần theo số lượng thực tế"):
+                        render_delivery_batch_preview(po_follow_rows()[0], selected=(safe_str(curr.get("partner")).strip(), sel_po))
+                if otype == "KH" and st_now != "Delivered":
+                    ops = [v for v in ops if v != "Delivered"]
+                st.markdown('<h4 class="trk-section-title">Cập nhật tiến độ</h4>', unsafe_allow_html=True)
+                _fc1, _fc2 = st.columns([3, 2])
                 new_st = _fc1.selectbox("Trạng thái", ops, index=ops.index(st_now) if st_now in ops else 0, key=f"sel_st_act_{sel_po}",
                                       format_func=lambda v: f"Chưa giao · {po_state_vi(sel_po, 'KH', 'Waiting')}"
                                       if otype == "KH" and v == "Waiting" else track_status_vi(v, otype))
                 _line_due = otype == "KH" and (po_key(sel_po), norm_key(curr.get("partner"))) in kh_line_due(po_follow_rows()[0])
-                new_eta = _fc2.date_input("ETA (hạn giao)", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}",
+                new_eta = _fc2.date_input("Ngày dự kiến", value=parse_date(curr.get("eta")) or datetime.now().date(), format="DD/MM/YYYY", key=f"eta_act_{sel_po}",
                                         disabled=_line_due, help="PO khách: hạn = dòng hàng chưa giao sớm nhất – sửa hạn từng dòng ở ⏱️ Đếm ngược" if _line_due else None)
-                actual_day=_fc3.date_input("Ngày nhận / giao thực tế",value=parse_date(curr.get("received_on") if otype=="NCC" else curr.get("delivered_on")) or vn_now().date(),max_value=vn_now().date(),format="DD/MM/YYYY",key=f"actual_act_{sel_po}")
-                # Bằng chứng giao hàng: file BẤT KỲ (ảnh, biên bản PDF / Word, phiếu xuất kho…) – user 24/10
-                up_imgs = st.file_uploader("📎 Bằng chứng giao hàng (ảnh, biên bản PDF / Word, phiếu xuất kho… file bất kỳ)",
-                                           accept_multiple_files=True, key=f"up_img_act_{sel_po}")
-                if has_link(curr.get("proof_image")): st.image(drive_img_url(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
-                if has_link(curr.get("proof_folder")): st.link_button("📂 Bằng chứng đã lưu", curr.get("proof_folder"))
-                if otype == "KH": st.caption(f"📎 Chứng từ PO (trang Hóa đơn & Chứng từ): {doc_po_summary(_docs_po.get(po_key(sel_po), []))}")
+                customer_delivered = otype == "KH" and new_st == "Delivered"
+                batch_delivery = customer_delivered and table_has_col("crm_delivery_batches", "id")
+                supplier_received = otype == "NCC" and new_st in ("Arrived", "Delivered")
+                actual_day = vn_now().date()
+                up_imgs = []
+                if batch_delivery and st_now != "Delivered":
+                    st.info("Xác nhận số lượng, ngày giao và bằng chứng trong đợt giao hàng.")
+                elif customer_delivered or supplier_received:
+                    with st.container(key="trk_evidence"):
+                        st.markdown(
+                            '<h4 class="trk-section-title">Bằng chứng giao hàng</h4>' if customer_delivered else
+                            '<h4 class="trk-section-title">Bằng chứng nhận hàng</h4>',
+                            unsafe_allow_html=True,
+                        )
+                        date_field = "delivered_on" if customer_delivered else "received_on"
+                        if batch_delivery:
+                            st.caption(f"Ngày giao thực tế: {safe_str(curr.get(date_field)) or 'Xem đợt giao hàng'}")
+                        else:
+                            if customer_delivered or new_st == "Arrived":
+                                actual_day = st.date_input(
+                                    "Ngày giao thực tế" if customer_delivered else "Ngày nhận thực tế",
+                                    value=parse_date(curr.get(date_field)) or actual_day, max_value=vn_now().date(),
+                                    format="DD/MM/YYYY", key=f"actual_act_{sel_po}",
+                                )
+                            up_imgs = st.file_uploader("Đính kèm ảnh, biên bản hoặc phiếu xuất kho",
+                                                       accept_multiple_files=True, key=f"up_img_act_{sel_po}")
+                        if has_link(curr.get("proof_image")):
+                            st.image(drive_img_url(curr.get("proof_image")), caption="Ảnh đã lưu", width=150)
+                        if has_link(curr.get("proof_folder")):
+                            st.link_button("Bằng chứng đã lưu", curr.get("proof_folder"))
+                        if customer_delivered:
+                            st.caption(doc_po_summary(_docs_po.get(po_key(sel_po), [])))
 
-                _qc_ok = qc_confirm([sel_po], f"trk_qc_override_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else True
-                _urg = urgent_box([sel_po], f"trk_urgent_{sel_po}") if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else False
-                _stk_block = stock_issue_guard([sel_po]) if otype == "KH" and new_st == "Delivered" and st_now != "Delivered" else False   # T10
+                direct_delivery = customer_delivered and not batch_delivery and st_now != "Delivered"
+                _qc_ok = qc_confirm([sel_po], f"trk_qc_override_{sel_po}") if direct_delivery else True
+                _urg = urgent_box([sel_po], f"trk_urgent_{sel_po}") if direct_delivery else False
+                _stk_block = stock_issue_guard([sel_po]) if direct_delivery else False
                 _trk_ambiguous = len({safe_str(r.get("partner")).strip().casefold() for r in df_track.to_dict("records")
                                       if po_key(r.get("po_no")) == po_key(sel_po)}) > 1
                 if _trk_ambiguous:
                     st.error("⛔ Trùng số PO giữa nhiều đối tác. Dừng cập nhật và đối chiếu PO trước khi lưu.")
-                if st.button("💾 LƯU TRẠNG THÁI", key="btn_sv_act", disabled=not _qc_ok or _trk_ambiguous or _stk_block or curr.get("id") is None):
+                if can("danger"):
+                    with actions.popover("⋯", help="Thao tác khác"):
+                        po_delete_btn(safe_str(curr.get("partner")), sel_po, safe_str(curr.get("partner")) if otype == "NCC" else "", key="trk")
+                if batch_delivery:
+                    actions.button("Đến màn giao hàng", type="primary", on_click=open_delivery_workspace,
+                                   args=(curr.get("partner"),))
+                elif actions.button("Lưu trạng thái", key="btn_sv_act", type="primary",
+                                  disabled=not _qc_ok or _trk_ambiguous or _stk_block or curr.get("id") is None):
                     has_proof = bool(up_imgs) or has_link(curr.get("proof_image")) or has_link(curr.get("proof_folder"))
                     if otype=="NCC" and new_st in ("Arrived","Delivered") and shipment_order_managed(sel_po):
                         st.error("PO đã chia kiện: cập nhật nhận item trong Tracking › Kiện hàng hoặc Giao nhận › Invoice HQ, không chốt toàn PO tại đây.")
-                    elif otype == "KH" and new_st == "Delivered" and table_has_col("crm_delivery_batches", "id"):
-                        st.error("Dùng Tạo đợt giao hàng trong Đếm ngược giao hàng để xác nhận giao thực tế.")
+                    elif otype == "KH" and new_st == "Delivered":
+                        st.error("Giao khách chỉ ghi từ nút Giao hàng theo số lượng thực tế.")
                     elif otype == "KH" and new_st == "Delivered" and not has_proof:
                         st.error("📎 Bắt buộc đính kèm bằng chứng giao hàng (ảnh / biên bản / file bất kỳ) trước khi chuyển sang 'Delivered'.")
                     else:
@@ -469,12 +883,10 @@ def render(
                         time.sleep(0.5)
                         rerun_local(st)
 
-                if can("danger"):   # PO tạo nhầm: xoá cả PO + dữ liệu liên quan (không xoá riêng dòng Tracking)
-                    po_delete_btn(safe_str(curr.get("partner")), sel_po, safe_str(curr.get("partner")) if otype == "NCC" else "", key="trk")
         else:
             st.success("🎉 Tất cả đơn hàng đã hoàn tất (Đã qua Lịch Sử).")
 
-        if _o_bill:
+        if _o_bill and sel_po is None:
             # Structured preview does not trigger automatic email assignment.
             from tracking_bill_import import (
                 extract_pair, office_confirmation_key, save_office_pair, unique_supplier_record,
@@ -497,7 +909,7 @@ def render(
                         key="bill_structured_car_" + sha256(raw).hexdigest())
                     key = "btn_bill_structured_save_" + office_confirmation_key(
                         raw, structured.name, matched, carrier)
-                    if st.button("Gán vận đơn", key=key, type="primary"):
+                    if actions.button("Gán vận đơn", key=key, type="primary"):
                         now = vn_now()
                         save_office_pair(supabase, matched, pair, carrier,
                             now.strftime("%Y-%m-%d %H:%M"), now.strftime("%d/%m/%Y"),
@@ -524,9 +936,9 @@ def render(
                 st.session_state.pop("_bill_read", None)
             b1, b2, b3 = st.columns([2, 2, 1])
             b_po = b1.text_input("Số PO NCC", key="bill_po", placeholder="P26-K7M3X-Q")
-            b_awb = b2.text_input("Số bill / AWB", key="bill_awb")
-            b_car = b3.selectbox("Hãng", ["DHL", "FedEx", "UPS", "SF Express", "TNT", "Khác"], key="bill_car")
-            if st.button("💾 Gán bill vào PO NCC", key="btn_bill_save"):
+            b_awb = b2.text_input("Mã vận đơn (AWB)", key="bill_awb")
+            b_car = b3.selectbox("Hãng vận chuyển", ["DHL", "FedEx", "UPS", "SF Express", "TNT", "Khác"], key="bill_car")
+            if actions.button("Gán vận đơn", key="btn_bill_save", type="primary"):
                 _pn = pn_parse(b_po) or sv_clean_po(b_po)
                 if not safe_str(b_awb): st.error("Thiếu số bill / AWB.")
                 elif not bill_apply(_pn, b_awb, b_car, "Nhập tay"): st.error(f"❌ Không có PO NCC {_pn} trong Tracking.")
