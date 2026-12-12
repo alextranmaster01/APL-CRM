@@ -1922,6 +1922,19 @@ def _db_lease_release(key, owner):
     try: _raw_supabase.table(SAVE_LOCK_TABLE).delete().eq("lock_key", key).eq("owner", owner).execute()
     except Exception: pass   # không xóa được -> tự hết hạn sau ttl
 
+class HandoverLockBusy(RuntimeError):
+    pass
+
+@contextlib.contextmanager
+def handover_number_lock():
+    """12/12 từ bản Offline: cấp số biên bản giao hàng lần lượt (2 người / 2 máy cùng in không trùng số). Bảng khóa chưa có -> chạy như cũ."""
+    key = "bbgh:print"
+    try: owner = _db_lease_acquire(key, ttl=600, wait=30)
+    except RuntimeError as exc: raise HandoverLockBusy(str(exc)) from exc
+    try: yield
+    finally:
+        if owner: _db_lease_release(key, owner)
+
 class _SaveLock:
     """Khóa lưu dùng chung: khóa luồng (mọi người dùng trong 1 tiến trình) + khóa DB có hạn (mọi tiến trình / máy chủ). Lồng nhau được."""
     def __init__(self, key):
@@ -3836,9 +3849,10 @@ def doc_link_po(pos, files, doc_type, customer, doc_no="", doc_date=None, amount
 BBGH_COLS = ["Mã hàng", "Tên hàng", "Quy cách", "ĐVT", "SL", "Ghi chú"]
 
 def bbgh_number(entity, day, docs):
-    """BBGH-<PN>-<yyyymmdd>-<NN>: NN = số bản in cùng PN + ngày + 1."""
+    """BBGH-<PN>-<yyyymmdd>-<NN>: NN = hậu tố lớn nhất cùng PN + ngày + 1 (12/12 từ bản Offline: xoá 1 bản in không cấp trùng số)."""
     pre = f"BBGH-{entity or 'APL'}-{day:%Y%m%d}-"
-    n = sum(1 for d in docs if safe_str(d.get("doc_no")).startswith(pre))
+    suffixes = [safe_str(d.get("doc_no"))[len(pre):] for d in docs if safe_str(d.get("doc_no")).startswith(pre)]
+    n = max((int(x) for x in suffixes if x.isascii() and x.isdigit()), default=0)
     return f"{pre}{n + 1:02d}"
 
 def bbgh_lines_from_po(po_no, follow, orders):
@@ -6850,9 +6864,10 @@ def excel_print_setup(ws, header_row=None, last_col=None):
     return ps.orientation
 
 def find_soffice():
-    """LibreOffice để đổi Excel -> PDF: Windows (cài sẵn) hoặc Linux/Streamlit Cloud (packages.txt: libreoffice-calc-nogui)."""
+    """LibreOffice để đổi Excel -> PDF: bản Offline (tools/LibreOffice cạnh thư mục app), Windows (cài sẵn) hoặc Linux/Streamlit Cloud."""
     import shutil, os as _os
-    for c in [shutil.which("soffice"), shutil.which("libreoffice"), r"C:\Program Files\LibreOffice\program\soffice.exe",
+    local = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(globals().get("__file__") or "."))), "tools", "LibreOffice", "program", "soffice.exe")
+    for c in [local, shutil.which("soffice"), shutil.which("libreoffice"), r"C:\Program Files\LibreOffice\program\soffice.exe",
               r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"]:
         if c and _os.path.exists(c): return c
     return None
@@ -8284,7 +8299,7 @@ OCR_CODE_RE = re.compile(r"(?<![\w_])([A-Za-z0-9>]{3,}(?:-[A-Za-z0-9ịỊ]{2,})
 def find_tesseract():
     """Tìm tesseract: secrets 'tesseract_cmd' -> thư mục cài mặc định Windows -> PATH (Linux/Streamlit Cloud)."""
     import shutil, os as _os
-    cands = []
+    cands = [_os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(globals().get("__file__") or "."))), "tools", "Tesseract-OCR", "tesseract.exe")]   # bản Offline
     try: cands.append(str(st.secrets.get("tesseract_cmd", "")))
     except Exception: pass
     cands += [r"C:\Program Files\Tesseract-OCR\tesseract.exe", r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe", shutil.which("tesseract") or ""]
@@ -16319,15 +16334,19 @@ def render_bbgh():
             if bb_mode == "Khách mới" and bb_save_cus:
                 db_insert("crm_customers", [{k: v for k, v in bb_new.items() if v}])
             st.session_state[f"_bb_seller_{bb_ent}"], st.session_state[f"_bb_saddr_{bb_ent}"] = bb_seller, bb_seller_addr
-            no = bbgh_number(bb_ent, bb_date, _docs)
-            info = {"no": no, "date": bb_date, "entity": bb_ent, "seller": bb_seller, "seller_addr": bb_seller_addr,
-                    "customer": safe_str(_cr.get("vn_name")) or safe_str(_cr.get("eng_name")) or bb_cus, "cust_addr": safe_str(_cr.get("address_1")),
-                    "receiver": bb_rcv, "phone": bb_phone, "place": bb_place, "po": bb_po, "note": bb_note}
-            xb = build_bbgh_wb(info, lines); pdf = xlsx_to_pdf(xb)
-            files = [type("F", (), {"name": f"{no}.xlsx", "getvalue": lambda self, b=xb: b})()]
-            if pdf: files.append(type("F", (), {"name": f"{no}.pdf", "getvalue": lambda self, b=pdf: b})())
-            ok, err = doc_link_po([bb_po] if bb_po else [], files, "Biên bản giao hàng (bản in)", bb_cus, no, bb_date, entity=bb_ent,
-                                  note=f"Bản in chưa ký · {len(lines)} dòng hàng" + (f" · {bb_note}" if bb_note else ""))
+            try:
+                with handover_number_lock():   # 12/12 từ bản Offline: cấp số + lưu bản in lần lượt
+                    no = bbgh_number(bb_ent, bb_date, _read_table(DOC_TABLE))
+                    info = {"no": no, "date": bb_date, "entity": bb_ent, "seller": bb_seller, "seller_addr": bb_seller_addr,
+                            "customer": safe_str(_cr.get("vn_name")) or safe_str(_cr.get("eng_name")) or bb_cus, "cust_addr": safe_str(_cr.get("address_1")),
+                            "receiver": bb_rcv, "phone": bb_phone, "place": bb_place, "po": bb_po, "note": bb_note}
+                    xb = build_bbgh_wb(info, lines); pdf = xlsx_to_pdf(xb)
+                    files = [type("F", (), {"name": f"{no}.xlsx", "getvalue": lambda self, b=xb: b})()]
+                    if pdf: files.append(type("F", (), {"name": f"{no}.pdf", "getvalue": lambda self, b=pdf: b})())
+                    ok, err = doc_link_po([bb_po] if bb_po else [], files, "Biên bản giao hàng (bản in)", bb_cus, no, bb_date, entity=bb_ent,
+                                          note=f"Bản in chưa ký · {len(lines)} dòng hàng" + (f" · {bb_note}" if bb_note else ""))
+            except HandoverLockBusy as exc:
+                st.error(str(exc)); return
             if not ok: st.error(f"☁️ {err} – chưa tạo, thử lại.")
             else:
                 audit("tạo biên bản giao hàng", DOC_TABLE, f"{no} · {bb_cus} · PO {bb_po or '-'}")
