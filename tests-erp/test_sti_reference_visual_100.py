@@ -75,6 +75,8 @@ MERGED = ast.literal_eval(CURRENT["NAV_MERGED"])
 DATA_CHANGES_20261106 = {
     # 04/12 PR #520 (Main): phiên bản bảng dùng chung nhiều tiến trình + khóa lưu theo phiên – giữ khi đưa giao diện Offline lên Main 12/12.
     "_shared", "_db_lease_acquire",
+    # 12/12 đưa phần riêng bản ERP Offline (LOCAL SERVER) lên: số BBGH = hậu tố lớn nhất + 1, khóa cấp số, đường dẫn LibreOffice/Tesseract cục bộ.
+    "bbgh_number", "handover_number_lock", "HandoverLockBusy", "find_soffice", "find_tesseract", "render_bbgh",
     # Supplier PO references use an explicit customer link and are recognized in Tracking and bills.
     "pn_parse", "pn_find", "bill_candidates", "ncc_children", "is_ncc_of", "po_ncc_matching", "ncc_parent_po",
     # PA1/P5: paginate large read-only tables.
