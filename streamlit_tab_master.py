@@ -688,6 +688,9 @@ def render(
         if not ok: st.warning("Không sheet nào có dữ liệu giá."); return
         sel = st.multiselect("Sheet cần nhập", [s["sheet"] for s in ok], default=[s["sheet"] for s in ok], key=f"{kp}_sheets")
         use = [s for s in ok if s["sheet"] in sel]
+        if not use:
+            st.info("Chọn ít nhất một sheet có dữ liệu giá để tiếp tục.")
+            return
         fld = {"customer": "Khách", "date": "Ngày", "quote_no": "Số BG", "code": "Mã", "name": "Tên", "specs": "Quy cách", "qty": "SL", "unit_price": "Giá"}
         st.dataframe(pd.DataFrame([{"Sheet": s["sheet"], "Số dòng giá": len(s["rows"]),
                                     "Cột nhận ra": ", ".join(f"{fld[k]}='{s['headers'][i]}'" for k, i in s["map"].items() if k in fld and i < len(s["headers"])),
@@ -697,7 +700,7 @@ def render(
         raw_names = sorted({r["customer"] or s["sheet"] for s in use for r in s["rows"]})
         SKIP = "— giá chung (mọi khách) —" if target else "— bỏ qua —"
         shorts = sorted({safe_str(c.get("short_name")) for c in customers if safe_str(c.get("short_name"))})
-        df_map = pd.DataFrame([{"Tên khách trong file": n, "Khách trong CRM": match_customer_name(n, customers) or SKIP} for n in raw_names])
+        df_map = pd.DataFrame([{"Tên khách trong file": n, "Khách trong CRM": match_customer_name(n, customers) or SKIP} for n in raw_names], columns=["Tên khách trong file", "Khách trong CRM"])
         st.markdown(f"**Ghép khách hàng** ({sum(df_map['Khách trong CRM'] != SKIP)}/{len(df_map)} tự nhận ra – sửa ô nào sai/thiếu):")
         ed_map = st.data_editor(df_map, hide_index=True, width="stretch", disabled=["Tên khách trong file"], key=f"{kp}_map_{hash(data) % 10**8}",
                                 column_config={"Khách trong CRM": st.column_config.SelectboxColumn(options=[SKIP] + shorts)})
