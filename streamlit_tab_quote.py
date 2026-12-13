@@ -630,20 +630,20 @@ def _render():
             _q_top_actions = st.container(key="q_focus_actions", horizontal=True, vertical_alignment="center", gap="small", width="content")
         st.markdown("""<style>
 /* FOCUS (04/12): trang Soạn thảo báo giá. Giữ màu theme (#0A1626 / #2F9BFF / Inter); chỉ bố cục. */
-.st-key-q_focus_top { position: sticky; top: 0; z-index: 50; flex-wrap: nowrap !important; row-gap: 8px !important;
+.st-key-q_focus_top { position: sticky; top: 0; z-index: 50; flex-wrap: wrap !important; row-gap: 8px !important;
   padding: 8px 10px !important; margin: 0 0 4px !important; border-radius: 14px; background: var(--crm-glass-solid);
   border: 1px solid var(--crm-edge, rgba(130,170,255,.17)); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
 .st-key-q_focus_top button, .st-key-q_focus_top [data-testid="stPopover"] button { min-height: 34px !important; height: 34px !important;
   border-radius: 9px !important; padding: 0 12px !important; white-space: nowrap !important; transform: none !important; }
 .st-key-q_focus_top .stButton p, .st-key-q_focus_top [data-testid="stPopover"] p { white-space: nowrap !important; font-size: 13px !important; }
 .st-key-q_focus_l, .st-key-q_focus_mid { flex: 0 1 auto !important; flex-wrap: nowrap !important; min-width: 0 !important; }
-/* 05/12 anh Alex: màn hẹp thì ⋯ · Review · Lưu · Xuất bị xếp dọc (thanh trên cao ~200px, Lưu tụt xuống). Nay nhóm phải KHÔNG co,
-   nhóm giữa co lại và dòng cảnh báo tự cắt "…" (di chuột vào ⓘ vẫn xem đủ). */
+/* Mỗi nhóm nút giữ hàng ngang. Khi không đủ chỗ, chuyển cả nhóm xuống hàng
+   tiếp theo thay vì cắt nút Import/Matching hoặc nút Lưu/Xuất. */
 .st-key-q_focus_r { flex: 0 0 auto !important; margin-left: auto !important; flex-wrap: nowrap !important; width: auto !important; }
 .st-key-q_focus_actions { flex-wrap: nowrap !important; }
 /* khối con nằm trong lớp bọc của Streamlit -> lớp bọc mới là phần tử flex: đặt co/giãn cho lớp bọc */
 .st-key-q_focus_top > div:has(> .st-key-q_focus_r) { flex: 0 0 auto !important; width: auto !important; min-width: max-content !important; margin-left: auto !important; }
-.st-key-q_focus_top > div:has(> .st-key-q_focus_mid) { flex: 0 3 auto !important; min-width: 0 !important; overflow: hidden; }
+.st-key-q_focus_top > div:has(> .st-key-q_focus_mid) { flex: 0 0 auto !important; min-width: max-content !important; overflow: visible; }
 .st-key-q_focus_top > div:has(> .st-key-q_focus_l) { flex: 0 0 auto !important; min-width: max-content !important; }
 .st-key-q_focus_rows_menu { flex-direction: column !important; align-items: stretch !important; gap: 2px !important; }
 .st-key-q_focus_rows_menu > * { width: 100% !important; }
