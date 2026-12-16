@@ -10,3 +10,5 @@ fonts-dejavu-core
 fonts-noto-core
 
 libreoffice-writer-nogui
+
+rclone
