@@ -561,7 +561,10 @@ def _render():
         valid_cols = [c for c in customer_cols if c in st.session_state.quote_df.columns]
         if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
             valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
-        df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
+        if VAT_NAME_COL not in valid_cols:
+            valid_cols.insert(valid_cols.index("Item name") + 1 if "Item name" in valid_cols else len(valid_cols), VAT_NAME_COL)
+        df_review = customer_item_rows(st.session_state.quote_df).reindex(columns=valid_cols).copy()
+        df_review[VAT_NAME_COL] = df_review[VAT_NAME_COL].map(safe_str)
         total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
         total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
         for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
@@ -573,7 +576,8 @@ def _render():
         if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
         _st_base(st.dataframe)(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
                      height=min(36 + 32 * len(df_review) + 3 if IMAGE_COL not in df_review else 68 * len(df_review) + 40, 720), column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
-                                                                                "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
+                                                                                "No": st.column_config.TextColumn("No", width=70),
+                                                                                 VAT_NAME_COL: st.column_config.TextColumn(VAT_NAME_COL, width="medium")})   # "TOTAL" không gãy dòng
         if vat_out:
             _vat_amt = round(total_price * vat_out / 100)
             st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
@@ -3282,7 +3286,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     if view_mode == "editor" and _q_edit_cm is not None:
         _q_edit_cm.__exit__(None, None, None)   # FOCUS 2: hết vùng SOẠN; Review / kết quả xuất / lưu hiện ở dưới
     # 6. TOOLBAR & SAVING
-    CUSTOMER_COLS = (["No", "Item code", "Item name", "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
+    CUSTOMER_COLS = (["No", "Item code", "Item name", VAT_NAME_COL, "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
                      + ["Total price(VND)", "Leadtime"] + ([REMARK_COL] if params.get("remark") else []))
     vat_out = quote_vat_out(params)
     _img_on = bool(params.get("image"))
@@ -3308,9 +3312,10 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 lines = [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("Specs"), "qty": local_parse_money(r.get("Q'ty")),
                           "unit": safe_str(r.get(UNIT_COL)) or "EA", "price": local_parse_money(r.get("Unit price(VND)")), "nego": local_parse_money(r.get(NEGO_COL)),
                           "note": safe_str(r.get(REMARK_COL)) if params.get("remark") else "",
+                          "vat_name": safe_str(r.get(VAT_NAME_COL)),
                           "leadtime": safe_str(r.get("Leadtime")) or LEADTIME_DEFAULT, "category": safe_str(r.get(CAT_COL)), "image": imgs.get(i)}
                          for i, r in enumerate(qdf.to_dict("records"))]
-                info = {"quote_no": export_number, "date": export_day, "vat_out": vat_out, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
+                info = {"quote_no": export_number, "date": export_day, "vat_out": vat_out, "include_vat_name": True, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
@@ -3372,6 +3377,26 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 xl_insert_col(ws, tc + 1, tc, start - 1); ws.cell(start - 1, tc + 1).value = "Image"
                 for i, b in q_imgs(qdf).items(): xl_put_image(ws, start + i, tc + 1, b)
                 tc += 1
+            from openpyxl.utils import get_column_letter
+            vat_col = next((h.column for h in ws[start - 1] if norm_key(h.value) in QUOTE_VAT_NAME_HEADERS), None)
+            if vat_col is None:
+                vat_col = tc + 1
+                xl_insert_col(ws, vat_col, tc, start - 1)
+            ws.cell(start - 1, vat_col).value = VAT_NAME_COL
+            ws.column_dimensions[get_column_letter(vat_col)].width = 24
+            for i, value in enumerate(qdf.reindex(columns=[VAT_NAME_COL])[VAT_NAME_COL]):
+                cell = ws.cell(start + i, vat_col)
+                cell.value = safe_str(value) or None
+                if cell.value is not None:
+                    cell.data_type = "s"
+            # Keep the configured print range, extending it to cover the new customer column.
+            if ws.print_area:
+                areas = list(ws._print_area.ranges)
+                for area in areas:
+                    area.max_col = max(area.max_col, vat_col)
+                    area.max_row = max(area.max_row, ws.max_row)
+                ws.print_area = [area.coord for area in areas]
+            tc = max(tc, vat_col)
             put_warranty(ws, warranty, skip=(start, start + n - 1))
             quote_autofit_sheet(ws, start - 1, start + n - 1, tc)
             put_document_number(ws, export_number, header_row=start - 1)
@@ -3389,7 +3414,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         has2 = False   # trống -> không in cột
         # Mã hiện trên báo giá = mã của KHÁCH (HEV CODE / IMV CODE...), không bao giờ in SKU nội bộ hay NCC
         hdr = ["No", lbls[0] if lbls else "Item code"] + ([lbls[1] if len(lbls) > 1 else "Customer code"] if has2 else []) + \
-              ["Item name", "Specs"] + (["Image"] if _img_on else []) + ["Q'ty", "Unit price (VND)"] + (["Nego price (VND)"] if params.get("nego") else []) + ["Amount (VND)", "Leadtime"] + (["Remark"] if params.get("remark") else [])
+              ["Item name", "Specs"] + (["Image"] if _img_on else []) + ["Q'ty", "Unit price (VND)"] + (["Nego price (VND)"] if params.get("nego") else []) + ["Amount (VND)", "Leadtime"] + (["Remark"] if params.get("remark") else []) + [VAT_NAME_COL]
         ws.append(hdr)
         for c in ws[ws.max_row]: c.font = bold
         for row in qdf.to_dict('records'):
@@ -3398,7 +3423,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                        local_parse_money(row.get("Unit price(VND)"))]
                       + ([local_parse_money(row.get(NEGO_COL)) or local_parse_money(row.get("Unit price(VND)"))] if params.get("nego") else [])
                       + [local_parse_money(row.get("Total price(VND)")), safe_str(row.get("Leadtime"))]
-                      + ([safe_str(row.get(REMARK_COL))] if params.get("remark") else []))
+                       + ([safe_str(row.get(REMARK_COL))] if params.get("remark") else [])
+                      + [safe_str(row.get(VAT_NAME_COL)) or None])
+            vat_cell = ws.cell(ws.max_row, len(hdr))
+            if vat_cell.value is not None:
+                vat_cell.data_type = "s"
         _pad = [""] * (1 if params.get("nego") else 0)
         _sub = qdf["Total price(VND)"].apply(local_parse_money).sum()
         _ip = [""] if _img_on else []                           # Image bật: cột ảnh sau Specs
@@ -3416,7 +3445,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         _wn = re.sub(r"\D", "", warranty)
         ws.append([f"Bảo hành / Warranty: {warranty} ({_wn} months)"])
         from openpyxl.utils import get_column_letter as _gcl
-        _W = {"No": 6, "Item name": 30 if not has2 else 18, "Specs": 30, "Q'ty": 8, "Unit price (VND)": 16, "Nego price (VND)": 16, "Amount (VND)": 18, "Leadtime": 12, "Remark": 26, "Image": 17}
+        _W = {"No": 6, "Item name": 30 if not has2 else 18, "Specs": 30, "Q'ty": 8, "Unit price (VND)": 16, "Nego price (VND)": 16, "Amount (VND)": 18, "Leadtime": 12, "Remark": 26, "Image": 17, VAT_NAME_COL: 24}
         for i, h in enumerate(hdr):
             ws.column_dimensions[_gcl(i + 1)].width = _W.get(h, 18)
         # In / PDF rõ ràng: chữ 11, viền bảng, số có dấu phẩy, tiêu đề bảng nền xám + lặp lại mỗi trang

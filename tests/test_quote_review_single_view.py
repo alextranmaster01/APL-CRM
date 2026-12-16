@@ -25,7 +25,7 @@ def test_review_replaces_composer_and_closing_restores_draft():
     dataframe_base = next(n for n in ast.parse(entry).body
                           if isinstance(n, ast.FunctionDef) and n.name == "_st_base")
     quote_rows = [{"No": 1, "Item name": "QA · QA", "Q'ty": 2, "Unit price(VND)": 50000,
-                   "Total price(VND)": 100000, "Buying price(VND)": 30000}]
+                   "Total price(VND)": 100000, "Buying price(VND)": 30000, "Tên VAT": "Van khí nén"}]
     script = f"""
 import pandas as pd
 import re
@@ -41,6 +41,7 @@ local_fmt_vnd = lambda n: f"{{float(n):,.0f}}"
 fmt_num = lambda n: f"{{float(n):g}}"
 NEGO_COL = "Nego price"
 IMAGE_COL = "Image"
+VAT_NAME_COL = "Tên VAT"
 def review():
     state.update(show_review=True, _q_review_snapshot=("12 tháng", "APL",
         ("No", "Item name", "Q'ty", "Unit price(VND)", "Total price(VND)"), 8))
@@ -66,6 +67,7 @@ demo()
     preview = at.dataframe[0].value
     assert "Buying price(VND)" not in preview.columns
     assert preview["Item name"].iloc[0] == "QA"
+    assert preview["Tên VAT"].tolist() == ["Van khí nén", ""]
     assert preview["Total price(VND)"].tolist() == ["100,000", "100,000"]
     assert any("108,000 VND" in m.value for m in at.markdown)
     at.button(key="q_close_review").click().run()
