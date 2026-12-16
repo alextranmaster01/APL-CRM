@@ -6390,7 +6390,7 @@ def fill_supplier_po(data, entity, po_no, supplier, lines, currency="CNY", ship_
     câu cảm ơn -> yêu cầu ghi số PO (Anh/Trung). Trả bytes .xlsx."""
     from openpyxl.cell.cell import MergedCell
     info = {"quote_no": po_no, "valid_days": 0, "leadtime": leadtime, "customer": supplier}
-    wb = load_workbook(io.BytesIO(fill_entity_quote(data, entity, info, lines, quote_leadtime=False)))
+    wb = load_workbook(io.BytesIO(fill_entity_quote(data, entity, info, lines)))
     ws = wb.active
     for row in ws.iter_rows():
         for c in row:
@@ -6549,48 +6549,7 @@ def quote_item_fields(name, code, specs):
     return name, code, specs
 
 
-def quote_leadtime_unit(label, sample=None):
-    """Use the label first, then the template's existing example if unlabeled."""
-    for value in (label, sample):
-        text = safe_str(value)
-        days = bool(re.search(r"(?:\b|(?<=\d))(?:days?|ngày|ngay)\b", text, re.I))
-        weeks = bool(re.search(r"(?:\b|(?<=\d))(?:weeks?|wks?|tuần|tuan)\b", text, re.I))
-        if days or weeks:
-            return "days" if days and not weeks else "weeks" if weeks and not days else None
-    return None
-
-
-def quote_leadtime_for_export(value, unit):
-    """Keep the sales range; convert each week endpoint up to a 5-day mark."""
-    from decimal import Decimal, ROUND_CEILING
-
-    raw = safe_str(value)
-    if not raw or unit != "days":
-        return raw or None
-    number = r"\d{1,6}(?:[.,]\d{1,4})?"
-    days = r"days?|ngày|ngay"
-    weeks = r"weeks?|wks?|tuần|tuan"
-    suffix = rf"(?:{days}|{weeks})"
-    match = re.fullmatch(
-        rf"\s*({number})\s*({suffix})?(?:\s*[-–—~]\s*({number})\s*({suffix})?)?\s*", raw, re.I,
-    )
-    if not match:
-        return raw
-    first, first_unit, second, second_unit = match.groups()
-    units = {quote_leadtime_unit(v) for v in (first_unit, second_unit) if v}
-    if len(units) > 1:
-        return raw
-    endpoints = [Decimal(n.replace(",", ".")) for n in (first, second) if n is not None]
-    if len(endpoints) == 2 and endpoints[0] > endpoints[1]:
-        return raw
-    if units == {"weeks"}:
-        endpoints = [(n * 7 / 5).to_integral_value(rounding=ROUND_CEILING) * 5 for n in endpoints]
-    if len(endpoints) == 2:
-        return "-".join(format(n.normalize(), "f") for n in endpoints)
-    return int(endpoints[0]) if endpoints[0] == endpoints[0].to_integral_value() else float(endpoints[0])
-
-
-def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None, *, quote_leadtime=True):
+def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     """Điền file mẫu báo giá của pháp nhân. data = bytes .xlsx mẫu. info: quote_no, date (date), valid_days, customer {short, name, name_vn,
     address, address2, contact, phone, is_epe}, leadtime, prepared_by, known_shorts. lines: [{name, code, specs, qty, unit, price, leadtime,
     note, category, image (bytes|None)}]. Trả bytes .xlsx. Không tìm thấy dòng tiêu đề bảng hàng -> ValueError (nói rõ cần cột gì)."""
@@ -6598,6 +6557,50 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None, *,
     from copy import copy as _copy
     from openpyxl.cell.cell import MergedCell
     from openpyxl.utils import get_column_letter as L
+    # Chỉ luồng xuất báo giá khách dùng quy ước ngày thương mại; PO giữ nguyên.
+    quote_leadtime = bool(info.get("quote_leadtime_format"))
+
+    def quote_leadtime_unit(label, sample=None):
+        """Use the label first, then the template's existing example if unlabeled."""
+        for value in (label, sample):
+            text = safe_str(value)
+            days = bool(re.search(r"(?:\b|(?<=\d))(?:days?|ngày|ngay)\b", text, re.I))
+            weeks = bool(re.search(r"(?:\b|(?<=\d))(?:weeks?|wks?|tuần|tuan)\b", text, re.I))
+            if days or weeks:
+                return "days" if days and not weeks else "weeks" if weeks and not days else None
+        return None
+
+
+    def quote_leadtime_for_export(value, unit):
+        """Keep the sales range; convert each week endpoint up to a 5-day mark."""
+        from decimal import Decimal, ROUND_CEILING
+
+        raw = safe_str(value)
+        if not raw or unit != "days":
+            return raw or None
+        number = r"\d{1,6}(?:[.,]\d{1,4})?"
+        days = r"days?|ngày|ngay"
+        weeks = r"weeks?|wks?|tuần|tuan"
+        suffix = rf"(?:{days}|{weeks})"
+        match = re.fullmatch(
+            rf"\s*({number})\s*({suffix})?(?:\s*[-–—~]\s*({number})\s*({suffix})?)?\s*", raw, re.I,
+        )
+        if not match:
+            return raw
+        first, first_unit, second, second_unit = match.groups()
+        units = {quote_leadtime_unit(v) for v in (first_unit, second_unit) if v}
+        if len(units) > 1:
+            return raw
+        endpoints = [Decimal(n.replace(",", ".")) for n in (first, second) if n is not None]
+        if len(endpoints) == 2 and endpoints[0] > endpoints[1]:
+            return raw
+        if units == {"weeks"}:
+            endpoints = [(n * 7 / 5).to_integral_value(rounding=ROUND_CEILING) * 5 for n in endpoints]
+        if len(endpoints) == 2:
+            return "-".join(format(n.normalize(), "f") for n in endpoints)
+        return int(endpoints[0]) if endpoints[0] == endpoints[0].to_integral_value() else float(endpoints[0])
+
+
     wb = load_workbook(io.BytesIO(data))
     want = ENTITY_SHEET.get(entity)
     ws = next((s for s in wb.worksheets if want and any(w in norm_key(s.title) for w in want)), wb.worksheets[0])

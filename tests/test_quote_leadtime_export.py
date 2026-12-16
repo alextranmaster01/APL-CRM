@@ -43,7 +43,7 @@ def test_quote_template_units(entity, label, sample, column, input_value, expect
     data = io.BytesIO()
     wb.save(data)
     result = g["fill_entity_quote"](
-        data.getvalue(), entity, {"quote_no": "QA-LT", "leadtime": input_value},
+        data.getvalue(), entity, {"quote_no": "QA-LT", "leadtime": input_value, "quote_leadtime_format": True},
         [{"name": "QA", "qty": 2, "price": 100, "leadtime": input_value}],
     )
     value = load_workbook(io.BytesIO(result)).active[cell]
@@ -66,3 +66,15 @@ def test_supplier_po_keeps_legacy_delivery_values():
     result = g["fill_supplier_po"](data.getvalue(), "NEXGA", "QA-PO", {},
                                     [{"name": "QA", "qty": 2, "price": 100, "leadtime": "4-6WKS"}])
     assert load_workbook(io.BytesIO(result)).active["F2"].value == 42
+
+
+def test_customer_export_enables_leadtime_format():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path("streamlit_tab_quote.py").read_text(encoding="utf-8"))
+    build = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "build_quote_workbook")
+    info = next(n.value for n in ast.walk(build) if isinstance(n, ast.Assign) and
+                any(isinstance(t, ast.Name) and t.id == "info" for t in n.targets))
+    opts = {key.value: value for key, value in zip(info.keys, info.values) if isinstance(key, ast.Constant)}
+    assert ast.literal_eval(opts["quote_leadtime_format"]) is True
