@@ -6462,23 +6462,40 @@ def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
             needed = max(needed, (count * size * 1.4 + 8) / row_span)
         ws.row_dimensions[r].height = needed
 
-def xl_insert_col(ws, at, like, from_row=1):
+def xl_insert_col(ws, at, like, from_row=1, *, keep_column_format=False):
     """Chèn 1 cột tại `at` (openpyxl không tự dời ô gộp/ảnh/độ rộng): ô gộp vắt qua thì nới thêm 1 cột, ảnh + độ rộng dời phải,
     cột mới chép định dạng cột `like` (từ dòng from_row)."""
     from copy import copy as _copy
     from openpyxl.utils import get_column_letter as L
     touched = [mr for mr in list(ws.merged_cells.ranges) if mr.max_col >= at]
     for mr in touched: ws.unmerge_cells(str(mr))
-    widths = {c: ws.column_dimensions[L(c)].width for c in range(at, ws.max_column + 1)}
+    if keep_column_format:
+        from openpyxl.utils import column_index_from_string
+        formats = list(ws.column_dimensions.items())
+    else:
+        widths = {c: ws.column_dimensions[L(c)].width for c in range(at, ws.max_column + 1)}
     ws.insert_cols(at)
     for mr in touched:
         if mr.min_col >= at: mr.shift(col_shift=1)
         else: mr.expand(right=1)
         ws.merge_cells(str(mr))
-    for c, w in sorted(widths.items(), reverse=True):
-        if w: ws.column_dimensions[L(c + 1)].width = w
     src = like if like < at else like + 1
-    ws.column_dimensions[L(at)].width = ws.column_dimensions[L(src)].width
+    if keep_column_format:
+        # Shift complete dimension ranges, including hidden/grouped columns.
+        # A group crossing the insertion is split so the new column stays visible.
+        ws.column_dimensions.clear()
+        for key, fmt in formats:
+            lo = fmt.min or column_index_from_string(key)
+            hi = fmt.max or lo
+            spans = [(lo, hi)] if hi < at else [(lo + 1, hi + 1)] if lo >= at else [(lo, at - 1), (at + 1, hi + 1)]
+            for start, stop in spans:
+                shifted = _copy(fmt)
+                shifted.index, shifted.min, shifted.max = L(start), start, stop
+                ws.column_dimensions[shifted.index] = shifted
+    else:
+        for c, w in sorted(widths.items(), reverse=True):
+            if w: ws.column_dimensions[L(c + 1)].width = w
+        ws.column_dimensions[L(at)].width = ws.column_dimensions[L(src)].width
     for r in range(from_row, ws.max_row + 1):
         if ws.cell(r, src).has_style: ws.cell(r, at)._style = _copy(ws.cell(r, src)._style)
     for img in ws._images:
@@ -6581,7 +6598,15 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         ws.cell(hdr, last + 1).value = "Remark"; ws.column_dimensions[L(last + 1)].width = 24
     if info.get("include_vat_name"):
         vat_col = next((cell.column for cell in ws[hdr] if norm_key(cell.value) in QUOTE_VAT_NAME_HEADERS), None)
-        if vat_col is None:
+        uom_col = cols.get("unit")
+        if uom_col and vat_col != uom_col - 1:
+            old_vat_col = vat_col
+            vat_col = uom_col
+            xl_insert_col(ws, vat_col, uom_col, hdr, keep_column_format=True)
+            cols = {f: c + (c >= vat_col) for f, c in cols.items()}
+            if old_vat_col is not None:
+                ws.cell(hdr, old_vat_col + (old_vat_col >= vat_col)).value = None
+        elif vat_col is None:
             last = max(topleft(hdr, c)[2] for c in cols.values())
             vat_col = last + 1
             xl_insert_col(ws, vat_col, last, hdr)
