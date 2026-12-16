@@ -6284,6 +6284,7 @@ def entity_quote_no(entity, typed, today=None):
     if m: return f"{entity}-{m.group(1)}"                          # đổi pháp nhân -> chỉ thay tiền tố
     return f"{entity}-{t}-{(today or _dt.date.today()):%Y%m%d}"
 
+QUOTE_VAT_NAME_HEADERS = {"tenvat", "tenxuatvat", "vatname", "vatitemname"}
 QF_COLS = {          # cột bảng hàng trong form báo giá (đã chuẩn hóa tên, cả bản bỏ phần trong ngoặc)
     "no": ["no", "stt", "item", "itemno", "so"],
     "code": ["itemcode", "code", "mahang"],
@@ -6578,6 +6579,15 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         last = max(topleft(hdr, c)[2] for c in cols.values())
         xl_insert_col(ws, last + 1, last, hdr); cols["note"] = last + 1
         ws.cell(hdr, last + 1).value = "Remark"; ws.column_dimensions[L(last + 1)].width = 24
+    if info.get("include_vat_name"):
+        vat_col = next((cell.column for cell in ws[hdr] if norm_key(cell.value) in QUOTE_VAT_NAME_HEADERS), None)
+        if vat_col is None:
+            last = max(topleft(hdr, c)[2] for c in cols.values())
+            vat_col = last + 1
+            xl_insert_col(ws, vat_col, last, hdr)
+        cols["vat_name"] = vat_col
+        ws.cell(hdr, vat_col).value = VAT_NAME_COL
+        ws.column_dimensions[L(vat_col)].width = 24
     last_col = max(max(cols.values()), max((topleft(hdr, c)[2] for c in cols.values()), default=1))
     start = hdr + 1
     if start <= ws.max_row and any(norm_key(ws.cell(start, c).value) in ("moq2", "moq") for c in range(1, last_col + 1)): start += 1
@@ -6670,6 +6680,11 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if nego: vals["nego"] = to_float(ln.get("nego")) or vals["price"]   # dòng không giảm: Nego = Unit price
         for f, v in vals.items():
             if f in cols and v not in (None, ""): put(r, cols[f], v)
+        if "vat_name" in cols and safe_str(ln.get("vat_name")):
+            rr, cc, _ = topleft(r, cols["vat_name"])
+            cell = ws.cell(rr, cc)
+            cell.value = safe_str(ln.get("vat_name"))
+            cell.data_type = "s"
         if "amount" in cols and "qty" in cols and "price" in cols: put(r, cols["amount"], f"={C['qty']}{r}*{C['nego' if nego else 'price']}{r}")
         elif "amount" in cols: put(r, cols["amount"], vals["qty"] * vals["price"])
     # 5) Dòng tổng: Subtotal = SUM; VAT x% = Subtotal * x%; Other giữ; Total = Subtotal + VAT + Other (công thức – sửa trong Excel tự tính)

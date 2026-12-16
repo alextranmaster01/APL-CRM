@@ -1,0 +1,94 @@
+"""Customer quotation preserves the separately entered VAT item name."""
+import ast
+import io
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from openpyxl import Workbook, load_workbook
+from test_vat_nego import g
+from crm_quote_business_date import put_quote_business_date
+
+SRC = Path("streamlit_tab_quote.py").read_text()
+EXAMPLE = [
+    {"No": 1, "Item code": "QA-1", "Item name": "Air valve", "Specs": "A", "Tên VAT": "Van khí nén",
+     "Q'ty": 2, "Unit price(VND)": 100, "Nego price(VND)": 90, "Total price(VND)": 180, "Leadtime": "5 days"},
+    {"No": 2, "Item code": "QA-2", "Item name": "Repair", "Tên VAT": "=1+1",
+     "Q'ty": 1, "Unit price(VND)": 50, "Total price(VND)": 50},
+    {"No": 3, "Item code": "QA-3", "Item name": "Bracket",
+     "Q'ty": 1, "Unit price(VND)": 10, "Total price(VND)": 10},
+]
+
+
+def template(kind):
+    wb = Workbook()
+    ws = wb.active
+    row = 10 if kind == "aaa" else 4
+    ws["A1"] = "Quotation"
+    ws.append([]) if kind == "aaa" else None
+    hdr = ["No", "Leadtime", "Item code", "Item name", "Specs", "Q'ty", "Unit price", "Amount"]
+    if kind == "entity-existing":
+        hdr += ["Tên xuất VAT"]
+    for col, name in enumerate(hdr, 1):
+        ws.cell(row, col, name)
+    ws.cell(row + 1, 4, "SAMPLE")
+    ws.cell(row + 2, 5, "TOTAL")
+    ws.cell(row + 2, 8, "=SUM(H11:H11)")
+    ws.merge_cells(start_row=row + 4, start_column=1, end_row=row + 4, end_column=len(hdr))
+    ws.cell(row + 4, 1, "Điều khoản")
+    if kind == "aaa":
+        ws.print_area = "A1:H20"
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def build(kind, vat=8):
+    data = template(kind) if kind != "plain" else None
+    ns = dict(g, Workbook=Workbook, Font=__import__("openpyxl.styles", fromlist=["Font"]).Font,
+              entity="APL" if kind.startswith("entity") else "", cust_name="QA ONLY",
+              cust_db=g["pd"].DataFrame(), CURRENT_USER={}, target_columns=(),
+              is_service=False, put_quote_business_date=put_quote_business_date, params={"nego": True, "remark": True}, warranty="12 tháng",
+              _img_on=False, vat_out=vat, q_imgs=lambda _: {},
+              st=SimpleNamespace(session_state={}, warning=lambda _: None),
+              local_parse_money=lambda value: g["to_float"](value),
+              load_data=lambda _: g["pd"].DataFrame(
+                  [{"template_name": "QUOTE-APL" if kind.startswith("entity") else "AAA-QUOTATION",
+                    "file_id": "QA"}] if data else []),
+              download_from_drive=lambda _: io.BytesIO(data))
+    for name in ("customer_item_rows", "build_quote_workbook"):
+        node = next(n for n in ast.walk(ast.parse(SRC)) if isinstance(n, ast.FunctionDef) and n.name == name)
+        exec(compile(ast.Module([node], []), "quote-tab", "exec"), ns)
+    wb, _ = ns["build_quote_workbook"](g["pd"].DataFrame(EXAMPLE), "QA-1", date(2026, 8, 20))
+    b = io.BytesIO()
+    wb.save(b)
+    return load_workbook(io.BytesIO(b.getvalue())).active
+
+
+@pytest.mark.parametrize("kind", ["plain", "aaa", "entity", "entity-existing"])
+@pytest.mark.parametrize("vat", [0, 8])
+def test_export_has_separate_vat_item_name_without_changing_prices_or_tax(kind, vat):
+    ws = build(kind, vat)
+    header_row = {"plain": 7, "aaa": 10, "entity": 4, "entity-existing": 4}[kind]
+    hdr = [c.value for c in ws[header_row]]
+    assert hdr.count("Tên VAT") == 1
+    pos = hdr.index("Tên VAT") + 1
+    assert ws.cell(header_row + 1, pos).value == "Van khí nén"
+    assert ws.cell(header_row + 2, pos).value == "=1+1"
+    assert ws.cell(header_row + 2, pos).data_type == "s"
+    assert ws.cell(header_row + 3, pos).value is None
+    item = hdr.index("Item name") + 1
+    assert ws.cell(header_row + 1, item).value == "Air valve"
+    assert ws.cell(header_row + 2, item).value == "Repair"
+    if kind.startswith("entity"):
+        assert ws["I5"].value == "=F5*H5"
+        assert ws["I8"].value == "=SUM(I5:I7)"
+    else:
+        amount = hdr.index("Amount (VND)" if kind == "plain" else "Amount") + 1
+        assert [ws.cell(r, amount).value for r in range(header_row + 1, header_row + 5)] == [180, 50, 10, 240]
+        if vat:
+            assert [ws.cell(r, amount).value for r in (header_row + 5, header_row + 6)] == [19, 259]
+    if kind != "plain":
+        assert any("Điều khoản" == c.value for r in ws.rows for c in r)
+        assert next(iter(ws._print_area.ranges)).max_col >= pos
