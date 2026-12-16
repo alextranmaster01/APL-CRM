@@ -3406,9 +3406,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         wb = Workbook(); ws = wb.active; ws.title = "QUOTATION"
         bold = Font(bold=True)
         ws.append(["QUOTATION / BẢNG BÁO GIÁ"]); ws["A1"].font = Font(bold=True, size=16)
-        ws.append(["Khách hàng:", cust_name]); ws.append(["Số báo giá:", export_number])
-        ws.cell(ws.max_row, 2).data_type = "s"
-        ws.append(["Ngày:", export_day.strftime("%d/%m/%Y")]); ws.append(["Loại:", "Sửa chữa & Dịch vụ" if is_service else "Hàng mới"])
+        # Metadata labels would otherwise print inside the narrow No column,
+        # where the adjacent value blocks Excel/LibreOffice text overflow.
+        ws.append(["Khách hàng:", None, cust_name]); ws.append(["Số báo giá:", None, export_number])
+        ws.cell(ws.max_row, 3).data_type = "s"
+        ws.append(["Ngày:", None, export_day.strftime("%d/%m/%Y")]); ws.append(["Loại:", None, "Sửa chữa & Dịch vụ" if is_service else "Hàng mới"])
         ws.append([])
         lbls = st.session_state.get("quote_code_labels") or []
         has2 = False   # trống -> không in cột
@@ -3461,6 +3463,13 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 cell.alignment = Alignment(vertical="center", wrap_text=True)
                 if r == h_row: cell.fill = PatternFill("solid", fgColor="E8ECEF"); cell.font = Font(bold=True, size=11)
                 elif isinstance(cell.value, (int, float)): cell.number_format = "#,##0.##" if cc == hdr.index("Q'ty") + 1 else "#,##0"
+        for meta_row in range(2, 6):
+            ws.merge_cells(start_row=meta_row, start_column=1, end_row=meta_row, end_column=2)
+            ws.merge_cells(start_row=meta_row, start_column=3, end_row=meta_row, end_column=n_cols)
+            ws.row_dimensions[meta_row].height = 19
+            for meta_col in (1, 3):
+                ws.cell(meta_row, meta_col).alignment = Alignment(vertical="center", wrap_text=True)
+        quote_autofit_sheet(ws, 2, 5, n_cols, grow=False)
         quote_autofit_sheet(ws, h_row, h_row + len(qdf), n_cols)
         if _img_on:
             for i, b in q_imgs(qdf).items(): xl_put_image(ws, h_row + 1 + i, hdr.index("Image") + 1, b)
