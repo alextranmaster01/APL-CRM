@@ -17,6 +17,8 @@ class Drive:
         self.writes = []
         self.next = 0
         self.wrong_digest = False
+        self.fail_promotion = False
+        self.fail_trash = False
 
     def files(self):
         return self
@@ -37,10 +39,19 @@ class Drive:
         self.writes.append(("create", key))
         return SimpleNamespace(execute=lambda: {"id": key})
 
-    def update(self, *, fileId, media_body, fields):
-        self.entries[fileId]["content"] = media_body
-        self.writes.append(("update", fileId))
-        return SimpleNamespace(execute=lambda: {"id": fileId})
+    def update(self, *, fileId, media_body=None, body=None, fields):
+        def apply():
+            body_data = body or {}
+            if self.fail_promotion and fileId.startswith("new") and body_data.get("name") == DOC:
+                raise ConnectionError("promotion error")
+            if self.fail_trash and fileId == "pdf" and body_data.get("trashed"):
+                raise PermissionError("trash error")
+            if media_body is not None:
+                self.entries[fileId]["content"] = media_body
+            self.entries[fileId].update(body_data)
+            self.writes.append(("update", fileId, body_data))
+            return {"id": fileId}
+        return SimpleNamespace(execute=apply)
 
     def get(self, *, fileId, fields):
         def check():
@@ -72,15 +83,46 @@ def test_overwrite_recreates_deleted_history_pdf_and_excel_in_exact_folder():
     assert drive.entries["trash"]["trashed"] and drive.entries["foreign"]["content"] == b"old"
 
 
-def test_existing_files_update_exact_ids_and_partial_ack_raises():
+def test_existing_files_receive_new_ids_and_old_files_are_trashed():
     d = Drive()
     d.entries = {"xlsx": old("xlsx", SHEET), "pdf": old("pdf", DOC)}
-    assert writer(d).publish_pair(SHEET, DATA, DOC, b"%PDF-new") == ("xlsx", "pdf")
-    assert d.writes == [("update", "xlsx"), ("update", "pdf")]
-    d.wrong_digest = True
-    with pytest.raises(ValueError, match="khớp"):
+    xlsx, pdf = writer(d).publish_pair(SHEET, DATA, DOC, b"%PDF-new")
+    assert (xlsx, pdf) == ("new1", "new2")
+    assert d.entries[xlsx]["name"] == SHEET and d.entries[xlsx]["content"] == DATA
+    assert d.entries[pdf]["name"] == DOC and d.entries[pdf]["content"] == b"%PDF-new"
+    for k, name in [("xlsx", SHEET), ("pdf", DOC)]:
+        assert d.entries[k]["name"] == name and d.entries[k]["trashed"] and d.entries[k]["content"] == b"old"
+
+
+@pytest.mark.parametrize("failure", ["wrong_digest", "fail_promotion"])
+def test_failed_replacement_preserves_both_old_files(failure):
+    d = Drive()
+    d.entries = {"xlsx": old("xlsx", SHEET), "pdf": old("pdf", DOC)}
+    setattr(d, failure, True)
+    with pytest.raises(Exception):
         writer(d).publish_pair(SHEET, DATA, DOC, b"%PDF-new")
-    assert d.writes[-1] == ("update", "xlsx")
+    active = {k:v["name"] for k,v in d.entries.items() if not v["trashed"]}
+    assert active == {"xlsx": SHEET, "pdf": DOC}
+    assert d.entries["xlsx"]["content"] == d.entries["pdf"]["content"] == b"old"
+
+
+def test_unable_to_trash_old_file_does_not_claim_final_success():
+    d = Drive()
+    d.entries = {"xlsx": old("xlsx", SHEET), "pdf": old("pdf", DOC)}
+    d.fail_trash = True
+    with pytest.raises(ValueError, match="Thùng rác"):
+        writer(d).publish_pair(SHEET, DATA, DOC, b"%PDF-new")
+    assert d.entries["new2"]["name"] == DOC and not d.entries["new2"]["trashed"]
+    assert d.entries["pdf"]["name"] != DOC and d.entries["pdf"]["content"] == b"old"
+
+
+def test_existing_history_file_is_replaced_by_new_id_not_duplicate_name():
+    d=Drive()
+    name=HIST+"1234567890.xlsx"
+    d.entries={"old":old("old",name)}
+    key=writer(d).restore_history(HIST,HIST+"1234567891.xlsx",DATA)
+    assert key=="new1" and d.entries[key]["name"]==name
+    assert d.entries["old"]["trashed"] and d.entries["old"]["content"]==b"old"
 
 
 def test_duplicate_or_shortcut_stops_without_writes():

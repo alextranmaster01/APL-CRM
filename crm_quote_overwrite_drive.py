@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from uuid import uuid4
 
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _PDF = "application/pdf"
@@ -49,33 +50,83 @@ class QuoteDriveWriter:
             raise ValueError("Tệp trùng tên không đúng loại Excel/PDF; chưa thay tệp.")
         return result[0] if result else None
 
-    def _put(self, found, name, payload, mime):
+    def _check(self, file_id, name, payload, mime):
         files = self.service.files()
-        media = self.make_media(payload, mime)
-        if found:
-            file_id, name = found["id"], found["name"]
-            files.update(fileId=file_id, media_body=media, fields="id").execute()
-        else:
-            file_id = files.create(body={"name": name, "parents": [self.folder_id]},
-                                   media_body=media, fields="id").execute()["id"]
-        check = files.get(fileId=file_id, fields="id,name,parents,trashed,mimeType,sha256Checksum").execute()
+        found = files.get(fileId=file_id, fields="id,name,parents,trashed,mimeType,sha256Checksum").execute()
         expected = hashlib.sha256(payload).hexdigest()
-        actual = check.get("sha256Checksum")
+        actual = found.get("sha256Checksum")
         if not actual:
             content = files.get_media(fileId=file_id).execute()
             actual = hashlib.sha256(content).hexdigest()
-        if (check.get("id") != file_id or check.get("name") != name or check.get("trashed")
-                or self.folder_id not in check.get("parents", ()) or check.get("mimeType") != mime
+        if (found.get("id") != file_id or found.get("name") != name or found.get("trashed")
+                or self.folder_id not in found.get("parents", ()) or found.get("mimeType") != mime
                 or actual != expected):
             raise ValueError("Tệp Drive chưa khớp dữ liệu vừa xuất; chưa xác nhận đồng bộ.")
-        return file_id
+
+    def _metadata(self, file_id, **changes):
+        self.service.files().update(fileId=file_id, body=changes, fields="id").execute()
+        state = self.service.files().get(fileId=file_id, fields="id,name,parents,trashed").execute()
+        if (state.get("id") != file_id or self.folder_id not in state.get("parents", ())
+                or any(state.get(key) != value for key, value in changes.items())):
+            raise ValueError("Chưa xác minh được trạng thái tệp Drive sau khi đổi.")
+
+    def _replace(self, jobs):
+        """Stage and verify all new files before touching any old file."""
+        transaction = uuid4().hex
+        staged, parked = [], []
+        try:
+            for index, (previous, name, payload, mime) in enumerate(jobs):
+                ext = name[name.rindex("."):]
+                pending = f".APL-quote-pending-{transaction}-{index}{ext}"
+                file_id = self.service.files().create(
+                    body={"name": pending, "parents": [self.folder_id], "mimeType": mime},
+                    media_body=self.make_media(payload, mime), fields="id",
+                ).execute()["id"]
+                staged.append((file_id, name, payload, mime))
+                self._check(file_id, pending, payload, mime)
+            for index, (previous, name, _, _) in enumerate(jobs):
+                if previous:
+                    parked.append((previous["id"], name))
+                    self._metadata(previous["id"], name=f".APL-quote-previous-{transaction}-{index}")
+            for file_id, name, payload, mime in staged:
+                self._metadata(file_id, name=name)
+                self._check(file_id, name, payload, mime)
+        except Exception:
+            # Only discard files this invocation created. The originals retain
+            # their bytes, and regain their active names if promotion failed.
+            rollback_ok = True
+            for file_id, _, _, _ in staged:
+                try:
+                    self._metadata(file_id, trashed=True)
+                except Exception:
+                    rollback_ok = False
+            for file_id, name in parked:
+                try:
+                    self._metadata(file_id, name=name)
+                except Exception:
+                    rollback_ok = False
+            if not rollback_ok:
+                raise ValueError("Chưa hoàn tác trọn vẹn tên tệp Drive. Dừng và kiểm tra thư mục trước khi thử lại.") from None
+            raise
+
+        # Both exports now exist under the canonical names with the correct
+        # bytes and new IDs. Only now retire the exact superseded file IDs.
+        errors = []
+        for file_id, name in parked:
+            try:
+                self._metadata(file_id, name=name, trashed=True)
+            except Exception:
+                errors.append(file_id)
+        if errors:
+            raise ValueError("Tệp mới đã được tạo nhưng chưa chuyển hết bản cũ vào Thùng rác. Kiểm tra thư mục trước khi thử lại.")
+        return tuple(file_id for file_id, _, _, _ in staged)
 
     def restore_history(self, prefix, fallback_name, payload):
         pattern = re.compile(re.escape(prefix) + r"\d{9,12}\.xlsx")
         if not pattern.fullmatch(fallback_name):
             raise ValueError("Tên tệp lịch sử không hợp lệ.")
         found = self._find(pattern.fullmatch, mime=_XLSX, query_filter=f"name contains '{self.escape(prefix)}'")
-        return self._put(found, fallback_name, payload, _XLSX)
+        return self._replace([(found, found["name"] if found else fallback_name, payload, _XLSX)])[0]
 
     def publish_pair(self, xlsx_name, xlsx, pdf_name, pdf):
         if not xlsx or not pdf or not xlsx_name.endswith(".xlsx") or pdf_name != xlsx_name[:-5] + ".pdf":
@@ -84,4 +135,4 @@ class QuoteDriveWriter:
         # Check for conflicts in both names before writing either file.
         jobs = [(self._find(lambda n: n == name, mime=mime, query_filter=f"name='{self.escape(name)}'"),
                  name, payload, mime) for name, payload, mime in candidates]
-        return tuple(self._put(*job) for job in jobs)
+        return self._replace(jobs)
