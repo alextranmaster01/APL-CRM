@@ -72,11 +72,12 @@ def test_pilot_disabled_keeps_drive_only(monkeypatch):
 
 @pytest.mark.parametrize("matches, allowed", [
     ([], False),
-    ([{"Name": "STAGING", "IsDir": True, "ID": "Wrong123"}], False),
-    ([{"Name": "STAGING", "IsDir": True}], False),
-    ([{"Name": "STAGING", "IsDir": True, "ID": "Expected123"},
-      {"Name": "STAGING", "IsDir": True, "ID": "Other123"}], False),
-    ([{"Name": "STAGING", "IsDir": True, "ID": "Expected123"}], True),
+    ([{"Name": "STAGING", "IsDir": True, "ID": "Expected123"}], False),
+    ([{"Name": "APL_CRM_STAGING", "IsDir": True, "ID": "Wrong123"}], False),
+    ([{"Name": "APL_CRM_STAGING", "IsDir": True}], False),
+    ([{"Name": "APL_CRM_STAGING", "IsDir": True, "ID": "Expected123"},
+      {"Name": "APL_CRM_STAGING", "IsDir": True, "ID": "Other123"}], False),
+    ([{"Name": "APL_CRM_STAGING", "IsDir": True, "ID": "Expected123"}], True),
 ])
 def test_pilot_verifies_exact_destination_before_writing(monkeypatch, matches, allowed):
     import json
@@ -89,7 +90,7 @@ def test_pilot_verifies_exact_destination_before_writing(monkeypatch, matches, a
             return b"aplmegaqa: mega"
         if args[:2] == ("lsjson", "--stat"):
             return b'{"IsDir":true,"Name":"drive"}'
-        assert args == ("lsjson", "--dirs-only", "aplmegaqa:0 APL CRM DATABASE/drive/ERP_EXPORTS")
+        assert args == ("lsjson", "--dirs-only", "aplmegaqa:0 APL CRM DATABASE")
         return json.dumps(matches).encode()
     def put(self, path, name, data):
         calls.append((path, name, data))

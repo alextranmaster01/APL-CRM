@@ -23,8 +23,7 @@ class Receipt:
 
 _guard = Lock()
 _LIMIT = 10 * 1024 * 1024
-_DRIVE = "0 APL CRM DATABASE/drive"
-_QA_ROOT = _DRIVE + "/ERP_EXPORTS/STAGING"
+_QA_ROOT = "0 APL CRM DATABASE/APL_CRM_STAGING"
 
 
 def _segment(value):
@@ -114,5 +113,5 @@ def mirror_qa_quote(customer, drive_folder, path, name, data):
     except (TypeError, ValueError) as exc:
         raise MirrorError("Không xác nhận được thư mục MEGA đích.") from exc
     if len(matches) != 1 or matches[0].get("IsDir") is not True or matches[0].get("ID") != expected_id:
-        raise MirrorError("MEGA chưa xác nhận đúng thư mục STAGING đã duyệt; chưa ghi file.")
+        raise MirrorError("MEGA chưa xác nhận đúng thư mục APL_CRM_STAGING đã duyệt; chưa ghi file.")
     return target.put(path, name, data)
