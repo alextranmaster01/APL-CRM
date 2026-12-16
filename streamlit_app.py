@@ -6704,7 +6704,16 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 "vat": vat_out if vat_out else 0 if safe_str(cust.get("is_epe")).upper() == "Y" else None}
         if nego: vals["nego"] = to_float(ln.get("nego")) or vals["price"]   # dòng không giảm: Nego = Unit price
         for f, v in vals.items():
-            if f in cols and v not in (None, ""): put(r, cols[f], v)
+            if f not in cols or v in (None, ""):
+                continue
+            if f == "vat":
+                rr, cc, _ = topleft(r, cols[f])
+                # Excel percentage formats scale fractions for display; a
+                # quoted/escaped percent sign is literal and must not scale.
+                fmt = re.sub(r'"[^"]*"|\\.|\[[^]]*\]|_.|\*.', "", ws.cell(rr, cc).number_format)
+                if "%" in fmt:
+                    v /= 100
+            put(r, cols[f], v)
         if "vat_name" in cols and safe_str(ln.get("vat_name")):
             rr, cc, _ = topleft(r, cols["vat_name"])
             cell = ws.cell(rr, cc)
