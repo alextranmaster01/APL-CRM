@@ -92,3 +92,18 @@ def test_export_has_separate_vat_item_name_without_changing_prices_or_tax(kind, 
     if kind != "plain":
         assert any("Điều khoản" == c.value for r in ws.rows for c in r)
         assert next(iter(ws._print_area.ranges)).max_col >= pos
+
+
+def test_default_quote_print_labels_and_values_use_separate_wide_cells():
+    ws = build("plain")
+    merges = {str(r) for r in ws.merged_cells.ranges}
+    for index, label in enumerate(("Khách hàng:", "Số báo giá:", "Ngày:", "Loại:"), start=2):
+        assert ws.cell(index, 1).value == label
+        assert f"A{index}:B{index}" in merges
+        assert ws.cell(index, 3).value
+        assert f"C{index}:{ws.cell(7, ws.max_column).column_letter}{index}" in merges
+    assert ws["C3"].value == "QA-1"
+    assert ws["C3"].data_type == "s"
+    assert ws.page_setup.paperSize == int(ws.PAPERSIZE_A4)
+    assert (ws.page_setup.fitToWidth, ws.page_setup.fitToHeight) == (1, 0)
+    assert ws.print_title_rows == "$7:$7"
