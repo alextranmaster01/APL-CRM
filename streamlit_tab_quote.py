@@ -3286,7 +3286,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     if view_mode == "editor" and _q_edit_cm is not None:
         _q_edit_cm.__exit__(None, None, None)   # FOCUS 2: hết vùng SOẠN; Review / kết quả xuất / lưu hiện ở dưới
     # 6. TOOLBAR & SAVING
-    CUSTOMER_COLS = (["No", "Item code", "Item name", VAT_NAME_COL, "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
+    CUSTOMER_COLS = (["No", "Item code", "Item name", VAT_NAME_COL, UNIT_COL, "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
                      + ["Total price(VND)", "Leadtime"] + ([REMARK_COL] if params.get("remark") else []))
     vat_out = quote_vat_out(params)
     _img_on = bool(params.get("image"))

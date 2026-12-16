@@ -107,3 +107,64 @@ def test_default_quote_print_labels_and_values_use_separate_wide_cells():
     assert ws.page_setup.paperSize == int(ws.PAPERSIZE_A4)
     assert (ws.page_setup.fitToWidth, ws.page_setup.fitToHeight) == (1, 0)
     assert ws.print_title_rows == "$7:$7"
+
+
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_entity_vat_name_precedes_uom_without_shifting_values(preexisting):
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["No", "Item name", "UOM", "Qty", "Unit price", "VAT %", "Amount", "Remark"])
+    if preexisting:
+        ws["I1"] = "Tên xuất VAT"
+    ws.column_dimensions.group("H", "I", hidden=True)
+    ws.append([1, "Sample", "EA", 1, 100, 0])
+    ws.append([None, "TOTAL"])
+    stream = io.BytesIO()
+    wb.save(stream)
+    out = g["fill_entity_quote"](
+        stream.getvalue(), "NEXGA", {"quote_no": "QA-UOM", "include_vat_name": True, "vat_out": 8},
+        [{"name": "Dầu tra xích", "unit": "PCS", "qty": 2, "price": 3500, "vat_name": "=VAT-01"}],
+    )
+    ws = load_workbook(io.BytesIO(out)).active
+    headers = [c.value for c in ws[1]]
+    assert headers.count("Tên VAT") == 1
+    assert headers[headers.index("UOM") - 1] == "Tên VAT"
+    pos = headers.index("Tên VAT") + 1
+    assert (ws.cell(2, pos).value, ws.cell(2, pos).data_type) == ("=VAT-01", "s")
+    assert ws.cell(2, pos + 1).value == "PCS"
+    assert ws.cell(2, headers.index("VAT %") + 1).value == 8
+    assert ws.cell(2, headers.index("Amount") + 1).value == "=E2*F2"
+    assert not ws.column_dimensions["H"].hidden
+    assert ws.column_dimensions["I"].hidden
+    assert (ws.column_dimensions["I"].min, ws.column_dimensions["I"].max) == (9, 10)
+
+
+def test_quote_review_fields_put_vat_name_before_unit():
+    source = ast.parse(SRC)
+    assignment = next(n for n in ast.walk(source) if isinstance(n, ast.Assign) and
+                      any(isinstance(t, ast.Name) and t.id == "CUSTOMER_COLS" for t in n.targets))
+    ns = dict(g, params={})
+    exec(compile(ast.Module([assignment], []), "quote-review-cols", "exec"), ns)
+    fields = ns["CUSTOMER_COLS"]
+    assert fields[fields.index("Tên VAT") + 1] == "ĐVT"
+
+
+@pytest.mark.parametrize(("format_code", "stored"), [("0%", 0.08), ("0.0%", 0.08), ('0"%"', 8), ("General", 8)])
+def test_entity_vat_percent_respects_template_number_format(format_code, stored):
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["No", "Item name", "UOM", "Qty", "Unit price", "VAT %", "Amount"])
+    ws.append([1, "Sample", "EA", 1, 100, 0])
+    ws["F2"].number_format = format_code
+    ws.append([None, "TOTAL"])
+    out = io.BytesIO()
+    wb.save(out)
+    result = g["fill_entity_quote"](
+        out.getvalue(), "NEXGA", {"quote_no": "QA-RATE", "include_vat_name": True, "vat_out": 8},
+        [{"name": "Dầu tra xích", "qty": 2, "price": 3500, "vat_name": "Tên hóa đơn"}],
+    )
+    ws = load_workbook(io.BytesIO(result)).active
+    assert ws["G2"].value == pytest.approx(stored)
+    assert ws["G2"].number_format == format_code
+    assert ws["H4"].value == "=H3*0.08"
+    assert ws["H5"].value == "=H3+H4"
