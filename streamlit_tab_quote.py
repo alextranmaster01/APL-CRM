@@ -3542,14 +3542,32 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     # PDF gửi khách: đúng form, A4 vừa trang, chữ rõ (LibreOffice trên máy chủ)
                     with st.spinner("Đang tạo PDF…"):
                         pdf = xlsx_to_pdf(data_bytes)
+                    pdf_folder = ""
                     if pdf:
                         pname = fname[:-5] + ".pdf"
                         if _q_export_allow_drive:
-                            try: upload_to_drive_structured(io.BytesIO(pdf), path_list, pname)
+                            try: pdf_folder, _ = upload_to_drive_structured(io.BytesIO(pdf), path_list, pname)
                             except Exception: pass
                         _export_pdf.download_button("📄 Tải PDF", data=pdf, file_name=pname, mime="application/pdf", key="dl_quote_pdf", type="primary", width="stretch")
                     else:
                         st.caption("Máy chủ chưa có LibreOffice nên chưa tạo được PDF – mở file Excel › In › Lưu PDF (đã đặt sẵn A4, vừa trang, chữ rõ).")
+                    # Pilot is opt-in and restricted to the pre-existing synthetic QA customer.
+                    # Real customers and the existing Drive/download behavior are untouched.
+                    if _q_export_allow_drive and cust_name == "QA-LM-QC-1211":
+                        import os as _pilot_os
+                        from erp_mega_mirror_pilot import mirror_qa_quote, MirrorError
+                        if _pilot_os.environ.get("APL_MEGA_MIRROR_PILOT") == "1":
+                            files = [(fname, data_bytes, lnk)] + ([(pname, pdf, pdf_folder)] if pdf else [])
+                            for mirror_name, mirror_bytes, mirror_drive_folder in files:
+                                try:
+                                    receipt = mirror_qa_quote(cust_name, mirror_drive_folder, path_list, mirror_name, mirror_bytes)
+                                    if receipt:
+                                        label = "Đã có bản sao khớp" if receipt.state == "already_stored" else "Đã lưu và kiểm SHA-256"
+                                        st.caption(f"MEGA QA · {mirror_name}: {label}.")
+                                    else:
+                                        st.warning(f"MEGA QA · {mirror_name}: chưa sao vì Drive chưa xác nhận folder.")
+                                except (MirrorError, ValueError) as mirror_error:
+                                    st.warning(f"MEGA QA · {mirror_name}: {mirror_error} File tải về vẫn dùng được.")
                 except Exception as e: st.error(f"Lỗi xuất Excel: {e}")
 
         # Giá mua mới (tự điền trong bảng, vd tìm được NCC rẻ hơn) -> THÊM 1 dòng giá vào kho (ngày hôm nay); giá cũ giữ nguyên làm lịch sử
