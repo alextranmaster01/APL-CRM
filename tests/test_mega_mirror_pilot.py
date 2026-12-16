@@ -68,3 +68,46 @@ def test_pilot_disabled_keeps_drive_only(monkeypatch):
     monkeypatch.delenv("APL_MEGA_MIRROR_PILOT", raising=False)
     monkeypatch.setattr(pilot, "Mirror", lambda *_: pytest.fail("pilot must not contact remote"))
     assert pilot.mirror_qa_quote("QA-LM-QC-1211", "drive-folder", PARTS, NAME, b"sample") is None
+
+
+@pytest.mark.parametrize("matches, allowed", [
+    ([], False),
+    ([{"Name": "STAGING", "IsDir": True, "ID": "Wrong123"}], False),
+    ([{"Name": "STAGING", "IsDir": True}], False),
+    ([{"Name": "STAGING", "IsDir": True, "ID": "Expected123"},
+      {"Name": "STAGING", "IsDir": True, "ID": "Other123"}], False),
+    ([{"Name": "STAGING", "IsDir": True, "ID": "Expected123"}], True),
+])
+def test_pilot_verifies_exact_destination_before_writing(monkeypatch, matches, allowed):
+    import json
+    import erp_mega_mirror_pilot as pilot
+    calls = []
+    monkeypatch.setenv("APL_MEGA_MIRROR_PILOT", "1")
+    monkeypatch.setenv("APL_MEGA_STAGING_FOLDER_ID", "Expected123")
+    def run(self, *args, **kwargs):
+        if args[0] == "listremotes":
+            return b"aplmegaqa: mega"
+        if args[:2] == ("lsjson", "--stat"):
+            return b'{"IsDir":true,"Name":"drive"}'
+        assert args == ("lsjson", "--dirs-only", "aplmegaqa:0 APL CRM DATABASE/drive/ERP_EXPORTS")
+        return json.dumps(matches).encode()
+    def put(self, path, name, data):
+        calls.append((path, name, data))
+        return "stored"
+    monkeypatch.setattr(pilot.Mirror, "_run", run)
+    monkeypatch.setattr(pilot.Mirror, "put", put)
+    if allowed:
+        assert pilot.mirror_qa_quote("QA-LM-QC-1211", "drive-folder", PARTS, NAME, b"sample") == "stored"
+        assert len(calls) == 1
+    else:
+        with pytest.raises(pilot.MirrorError):
+            pilot.mirror_qa_quote("QA-LM-QC-1211", "drive-folder", PARTS, NAME, b"sample")
+        assert not calls
+
+def test_no_approved_destination_id_means_no_remote_access(monkeypatch):
+    import erp_mega_mirror_pilot as pilot
+    monkeypatch.setenv("APL_MEGA_MIRROR_PILOT", "1")
+    monkeypatch.delenv("APL_MEGA_STAGING_FOLDER_ID", raising=False)
+    monkeypatch.setattr(pilot, "Mirror", lambda *_: pytest.fail("unapproved target"))
+    with pytest.raises(pilot.MirrorError):
+        pilot.mirror_qa_quote("QA-LM-QC-1211", "drive-folder", PARTS, NAME, b"sample")

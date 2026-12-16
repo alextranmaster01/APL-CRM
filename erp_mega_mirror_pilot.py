@@ -97,15 +97,22 @@ def mirror_qa_quote(customer, drive_folder, path, name, data):
     """Only the designated synthetic Staging customer after a successful Drive write."""
     if os.environ.get("APL_MEGA_MIRROR_PILOT") != "1" or customer != "QA-LM-QC-1211" or not drive_folder:
         return None
+    expected_id = os.environ.get("APL_MEGA_STAGING_FOLDER_ID", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,32}", expected_id):
+        raise MirrorError("Chưa xác nhận mã thư mục MEGA thử nghiệm.")
     target = Mirror("aplmegaqa", _QA_ROOT)
-    # Require a named MEGA remote, not an alias to unknown storage.
+    # Require a real MEGA remote and prove the existing leaf, not just its name.
     remotes = target._run("listremotes", "--long").decode("utf-8", errors="replace").splitlines()
     if not any(line.split()[:2] == ["aplmegaqa:", "mega"] for line in remotes):
         raise MirrorError("Staging chưa cấu hình remote MEGA thử nghiệm.")
+    parent, _, leaf = _QA_ROOT.rpartition("/")
     try:
-        metadata = json.loads(target._run("lsjson", "--stat", f"aplmegaqa:{_DRIVE}"))
+        listing = json.loads(target._run("lsjson", "--dirs-only", f"aplmegaqa:{parent}"))
+        if not isinstance(listing, list):
+            raise ValueError("Expected a directory listing")
+        matches = [entry for entry in listing if isinstance(entry, dict) and entry.get("Name") == leaf]
     except (TypeError, ValueError) as exc:
         raise MirrorError("Không xác nhận được thư mục MEGA đích.") from exc
-    if not isinstance(metadata, dict) or not metadata.get("IsDir") or metadata.get("Name") != "drive":
-        raise MirrorError("Không tìm thấy thư mục drive đúng tài khoản MEGA.")
+    if len(matches) != 1 or matches[0].get("IsDir") is not True or matches[0].get("ID") != expected_id:
+        raise MirrorError("MEGA chưa xác nhận đúng thư mục STAGING đã duyệt; chưa ghi file.")
     return target.put(path, name, data)
