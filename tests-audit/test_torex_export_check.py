@@ -114,7 +114,7 @@ def choose_version(ns):
 def run_export(ns):
     for text in ("export_number = st.session_state.pop('_q_export_go', '')",
                  "_q_export_day_value = st.session_state.pop('_q_export_date', None)",
-                 "_q_export_allow_drive = st.session_state.pop('_q_export_allow_drive', True)"):
+                 "_q_export_snapshot = st.session_state.pop('_q_export_snapshot', None)"):
         run(node_with(text, ast.Assign), ns)
     run(next(node for node in ast.walk(TREE) if isinstance(node, ast.If)
              and isinstance(node.test, ast.Name) and node.test.id == 'export_number'), ns)
@@ -285,3 +285,44 @@ def test_date_only_change_is_not_treated_as_unchanged(flow):
     choose_version(ns)
     assert [(row["date"], row["quote_no"]) for row in db] == [
         ("2026-12-10", "QUOTE_TOREX-Panel check-R1"), ("2026-08-20", "QUOTE_TOREX-Panel check-R2")]
+
+
+@pytest.mark.parametrize("second_save", [False, True])
+def test_overwrite_exports_committed_snapshot_not_reloaded_editor(flow, second_save):
+    from crm_quote_overwrite_drive import confirm_overwrite_export
+    ns, db, _ = flow
+    save(ns)
+    number = ns["st"].session_state["_q_export_go"]
+    saved_at = json.loads(db[0]["config_data"])["quote_saved_at"]
+    committed = ns["st"].session_state.quote_df.copy()
+    committed.loc[0, "Unit price(VND)"] = 2800000
+    ns["st"].session_state.quote_df.loc[0, "Unit price(VND)"] = 3500000  # old editor after rerun
+    ns["st"].session_state["_q_export_snapshot"] = dict(
+        rows=committed.to_dict("records"), customer=ns["cust_name"], entity=ns["entity"],
+        warranty=ns["warranty"], params=ns["params"], history_id=db[0]["history_id"], saved_at=saved_at,
+    )
+    if second_save:
+        db[0]["config_data"] = json.dumps({"quote_saved_at": "2026-12-10T23:31:00"})
+    exporter = Mock()
+    exporter.folder_id = "same-folder"
+    exporter.publish_pair.return_value = ("xlsx", "pdf")
+    def book(df, quote_no, day):
+        assert quote_no == number
+        assert df.loc[0, "Unit price(VND)"] == 2800000
+        wb = Mock()
+        wb.save.side_effect = lambda out: out.write(b"fresh xlsx")
+        return wb, "test template"
+    ns.update(CURRENT_USER={"role":"Admin"}, qa_approvals=lambda: [], xlsx_to_pdf=lambda _: b"fresh pdf",
+              build_quote_workbook=book, _q_existing_drive_writer=lambda _: exporter,
+              confirm_overwrite_export=confirm_overwrite_export)
+    ns["st"].spinner.return_value = nullcontext()
+    ns["st"].columns.side_effect = lambda n, **kw: [ns["st"]] * n
+    run_export(ns)
+    if second_save:
+        exporter.publish_pair.assert_not_called()
+        assert "mới hơn" in str(ns["st"].error.call_args_list)
+        assert not ns["st"].download_button.called
+    else:
+        exporter.publish_pair.assert_called_once_with(number+".xlsx",b"fresh xlsx",number+".pdf",b"fresh pdf")
+        assert ns["st"].success.called
+        assert len(ns["st"].download_button.call_args_list) == 2
