@@ -16598,6 +16598,17 @@ for _ in _page_slot("Kho hàng"):
 # --- TAB 3: BÁO GIÁ (GIỮ NGUYÊN NHƯ CŨ - CHỈ CHỈNH LẠI FORMAT CHUẨN) ---
 # =============================================================================
 for _ in _page_slot("Báo giá"):
+    import erp_web_grid_embed as _WG   # LOCAL SERVER: nhúng Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc bên dưới
+    st.html("""<style>
+      html body .stApp .block-container:has(.st-key-wg_wrap_quote) .st-key-crm_header {
+        background: #101E30 !important;
+        border-radius: 0 !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        box-shadow: none !important;
+      }
+    </style>""")
+    if _WG.render(st, "quote", "quote"): break
     from streamlit_tab_quote import render as _render_quote_tab
     _render_quote_tab(globals())
 import pandas as pd
@@ -16637,6 +16648,8 @@ from po_quote_identity import match_quote_line, match_stock_line
 # =============================================================================
 # LƯU Ý: Đảm bảo không có lệnh 'try:' nào bị bỏ dở ngay phía trên dòng này
 for _ in _page_slot("Quản lý PO"):
+    import erp_web_grid_embed as _WG   # LOCAL SERVER: nhúng Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc bên dưới
+    if _WG.render(st, "po", "po"): break
     from streamlit_tab_po import render as _render_po_tab
     _render_po_tab(globals())
 

@@ -1,0 +1,437 @@
+/* Theme giống app Streamlit (frontend/.streamlit/config.toml + streamlit_glass_theme.py):
+   nền navy #0A1626, nền phụ #152740, chữ #EAF2FB, nhấn #2F9BFF, viền #284466, lưới #1E3352 / header #101E30,
+   font Inter (lưu cục bộ vendor/fonts – không dùng Google Fonts), cỡ chữ 14px, bo góc 12px, nút 10px. */
+@import url("vendor/fonts/inter.css");
+:root{
+  --primary:#2F9BFF;--bg:#0A1626;--bg2:#152740;--text:#EAF2FB;--muted:#C3D2E2;--border:#284466;
+  --grid-line:#1E3352;--grid-head:#101E30;--link:#8FD0FF;--green:#26D991;--red:#F45D67;--orange:#FFB547;
+  --glass:linear-gradient(135deg,rgba(210,230,245,.10),rgba(45,75,105,.16));
+  --radius:12px;--btn-radius:10px;--calc:rgba(47,155,255,.07)
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;font:14px/1.4 "Inter","Segoe UI",Roboto,Arial,sans-serif;color:var(--text);
+  background:radial-gradient(1000px 600px at 5% -10%,rgba(47,155,255,.22),transparent 60%),linear-gradient(180deg,#0E2036 0%,#0A1626 55%,#081120 100%) fixed}
+body.embed{background:transparent}
+::selection{background:rgba(47,155,255,.35)}
+.top{display:flex;align-items:center;gap:16px;padding:8px 14px;background:#101E30;border-bottom:1px solid var(--border)}
+body.embed .top{display:none}
+.brand{font-weight:700;font-size:15px}.brand span{font-weight:400;color:var(--muted)}
+.tabs{display:flex;gap:4px}
+.tab{background:transparent;border:1px solid transparent;color:var(--muted);padding:5px 14px;border-radius:var(--btn-radius);cursor:pointer;font:inherit}
+.tab.active{background:rgba(47,155,255,.16);border-color:var(--primary);color:var(--text);font-weight:600}
+.status{margin-left:auto;font-size:12px;color:var(--muted)}
+body.embed .status-embed{display:block}
+.page{display:none;height:calc(100vh - 47px);flex-direction:column;padding:8px 10px;gap:8px}
+body.embed .page{height:100vh;padding:4px 2px}
+.page.active{display:flex}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;background:var(--glass);border:1px solid var(--border);border-radius:var(--radius);padding:7px 10px}
+.bar label{display:flex;align-items:center;gap:5px;color:var(--muted);white-space:nowrap;font-size:13px}
+.bar input:not([type=checkbox]),.bar select{border:1px solid var(--border);border-radius:8px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg2);outline:none}
+.bar input:not([type=checkbox]):focus,.bar select:focus{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+input[type=checkbox]{accent-color:var(--primary)}
+input[type=date]{color-scheme:dark}
+.params input{width:66px;text-align:right}
+.grow{flex:1}
+button{border:1px solid var(--border);background:var(--bg2);color:var(--text);border-radius:var(--btn-radius);padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+button:hover{border-color:var(--primary);color:#fff}
+button.primary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+button.primary:hover{filter:brightness(1.08)}
+.grid{flex:1;min-height:200px;background:var(--bg);border:1px solid var(--grid-line);border-radius:var(--radius);overflow:hidden}
+.summary{display:flex;flex-wrap:wrap;gap:6px 26px;background:var(--glass);border:1px solid var(--border);border-radius:var(--radius);padding:7px 12px}
+.summary div{display:flex;flex-direction:column}.summary small{color:var(--muted);font-size:12px}
+.summary b{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.summary .neg{color:var(--red)}
+.warns{color:var(--red);font-size:13px}
+.warns div{padding:1px 2px}
+.split{display:flex;gap:8px;height:100%;min-height:0}
+.po-list{width:340px;display:flex;flex-direction:column;gap:6px}
+.po-list input{border:1px solid var(--border);border-radius:8px;padding:6px 9px;font:inherit;background:var(--bg2);color:var(--text)}
+#po-list-grid{flex:1;border:1px solid var(--grid-line);border-radius:var(--radius);overflow:hidden}
+.po-main{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
+
+/* ---------- Tabulator theo màu bảng Streamlit (dataframe) ---------- */
+.tabulator{font-size:13px;border:0;background:var(--bg);color:var(--text)}
+.tabulator .tabulator-header{background:var(--grid-head);border-bottom:1px solid var(--border);color:var(--muted)}
+.tabulator .tabulator-header .tabulator-col{background:var(--grid-head);border-right:1px solid var(--grid-line)}
+.tabulator .tabulator-header .tabulator-col .tabulator-col-content{padding:5px 6px}
+.tabulator .tabulator-header .tabulator-col .tabulator-col-title{white-space:normal;font-weight:600;color:var(--muted)}
+.tabulator .tabulator-header .tabulator-col.tabulator-sortable:hover{background:#15263c}
+.tabulator .tabulator-tableholder{background:var(--bg)}
+.tabulator .tabulator-tableholder .tabulator-placeholder span{color:var(--muted)}
+.tabulator-row{background:var(--bg);border-bottom:1px solid var(--grid-line);color:var(--text);min-height:26px}
+.tabulator-row.tabulator-row-even{background:#0D1B2E}
+.tabulator-row.tabulator-selectable:hover{background:#12243a}
+.tabulator-row.tabulator-selected{background:rgba(47,155,255,.2)!important}
+.tabulator-row .tabulator-cell{padding:4px 6px;border-right:1px solid var(--grid-line)}
+#q-grid .tabulator-cell.quote-wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+.tabulator-row .tabulator-cell.tabulator-editing{border:1px solid var(--primary);background:var(--bg2)}
+.tabulator-row .tabulator-cell.tabulator-editing input{background:var(--bg2);color:var(--text)}
+.tabulator-row .tabulator-frozen{background:inherit}
+.tabulator .tabulator-row .tabulator-frozen.tabulator-frozen-left{border-right:2px solid var(--border)}
+.tabulator-row .tabulator-cell.tabulator-range-selected:not(.tabulator-range-only-cell-selected):not(.tabulator-range-row-header){background:rgba(47,155,255,.18)}
+.tabulator-row .tabulator-cell.tabulator-range-only-cell-selected{outline:2px solid var(--primary);outline-offset:-2px}
+.tabulator-row .tabulator-cell.tabulator-range-row-header,.tabulator .tabulator-header .tabulator-col.range-header-col{background:var(--grid-head);color:var(--muted)}
+.tabulator-row .tabulator-cell.tabulator-range-row-header.tabulator-range-highlight,.tabulator .tabulator-header .tabulator-col.tabulator-range-highlight{background:rgba(47,155,255,.28);color:#fff}
+.tabulator .tabulator-header .tabulator-col.tabulator-range-selected{background:var(--primary);color:#fff}
+.tabulator-row .tabulator-cell.tabulator-range-row-header.tabulator-range-selected{background:var(--primary);color:#fff}
+.tabulator-cell.calc{background:var(--calc);color:#CFE2F6}
+.tabulator-cell.num,.tabulator-col.num .tabulator-col-title{text-align:right;font-variant-numeric:tabular-nums}
+.tabulator-cell .fx{color:var(--link);font-size:10px;margin-right:3px;font-weight:700}
+.tabulator-cell.neg{color:var(--red)}
+.tabulator-cell.warn{color:var(--orange);white-space:nowrap}
+.tabulator-cell.warn.bad{color:var(--red)}
+.tabulator .tabulator-col-resize-handle:hover{background:var(--primary)}
+.tabulator-edit-list{background:var(--bg2);color:var(--text);border:1px solid var(--border)}
+.tabulator-edit-list .tabulator-edit-list-item.active,.tabulator-edit-list .tabulator-edit-list-item:hover{background:var(--primary);color:#fff}
+/* 01/12: chữ gợi ý (NCC, ĐVT, Loại hàng… ở Báo giá + PO) – tabulator mặc định color:#333 gần trùng nền tối -> dùng chữ sáng gốc */
+.tabulator-edit-list .tabulator-edit-list-item,.tabulator-edit-list .tabulator-edit-list-placeholder,.tabulator-edit-list .tabulator-edit-list-group{color:var(--text)}
+.tabulator-edit-list .tabulator-edit-list-item{padding:5px 8px}
+.tabulator-edit-list .tabulator-edit-list-item.focused{outline:1px solid var(--primary)}
+.tabulator-edit-list .tabulator-edit-list-group{border-bottom-color:var(--border)}
+.tabulator-edit-list .tabulator-edit-list-placeholder{color:var(--muted)}
+.tabulator .tabulator-tableholder::-webkit-scrollbar{width:10px;height:10px}
+.tabulator .tabulator-tableholder::-webkit-scrollbar-thumb{background:#284466;border-radius:6px}
+.tabulator .tabulator-tableholder::-webkit-scrollbar-track{background:#0D1B2E}
+
+dialog{border:1px solid var(--border);border-radius:var(--radius);padding:14px;width:min(900px,95vw);background:#101E30;color:var(--text)}
+dialog::backdrop{background:rgba(3,10,20,.6)}
+dialog h3{margin:0 0 8px;font-weight:600}
+#open-search{width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:var(--bg2);color:var(--text);font:inherit}
+#open-grid{height:420px;border:1px solid var(--grid-line);border-radius:8px;overflow:hidden}
+dialog menu{display:flex;justify-content:flex-end;margin:10px 0 0;padding:0}
+#toast{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:6px;z-index:99}
+#toast div{background:#152740;border:1px solid var(--border);color:var(--text);padding:9px 13px;border-radius:10px;max-width:440px;box-shadow:0 12px 32px rgba(0,12,30,.45)}
+#toast div.err{border-color:var(--red);color:#FFD9DC}
+
+/* Khung cấu hình thu gọn được – bảng tính chiếm phần lớn màn hình */
+details.cfg{background:var(--glass);border:1px solid var(--border);border-radius:var(--radius);padding:0 8px}
+details.cfg>summary{cursor:pointer;padding:7px 4px;color:var(--text);list-style:none;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+details.cfg>summary::-webkit-details-marker{display:none}
+details.cfg>summary::before{content:"▸";color:var(--primary);font-weight:700}
+details.cfg[open]>summary::before{content:"▾"}
+details.cfg #q-cfg-sum{color:var(--muted);font-size:12.5px}
+details.cfg .bar{background:transparent;border:0;border-top:1px solid var(--grid-line);border-radius:0;padding:7px 2px}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--border)}
+.badge.ok{color:var(--green);border-color:rgba(38,217,145,.5)}
+.badge.wait{color:var(--orange);border-color:rgba(255,181,71,.55)}
+.badge.bad{color:var(--red);border-color:rgba(244,93,103,.6)}
+button:disabled{opacity:.45;cursor:not-allowed}
+#q-grid,#po-grid{min-height:70vh}
+body.embed #q-grid,body.embed #po-grid{min-height:72vh}
+.tabulator-cell img.thumb{height:34px;max-width:60px;object-fit:contain;border-radius:4px;background:#fff}
+.tabulator-row .tabulator-cell.drag{cursor:grab;color:var(--muted);text-align:center}
+.bulk{display:inline-flex;gap:4px;align-items:center}
+.bulk input{border:1px solid var(--border);border-radius:8px;padding:4px 8px;background:var(--bg2);color:var(--text);font:inherit;font-size:13px}
+#dlg-buyopt{width:min(1200px,96vw)}
+#buyopt-grid{height:440px;border:1px solid var(--grid-line);border-radius:8px;overflow:hidden}
+.hint{color:var(--muted);font-size:12.5px;margin:0 0 8px}
+#dlg-info{width:min(1300px,96vw)}
+.tblwrap{max-height:60vh;overflow:auto}
+.tbl{border-collapse:collapse;width:100%;font-size:12.5px}
+.tbl th,.tbl td{border:1px solid var(--grid-line);padding:4px 7px;white-space:nowrap}
+.tbl th{background:var(--grid-head);color:var(--muted);position:sticky;top:0}
+.tbl td.n{text-align:right;font-variant-numeric:tabular-nums}
+/* Gate 1: menu ⋯, thanh theo ngữ cảnh, chip khớp kho */
+.menu{position:relative}
+.menu-btn{font-weight:700;letter-spacing:1px;padding:5px 11px}
+.menu-pop{display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:50;min-width:210px;background:#101E30;border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 12px 32px rgba(0,12,30,.5);flex-direction:column;gap:4px}
+.menu.open .menu-pop{display:flex}
+.menu-pop button{text-align:left;background:transparent;border-color:transparent}
+.menu-pop button:hover{background:var(--bg2);border-color:var(--border)}
+.menu-pop hr{border:0;border-top:1px solid var(--grid-line);margin:3px 0;width:100%}
+.bar.ctx{border-color:var(--primary);background:rgba(47,155,255,.10);animation:slidein .18s ease-out}
+@keyframes slidein{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.chip{border-radius:999px;padding:3px 11px;font-size:12.5px;border-color:var(--border)}
+.chip.wait{color:var(--orange);border-color:rgba(255,181,71,.55)}
+.tabulator-cell.selcol{text-align:center;cursor:pointer}
+.menu-pop label.chk{display:flex;gap:6px;align-items:center;padding:5px 10px;color:var(--text);font-size:13px}
+#po-ncc-out .ncc{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--glass);border:1px solid var(--border);border-radius:10px;padding:6px 10px;margin-bottom:6px}
+#po-ncc-out pre{width:100%;max-height:140px;overflow:auto;background:#0D1B2E;border:1px solid var(--grid-line);border-radius:8px;padding:6px;margin:0;font-size:12px;white-space:pre-wrap}
+
+/* ===== 29/11 Khung khép kín + Header 38px + Ribbon 34px + Popover nổi (bảng màu tối gốc) ===== */
+.page{padding:0 2px 2px;gap:0}
+body.embed .page{padding:0}
+.shell{position:relative;width:100%;height:calc(100vh - 42px);display:flex;flex-direction:column;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg)}
+body.embed .shell{height:calc(100vh - 2px)}
+.shell .hdr{display:flex;align-items:center;gap:8px;height:38px;min-height:38px;padding:0 8px;background:#101E30;border-bottom:1px solid var(--border);white-space:nowrap;overflow:visible}
+.shell .hdr label{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:12.5px}
+.shell .hdr input,.shell .hdr select{border:1px solid var(--border);border-radius:6px;padding:3px 6px;font:inherit;font-size:12.5px;color:var(--text);background:var(--bg2);height:26px}
+.shell .hdr button{height:28px;padding:0 10px;font-size:12.5px}
+.shell .hdr button.mini{height:26px;padding:0 6px;margin-left:2px}
+.shell .ribbon{position:relative;display:flex;align-items:center;gap:6px;height:34px;min-height:34px;padding:0 8px;background:#0D1B2E;border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap}
+.shell .ribbon .sum{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.shell .ribbon:has(.ctx:not([hidden])) .sum{display:none}
+.shell .ribbon .ctx{display:flex;align-items:center;gap:6px;color:var(--text)}
+.shell .ribbon .ctx[hidden]{display:none}
+.shell .ribbon .ctx b{color:var(--link)}
+.shell .ribbon button{height:24px;padding:0 9px;font-size:12px;border-radius:6px}
+.shell .ribbon .rb{background:transparent}
+.shell .ribbon .rb.on{border-color:var(--primary);color:#fff;background:rgba(47,155,255,.15)}
+.shell .ribbon .bulk{gap:4px;color:var(--muted)}
+.shell .ribbon .bulk input{height:24px;padding:1px 6px;font-size:12px}
+.shell .grid{flex:1;width:100%;margin:0;min-height:0;border:0;border-radius:0}
+.shell #q-grid,.shell #po-grid{min-height:0}
+.shell .summary{border:0;border-top:1px solid var(--border);border-radius:0;background:#101E30;padding:4px 10px;gap:4px 22px}
+.shell .summary b{font-size:14px}
+.shell .warns{padding:0 10px;max-height:44px;overflow:auto}
+.shell .warns:empty{display:none}
+.shell .tabulator{border:0;border-radius:0}
+.pop{position:absolute;z-index:9999;right:8px;top:74px;background:#101E30;border:1px solid var(--primary);border-radius:8px;box-shadow:0 12px 28px rgba(0,0,0,.65);padding:12px;min-width:320px;max-width:min(760px,96%)}
+.pop[hidden]{display:none}
+.pop-h{font-weight:600;margin-bottom:10px;color:var(--text)}
+.pop label{display:flex;flex-direction:column;gap:3px;color:var(--muted);font-size:12px}
+.pop input:not([type=checkbox]),.pop select{border:1px solid var(--border);border-radius:6px;padding:4px 7px;font:inherit;font-size:13px;color:var(--text);background:var(--bg2)}
+.pop .grid3{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:8px 12px}
+.pop .grid3 input{text-align:right}
+.pop .pop-f{display:flex;justify-content:flex-end;margin-top:12px}
+.pop .rows3{display:grid;grid-template-columns:auto minmax(170px,1fr) auto;gap:8px 10px;align-items:center}
+.pop .rows3 label{flex-direction:row}
+.pop .cols2{display:grid;grid-template-columns:1fr 1fr;gap:6px 26px}
+.pop .cols2 label{flex-direction:row;align-items:center;gap:7px;padding:3px 0;color:var(--text);font-size:13px}
+.pop .cols2 .sub{color:var(--muted);font-size:12px;margin-bottom:4px;text-transform:uppercase;letter-spacing:.4px}
+.shell .split{height:100%;gap:0}
+.shell .po-list{width:320px;padding:6px;gap:6px;border-right:1px solid var(--border);background:#0D1B2E}
+.shell .po-main{gap:0;position:relative}
+.shell #po-ncc-out:empty{display:none}
+.shell #po-ncc-out{padding:6px 8px 0;max-height:40vh;overflow:auto}
+.shell .hdr .hl{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;overflow:hidden}
+.shell .hdr .hl label{flex:0 1 auto;min-width:0}
+.shell .hdr .hl input,.shell .hdr .hl select{min-width:60px;width:auto;flex:0 1 auto}
+.shell .hdr .hl #q-customer{width:130px}.shell .hdr .hl #q-no{width:150px}.shell .hdr .hl #q-date{width:128px}
+.shell .hdr .hr{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.shell .ribbon .sum{flex:0 1 auto;min-width:0}
+.shell .ribbon .rb{flex:0 0 auto}
+
+/* ===== 29/11 v3 Tab Quản lý PO: LIST_VIEW toàn màn hình ⇄ DETAIL_VIEW · xổ sub-tab · ngăn kéo phải · xoá PO an toàn (bảng màu tối gốc) ===== */
+.shell .view{display:flex;flex-direction:column;flex:1;min-height:0;width:100%}
+.shell .view[hidden]{display:none!important}
+.muted{color:var(--muted)}
+.pos{color:var(--green)}
+.neg{color:var(--red)}
+.shell .hdr .search{width:300px;max-width:32vw;height:28px}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:var(--btn-radius);overflow:hidden}
+.shell .hdr .seg button{border:0;border-radius:0;height:28px;background:transparent;color:var(--muted);border-right:1px solid var(--border)}
+.shell .hdr .seg button:last-child{border-right:0}
+.shell .hdr .seg button.on{background:rgba(47,155,255,.18);color:var(--text);font-weight:600}
+.seg i{font-style:normal;font-size:11px;color:var(--muted);margin-left:2px}
+#po-list-sum{font-size:12px;margin-left:4px}
+#po-reg{flex:1;min-height:0}
+#po-reg .tabulator-row{min-height:34px}
+#po-reg .tabulator-row .tabulator-cell{padding:7px 8px;white-space:nowrap;overflow:hidden;text-overflow:clip}
+#po-reg .tabulator-cell.xcol{cursor:pointer;color:var(--primary);font-size:12px;user-select:none}
+#po-reg .tabulator-cell.xcol:hover{background:rgba(47,155,255,.15)}
+.po-link{color:var(--primary);font-weight:600;text-decoration:none;cursor:pointer}
+.po-link:hover{text-decoration:underline;color:var(--link)}
+.stage{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid;color:#fff;font-size:12px;font-weight:600;white-space:nowrap}
+button.mini-edit{height:24px;padding:0 12px;font-size:12px;border-radius:6px;border-color:var(--primary);color:var(--text);background:rgba(47,155,255,.12)}
+button.mini-edit:hover{background:var(--primary);color:#fff}
+.po-sub{width:100%;flex-basis:100%;background:#0D1B2E;border-top:1px solid var(--border);border-left:3px solid var(--primary);padding:6px 10px 10px 46px;cursor:default;white-space:normal}
+#po-reg .tabulator-row{flex-wrap:wrap}
+.subtabs{display:flex;gap:4px;margin-bottom:8px;border-bottom:1px solid var(--grid-line)}
+.subtabs button{border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;background:transparent;color:var(--muted);height:28px;padding:0 12px;font-size:12.5px}
+.subtabs button.on{color:var(--text);border-bottom-color:var(--primary);background:rgba(47,155,255,.10);font-weight:600}
+.subpane{font-size:12.5px}
+.subpane .tblwrap,.drawer-b .tblwrap{max-height:300px;margin-bottom:8px}
+.sub-h{color:var(--muted);font-size:12px;margin:6px 0 4px;text-transform:uppercase;letter-spacing:.3px}
+.kvgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px 14px;margin-bottom:6px}
+.kv{display:flex;flex-direction:column;background:var(--bg2);border:1px solid var(--grid-line);border-radius:8px;padding:5px 9px;min-width:0}
+.kv small{color:var(--muted);font-size:11.5px}
+.kv b{font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.files{display:flex;flex-wrap:wrap;gap:6px}
+.files button{height:26px;font-size:12px}
+.tbl tfoot td{background:var(--grid-head)}
+/* DETAIL_VIEW */
+.shell .hdr .ttl{font-size:14px;font-weight:600;margin-left:6px}
+.po-sumbox{display:grid;grid-template-columns:1.5fr 1fr;gap:0 18px;padding:6px 12px;background:#0D1B2E;border-bottom:1px solid var(--border)}
+.po-sumbox dl{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;margin:0;min-width:0}
+.po-sumbox dd+dt{margin-left:16px}
+.po-sumbox dt{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.po-sumbox dd{margin:0;font-weight:600;font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#po-detailview .pop{top:118px}
+#po-grid .tabulator-row.row-active{box-shadow:inset 0 0 0 1px #38BDF8,0 0 0 1px #38BDF8;z-index:2;position:relative}
+#po-grid .tabulator-row.row-active .tabulator-cell{border-top:1px solid #38BDF8;border-bottom:1px solid #38BDF8}
+.menu-pop button.danger{color:var(--red);font-weight:600}
+.menu-pop button.danger:hover{background:rgba(244,93,103,.14);border-color:var(--red);color:#FFD9DC}
+/* Ngăn kéo phải 45% */
+.drawer-mask{position:absolute;inset:0;background:rgba(3,10,20,.55);z-index:60}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:45%;min-width:420px;max-width:100%;background:#101E30;border-left:1px solid var(--primary);
+  box-shadow:-18px 0 40px rgba(0,0,0,.55);z-index:61;display:flex;flex-direction:column;transform:translateX(105%);transition:transform .22s ease-out;visibility:hidden}
+.drawer.open{transform:none;visibility:visible}
+.drawer-h{display:flex;align-items:center;gap:8px;height:42px;min-height:42px;padding:0 10px;border-bottom:1px solid var(--border);background:#0D1B2E;white-space:nowrap;overflow:hidden}
+.drawer-h b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.drawer-h .grow{display:none}
+.drawer-h button{flex:0 0 auto}
+.drawer-h button{height:28px}
+.drawer-b{flex:1;overflow:auto;padding:10px 12px;font-size:12.5px}
+.drawer-b h4{margin:14px 0 6px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--grid-line);padding-bottom:4px}
+.pdfrow{display:flex;align-items:center;gap:8px;margin:3px 0}
+.pdfrow a{color:var(--link)}
+iframe.pdf{width:100%;height:60vh;border:1px solid var(--border);border-radius:8px;background:var(--bg);margin-top:6px}
+/* Hộp xác nhận xoá */
+dialog.danger-dlg{width:min(560px,94vw);border-color:var(--red)}
+dialog.danger-dlg h3{color:#FFD9DC}
+.podel-what{font-size:14px;margin:4px 0 8px}
+dialog.danger-dlg code{background:var(--bg2);border-radius:4px;padding:0 4px;font-size:12px}
+dialog.danger-dlg menu{gap:8px}
+button.danger-fill{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+button.danger-fill:hover{filter:brightness(1.08);color:#fff;border-color:var(--red)}
+
+/* 30/11 Chống ghi đè: cảnh báo 409 (bảng màu tối gốc) */
+#occ-banner{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:120;display:flex;gap:10px;align-items:center;width:min(760px,calc(100% - 28px));box-sizing:border-box;
+  background:#152740;border:1px solid var(--red,#FF5A65);border-radius:12px;padding:10px 14px;color:#EAF2FB;box-shadow:0 12px 32px rgba(0,12,30,.55)}
+#occ-banner[hidden]{display:none}
+#occ-banner .occ-msg{flex:1;line-height:1.45}
+#occ-banner .occ-msg span{color:#FFD9DC}
+#occ-banner small{color:#9FB4CC}
+#occ-banner button{border-radius:10px;white-space:nowrap}
+
+/* 30/11 Quản lý PO: 3 màn danh sách (PO khách · PO NCC · Hoàn tất & Lưu trữ) – màu gốc */
+#po-ncc-reg,#po-del-reg{flex:1;min-height:0}
+#po-ncc-reg .tabulator-row .tabulator-cell,#po-del-reg .tabulator-row .tabulator-cell{padding:7px 8px;white-space:nowrap;overflow:hidden}
+.po-note{padding:4px 10px;font-size:12px;border-bottom:1px solid var(--border);background:#101E30}
+.shell .hdr select#po-ncc-state{height:28px;max-width:220px}
+#dlg-multipo .tblwrap{max-height:55vh}
+
+/* 01/12: khung nổi ghi đủ nội dung ô khi chữ dài hơn ô (app.js fieldFullTextPopup) – màu tối gốc */
+.fulltext-pop{position:fixed;z-index:100000;background:#152740;color:#EAF2FB;border:1px solid #2F9BFF;border-radius:10px;
+  padding:7px 10px;font:500 13px/1.45 Inter,system-ui,sans-serif;white-space:pre-wrap;word-break:break-word;
+  box-shadow:0 8px 24px rgba(0,0,0,.45);pointer-events:none;max-height:40vh;overflow:hidden}
+.fulltext-pop[hidden]{display:none}
+
+/* Báo giá · OLED/Dark Navy. Các tab khác tiếp tục dùng quy tắc chung. */
+#tab-quote {
+  height: calc(100dvh - 42px);
+}
+body.embed #tab-quote {
+  height: 100dvh;
+}
+#tab-quote .shell {
+  height: 100%;
+  border-radius: 0;
+}
+#tab-quote .hdr {
+  background: #070F1B;
+}
+#tab-quote .hdr .hl {
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+#tab-quote .hdr .hl label {
+  flex: none;
+}
+#tab-quote .quote-tools,
+#tab-quote .quote-apply {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--grid-head);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+#tab-quote .quote-tools button,
+#tab-quote .quote-apply button {
+  flex: none;
+  min-height: 27px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+#tab-quote .quote-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 4px;
+}
+#tab-quote .quote-apply {
+  align-items: flex-end;
+}
+#tab-quote .quote-apply-title {
+  align-self: center;
+  color: var(--link);
+  font-weight: 600;
+}
+#tab-quote .quote-apply .grid3 {
+  display: flex;
+  align-items: end;
+  gap: 6px;
+}
+#tab-quote .quote-apply label {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+#tab-quote .quote-apply :is(input, select),
+#tab-quote .hdr :is(input, select) {
+  border: 1px solid #718BA8;
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--bg2);
+}
+#tab-quote .quote-apply :is(input, select) {
+  width: 100%;
+  min-width: 48px;
+  max-width: 108px;
+  height: 26px;
+  padding: 2px 5px;
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#tab-quote .quote-apply input {
+  width: 64px;
+  text-align: right;
+}
+#tab-quote .ribbon {
+  flex: none;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+#tab-quote .pop {
+  top: 76px;
+}
+#tab-quote :is(button.primary, .tabulator-range-selected.tabulator-range-row-header),
+#tab-quote .tabulator-edit-list .tabulator-edit-list-item:is(.active,:hover) {
+  color: var(--bg);
+}
+#tab-quote button.primary:hover {
+  filter: none;
+  box-shadow: inset 0 0 0 1px var(--bg);
+}
+#tab-quote #q-del {
+  color: var(--bg);
+  background: var(--red);
+  border-color: var(--red);
+}
+#tab-quote :is(button, input, select):focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+#q-grid .tabulator-row {
+  min-height: 32px;
+  border-bottom: 1px solid var(--grid-line);
+}
+#q-grid .tabulator-row .tabulator-cell {
+  min-height: 31px;
+  padding-block: 6px;
+}
+#q-grid .tabulator-row.tabulator-row-even {
+  background: #0C192A;
+}
+#q-grid .tabulator-header .tabulator-col {
+  border-right-color: var(--border);
+}
+#q-grid .tabulator-cell img.thumb {
+  background: var(--bg2);
+}
+
+#tab-quote .quote-grid-help {
+  color: var(--muted);
+  font-size: 11px;
+}

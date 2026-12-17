@@ -851,6 +851,9 @@ def render(
                 st.session_state["_repair_new_close"] = True
                 rerun_local(st)
 
+    from erp_web_grid_embed import render as render_web_grid   # LOCAL SERVER: Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc
+    if render_web_grid(st, 'repair', 'repair'):
+        return
     state = st.session_state
     previous = state.setdefault("repair_view_mode", "hub")
     if state.pop("_repair_list_next", False):

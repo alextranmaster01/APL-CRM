@@ -101,6 +101,9 @@ def render(
     # báo giá / PO / tracking và sổ mã kín. Mỗi tab còn có nút Reset riêng.
     # 17/11: Reset toàn bộ Master data nằm trong nút 🗑 Reset data dùng chung (cuối menu trái), chọn tab 'Master data'.
     # 22/11 anh Alex: gộp IMPORT MISA / TEMPLATE / IMPORT DATA vào 1 tab "IMPORT" (tab con) – nội dung + key bên trong giữ nguyên.
+    from erp_web_grid_embed import render as render_web_grid   # LOCAL SERVER: Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc
+    if render_web_grid(st, "master", "master"):
+        return
     mode = st.session_state.setdefault("master_view_mode", "hub")
     from t6_ui import t6_head, t6_box
     _md_set = lambda m: panel_cb("master_view_mode", m)
