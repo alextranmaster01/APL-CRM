@@ -8,6 +8,9 @@
   :root { --bg:#0A1626; --bg2:#152740; --head:#101E30; --line:#1E3352; --border:#284466; --text:#EAF2FB; --muted:#8FA6C1; --primary:#2F9BFF; --link:#8FD0FF; --green:#26D991; --red:#F45D67; --orange:#FFB547; }
   html, body { margin:0; padding:0; background:transparent; color:var(--text); font:13px/1.35 Inter, "Segoe UI", system-ui, sans-serif; overflow:hidden; }
   #bar { display:flex; align-items:center; gap:10px; height:32px; padding:0 4px 4px; box-sizing:border-box; white-space:nowrap; }
+  #quoteView[hidden] { display:none; }
+  #quoteView { display:flex; flex:0 0 auto; gap:3px; }
+  #quoteView button { padding:3px 7px; }
   #ref:empty { visibility:hidden; }
   #ref { flex:0 0 auto; max-width:200px; overflow:hidden; text-overflow:ellipsis; color:var(--muted); font-size:12px; padding:3px 8px; border:1px solid var(--line); border-radius:7px; background:var(--head); }
   #fx { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; font-family:Consolas, "IBM Plex Mono", monospace; font-size:12.5px; color:var(--text); }
@@ -58,6 +61,11 @@
 </head>
 <body>
 <div id="bar" role="toolbar" aria-label="Thanh ô đang chọn">
+  <div id="quoteView" role="group" aria-label="Chế độ xem" hidden>
+    <button class="pb" type="button" value="Gọn" aria-pressed="false">Gọn</button>
+    <button class="pb" type="button" value="Chi phí" aria-pressed="false">Chi phí</button>
+    <button class="pb" type="button" value="Đủ cột" aria-pressed="false">Đủ cột</button>
+  </div>
   <span id="ref" title="Cột / dòng đang chọn"></span>
   <span id="fx" title="Nội dung ô (công thức nếu có)"></span>
   <span id="msg" role="status" aria-live="polite"></span>
@@ -104,10 +112,32 @@ function delta() {
   for (const r of Object.keys(edited)) er[String(r)] = edited[r];
   return { edited_rows: er, added_rows: added, deleted_rows: [] };
 }
-function post() {
+function post(viewMode) {
   const d = delta();
-  send("streamlit:setComponentValue", { value: { widget, seq, delta: d }, dataType: "json" });
+  if (viewMode) ++seq;
+  const value = { widget, seq, delta: d };
+  if (viewMode) value.quote_view = viewMode;
   saveDraft(d); saveLog();
+  send("streamlit:setComponentValue", { value, dataType: "json" });
+}
+
+let switchingView = false;
+function requestQuoteView(mode) {
+  if (!args.quote_view || mode === args.quote_view || !["Gọn", "Chi phí", "Đủ cột"].includes(mode)) return;
+  if (grid.editor?.composing) { flash("Hoàn tất ký tự đang gõ trước khi đổi chế độ."); return; }
+  // Same iframe and one message: the server applies the edit to the old
+  // grid columns before changing the view. No parent/iframe click race.
+  switchingView = true;
+  try {
+    if (grid.editor && grid.commitEdit() === false) return;
+  } finally {
+    switchingView = false;
+  }
+  post(mode);
+}
+for (const button of $("quoteView").querySelectorAll("button")) {
+  button.addEventListener("mousedown", event => { if (grid?.editor) event.preventDefault(); });
+  button.addEventListener("click", () => requestQuoteView(button.value));
 }
 /* Nháp trên trình duyệt: cùng khoá / định dạng với crm_quote_browser (khôi phục khi tải lại trang, xoá khi server đã lưu). */
 function saveDraft(d) {
@@ -188,7 +218,7 @@ function onImage(r) {
 function build() {
   grid = new SpeedGrid($("grid"), {
     rowHeight: Number(args.row_height) || 32, headerHeight: 36, wrap: true, dynamic: !!args.dynamic, columns: args.columns, rows: [],
-    onChange: done => { done.forEach(d => record(d.r, d.key, d.v)); post(); fitGrid(); },
+    onChange: done => { done.forEach(d => record(d.r, d.key, d.v)); if (!switchingView) post(); fitGrid(); },
     onSelect, onStatus: flash, onImage,
   });
   /* Xoá / nhân bản / đổi thứ tự dòng: dùng thanh chọn dòng sẵn có của app (đúng hàm cũ _q_del / _q_copy / move_rows). */
@@ -245,6 +275,9 @@ window.addEventListener("message", ev => {
     if (ls !== liveSig) { liveSig = ls; giveIds(); grid.setLive(args.live || {}); if (info && !$("insp").hidden) drawInsp(info.r, info.c, grid.rows[info.r]); }
   }
   if (args.note) flash(args.note);
+  $("quoteView").hidden = !args.quote_view;
+  for (const button of $("quoteView").querySelectorAll("button"))
+    button.setAttribute("aria-pressed", String(button.value === args.quote_view));
   $("bar").style.paddingLeft = (Number(args.bar_pad) || 4) + "px";   /* FOCUS: chừa chỗ cho nút Gọn / Chi phí / Đủ cột của trang */
   fitGrid();
   $("bFin").hidden = !(args.fin && args.fin.all);
