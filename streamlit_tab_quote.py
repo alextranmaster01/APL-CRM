@@ -724,9 +724,6 @@ def _render():
 .st-key-q_focus_srccap { display: none !important; }
 .st-key-q_focus_actions .st-key-q_btn_save { order: 1; } .st-key-q_focus_actions .st-key-q_btn_export { order: 2; }
 [data-testid="stMainBlockContainer"]:has(.st-key-q_focus_top) [data-testid="stAlert"] > div { padding: 6px 12px !important; min-height: 0 !important; }
-/* Gọn / Chi phí / Đủ cột: đè lên phần trái thanh fx của lưới (lưới chừa 250px bên trái thanh) */
-.st-key-q_focus_view { position: relative; z-index: 5; height: 32px; margin-bottom: calc(-32px - 1rem) !important; }
-.st-key-q_focus_view [data-testid="stButtonGroup"] button { min-height: 28px !important; height: 28px !important; padding: 0 12px !important; font-size: 12.5px !important; }
 .st-key-q_cost_legacy { display: none !important; }
 .st-key-q_sync_status { margin-top: -6px !important; } .st-key-q_sync_status p { font-size: 11.5px !important; text-align: right; opacity: .65; margin: 0; }
 /* Review = 1 màn hình: ẩn vùng soạn + nút soạn; chỉ còn ← · tên · Quay lại sửa (Esc) · Lưu · Xuất */
@@ -2067,8 +2064,6 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     # Chế độ xem Gọn / Chi phí / Đủ cột = 2 công tắc cũ (Đủ cột, Sửa chi phí từng dòng) gộp 1 nút chọn.
     _q_view_modes = {"Gọn": (False, False), "Chi phí": (False, True), "Đủ cột": (True, True)}
     st.session_state.setdefault("q_line_costs", False)
-    def _q_set_view():
-        st.session_state["q_full_cols"], st.session_state["q_line_costs"] = _q_view_modes.get(st.session_state.get("q_view_mode") or "Gọn", (False, False))
     st.session_state["q_view_mode"] = ("Đủ cột" if st.session_state.get("q_full_cols")
                                        else "Chi phí" if st.session_state.get("q_line_costs") else "Gọn")
     q_input_source = _q_top_src.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
@@ -3080,6 +3075,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             have = set(st.session_state.quote_df["__row_id"].astype(str)) if "__row_id" in st.session_state.quote_df else set()
             ids = {str(p): sha256(f"{grid_widget}:{p}".encode()).hexdigest()[:32] for p in [*blank, *range(len(grid_base), len(grid_base) + n_add)]}
             st.session_state["_quote_speed_prev"] = {"widget": grid_widget, "ids": {p: rid for p, rid in ids.items() if rid in have}}
+            mode = value.get("quote_view")
+            if isinstance(mode, str) and mode in _q_view_modes and mode != st.session_state.get("q_view_mode"):
+                # Apply delta using the old grid before rebuilding visible columns.
+                st.session_state["q_full_cols"], st.session_state["q_line_costs"] = _q_view_modes[mode]
+                st.session_state["_quote_grid_refresh"] = True
 
         def speed_live():
             """Ô tự tính (Thành tiền, Lãi, GAP...) mới nhất từ quote_df, định dạng y như df_display – để lưới hiện ngay sau mỗi lần gõ."""
@@ -3162,7 +3162,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             _finance = {"cit": grid_params.get("cit", CIT_DEFAULT), "nondeduct": draft_fields["nondeduct"],
                         "cit_on_sales": grid_params.get("cit_on_sales", False), "cit_on_profit": grid_params.get("cit_on_profit", False)}
             speed = _typed_editor(_wrap_rows(speed_editor(
-                speed_key, grid_widget, on_speed_change, ack=st.session_state.get("_quote_speed_ack"), live=live, pos_ids=live_ids, fx=live_fx, prev=st.session_state.get("_quote_speed_prev"), bar_pad=262,
+                speed_key, grid_widget, on_speed_change, ack=st.session_state.get("_quote_speed_ack"), live=live, pos_ids=live_ids, fx=live_fx, prev=st.session_state.get("_quote_speed_prev"), quote_view=st.session_state["q_view_mode"],
                 fin=quote_fin_panel(st.session_state.quote_df, grid_config, grid_params, _finance),
                 scope=draft_scope, editor={"widget": grid_widget, "writer": draft_writer, "draft": grid_draft_key,
                                            "revision": draft_queue.revisions.get(grid_draft_key), "payload": quote_draft_payload(),
@@ -3184,10 +3184,6 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
 
         save_quote_draft()
         if not needs_page_refresh: st.session_state.pop("_quote_grid_refresh", None)   # lượt vẽ cả trang: đã mới, khỏi chạy lại
-        # FOCUS: Gọn / Chi phí / Đủ cột nằm cùng hàng thanh fx của lưới (CSS kéo đè lên phần trái thanh fx)
-        st.container(key="q_focus_view", width="content").segmented_control(
-            "Chế độ xem", list(_q_view_modes), key="q_view_mode", on_change=_q_set_view, label_visibility="collapsed",
-            help="Gọn: cột chính · Chi phí: thêm cột chi phí từng dòng (sửa được) · Đủ cột: đủ cột theo mẫu Profit")
         render_quote_grid()
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
