@@ -102,6 +102,9 @@ def render(
     vn_now,
     workflow_focus_selection,
 ):
+    from erp_web_grid_embed import render as render_web_grid   # LOCAL SERVER: Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc
+    if render_web_grid(st, 'tracking', 'tracking'):
+        return
     state = st.session_state
     state.setdefault("tracking_view_mode", "hub")
     focus = state.get("_workflow_focus") or one_job()

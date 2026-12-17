@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APL ERP · Web Grid</title>
+<link rel="stylesheet" href="../vendor/tabulator.min.css">
+<link rel="stylesheet" href="../style.css">
+<style>
+html,body,.shell{height:100%;margin:0;background:#0F172A}
+.shell{box-sizing:border-box;display:flex;flex-direction:column;min-height:0;border:1px solid #334155}
+.shell .hdr,.shell .ribbon{background:#1E293B;border-color:#334155;padding:8px;display:flex;gap:8px;align-items:center}
+#title{margin-right:auto}#grid{flex:1;min-height:0}#filter{max-width:18rem}
+#conflict{padding:8px}#notice{margin:0;padding:0 8px}
+dialog{color:inherit;background:#1E293B;border:1px solid #334155;border-radius:12px;max-width:min(95vw,810px);max-height:85vh}
+dialog::backdrop{background:#0009}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}
+.fields label{display:grid;gap:4px}dialog footer{display:flex;gap:8px;justify-content:end;margin-top:12px}
+[hidden]{display:none!important}
+</style>
+<script defer src="../vendor/tabulator.min.js"></script>
+<script defer src="grid.js"></script>
+</head>
+<body>
+<main class="shell">
+  <header class="hdr">
+    <strong id="title"></strong>
+    <button class="primary" id="primary" hidden></button>
+    <button id="refresh">Tải lại</button>
+    <div class="menu"><button class="menu-btn" id="actions" aria-label="Thao tác khác" aria-expanded="false">⋯</button><div class="menu-pop" id="tools"></div></div>
+  </header>
+  <nav class="ribbon"><input id="filter" type="search" placeholder="Tìm trong bảng" aria-label="Tìm trong bảng"><select id="view" aria-label="Màn hình"></select></nav>
+  <div id="conflict" class="occ-msg" hidden><span id="conflict-text"></span> <button id="reload-row">Tải lại dòng mới nhất</button></div>
+  <p id="notice" role="status"></p>
+  <div id="grid"></div>
+</main>
+<dialog id="editor"><form id="edit-form"><div id="fields" class="fields"></div><footer><button type="button" id="cancel">Hủy</button><button class="primary">Lưu phiếu</button></footer></form></dialog>
+<dialog id="excel"><form id="excel-form">
+  <label>Tệp Excel <input id="excel-file" type="file" accept=".xlsx"></label>
+  <p id="excel-notice" role="status"></p>
+  <div id="excel-preview"></div>
+  <footer><button id="excel-cancel" type="button">Hủy</button>
+    <button id="excel-read" type="button">Xem trước</button>
+    <button id="excel-save" class="primary" disabled>Lưu toàn bộ</button></footer>
+</form></dialog>
+<dialog id="ocr"><form id="ocr-form">
+  <label>Ảnh Carry Out <input id="ocr-files" type="file" multiple accept="image/png,image/jpeg,image/webp"></label>
+  <label>Ngày nhận <input id="ocr-day" type="date" required></label>
+  <p id="ocr-notice" role="status"></p>
+  <div id="ocr-preview"></div>
+  <label><input id="ocr-reviewed" type="checkbox" required> Đã đối chiếu từng dòng với chứng từ gốc</label>
+  <footer><button id="ocr-cancel" type="button">Hủy</button><button id="ocr-read" type="button">Đọc ảnh</button>
+    <button id="ocr-save" class="primary" disabled>Lưu toàn bộ phiếu</button></footer>
+</form></dialog>
+<dialog id="delivery"><form id="delivery-form">
+  <div class="fields">
+    <label>Khách hàng<input id="delivery-customer" required></label>
+    <label>Ngày giao<input id="delivery-day" type="date" required></label>
+    <label>Số biên bản đã ký<input id="delivery-proof" placeholder="GH-…" required></label>
+  </div>
+  <p id="delivery-notice" role="status"></p>
+  <div id="delivery-lines"></div>
+  <label><input id="delivery-qc" type="checkbox"> Đã kiểm tra và xác nhận giao dù QC chưa đạt</label>
+  <label><input id="delivery-urgent" type="checkbox"> Giao gấp</label>
+  <footer><button id="delivery-cancel" type="button">Hủy</button><button id="delivery-load" type="button">Tải dòng PO</button>
+    <button id="delivery-save" class="primary" disabled>Xác nhận giao hàng</button></footer>
+</form></dialog>
+<dialog id="dossier"><form id="dossier-form">
+  <strong>Chứng từ dự án</strong><ul id="dossier-links"></ul>
+  <label id="dossier-upload">Ảnh hoặc PDF <input id="dossier-files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp"></label>
+  <p id="dossier-notice" role="status"></p>
+  <footer><button id="dossier-close" type="button">Đóng</button><button id="dossier-save" class="primary">Lưu chứng từ</button></footer>
+</form></dialog>
+<dialog id="shipment"><form id="shipment-form">
+  <div id="shipment-fields" class="fields"></div><p id="shipment-notice" role="status"></p>
+  <div id="shipment-items"></div>
+  <label><input id="shipment-confirm" type="checkbox" required> Xác nhận thông tin kiện và số lượng</label>
+  <footer><button id="shipment-close" type="button">Đóng</button><button class="primary">Lưu kiện</button></footer>
+</form></dialog>
+<dialog id="ecus"><form id="ecus-form">
+  <label>Tờ khai ECUS <input name="file" type="file" accept=".xls,.xlsx" required></label>
+  <pre id="ecus-result" role="status" style="white-space:pre-wrap"></pre>
+  <label>Tổng cước/phí (VND)<input name="freight" type="number" min="0" step="any" value="0"></label>
+  <label>Phân bổ<select name="allocation" id="ecus-allocation"><option value="kg">Theo KG</option><option value="qty">Theo số lượng</option><option value="value">Theo giá trị</option><option value="manual">Tự nhập</option></select></label>
+  <label>Kg ước tính từng dòng (cách nhau bằng dấu chấm phẩy)<input name="weights"></label>
+  <div id="ecus-manual" hidden>
+    <label>Đơn vị tự nhập<select name="manual_unit"><option value="amount">VND</option><option value="percent">%</option></select></label>
+    <label>Phân bổ từng dòng (cách nhau bằng dấu chấm phẩy)<input name="manual_values"></label>
+  </div>
+  <label>PO liên kết (cách nhau bằng dấu chấm phẩy)<input name="pos"></label>
+  <footer><button id="ecus-close" type="button">Đóng</button><button id="ecus-preview">Xem trước</button><button id="ecus-save" type="button" class="primary" disabled>Lưu tờ khai</button></footer>
+</form></dialog>
+<dialog id="ecus-clearance"><form id="ecus-release-form">
+  <strong id="ecus-release-title">Xác nhận thông quan</strong>
+  <label>Ngày thông quan<input id="ecus-release-day" type="date" required></label>
+  <p id="ecus-release-result" role="status"></p>
+  <footer><button type="button" id="ecus-release-close">Đóng</button><button id="ecus-release-reload" type="button" hidden>Tải lại dòng mới nhất</button><button id="ecus-release-save" class="primary" disabled>Lưu thông quan</button></footer>
+</form></dialog>
+<dialog id="hq-price"><form id="hq-price-form">
+  <strong>Giá khai Hải quan</strong>
+  <label>Số PO NCC<input id="hq-price-po" required></label>
+  <label>% lãi<input id="hq-price-profit" type="number" min="0" max="90" step="any" value="5" required></label>
+  <pre id="hq-price-result" role="status" style="white-space:pre-wrap"></pre>
+  <footer><button type="button" id="hq-price-close">Đóng</button><button id="hq-price-preview">Xem trước</button><button type="button" id="hq-price-save" class="primary" disabled>Lưu giá khai</button></footer>
+</form></dialog>
+<dialog id="signed-handover">
+  <strong>Biên bản giao hàng đã ký</strong><p id="signed-result" role="status"></p>
+  <button type="button" id="signed-reload" hidden>Tải lại dòng mới nhất</button>
+  <form id="signed-upload">
+    <label>Ngày giao<input id="signed-day" name="day" type="date" required></label>
+    <button type="button" id="signed-print">Cấp số và lưu bản in PDF</button>
+    <label>Ảnh hoặc PDF đã ký<input name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required></label>
+    <button class="primary">Tải bản ký lên Drive</button>
+  </form>
+  <ul id="signed-files"></ul><footer><button type="button" id="signed-close">Đóng</button></footer>
+</dialog>
+<dialog id="bill-inbox"><strong>Email DHL chờ xử lý</strong>
+<form id="bill-import"><label>Email DHL xuất từ hộp thư<input name="files" type="file" accept=".eml" multiple required></label><button type="submit">Nhập email và tự khớp</button></form>
+<p id="bill-inbox-result" role="status"></p><ul id="bill-inbox-list"></ul>
+<footer><button id="bill-inbox-close" type="button">Đóng</button><button id="bill-sync" type="button" class="primary" disabled>Tự khớp email đã chọn</button><button id="bill-reload" type="button" hidden>Tải lại dòng mới nhất</button></footer></dialog>
+<dialog id="receipt"><form id="receipt-form">
+  <strong>Nhận hàng ngoài kiện</strong><ul id="receipt-items"></ul>
+  <label>Ngày nhận <input id="receipt-date" type="date" required></label>
+  <label>Lý do hoặc cách xử lý phần thiếu <input id="receipt-reason" maxlength="1000"></label>
+  <p id="receipt-notice" role="status"></p>
+  <footer><button type="button" id="receipt-close">Đóng</button><button id="receipt-delivered" formnovalidate disabled>Chuyển sang Đã giao</button><button id="receipt-full" disabled>Xác nhận nhận đủ</button><button id="receipt-save" class="primary" disabled>Lưu SL đã nhận</button></footer>
+</form></dialog>
+</body>
+</html>

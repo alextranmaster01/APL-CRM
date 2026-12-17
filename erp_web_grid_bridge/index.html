@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- Bộ thu vô hình: nhận lệnh từ lưới Web Grid (postMessage {apl_wg:"old", tab}) và báo Streamlit đổi chế độ tại chỗ (không tải lại trang).
+     Giao thức component Streamlit tối thiểu (componentReady / setComponentValue), không cần thư viện ngoài. -->
+<html><head><meta charset="utf-8"></head><body style="margin:0">
+<script>
+  const send = (type, data) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), "*");
+  send("streamlit:componentReady", { apiVersion: 1 });
+  send("streamlit:setFrameHeight", { height: 0 });
+  let n = 0;
+  window.parent.addEventListener("message", ev => {
+    const d = ev.data || {};
+    if (d && d.apl_wg) send("streamlit:setComponentValue", { value: { cmd: d.apl_wg, tab: d.tab || "", destination: d.destination || "", n: ++n, t: Date.now() }, dataType: "json" });
+  });
+</script>
+</body></html>
