@@ -77,7 +77,7 @@ def grid_rows(data, keys):
     return [{k: cell(v) for k, v in zip(keys, vals)} for vals in zip(*lists)] if keys else []
 
 
-def speed_editor(component_key, widget, on_change, *, ack=None, live=None, pos_ids=None, fx=None, prev=None, scope=None, editor=None, note=None, bar_pad=None, fin=None):
+def speed_editor(component_key, widget, on_change, *, ack=None, live=None, pos_ids=None, fx=None, prev=None, scope=None, editor=None, note=None, bar_pad=None, fin=None, quote_view=None):
     """Hàm thay st.data_editor (đặt vào _typed_editor(_wrap_rows(...)) như bản gốc để giữ nguyên dải chi phí, Tài chính,
     độ rộng, ghim cột, ô chọn trống " ", xem đủ nội dung dòng)."""
 
@@ -88,7 +88,7 @@ def speed_editor(component_key, widget, on_change, *, ack=None, live=None, pos_i
         max_h = max(int(height or 420), 640)   # chữ dài tự xuống dòng: lưới được cao thêm tới mức này
         height = min(int(height or 420), fit)
         _component(rows=grid_rows(data, [c["key"] for c in cols]), columns=cols, widget=widget, ack=ack,
-                   live=live or {}, pos_ids=pos_ids or {}, fx=fx or {}, prev=prev or {}, scope=scope, editor=editor, note=note, bar_pad=bar_pad, fin=fin or {}, dynamic=num_rows == "dynamic",
+                   live=live or {}, pos_ids=pos_ids or {}, fx=fx or {}, prev=prev or {}, scope=scope, editor=editor, note=note, bar_pad=bar_pad, fin=fin or {}, quote_view=quote_view, dynamic=num_rows == "dynamic",
                    height=int(height or 420), max_h=max_h, row_height=32, key=component_key, on_change=on_change, default=None)
         return None
 

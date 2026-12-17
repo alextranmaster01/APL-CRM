@@ -6284,6 +6284,7 @@ def entity_quote_no(entity, typed, today=None):
     if m: return f"{entity}-{m.group(1)}"                          # đổi pháp nhân -> chỉ thay tiền tố
     return f"{entity}-{t}-{(today or _dt.date.today()):%Y%m%d}"
 
+QUOTE_VAT_NAME_HEADERS = {"tenvat", "tenxuatvat", "vatname", "vatitemname"}
 QF_COLS = {          # cột bảng hàng trong form báo giá (đã chuẩn hóa tên, cả bản bỏ phần trong ngoặc)
     "no": ["no", "stt", "item", "itemno", "so"],
     "code": ["itemcode", "code", "mahang"],
@@ -6461,23 +6462,40 @@ def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
             needed = max(needed, (count * size * 1.4 + 8) / row_span)
         ws.row_dimensions[r].height = needed
 
-def xl_insert_col(ws, at, like, from_row=1):
+def xl_insert_col(ws, at, like, from_row=1, *, keep_column_format=False):
     """Chèn 1 cột tại `at` (openpyxl không tự dời ô gộp/ảnh/độ rộng): ô gộp vắt qua thì nới thêm 1 cột, ảnh + độ rộng dời phải,
     cột mới chép định dạng cột `like` (từ dòng from_row)."""
     from copy import copy as _copy
     from openpyxl.utils import get_column_letter as L
     touched = [mr for mr in list(ws.merged_cells.ranges) if mr.max_col >= at]
     for mr in touched: ws.unmerge_cells(str(mr))
-    widths = {c: ws.column_dimensions[L(c)].width for c in range(at, ws.max_column + 1)}
+    if keep_column_format:
+        from openpyxl.utils import column_index_from_string
+        formats = list(ws.column_dimensions.items())
+    else:
+        widths = {c: ws.column_dimensions[L(c)].width for c in range(at, ws.max_column + 1)}
     ws.insert_cols(at)
     for mr in touched:
         if mr.min_col >= at: mr.shift(col_shift=1)
         else: mr.expand(right=1)
         ws.merge_cells(str(mr))
-    for c, w in sorted(widths.items(), reverse=True):
-        if w: ws.column_dimensions[L(c + 1)].width = w
     src = like if like < at else like + 1
-    ws.column_dimensions[L(at)].width = ws.column_dimensions[L(src)].width
+    if keep_column_format:
+        # Shift complete dimension ranges, including hidden/grouped columns.
+        # A group crossing the insertion is split so the new column stays visible.
+        ws.column_dimensions.clear()
+        for key, fmt in formats:
+            lo = fmt.min or column_index_from_string(key)
+            hi = fmt.max or lo
+            spans = [(lo, hi)] if hi < at else [(lo + 1, hi + 1)] if lo >= at else [(lo, at - 1), (at + 1, hi + 1)]
+            for start, stop in spans:
+                shifted = _copy(fmt)
+                shifted.index, shifted.min, shifted.max = L(start), start, stop
+                ws.column_dimensions[shifted.index] = shifted
+    else:
+        for c, w in sorted(widths.items(), reverse=True):
+            if w: ws.column_dimensions[L(c + 1)].width = w
+        ws.column_dimensions[L(at)].width = ws.column_dimensions[L(src)].width
     for r in range(from_row, ws.max_row + 1):
         if ws.cell(r, src).has_style: ws.cell(r, at)._style = _copy(ws.cell(r, src)._style)
     for img in ws._images:
@@ -6539,6 +6557,50 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     from copy import copy as _copy
     from openpyxl.cell.cell import MergedCell
     from openpyxl.utils import get_column_letter as L
+    # Chỉ luồng xuất báo giá khách dùng quy ước ngày thương mại; PO giữ nguyên.
+    quote_leadtime = bool(info.get("quote_leadtime_format"))
+
+    def quote_leadtime_unit(label, sample=None):
+        """Use the label first, then the template's existing example if unlabeled."""
+        for value in (label, sample):
+            text = safe_str(value)
+            days = bool(re.search(r"(?:\b|(?<=\d))(?:days?|ngày|ngay)\b", text, re.I))
+            weeks = bool(re.search(r"(?:\b|(?<=\d))(?:weeks?|wks?|tuần|tuan)\b", text, re.I))
+            if days or weeks:
+                return "days" if days and not weeks else "weeks" if weeks and not days else None
+        return None
+
+
+    def quote_leadtime_for_export(value, unit):
+        """Keep the sales range; convert each week endpoint up to a 5-day mark."""
+        from decimal import Decimal, ROUND_CEILING
+
+        raw = safe_str(value)
+        if not raw or unit != "days":
+            return raw or None
+        number = r"\d{1,6}(?:[.,]\d{1,4})?"
+        days = r"days?|ngày|ngay"
+        weeks = r"weeks?|wks?|tuần|tuan"
+        suffix = rf"(?:{days}|{weeks})"
+        match = re.fullmatch(
+            rf"\s*({number})\s*({suffix})?(?:\s*[-–—~]\s*({number})\s*({suffix})?)?\s*", raw, re.I,
+        )
+        if not match:
+            return raw
+        first, first_unit, second, second_unit = match.groups()
+        units = {quote_leadtime_unit(v) for v in (first_unit, second_unit) if v}
+        if len(units) > 1:
+            return raw
+        endpoints = [Decimal(n.replace(",", ".")) for n in (first, second) if n is not None]
+        if len(endpoints) == 2 and endpoints[0] > endpoints[1]:
+            return raw
+        if units == {"weeks"}:
+            endpoints = [(n * 7 / 5).to_integral_value(rounding=ROUND_CEILING) * 5 for n in endpoints]
+        if len(endpoints) == 2:
+            return "-".join(format(n.normalize(), "f") for n in endpoints)
+        return int(endpoints[0]) if endpoints[0] == endpoints[0].to_integral_value() else float(endpoints[0])
+
+
     wb = load_workbook(io.BytesIO(data))
     want = ENTITY_SHEET.get(entity)
     ws = next((s for s in wb.worksheets if want and any(w in norm_key(s.title) for w in want)), wb.worksheets[0])
@@ -6578,9 +6640,28 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         last = max(topleft(hdr, c)[2] for c in cols.values())
         xl_insert_col(ws, last + 1, last, hdr); cols["note"] = last + 1
         ws.cell(hdr, last + 1).value = "Remark"; ws.column_dimensions[L(last + 1)].width = 24
+    if info.get("include_vat_name"):
+        vat_col = next((cell.column for cell in ws[hdr] if norm_key(cell.value) in QUOTE_VAT_NAME_HEADERS), None)
+        uom_col = cols.get("unit")
+        if uom_col and vat_col != uom_col - 1:
+            old_vat_col = vat_col
+            vat_col = uom_col
+            xl_insert_col(ws, vat_col, uom_col, hdr, keep_column_format=True)
+            cols = {f: c + (c >= vat_col) for f, c in cols.items()}
+            if old_vat_col is not None:
+                ws.cell(hdr, old_vat_col + (old_vat_col >= vat_col)).value = None
+        elif vat_col is None:
+            last = max(topleft(hdr, c)[2] for c in cols.values())
+            vat_col = last + 1
+            xl_insert_col(ws, vat_col, last, hdr)
+        cols["vat_name"] = vat_col
+        ws.cell(hdr, vat_col).value = VAT_NAME_COL
+        ws.column_dimensions[L(vat_col)].width = 24
     last_col = max(max(cols.values()), max((topleft(hdr, c)[2] for c in cols.values()), default=1))
     start = hdr + 1
     if start <= ws.max_row and any(norm_key(ws.cell(start, c).value) in ("moq2", "moq") for c in range(1, last_col + 1)): start += 1
+    lt_col = cols.get("leadtime")
+    lt_unit = quote_leadtime_unit(ws.cell(hdr, lt_col).value, ws.cell(start, lt_col).value) if lt_col and quote_leadtime else None
     # 2) Dòng TOTAL đầu tiên dưới bảng
     total_r = None
     for r in range(start, ws.max_row + 1):
@@ -6665,11 +6746,29 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         vals = {"no": i + 1, "name": name, "code": code, "specs": specs, "qty": to_float(ln.get("qty")) or 1.0,
                 "unit": safe_str(ln.get("unit")) or "EA", "price": to_float(ln.get("price")), "note": safe_str(ln.get("note")),
                 "currency": "VND", "category": safe_str(ln.get("category")),
-                "leadtime": (leadtime_days(ln.get("leadtime")) or safe_str(ln.get("leadtime"))) if safe_str(ln.get("leadtime")) else None,
+                "leadtime": (quote_leadtime_for_export(ln.get("leadtime"), lt_unit) if quote_leadtime else
+                             (leadtime_days(ln.get("leadtime")) or safe_str(ln.get("leadtime"))) if safe_str(ln.get("leadtime")) else None),
                 "vat": vat_out if vat_out else 0 if safe_str(cust.get("is_epe")).upper() == "Y" else None}
         if nego: vals["nego"] = to_float(ln.get("nego")) or vals["price"]   # dòng không giảm: Nego = Unit price
         for f, v in vals.items():
-            if f in cols and v not in (None, ""): put(r, cols[f], v)
+            if f not in cols or v in (None, ""):
+                continue
+            if f == "vat":
+                rr, cc, _ = topleft(r, cols[f])
+                # Excel percentage formats scale fractions for display; a
+                # quoted/escaped percent sign is literal and must not scale.
+                fmt = re.sub(r'"[^"]*"|\\.|\[[^]]*\]|_.|\*.', "", ws.cell(rr, cc).number_format)
+                if "%" in fmt:
+                    v /= 100
+            put(r, cols[f], v)
+            if quote_leadtime and f == "leadtime" and isinstance(v, str):
+                rr, cc, _ = topleft(r, cols[f])
+                ws.cell(rr, cc).data_type = "s"
+        if "vat_name" in cols and safe_str(ln.get("vat_name")):
+            rr, cc, _ = topleft(r, cols["vat_name"])
+            cell = ws.cell(rr, cc)
+            cell.value = safe_str(ln.get("vat_name"))
+            cell.data_type = "s"
         if "amount" in cols and "qty" in cols and "price" in cols: put(r, cols["amount"], f"={C['qty']}{r}*{C['nego' if nego else 'price']}{r}")
         elif "amount" in cols: put(r, cols["amount"], vals["qty"] * vals["price"])
     # 5) Dòng tổng: Subtotal = SUM; VAT x% = Subtotal * x%; Other giữ; Total = Subtotal + VAT + Other (công thức – sửa trong Excel tự tính)
@@ -6732,10 +6831,17 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if not hit: continue
         cell, mt = hit
         if mt is not None:                                          # 'Quotation No.: 123' -> thay phần sau dấu ':'
+            if quote_leadtime and f == "leadtime":
+                v = quote_leadtime_for_export(v, quote_leadtime_unit(mt.group(1), mt.group(2)))
             cell.value = f"{mt.group(1).strip()}: {v.strftime('%d/%m/%Y') if isinstance(v, _dt.date) else v}"; continue
         r0, c0, c1 = topleft(cell.row, cell.column)                 # nhãn riêng 1 ô -> giá trị ở ô bên phải (sau vùng gộp của nhãn)
         vr, vcol, _ = topleft(r0, c1 + 1)
-        vc = ws.cell(vr, vcol); vc.value = v
+        vc = ws.cell(vr, vcol)
+        if quote_leadtime and f == "leadtime":
+            v = quote_leadtime_for_export(v, quote_leadtime_unit(cell.value, vc.value))
+        vc.value = v
+        if quote_leadtime and f == "leadtime" and isinstance(v, str):
+            vc.data_type = "s"
         if isinstance(v, _dt.date): vc.number_format = "dd/mm/yyyy"
         if f == "address":                                          # dòng địa chỉ thứ 2 ngay dưới (bản tiếng Việt / dòng tiếp)
             nr, ncol, _ = topleft(r0 + 1, vc.column)

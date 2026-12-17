@@ -16,7 +16,7 @@ def _render():
     from erp_quote_history_entity import ENTITY_ALL, ENTITY_COLUMN, quote_history_entities
     from crm_quote_draft import DraftQueue, apply_grid_edits, browser, edit_digest, recovery_status
     from crm_nexga_category import infer_category as infer_nexga_category
-    from crm_quote_history_drive import find_history_files
+    from crm_quote_history_drive import find_history_files, latest_export_batch
     from crm_quote_business_date import parse_quote_business_date, put_quote_business_date, quote_history_path, unique_quote_folder
     from hashlib import sha256
     from uuid import uuid4
@@ -168,7 +168,7 @@ def _render():
                       "_q_entry_context", "_draft_saved_hash", "_skip_draft_once", "_quote_browser_recovery",
                       "_quote_project", "_quote_kho_origin", "quote_code_labels", "loaded_quote_id",
                       "_q_confirm_save", "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log",
-                      "_q_export_go", "_q_export_date", "_q_export_allow_drive", "_q_drive_overwrite_warn")
+                      "_q_export_go", "_q_export_date", "_q_export_snapshot", "_q_drive_overwrite_warn")
         for key in reset_keys:
             state.pop(key, None)
             _q_shadow.pop(key, None)
@@ -561,7 +561,10 @@ def _render():
         valid_cols = [c for c in customer_cols if c in st.session_state.quote_df.columns]
         if "Item code 2" in valid_cols and not st.session_state.quote_df["Item code 2"].apply(safe_str).any():
             valid_cols.remove("Item code 2")       # user 25/10: không có mã thứ 2 -> bỏ cột
-        df_review = customer_item_rows(st.session_state.quote_df)[valid_cols].copy()
+        if VAT_NAME_COL not in valid_cols:
+            valid_cols.insert(valid_cols.index("Item name") + 1 if "Item name" in valid_cols else len(valid_cols), VAT_NAME_COL)
+        df_review = customer_item_rows(st.session_state.quote_df).reindex(columns=valid_cols).copy()
+        df_review[VAT_NAME_COL] = df_review[VAT_NAME_COL].map(safe_str)
         total_qty = df_review["Q'ty"].apply(local_parse_money).sum() if "Q'ty" in df_review.columns else 0
         total_price = df_review["Total price(VND)"].apply(local_parse_money).sum() if "Total price(VND)" in df_review.columns else 0
         for c in ["Unit price(VND)", NEGO_COL, "Total price(VND)"]:
@@ -573,7 +576,8 @@ def _render():
         if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
         _st_base(st.dataframe)(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
                      height=min(36 + 32 * len(df_review) + 3 if IMAGE_COL not in df_review else 68 * len(df_review) + 40, 720), column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
-                                                                                "No": st.column_config.TextColumn("No", width=70)})   # "TOTAL" không gãy dòng
+                                                                                "No": st.column_config.TextColumn("No", width=70),
+                                                                                 VAT_NAME_COL: st.column_config.TextColumn(VAT_NAME_COL, width="medium")})   # "TOTAL" không gãy dòng
         if vat_out:
             _vat_amt = round(total_price * vat_out / 100)
             st.markdown(f'<div class="total-view">Cộng tiền hàng: {local_fmt_vnd(total_price)} · VAT {vat_out:g}%: {local_fmt_vnd(_vat_amt)} · '
@@ -720,9 +724,6 @@ def _render():
 .st-key-q_focus_srccap { display: none !important; }
 .st-key-q_focus_actions .st-key-q_btn_save { order: 1; } .st-key-q_focus_actions .st-key-q_btn_export { order: 2; }
 [data-testid="stMainBlockContainer"]:has(.st-key-q_focus_top) [data-testid="stAlert"] > div { padding: 6px 12px !important; min-height: 0 !important; }
-/* Gọn / Chi phí / Đủ cột: đè lên phần trái thanh fx của lưới (lưới chừa 250px bên trái thanh) */
-.st-key-q_focus_view { position: relative; z-index: 5; height: 32px; margin-bottom: calc(-32px - 1rem) !important; }
-.st-key-q_focus_view [data-testid="stButtonGroup"] button { min-height: 28px !important; height: 28px !important; padding: 0 12px !important; font-size: 12.5px !important; }
 .st-key-q_cost_legacy { display: none !important; }
 .st-key-q_sync_status { margin-top: -6px !important; } .st-key-q_sync_status p { font-size: 11.5px !important; text-align: right; opacity: .65; margin: 0; }
 /* Review = 1 màn hình: ẩn vùng soạn + nút soạn; chỉ còn ← · tên · Quay lại sửa (Esc) · Lưu · Xuất */
@@ -1393,13 +1394,14 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
 
                     # Read existing Drive files only; never regenerate or save a quotation here.
                     _history_issue_date = parse_quote_business_date(config_loaded.get("quote_date"))
-                    _history_drive_key = ("_qh_drive_files_v5_exact_date", sel_quote_hist, _history_issue_date)
+                    _history_saved_at = config_loaded.get("quote_saved_at")
+                    _history_drive_key = ("_qh_drive_files_v6_exact_snapshot", sel_quote_hist, _history_issue_date, _history_saved_at)
                     if st.session_state.get("_qh_drive_current") != _history_drive_key:
                         with st.spinner("Đang tìm file báo giá đã lưu…"):
                             st.session_state["_qh_drive_result"] = find_history_files(
                                 _sel_quote_customer, _sel_quote_no, get_service=get_drive_service,
                                 root_folder_id=ROOT_FOLDER_ID, escape_query=drive_q, sanitize_name=safe_fname,
-                                export_stem=quote_export_stem, expected_day=_history_issue_date,
+                                export_stem=quote_export_stem, expected_day=_history_issue_date, expected_saved_at=_history_saved_at,
                             )
                         st.session_state["_qh_drive_current"] = _history_drive_key
                     _drive_customers, _drive_matches, _drive_error, _exact_folder_id = st.session_state["_qh_drive_result"]
@@ -1408,23 +1410,15 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     elif not _drive_matches:
                         if _exact_folder_id:
                             _drive_bar.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_exact_folder_id}", use_container_width=True)
-                            _drive_bar.caption("Folder báo giá có dữ liệu lịch sử nhưng chưa có file Excel/PDF xuất.")
+                            _drive_bar.caption("Chưa có Excel/PDF khớp bản lưu này; không dùng tệp cũ.")
                         else:
                             _drive_bar.caption("Chưa tìm thấy folder chứa đúng số báo giá này." if _drive_customers else "Không tìm thấy thư mục khách hàng trong QUOTATION_HISTORY của môi trường này.")
                     else:
-                        _drive_batches = {}
-                        for _drive_parent, _drive_file in _drive_matches:
-                            _drive_batches.setdefault((_drive_parent, _drive_file["name"].rsplit(".", 1)[0]), {})[_drive_file["name"].rsplit(".", 1)[1]] = _drive_file
-                        def _export_timestamp(v):
-                            suffix = v[1].rsplit("_", 1)[-1]
-                            return int(suffix) if suffix.isdigit() else 0
-                        # Use the previous default export batch for the selected revision.
-                        # Do not mix Excel/PDF files from different export batches.
-                        _drive_choice = max(_drive_batches, key=_export_timestamp)
+                        _drive_batch = latest_export_batch(_drive_matches)
                         _drive_folder, _drive_excel, _drive_pdf, _drive_refresh = _qh_drive_buttons.columns([2, 2, 2, 0.7], gap="small", vertical_alignment="center")
                         _drive_folder.link_button("📂 Folder", f"https://drive.google.com/drive/folders/{_exact_folder_id}", use_container_width=True)
                         for _drive_col, _drive_ext, _drive_label in ((_drive_excel, "xlsx", "📥 Excel"), (_drive_pdf, "pdf", "📄 PDF")):
-                            _drive_doc = _drive_batches[_drive_choice].get(_drive_ext)
+                            _drive_doc = _drive_batch.get(_drive_ext)
                             if _drive_doc:
                                 _drive_col.link_button(_drive_label, f"https://drive.google.com/file/d/{_drive_doc['id']}/view", use_container_width=True)
                             else:
@@ -2070,8 +2064,6 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     # Chế độ xem Gọn / Chi phí / Đủ cột = 2 công tắc cũ (Đủ cột, Sửa chi phí từng dòng) gộp 1 nút chọn.
     _q_view_modes = {"Gọn": (False, False), "Chi phí": (False, True), "Đủ cột": (True, True)}
     st.session_state.setdefault("q_line_costs", False)
-    def _q_set_view():
-        st.session_state["q_full_cols"], st.session_state["q_line_costs"] = _q_view_modes.get(st.session_state.get("q_view_mode") or "Gọn", (False, False))
     st.session_state["q_view_mode"] = ("Đủ cột" if st.session_state.get("q_full_cols")
                                        else "Chi phí" if st.session_state.get("q_line_costs") else "Gọn")
     q_input_source = _q_top_src.radio("Nguồn dữ liệu", ["✍️ Nhập tay", "📥 Import Excel/CSV"], horizontal=True,
@@ -3083,6 +3075,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             have = set(st.session_state.quote_df["__row_id"].astype(str)) if "__row_id" in st.session_state.quote_df else set()
             ids = {str(p): sha256(f"{grid_widget}:{p}".encode()).hexdigest()[:32] for p in [*blank, *range(len(grid_base), len(grid_base) + n_add)]}
             st.session_state["_quote_speed_prev"] = {"widget": grid_widget, "ids": {p: rid for p, rid in ids.items() if rid in have}}
+            mode = value.get("quote_view")
+            if isinstance(mode, str) and mode in _q_view_modes and mode != st.session_state.get("q_view_mode"):
+                # Apply delta using the old grid before rebuilding visible columns.
+                st.session_state["q_full_cols"], st.session_state["q_line_costs"] = _q_view_modes[mode]
+                st.session_state["_quote_grid_refresh"] = True
 
         def speed_live():
             """Ô tự tính (Thành tiền, Lãi, GAP...) mới nhất từ quote_df, định dạng y như df_display – để lưới hiện ngay sau mỗi lần gõ."""
@@ -3165,7 +3162,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             _finance = {"cit": grid_params.get("cit", CIT_DEFAULT), "nondeduct": draft_fields["nondeduct"],
                         "cit_on_sales": grid_params.get("cit_on_sales", False), "cit_on_profit": grid_params.get("cit_on_profit", False)}
             speed = _typed_editor(_wrap_rows(speed_editor(
-                speed_key, grid_widget, on_speed_change, ack=st.session_state.get("_quote_speed_ack"), live=live, pos_ids=live_ids, fx=live_fx, prev=st.session_state.get("_quote_speed_prev"), bar_pad=262,
+                speed_key, grid_widget, on_speed_change, ack=st.session_state.get("_quote_speed_ack"), live=live, pos_ids=live_ids, fx=live_fx, prev=st.session_state.get("_quote_speed_prev"), quote_view=st.session_state["q_view_mode"],
                 fin=quote_fin_panel(st.session_state.quote_df, grid_config, grid_params, _finance),
                 scope=draft_scope, editor={"widget": grid_widget, "writer": draft_writer, "draft": grid_draft_key,
                                            "revision": draft_queue.revisions.get(grid_draft_key), "payload": quote_draft_payload(),
@@ -3187,10 +3184,6 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
 
         save_quote_draft()
         if not needs_page_refresh: st.session_state.pop("_quote_grid_refresh", None)   # lượt vẽ cả trang: đã mới, khỏi chạy lại
-        # FOCUS: Gọn / Chi phí / Đủ cột nằm cùng hàng thanh fx của lưới (CSS kéo đè lên phần trái thanh fx)
-        st.container(key="q_focus_view", width="content").segmented_control(
-            "Chế độ xem", list(_q_view_modes), key="q_view_mode", on_change=_q_set_view, label_visibility="collapsed",
-            help="Gọn: cột chính · Chi phí: thêm cột chi phí từng dòng (sửa được) · Đủ cột: đủ cột theo mẫu Profit")
         render_quote_grid()
         if manual_source and st.session_state.pop("_q_pending_match", False):
             match_working_quote()
@@ -3282,11 +3275,28 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
     if view_mode == "editor" and _q_edit_cm is not None:
         _q_edit_cm.__exit__(None, None, None)   # FOCUS 2: hết vùng SOẠN; Review / kết quả xuất / lưu hiện ở dưới
     # 6. TOOLBAR & SAVING
-    CUSTOMER_COLS = (["No", "Item code", "Item name", "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
+    CUSTOMER_COLS = (["No", "Item code", "Item name", VAT_NAME_COL, UNIT_COL, "Specs"] + ([IMAGE_COL] if params.get("image") else []) + ["Q'ty", "Unit price(VND)"] + ([NEGO_COL] if params.get("nego") else [])
                      + ["Total price(VND)", "Leadtime"] + ([REMARK_COL] if params.get("remark") else []))
     vat_out = quote_vat_out(params)
     _img_on = bool(params.get("image"))
     q_imgs = lambda qdf: quote_line_images(qdf, st.session_state.setdefault("_q_img_cache", {})) if _img_on else {}   # ảnh đã tải giữ lại cho lần xuất sau
+
+    from crm_quote_overwrite_drive import QuoteDriveWriter, confirm_overwrite_export
+
+    def _q_existing_drive_writer(path):
+        service = get_drive_service()
+        if not service:
+            raise ValueError("Chưa kết nối Google Drive.")
+        def children(parent, name):
+            page = service.files().list(
+                q=f"'{drive_q(parent)}' in parents and name='{drive_q(name)}' "
+                  "and mimeType='application/vnd.google-apps.folder' and trashed=false",
+                fields="nextPageToken,files(id)", pageSize=2,
+            ).execute()
+            return [] if page.get("nextPageToken") else [f["id"] for f in page.get("files", [])]
+        folder = unique_quote_folder(ROOT_FOLDER_ID, path, children)
+        return QuoteDriveWriter(service, folder, escape_query=drive_q,
+                                make_media=lambda data, mime: MediaIoBaseUpload(io.BytesIO(data), mimetype=mime, resumable=True))
 
     def build_quote_workbook(qdf, export_number, export_day):
         """File báo giá cho khách: CHỈ thông tin cơ bản (không hoa hồng/phí/lợi nhuận).
@@ -3308,9 +3318,10 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 lines = [{"name": r.get("Item name"), "code": r.get("Item code"), "specs": r.get("Specs"), "qty": local_parse_money(r.get("Q'ty")),
                           "unit": safe_str(r.get(UNIT_COL)) or "EA", "price": local_parse_money(r.get("Unit price(VND)")), "nego": local_parse_money(r.get(NEGO_COL)),
                           "note": safe_str(r.get(REMARK_COL)) if params.get("remark") else "",
+                          "vat_name": safe_str(r.get(VAT_NAME_COL)),
                           "leadtime": safe_str(r.get("Leadtime")) or LEADTIME_DEFAULT, "category": safe_str(r.get(CAT_COL)), "image": imgs.get(i)}
                          for i, r in enumerate(qdf.to_dict("records"))]
-                info = {"quote_no": export_number, "date": export_day, "vat_out": vat_out, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "warranty": warranty,
+                info = {"quote_no": export_number, "date": export_day, "vat_out": vat_out, "include_vat_name": True, "nego": bool(params.get("nego")), "remark": bool(params.get("remark")), "leadtime": max(lts, key=leadtime_days) if lts else "", "quote_leadtime_format": True, "warranty": warranty,
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
@@ -3372,6 +3383,26 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 xl_insert_col(ws, tc + 1, tc, start - 1); ws.cell(start - 1, tc + 1).value = "Image"
                 for i, b in q_imgs(qdf).items(): xl_put_image(ws, start + i, tc + 1, b)
                 tc += 1
+            from openpyxl.utils import get_column_letter
+            vat_col = next((h.column for h in ws[start - 1] if norm_key(h.value) in QUOTE_VAT_NAME_HEADERS), None)
+            if vat_col is None:
+                vat_col = tc + 1
+                xl_insert_col(ws, vat_col, tc, start - 1)
+            ws.cell(start - 1, vat_col).value = VAT_NAME_COL
+            ws.column_dimensions[get_column_letter(vat_col)].width = 24
+            for i, value in enumerate(qdf.reindex(columns=[VAT_NAME_COL])[VAT_NAME_COL]):
+                cell = ws.cell(start + i, vat_col)
+                cell.value = safe_str(value) or None
+                if cell.value is not None:
+                    cell.data_type = "s"
+            # Keep the configured print range, extending it to cover the new customer column.
+            if ws.print_area:
+                areas = list(ws._print_area.ranges)
+                for area in areas:
+                    area.max_col = max(area.max_col, vat_col)
+                    area.max_row = max(area.max_row, ws.max_row)
+                ws.print_area = [area.coord for area in areas]
+            tc = max(tc, vat_col)
             put_warranty(ws, warranty, skip=(start, start + n - 1))
             quote_autofit_sheet(ws, start - 1, start + n - 1, tc)
             put_document_number(ws, export_number, header_row=start - 1)
@@ -3389,7 +3420,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         has2 = False   # trống -> không in cột
         # Mã hiện trên báo giá = mã của KHÁCH (HEV CODE / IMV CODE...), không bao giờ in SKU nội bộ hay NCC
         hdr = ["No", lbls[0] if lbls else "Item code"] + ([lbls[1] if len(lbls) > 1 else "Customer code"] if has2 else []) + \
-              ["Item name", "Specs"] + (["Image"] if _img_on else []) + ["Q'ty", "Unit price (VND)"] + (["Nego price (VND)"] if params.get("nego") else []) + ["Amount (VND)", "Leadtime"] + (["Remark"] if params.get("remark") else [])
+              ["Item name", "Specs"] + (["Image"] if _img_on else []) + ["Q'ty", "Unit price (VND)"] + (["Nego price (VND)"] if params.get("nego") else []) + ["Amount (VND)", "Leadtime"] + (["Remark"] if params.get("remark") else []) + [VAT_NAME_COL]
         ws.append(hdr)
         for c in ws[ws.max_row]: c.font = bold
         for row in qdf.to_dict('records'):
@@ -3398,7 +3429,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                        local_parse_money(row.get("Unit price(VND)"))]
                       + ([local_parse_money(row.get(NEGO_COL)) or local_parse_money(row.get("Unit price(VND)"))] if params.get("nego") else [])
                       + [local_parse_money(row.get("Total price(VND)")), safe_str(row.get("Leadtime"))]
-                      + ([safe_str(row.get(REMARK_COL))] if params.get("remark") else []))
+                       + ([safe_str(row.get(REMARK_COL))] if params.get("remark") else [])
+                      + [safe_str(row.get(VAT_NAME_COL)) or None])
+            vat_cell = ws.cell(ws.max_row, len(hdr))
+            if vat_cell.value is not None:
+                vat_cell.data_type = "s"
         _pad = [""] * (1 if params.get("nego") else 0)
         _sub = qdf["Total price(VND)"].apply(local_parse_money).sum()
         _ip = [""] if _img_on else []                           # Image bật: cột ảnh sau Specs
@@ -3416,7 +3451,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         _wn = re.sub(r"\D", "", warranty)
         ws.append([f"Bảo hành / Warranty: {warranty} ({_wn} months)"])
         from openpyxl.utils import get_column_letter as _gcl
-        _W = {"No": 6, "Item name": 30 if not has2 else 18, "Specs": 30, "Q'ty": 8, "Unit price (VND)": 16, "Nego price (VND)": 16, "Amount (VND)": 18, "Leadtime": 12, "Remark": 26, "Image": 17}
+        _W = {"No": 6, "Item name": 30 if not has2 else 18, "Specs": 30, "Q'ty": 8, "Unit price (VND)": 16, "Nego price (VND)": 16, "Amount (VND)": 18, "Leadtime": 12, "Remark": 26, "Image": 17, VAT_NAME_COL: 24}
         for i, h in enumerate(hdr):
             ws.column_dimensions[_gcl(i + 1)].width = _W.get(h, 18)
         # In / PDF rõ ràng: chữ 11, viền bảng, số có dấu phẩy, tiêu đề bảng nền xám + lặp lại mỗi trang
@@ -3476,12 +3511,16 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             st.session_state.update(_q_autosave=True, _q_export_next=True)
         export_number = st.session_state.pop("_q_export_go", "")
         _q_export_day_value = st.session_state.pop("_q_export_date", None)
-        _q_export_allow_drive = st.session_state.pop("_q_export_allow_drive", True)
+        _q_export_snapshot = st.session_state.pop("_q_export_snapshot", None)
         if export_number:
-            _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
+            _q_export_df = pd.DataFrame(_q_export_snapshot["rows"]) if _q_export_snapshot else st.session_state.quote_df
+            _apm = quote_ap_missing(_q_export_df.to_dict("records"))
             if _apm: st.session_state["_q_ap_warn"] = f"Dòng {', '.join(map(str, _apm))} chưa có AP – GAP chưa tính được (vẫn lưu / xuất)."; st.warning(st.session_state["_q_ap_warn"])
-            _qa_rows = st.session_state.quote_df.to_dict("records"); _qa = qa_cfg()
-            if not cust_name: st.error("Chưa chọn khách hàng!")
+            _qa_rows = _q_export_df.to_dict("records"); _qa = qa_cfg()
+            if _q_export_snapshot and (_q_export_snapshot["customer"], _q_export_snapshot["entity"],
+                                       _q_export_snapshot["warranty"], _q_export_snapshot["params"]) != (cust_name, entity, warranty, params):
+                st.error("Thông tin báo giá đã đổi sau khi lưu. Mở lại đúng bản trong Lịch sử để xuất.")
+            elif not cust_name: st.error("Chưa chọn khách hàng!")
             elif not quote_no.strip(): st.error("Nhập Số Báo Giá trước khi xuất file!")
             elif not QA.can_send(_qa_rows, _qa, qa_approvals(), cust_name, role=CURRENT_USER.get("role", "")): st.error(qa_block_msg(_qa_rows, _qa))
             else:
@@ -3489,29 +3528,47 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     export_day = parse_quote_business_date(_q_export_day_value)
                     if export_day is None:
                         raise ValueError("Chưa xác nhận ngày của phiên bản lưu. Bấm Xuất báo giá lại.")
-                    wb, how = build_quote_workbook(st.session_state.quote_df, export_number, export_day)
+                    wb, how = build_quote_workbook(_q_export_df, export_number, export_day)
                     out = io.BytesIO(); wb.save(out); data_bytes = out.getvalue()
                     fname = quote_export_stem(cust_name, export_number) + ".xlsx"
+                    pname = fname[:-5] + ".pdf"
                     path_list = quote_history_path(cust_name, safe_fname(export_number), export_day)
-                    lnk = ""
-                    if _q_export_allow_drive:
+                    with st.spinner("Đang tạo PDF…"):
+                        pdf = xlsx_to_pdf(data_bytes)
+                    lnk, _q_drive_problem, _q_pdf_drive = "", "", False
+                    if _q_export_snapshot:
+                        # A different session may have overwritten the same quote
+                        # during PDF generation. Never publish its older bytes.
+                        with _quote_save_lock():
+                            confirm_overwrite_export(quote_log_rows(export_number, exact=True), cust_name,
+                                                     export_number, _q_export_snapshot["history_id"],
+                                                     export_day.isoformat(), _q_export_snapshot["saved_at"])
+                            try:
+                                writer = _q_existing_drive_writer(path_list)
+                                writer.publish_pair(fname, data_bytes, pname, pdf)
+                                lnk = f"https://drive.google.com/drive/folders/{writer.folder_id}"
+                                _q_pdf_drive = True
+                            except Exception as err:
+                                _q_drive_problem = str(err) if isinstance(err, ValueError) else "Lỗi kết nối hoặc ghi tệp Drive."
+                    else:
                         lnk, _ = upload_to_drive_structured(io.BytesIO(data_bytes), path_list, fname)
-                    st.success(f"✅ Đã xuất báo giá: {fname} (dùng {how})")
-                    if not lnk: st.warning("⚠️ CHƯA lưu được lên Google Drive – bấm 📥 Tải File để giữ bản báo giá.")
+                        if pdf:
+                            try:
+                                _q_pdf_link, _q_pdf_id = upload_to_drive_structured(io.BytesIO(pdf), path_list, pname)
+                                _q_pdf_drive = bool(_q_pdf_link and _q_pdf_id)
+                            except Exception: pass
+                    st.session_state.pop("_qh_drive_current", None)
+                    if lnk and _q_pdf_drive:
+                        st.success(f"✅ Đã tạo Excel và PDF trên Google Drive: {export_number} (dùng {how})")
+                    else:
+                        st.warning(f"Chưa xác nhận đủ Excel/PDF trên Google Drive. {_q_drive_problem} Tải tệp vừa tạo bên dưới; không dùng bản cũ trong Lịch sử.")
                     _export_folder, _export_xlsx, _export_pdf = st.columns(3, gap="medium", vertical_alignment="center")
                     if lnk: _export_folder.link_button("📂 Mở Folder", lnk, width="stretch")
                     _export_xlsx.download_button("📥 Tải File", data=data_bytes, file_name=fname, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
-                    # PDF gửi khách: đúng form, A4 vừa trang, chữ rõ (LibreOffice trên máy chủ)
-                    with st.spinner("Đang tạo PDF…"):
-                        pdf = xlsx_to_pdf(data_bytes)
                     if pdf:
-                        pname = fname[:-5] + ".pdf"
-                        if _q_export_allow_drive:
-                            try: upload_to_drive_structured(io.BytesIO(pdf), path_list, pname)
-                            except Exception: pass
                         _export_pdf.download_button("📄 Tải PDF", data=pdf, file_name=pname, mime="application/pdf", key="dl_quote_pdf", type="primary", width="stretch")
                     else:
-                        st.caption("Máy chủ chưa có LibreOffice nên chưa tạo được PDF – mở file Excel › In › Lưu PDF (đã đặt sẵn A4, vừa trang, chữ rõ).")
+                        st.caption("Chưa tạo được PDF; có thể tải Excel vừa xuất và in từ Excel.")
                 except Exception as e: st.error(f"Lỗi xuất Excel: {e}")
 
         # Giá mua mới (tự điền trong bảng, vd tìm được NCC rẻ hơn) -> THÊM 1 dòng giá vào kho (ngày hôm nay); giá cũ giữ nguyên làm lịch sử
@@ -3793,32 +3850,19 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     if not _q_is_overwrite:
                         lnk, _ = upload_to_drive_structured(xlsx_buffer, path_list_hist, _q_history_file)
                     else:
-                        # Never update the first global match; scope the exact history key to this dossier.
+                        # A deleted HISTORY file is replaceable. An ambiguous
+                        # folder or unrelated file is not a safe update target.
                         try:
-                            _q_srv = get_drive_service()
-                            if not _q_srv:
-                                raise ValueError("chưa kết nối Drive")
-                            def _q_drive_children(parent, name):
-                                result = _q_srv.files().list(
-                                    q=f"'{drive_q(parent)}' in parents and name='{drive_q(name)}' "
-                                      "and mimeType='application/vnd.google-apps.folder' and trashed=false",
-                                    fields="nextPageToken,files(id)", pageSize=2,
-                                ).execute()
-                                return [] if result.get("nextPageToken") else [f["id"] for f in result.get("files", [])]
-                            _q_folder = unique_quote_folder(ROOT_FOLDER_ID, path_list_hist, _q_drive_children)
-                            _q_found = _q_srv.files().list(
-                                q=f"'{_q_folder}' in parents and name contains '{drive_q(_q_hist_prefix)}' and trashed=false",
-                                fields="nextPageToken,files(id,name)", pageSize=100,
-                            ).execute()
-                            _q_hits = [_q_f for _q_f in _q_found.get("files", [])
-                                       if re.fullmatch(re.escape(_q_hist_prefix)+r"\d{9,12}\.xlsx", _q_f.get("name", ""))]
-                            if _q_found.get("nextPageToken") or len(_q_hits) != 1:
-                                raise ValueError("không tìm thấy duy nhất tệp lịch sử trong thư mục báo giá")
-                            _q_media = MediaIoBaseUpload(xlsx_buffer, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", resumable=True)
-                            _q_srv.files().update(fileId=_q_hits[0]["id"], media_body=_q_media).execute()
-                            lnk = f"https://drive.google.com/drive/folders/{_q_folder}"
-                        except Exception as _q_drive_error:
-                            st.session_state["_q_drive_overwrite_warn"] = f"Đã ghi đè lịch sử DB {save_no}, nhưng chưa đồng bộ tệp Drive: {_q_drive_error}"
+                            with _quote_save_lock():
+                                confirm_overwrite_export(quote_log_rows(save_no, exact=True), cust_name, save_no,
+                                                         history_id_gen, now_str, _q_actual_saved_at)
+                                writer = _q_existing_drive_writer(path_list_hist)
+                                writer.restore_history(_q_hist_prefix, _q_history_file, xlsx_buffer.getvalue())
+                                lnk = f"https://drive.google.com/drive/folders/{writer.folder_id}"
+                        except Exception as err:
+                            _q_drive_error = str(err) if isinstance(err, ValueError) else "Lỗi kết nối hoặc ghi tệp Drive."
+                            st.session_state["_q_drive_overwrite_warn"] = f"Đã cập nhật lịch sử ERP {save_no}, nhưng chưa xác nhận tệp lịch sử trên Drive: {_q_drive_error}"
+                    st.session_state.pop("_qh_drive_current", None)
                     st.session_state["_q_match_msg"] = (f"✅ Đã lưu Lịch sử báo giá {save_no} ({len(recs)} dòng)" + "!"
                                + (f" 🔗 Ghi nhớ {n_learn} mã của {cust_name} để lần sau tự khớp." if n_learn else "") + _q_stock_msg(_n_kho, _no_ncc)
                                + (f"  \n📂 [Folder Lịch Sử]({lnk})" if lnk else ""))
@@ -3827,14 +3871,21 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     delete_draft(); st.session_state["_skip_draft_once"] = True   # đã lưu chính thức -> không tạo lại nháp
                     st.session_state["_q_newbuy_open"] = bool(_no_ncc)   # chỉ mở khung kho khi còn dòng thiếu NCC
                     st.session_state.pop("_q_confirm_save", None)
-                    st.session_state["_quote_saved_msg"] = f"Đã {'ghi đè' if _q_is_overwrite else 'lưu'} báo giá {save_no}."
+                    st.session_state["_quote_saved_msg"] = (f"Đã cập nhật dữ liệu ERP {save_no}. Đang tạo Excel/PDF mới."
+                                                           if _q_is_overwrite else f"Đã lưu báo giá {save_no}.")
                     _qa = qa_cfg()
                     if QA.needs_approval(_q_rows, _qa):
                         st.session_state["_quote_saved_msg"] += f" 🟡 Lãi {QA.low_pct(_q_rows, _qa):.2f}% < {_qa['min_pct']:g}%: CHỜ GIÁM ĐỐC DUYỆT."
                         audit("Gửi duyệt báo giá", QA.APPROVAL_TABLE, f"{cust_name} · {save_no} · lãi {QA.low_pct(_q_rows, _qa):.2f}%")
-                    if _q_then_export:
-                        st.session_state.update(_q_export_go=save_no, _q_export_date=now_str,
-                                                _q_export_allow_drive=not _q_is_overwrite or bool(lnk))
+                    if _q_then_export or _q_is_overwrite:
+                        st.session_state.update(_q_export_go=save_no, _q_export_date=now_str)
+                        if _q_is_overwrite:
+                            from copy import deepcopy
+                            st.session_state["_q_export_snapshot"] = dict(
+                                customer=cust_name, entity=entity, warranty=warranty, params=deepcopy(params),
+                                history_id=history_id_gen, saved_at=_q_actual_saved_at,
+                                rows=deepcopy([r for r in df_save.to_dict("records") if not quote_line_junk(r)]),
+                            )
                     if not _q_then_export:
                         # 27/11 anh Alex: lưu xong Ở LẠI màn soạn (thấy ngay nút XUẤT Excel), không nhảy sang Lịch sử; Lịch sử vẫn chọn sẵn bản vừa lưu.
                         st.session_state["qh_sel"] = f"{now_str} | {cust_name} | Quote: {save_no}"

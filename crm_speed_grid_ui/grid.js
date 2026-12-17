@@ -79,7 +79,34 @@
     }
 
     setColumns(cols) {
+      const oldCols = this.cols;
+      const selectedKey = oldCols[this.sel.c]?.key;
+      const editKey = this.editor && oldCols[this.editor.c]?.key;
       this.cols = cols.map(c => Object.assign({ width: 120, type: "text", editable: false }, c));
+      const changed = oldCols.length !== this.cols.length || oldCols.some((c, i) => c.key !== this.cols[i]?.key);
+      if (changed) {
+        // A render can insert/hide a column while a cell is still open. Indices are
+        // display coordinates; never let an existing edit or undo inherit another key.
+        const byKey = new Map(this.cols.map((col, i) => [col.key, i]));
+        this.sel.c = byKey.get(selectedKey) ?? clamp(this.sel.c, 0, Math.max(0, this.cols.length - 1));
+        this.sel.c2 = this.sel.c;
+        this.sel.r2 = this.sel.r;
+        this.copyRange = null;
+        const moveHistory = stack => stack.map(op => (op.before || op.after) ? op :
+          op.filter(d => byKey.has(d.key) && this.cols[byKey.get(d.key)].editable)
+            .map(d => ({ ...d, c: byKey.get(d.key) }))).filter(op => op.before || op.after || op.length);
+        this.undo = moveHistory(this.undo);
+        this.redo = moveHistory(this.redo);
+        if (this.editor) {
+          const c = byKey.get(editKey);
+          if (c === undefined || !this.cols[c].editable) {
+            this._closeEditor();
+            this._flash("Cột đang sửa đã ẩn hoặc bị khóa. Chưa lưu nội dung đang gõ.");
+          } else {
+            this.editor.c = c;
+          }
+        }
+      }
       let x = this.o.rowNumWidth, pinX = this.o.rowNumWidth, lastPin = -1;
       this.cols.forEach((c, i) => { c.x = x; x += c.width; if (c.pinned) { c.pinLeft = pinX; pinX += c.width; lastPin = i; } });
       this.totalWidth = x; this.lastPin = lastPin;
@@ -382,6 +409,7 @@
       if (k.length === 1 && !e.altKey) { e.preventDefault(); this.beginEdit(k, false); }
     }
     _onEditKey(e) {
+      if (e.isComposing || e.keyCode === 229 || e.key === "Process") return;
       const k = e.key, ed = this.editor;
       if (ed.list && (k === "ArrowDown" || k === "ArrowUp")) { e.preventDefault(); this._moveList(k === "ArrowDown" ? 1 : -1); return; }
       if (k === "Escape") { e.preventDefault(); this.cancelEdit(); return; }
@@ -408,6 +436,8 @@
       this.root.classList.add("editing");
       this.root.append(input);
       if (c.type === "select") this._openList(initial === null);
+      input.addEventListener("compositionstart", () => { if (this.editor?.input === input) this.editor.composing = true; });
+      input.addEventListener("compositionend", () => { if (this.editor?.input === input) this.editor.composing = false; });
       input.addEventListener("input", () => { if (this.editor?.list) this._filterList(); this._emitTyping(); });
       this._placeEditor(); input.focus();
       const L = input.value.length; input.setSelectionRange(L, L);
