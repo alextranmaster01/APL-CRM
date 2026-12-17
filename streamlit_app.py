@@ -6557,6 +6557,50 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     from copy import copy as _copy
     from openpyxl.cell.cell import MergedCell
     from openpyxl.utils import get_column_letter as L
+    # Chỉ luồng xuất báo giá khách dùng quy ước ngày thương mại; PO giữ nguyên.
+    quote_leadtime = bool(info.get("quote_leadtime_format"))
+
+    def quote_leadtime_unit(label, sample=None):
+        """Use the label first, then the template's existing example if unlabeled."""
+        for value in (label, sample):
+            text = safe_str(value)
+            days = bool(re.search(r"(?:\b|(?<=\d))(?:days?|ngày|ngay)\b", text, re.I))
+            weeks = bool(re.search(r"(?:\b|(?<=\d))(?:weeks?|wks?|tuần|tuan)\b", text, re.I))
+            if days or weeks:
+                return "days" if days and not weeks else "weeks" if weeks and not days else None
+        return None
+
+
+    def quote_leadtime_for_export(value, unit):
+        """Keep the sales range; convert each week endpoint up to a 5-day mark."""
+        from decimal import Decimal, ROUND_CEILING
+
+        raw = safe_str(value)
+        if not raw or unit != "days":
+            return raw or None
+        number = r"\d{1,6}(?:[.,]\d{1,4})?"
+        days = r"days?|ngày|ngay"
+        weeks = r"weeks?|wks?|tuần|tuan"
+        suffix = rf"(?:{days}|{weeks})"
+        match = re.fullmatch(
+            rf"\s*({number})\s*({suffix})?(?:\s*[-–—~]\s*({number})\s*({suffix})?)?\s*", raw, re.I,
+        )
+        if not match:
+            return raw
+        first, first_unit, second, second_unit = match.groups()
+        units = {quote_leadtime_unit(v) for v in (first_unit, second_unit) if v}
+        if len(units) > 1:
+            return raw
+        endpoints = [Decimal(n.replace(",", ".")) for n in (first, second) if n is not None]
+        if len(endpoints) == 2 and endpoints[0] > endpoints[1]:
+            return raw
+        if units == {"weeks"}:
+            endpoints = [(n * 7 / 5).to_integral_value(rounding=ROUND_CEILING) * 5 for n in endpoints]
+        if len(endpoints) == 2:
+            return "-".join(format(n.normalize(), "f") for n in endpoints)
+        return int(endpoints[0]) if endpoints[0] == endpoints[0].to_integral_value() else float(endpoints[0])
+
+
     wb = load_workbook(io.BytesIO(data))
     want = ENTITY_SHEET.get(entity)
     ws = next((s for s in wb.worksheets if want and any(w in norm_key(s.title) for w in want)), wb.worksheets[0])
@@ -6616,6 +6660,8 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     last_col = max(max(cols.values()), max((topleft(hdr, c)[2] for c in cols.values()), default=1))
     start = hdr + 1
     if start <= ws.max_row and any(norm_key(ws.cell(start, c).value) in ("moq2", "moq") for c in range(1, last_col + 1)): start += 1
+    lt_col = cols.get("leadtime")
+    lt_unit = quote_leadtime_unit(ws.cell(hdr, lt_col).value, ws.cell(start, lt_col).value) if lt_col and quote_leadtime else None
     # 2) Dòng TOTAL đầu tiên dưới bảng
     total_r = None
     for r in range(start, ws.max_row + 1):
@@ -6700,7 +6746,8 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         vals = {"no": i + 1, "name": name, "code": code, "specs": specs, "qty": to_float(ln.get("qty")) or 1.0,
                 "unit": safe_str(ln.get("unit")) or "EA", "price": to_float(ln.get("price")), "note": safe_str(ln.get("note")),
                 "currency": "VND", "category": safe_str(ln.get("category")),
-                "leadtime": (leadtime_days(ln.get("leadtime")) or safe_str(ln.get("leadtime"))) if safe_str(ln.get("leadtime")) else None,
+                "leadtime": (quote_leadtime_for_export(ln.get("leadtime"), lt_unit) if quote_leadtime else
+                             (leadtime_days(ln.get("leadtime")) or safe_str(ln.get("leadtime"))) if safe_str(ln.get("leadtime")) else None),
                 "vat": vat_out if vat_out else 0 if safe_str(cust.get("is_epe")).upper() == "Y" else None}
         if nego: vals["nego"] = to_float(ln.get("nego")) or vals["price"]   # dòng không giảm: Nego = Unit price
         for f, v in vals.items():
@@ -6714,6 +6761,9 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 if "%" in fmt:
                     v /= 100
             put(r, cols[f], v)
+            if quote_leadtime and f == "leadtime" and isinstance(v, str):
+                rr, cc, _ = topleft(r, cols[f])
+                ws.cell(rr, cc).data_type = "s"
         if "vat_name" in cols and safe_str(ln.get("vat_name")):
             rr, cc, _ = topleft(r, cols["vat_name"])
             cell = ws.cell(rr, cc)
@@ -6781,10 +6831,17 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if not hit: continue
         cell, mt = hit
         if mt is not None:                                          # 'Quotation No.: 123' -> thay phần sau dấu ':'
+            if quote_leadtime and f == "leadtime":
+                v = quote_leadtime_for_export(v, quote_leadtime_unit(mt.group(1), mt.group(2)))
             cell.value = f"{mt.group(1).strip()}: {v.strftime('%d/%m/%Y') if isinstance(v, _dt.date) else v}"; continue
         r0, c0, c1 = topleft(cell.row, cell.column)                 # nhãn riêng 1 ô -> giá trị ở ô bên phải (sau vùng gộp của nhãn)
         vr, vcol, _ = topleft(r0, c1 + 1)
-        vc = ws.cell(vr, vcol); vc.value = v
+        vc = ws.cell(vr, vcol)
+        if quote_leadtime and f == "leadtime":
+            v = quote_leadtime_for_export(v, quote_leadtime_unit(cell.value, vc.value))
+        vc.value = v
+        if quote_leadtime and f == "leadtime" and isinstance(v, str):
+            vc.data_type = "s"
         if isinstance(v, _dt.date): vc.number_format = "dd/mm/yyyy"
         if f == "address":                                          # dòng địa chỉ thứ 2 ngay dưới (bản tiếng Việt / dòng tiếp)
             nr, ncol, _ = topleft(r0 + 1, vc.column)
