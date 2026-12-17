@@ -122,6 +122,29 @@ function post(viewMode) {
 }
 
 let switchingView = false;
+const VIEW_PENDING_KEY = "apl-quote-grid-pending-view";
+function quoteViewScope() {
+  const draft = args.editor?.draft;
+  return args.scope && draft ? JSON.stringify([args.scope, draft]) : "";
+}
+function setPendingView(intent) {
+  try {
+    if (intent) sessionStorage.setItem(VIEW_PENDING_KEY, JSON.stringify(intent));
+    else sessionStorage.removeItem(VIEW_PENDING_KEY);
+  } catch (_) { /* storage is best effort */ }
+}
+function pendingViewForRender() {
+  try {
+    const item = JSON.parse(sessionStorage.getItem(VIEW_PENDING_KEY) || "null");
+    if (!item) return null;
+    if (!quoteViewScope() || item.scope !== quoteViewScope() || item.until < Date.now()
+        || !["Gọn", "Chi phí", "Đủ cột"].includes(item.mode) || item.mode === args.quote_view) {
+      setPendingView(null);
+      return null;
+    }
+    return item.retries > 0 && item.widget !== args.widget ? item : null;
+  } catch (_) { return null; }
+}
 function requestQuoteView(mode) {
   if (!args.quote_view || mode === args.quote_view || !["Gọn", "Chi phí", "Đủ cột"].includes(mode)) return;
   if (grid.editor?.composing) { flash("Hoàn tất ký tự đang gõ trước khi đổi chế độ."); return; }
@@ -133,6 +156,8 @@ function requestQuoteView(mode) {
   } finally {
     switchingView = false;
   }
+  const scope = quoteViewScope();
+  if (scope) setPendingView({ scope, mode, widget, retries: 1, until: Date.now() + 15000 });
   post(mode);
 }
 for (const button of $("quoteView").querySelectorAll("button")) {
@@ -269,7 +294,18 @@ window.addEventListener("message", ev => {
   grid.o.dynamic = !!args.dynamic;
   const cs = JSON.stringify(args.columns || []);
   if (cs !== colSig) { colSig = cs; grid.setColumns(args.columns || []); }
-  if (args.widget !== widget) { newBase(); giveIds(); grid._schedule(true); }
+  const retryView = pendingViewForRender();
+  if (args.widget !== widget) {
+    // A preceding edit may have rebuilt the widget before this mode request
+    // arrived. Replay it once, with rebased edits, on the SAME quotation only.
+    switchingView = Boolean(retryView);
+    try { newBase(); giveIds(); grid._schedule(true); }
+    finally { switchingView = false; }
+    if (retryView) {
+      setPendingView({ ...retryView, widget, retries: retryView.retries - 1 });
+      post(retryView.mode);
+    }
+  }
   else {
     const ls = JSON.stringify([args.live || {}, args.pos_ids || {}]);
     if (ls !== liveSig) { liveSig = ls; giveIds(); grid.setLive(args.live || {}); if (info && !$("insp").hidden) drawInsp(info.r, info.c, grid.rows[info.r]); }

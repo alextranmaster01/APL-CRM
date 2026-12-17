@@ -28,6 +28,7 @@ const sender = {
 };
 const ctx = vm.createContext({
   args:{quote_view:"Gọn"}, grid:sender, switchingView:false,
+  widget:"w0", quoteViewScope:()=>"", setPendingView:()=>{},
   post:mode=>posts.push({mode,delta:structuredClone(edits)}),
   flash:m=>notices.push(m),
 });
@@ -101,3 +102,38 @@ def test_server_applies_pending_delta_before_rebuilding_columns():
     assert state.q_full_cols and state.q_line_costs
     assert state["_quote_grid_refresh"] and state["_quote_speed_ack"] == 17
     assert "current" not in state
+
+
+@pytest.mark.skipif(not NODE, reason="Node required for Speed Grid JS")
+def test_retry_view_once_only_in_the_same_draft_after_rebuild():
+    script = r"""
+const fs=require("node:fs"), vm=require("node:vm"), assert=require("node:assert/strict");
+const source=fs.readFileSync("crm_speed_grid_ui/index.html","utf8");
+const helpers=source.match(/^const VIEW_PENDING_KEY = [\s\S]+?(?=^function requestQuoteView)/m);
+assert.ok(helpers, "pending mode must survive a widget rebuild");
+let value=null;
+const storage={getItem(){return value;},setItem(_,v){value=v;},removeItem(){value=null;}};
+const ctx=vm.createContext({sessionStorage:storage,args:{scope:"user-a",editor:{draft:"draft-a"},widget:"w0",quote_view:"Gọn"}});
+vm.runInContext(helpers[0],ctx);
+const original={scope:ctx.quoteViewScope(),mode:"Đủ cột",widget:"w0",retries:1,until:Date.now()+10000};
+ctx.setPendingView(original);
+assert.equal(ctx.pendingViewForRender(),null);
+ctx.args.widget="w1";
+assert.equal(ctx.pendingViewForRender().mode,"Đủ cột");
+ctx.setPendingView({...original,widget:"w1",retries:0});
+ctx.args.widget="w2";
+assert.equal(ctx.pendingViewForRender(),null);
+ctx.setPendingView(original);
+ctx.args.editor={draft:"draft-b"};
+assert.equal(ctx.pendingViewForRender(),null);
+assert.equal(value,null);
+ctx.args.editor={draft:"draft-a"};
+ctx.setPendingView({...original,until:Date.now()-1});
+assert.equal(ctx.pendingViewForRender(),null);
+assert.equal(value,null);
+ctx.setPendingView(original);
+ctx.args.quote_view="Đủ cột";
+assert.equal(ctx.pendingViewForRender(),null);
+assert.equal(value,null);
+"""
+    subprocess.run([NODE, "-e", script], cwd=ROOT, check=True, timeout=10)
