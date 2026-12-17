@@ -436,6 +436,8 @@
       this.root.classList.add("editing");
       this.root.append(input);
       if (c.type === "select") this._openList(initial === null);
+      input.addEventListener("compositionstart", () => { if (this.editor?.input === input) this.editor.composing = true; });
+      input.addEventListener("compositionend", () => { if (this.editor?.input === input) this.editor.composing = false; });
       input.addEventListener("input", () => { if (this.editor?.list) this._filterList(); this._emitTyping(); });
       this._placeEditor(); input.focus();
       const L = input.value.length; input.setSelectionRange(L, L);
