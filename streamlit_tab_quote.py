@@ -3706,7 +3706,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             if _q_auto: st.caption("📤 Xuất báo giá: đang lưu Lịch sử báo giá trước…")
             _apm = quote_ap_missing(st.session_state.quote_df.to_dict("records"))
             _target_invalid = []
-            if target_columns:
+            if target_columns and params.get("target_on"):
                 for r in st.session_state.quote_df.to_dict("records"):
                     kind = safe_str(r.get(TARGET_TYPE_COL))
                     price = parse_number(r.get(TARGET_PRICE_COL), None)
