@@ -47,7 +47,7 @@ def _render():
     global r, ratio, recalculate_po_logic_final, repeat, res_po, row_n, row_o, save_cost
     global save_customer_po, saved_before, sc, sort_cols, sum_cols, supplier, supps, t_pct
     global t_prof, t_rev, today_s, total_po_val, total_row, tpct, unit_price, uploaded_files
-    global use, uuid, v, val, val_n, val_o, vpct, warning
+    global use, v, val, val_n, val_o, vpct, warning
     global x
     # --- 1. CÁC HÀM HỖ TRỢ (HELPER FUNCTIONS) ---
     def local_parse_money(val):
@@ -620,8 +620,7 @@ def _render():
     customer_slot = c_in2.container() if new_po_form else c_in2
     temporary_slot = c_in2.container() if new_po_form else c_in1
     if temporary_slot.button("Tạo số PO tạm" if new_po_form else "Chưa có PO final · tạo số tạm", key="po_make_temporary"):
-        import uuid
-        st.session_state["_pending_po_no"] = f"TAM-{vn_now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+        st.session_state["_pending_po_no"] = new_temp_po_no()
         st.rerun()
     st.session_state["po_no_input"] = po_no_input.strip()
     cust_db = load_data("crm_customers")
@@ -1837,8 +1836,11 @@ def _render():
             return b
 
         # 21/11 anh Alex: chức năng lấy main làm chuẩn -> luôn có Lưu PO (ghi đè được) và Đặt hàng NCC như main
+        # ↻ Repeat order (23/12): bảng hàng dựng từ PO cũ -> lưu luôn bằng đúng nút này, chỉ 1 lần; thiếu gì thì bảng vẫn mở để sửa
+        repeat_of = po_state.pop("_po_load_repeat", None)
+        repeat_now = bool(repeat_of and repeat_of[:2] == (cust_name, po_state["po_no_input"]))
         if b_all.button("💾 Lưu PO (đầy đủ)", type="primary", key="btn_confirm_po", width="stretch",
-                        help="Lưu PO khách + tách PO NCC + chi phí + tracking"):
+                        help="Lưu PO khách + tách PO NCC + chi phí + tracking") or repeat_now:
             if check_ready(need_supplier=True) and not _blocked():
                 try:
                     with _po_save_lock():
@@ -1850,8 +1852,11 @@ def _render():
                         po_base_note(cust_name, po_state["po_no_input"], version=po_doc_version(cust_name, po_state["po_no_input"], fresh=True), force=True)
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
                     po_state["_po_standard_file_owner"] = (cust_name, po_state["po_no_input"])
+                    if repeat_now:
+                        audit("Repeat order", "db_customer_orders", f"{cust_name}: {repeat_of[2]} -> {po_state['po_no_input']} · {len(po_state.po_main_df)} dòng")
+                        st.toast(f"Đã tạo PO {po_state['po_no_input']} từ PO {repeat_of[2]}.", icon="✅")
                     po_state["_po_save_feedback"] = (
-                        f"✅ Đã lưu PO {po_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!",
+                        f"✅ Đã {f'tạo PO {po_no_input.strip()} từ PO {repeat_of[2]}' if repeat_now else 'lưu PO ' + po_state['po_no_input']}: PO khách + {len(supps)} PO NCC ({', '.join(supps)}) + chi phí + tracking!",
                         lnk, "",
                     )
                     rerun_local(st)

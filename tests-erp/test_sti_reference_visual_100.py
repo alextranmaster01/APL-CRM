@@ -136,6 +136,8 @@ DATA_CHANGES_20261106 = {
     "read_misa_book", "_inv_key", "misa_reconcile_sales", "misa_reconcile_ar", "misa_reconcile_purchases", "render_misa_reconcile",   # 08/11 đưa PR #162 (main) vào staging trước khi lên main
     # 23/12 anh Alex: ô Pháp nhân khi tạo PO, lưu cột db_customer_orders.entity (tests/test_po_entity.py, tests-audit/e2e_phap_nhan_po)
     "po_entity", "po_entity_to_save",
+    # 23/12 anh Alex: ↻ Repeat order từ PO đã lưu; người tạo PO tự thay số tạm của mình (tests/test_po_repeat.py, tests-audit/e2e_repeat_order)
+    "po_saved_rows", "new_temp_po_no", "po_repeat_kho_notes", "render_po_repeat", "can_rename_po",
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
     "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
     # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
