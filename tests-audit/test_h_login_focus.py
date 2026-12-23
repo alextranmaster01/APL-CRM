@@ -67,7 +67,8 @@ def test_lh08_table_height_follows_real_row_height():
     height = ns["_crm_grid_height"]
     assert height(2, 68, None) >= 38 + 2 * 68
     assert height(1, 32, None) == 38 + 32
-    assert height(40, 68, None) == 718
+    assert height(40, 68, None) == 720
+    assert height(20, 32, 430) == 38 + 20 * 32   # 23/12: dãn đủ dòng, không dừng ở 10 dòng
 
 
 def test_lh09_create_ncc_button_preselects_po():

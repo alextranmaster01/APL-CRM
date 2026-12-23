@@ -306,6 +306,9 @@ def _typed_editor(fn):
     return wrapped
 # MỌI BẢNG TỰ XUỐNG DÒNG (user 25/10): bảng của Streamlit chỉ xuống dòng khi dòng đủ cao -> tự tăng row_height theo chữ dài nhất / độ rộng cột
 _COL_PX = {"small": 75, "medium": 200, "large": 400}
+def _text_px(text):
+    """Bề rộng ước tính của 1 dòng chữ trong bảng (chữ hoa và số rộng hơn chữ thường, tính cả khi in đậm)."""
+    return sum(8.4 if ch.isupper() or ch.isdigit() else 7 for ch in text)
 def _auto_row_height(df, cfg, max_lines=None):
     import textwrap
     lines = 1
@@ -315,11 +318,14 @@ def _auto_row_height(df, cfg, max_lines=None):
         if not (df[c].dtype == object or str(df[c].dtype) == "string"): continue
         w = (cfg.get(c) or {}).get("width") if isinstance(cfg.get(c), dict) else None
         px = _COL_PX.get(w, w if isinstance(w, int) else 260)       # cột tự co giãn: rộng tối đa ~260px rồi xuống dòng
-        width = max(3, int((px - 20) / 7))
-        wrap = textwrap.TextWrapper(width=width, replace_whitespace=False)
+        wrap = textwrap.TextWrapper(replace_whitespace=False)
         vals = df[c].dropna().astype(str)
-        for value in vals[(vals.str.len() > width) | vals.str.contains("\n", regex=False)]:
-            lines = max(lines, sum(max(1, len(wrap.wrap(part))) for part in value.split('\n')))
+        for value in vals[(vals.str.len() * 8.4 > px - 20) | vals.str.contains("\n", regex=False)]:
+            count = 0
+            for part in value.split('\n'):
+                wrap.width = max(3, int((px - 20) * len(part) / _text_px(part))) if part else 3
+                count += max(1, len(wrap.wrap(part)))
+            lines = max(lines, count)
             if max_lines and lines >= max_lines: return 16+20*max_lines
     return 16 + 20 * lines
 
@@ -347,8 +353,10 @@ def grid_column_pages(df, cfg, order=None, budget=1040):
         label = str(config.get("label") or c)
         typ = (config.get("type_config") or {}).get("type")
         header = 28 + len(label) * 7
-        sample = max([len(str(v)) for v in df[c].dropna().head(100)] + [0])
-        widths[c] = 44 if typ == "checkbox" or c in ("Select", "✅", "Chọn", DEL_COL) else max(header, min(220, 24 + sample * 7), 70)
+        parts = {part for v in df[c].dropna().head(1000) for part in str(v).split("\n")}
+        longest = max(map(len, parts), default=0)
+        sample = max((_text_px(part) for part in parts if len(part) * 8.4 >= longest * 7), default=0)
+        widths[c] = 44 if typ == "checkbox" or c in ("Select", "✅", "Chọn", DEL_COL) else max(header, min(260, int(24 + sample)), 70)
         if c in ("No", "no"): widths[c] = max(header, 48)
     for c in columns:
         config = cfg.get(c) if isinstance(cfg.get(c), dict) else {}
@@ -377,6 +385,7 @@ def cost_overview_data(df, cfg=None):
     return rows,costs,totals
 
 def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_editor=None, slots=None):
+    from crm_grid_scroll import with_scrollbar_room
     rows,costs,totals=cost_overview_data(df,cfg)
     if not costs:return []
     # 20/11 UI (duyệt): bảng chưa có hạng mục thật (chỉ dòng trống) -> ẩn hẳn dải chi phí / Tài chính, bảng nhập trồi lên sát thanh công cụ
@@ -419,12 +428,12 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_ed
                 config={c:st.column_config.NumberColumn(COST_OVERVIEW[c]+" (VND)",format="%.0f",disabled=not editable or c=="GAP") for c in costs}
                 config.update({c:{"pinned":True} for c in identifiers if c!="No"})
                 if editable:
-                    updated=_st_base(st.data_editor)(detail,hide_index=True,column_config=config,disabled=identifiers,
+                    updated=with_scrollbar_room(_st_base(st.data_editor))(detail,hide_index=True,column_config=config,disabled=identifiers,
                         key="cost_detail_"+identity,width="stretch")
                     for idx in detail.index:
                         for c in costs:
                             if c!="GAP" and parse_number(updated.at[idx,c],0)!=detail.at[idx,c]:changes.append((idx,c,parse_number(updated.at[idx,c],0)))
-                else:_st_base(st.dataframe)(detail,hide_index=True,column_config=config,width="stretch")
+                else:with_scrollbar_room(_st_base(st.dataframe))(detail,hide_index=True,column_config=config,width="stretch")
     return changes
 
 def grid_identity_columns(columns):
@@ -470,8 +479,8 @@ def money_column_format(df, c, config):
     config["type_config"] = tc
 
 def _crm_grid_height(rows, row_height, requested):
-    default_height = min(720, 38 + 10 * row_height)
-    viewport_height = max(requested, default_height) if isinstance(requested, int) else default_height
+    """Bảng dãn đúng số dòng; chỉ cuộn trong bảng khi quá 720px."""
+    viewport_height = max(requested, 720) if isinstance(requested, int) else 720
     return min(38 + rows * row_height, viewport_height)
 
 
@@ -968,6 +977,8 @@ div.stButton > button p, div.stDownloadButton > button p, div.stFormSubmitButton
   background: #8FA3B8 !important; border-radius: 7px; border: 3px solid #1A2633; min-width: 40px; }
 [data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar-thumb:hover, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar-thumb:hover { background: #3DD6C3 !important; }
 [data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar-track, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar-track { background: #1A2633 !important; }
+/* Streamlit đo bề rộng thanh cuộn bằng 1 ô ẩn rồi trừ vào vùng cuộn của bảng -> cuộn hết cỡ dòng / cột cuối vẫn bị thanh cuộn che. Cho ô đo = 0 để vùng cuộn đủ. */
+body > div[style*="-9999px"][style*="overflow: scroll"][style*="width: 50px"] { scrollbar-width: none !important; }
 .stProgress > div > div > div { background-color: #1A2531; }
 .stProgress > div > div > div > div { background-color: #3DD6C3; }
 [data-testid="stAlert"] { border-radius: 12px; }

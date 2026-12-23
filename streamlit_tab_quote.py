@@ -554,6 +554,7 @@ def _render():
         return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
 
     def render_customer_review(warranty, entity, customer_cols, vat_out, review_day=None):
+        from crm_grid_scroll import with_scrollbar_room
         st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
                     + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
         if review_day:
@@ -574,7 +575,7 @@ def _render():
         df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
         df_review["No"] = df_review["No"].astype(str)
         if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
-        _st_base(st.dataframe)(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
+        with_scrollbar_room(_st_base(st.dataframe))(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
                      height=min(36 + 32 * len(df_review) + 3 if IMAGE_COL not in df_review else 68 * len(df_review) + 40, 720), column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
                                                                                 "No": st.column_config.TextColumn("No", width=70),
                                                                                  VAT_NAME_COL: st.column_config.TextColumn(VAT_NAME_COL, width="medium")})   # "TOTAL" không gãy dòng

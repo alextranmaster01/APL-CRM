@@ -314,7 +314,11 @@ for revision, names in STAGING_REFERENCES.items():
 # remain compared against the historical/staging references below.
 OFFLINE_PORT_DEFS = {
     # Read-only grid geometry and entry hubs.
-    "_crm_grid_height": "15c3288243f44f5fcbd4579b344c575daf1e8958d001419e10e366e821437089",
+    # 23/12 anh Alex: bảng dãn đủ dòng, cột dãn đủ chữ (chỉ kích thước hiển thị). Ghim đúng mã đã duyệt.
+    "_text_px": "fb53908687c4bc4f8de28fa062f89e42c83246e8e7f4cfd5a2c1df801c64beff",
+    "_auto_row_height": "08dd461ba5ae717d003091d6be05877081de5d55eaf3ff37c7957c94967960e7",
+    "grid_column_pages": "59b13e45dbd30e13180091e067e6382866846850951e9aad94b3fe0641cff9ae",
+    "_crm_grid_height": "c811192d241c2a2212c8623a1be00f8a9a0007b6593f2677c5bbfd6e0803e178",
     "entry_hub": "57b2b79a15ef4362954d6f8761b9c1e5a13c3fdb72d8ac81bdd4ade27f821a94",
     "hub_go": "b099d7d971130c46b5c4a2314c8a08d5cfce13662f611c5ad406c9bd4dbc34c8",
     "po_item_table": "f09460399ec546058f50e33e3364807581816e14063e0e49665d6afd162656d7",

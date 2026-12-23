@@ -6,7 +6,8 @@ GUTTER_PX = 18
 
 def grid_with_scrollbar_room(data, options):
     """Account for the scrollbar band without adding an empty data row."""
-    original = data if hasattr(data, "columns") else getattr(data, "data", data)
+    # Styler (bảng tô màu) cũng có .columns nhưng không có len(): phải lấy DataFrame bên trong, nếu không bảng mất chỗ thanh cuộn.
+    original = data if hasattr(data, "iloc") else getattr(data, "data", data)
     cols = list(original) if isinstance(original, dict) else list(getattr(original, "columns", ()))
     shape = getattr(original, "shape", ())
     if not cols and isinstance(original, (list, tuple)) and original:
