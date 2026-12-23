@@ -54,11 +54,21 @@ res["co_chi_phi_va_tracking"] = any(r["quote_no"] == "PO-MOI-26" for r in db["cr
 res["PO_cu_khong_doi"] = json.dumps(orders("PO-CU-11"), default=str) == old
 res["chi_luu_1_lan"] = len(n) == 3 and len(s) == 3 and "_po_load_repeat" not in a.session_state
 
+res["ket_qua_giu_lai_co_nut_xem_PO"] = a.session_state["_po_save_feedback"][:2] == (("KH1", "PO-MOI-26"), "ok") and any(b.key == "po_saved_open" for b in a.button)
+
+# 23/12 anh Alex: số PO khác chữ nhưng cùng chữ số -> trùng số PO NCC: phải báo rõ ở đầu trang, không được im lặng
+a = panel("PO-CU-11"); box(a.text_input, "_no").set_value("PX-MOI-26"); btn(a, "Tạo PO").click(); a.run()
+fail = lambda: [str(e.value) for e in a.error if "Chưa tạo PO PX-MOI-26 từ PO PO-CU-11" in str(e.value) and "trùng" in str(e.value)]
+res["khong_luu_duoc_thi_bao_ro"] = len(fail()) == 1 and not orders("PX-MOI-26")
+res["loi_giu_lai"] = a.session_state["_po_save_feedback"][1] == "error" and "đang thuộc PO PO-MOI-26" in fail()[0]
+
 a = panel("PO-CU-11"); EDIT.update({(0, "✅"): False, (2, "✅"): False, (1, "SL đặt"): 10}); before = {r["po_number"] for r in db["db_customer_orders"]}
 btn(a, "Tạo PO bằng số tạm").click(); a.run()
 tam = ({r["po_number"] for r in db["db_customer_orders"]} - before) or {""}; tam = tam.pop(); n = orders(tam)
 res["so_tam_1_dong_SL_10"] = tam.startswith("TAM-") and [(r["item_code"], r["qty"], r["unit_price"], r["total_price"]) for r in n] == [("RP-B", 10, 700000, 7000000)]
 res["SL_10_gia_mua_giu"] = [(r["qty"], r["buying_price_rmb"], r["total_vnd"]) for r in ncc(tam)] == [(10, 100, 3500000)]
+count = len(db["db_customer_orders"]); a = panel("PO-CU-11"); btn(a, "Tạo PO bằng số tạm").click(); a.run()
+res["2_so_tam_cung_ngay_cung_NCC"] = len(db["db_customer_orders"]) == count + 3
 full = json.loads(next(r for r in db["crm_shared_history"] if r["quote_no"] == tam)["config_data"])["full_data"][0]
 # GAP = 10×(700k−600k); End 2% AP; Buyer 1%; Thuế, quản lý theo %; vận chuyển 20k/cái
 res["chi_phi_tinh_lai"] = (full["GAP"], full["End user(%)"], full["Buyer(%)"], full["Management fee(%)"], full["Transportation"], full["Payback(%)"]) == (1000000, 120000, 70000, 210000, 200000, 100000)
