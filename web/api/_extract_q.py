@@ -31,4 +31,5 @@ if {'get_history_line', 'match_triple_then_code'} & need:
     print('from _po_quote_identity import match_quote_line\n')
 for n, nested in nodes:
     seg = "\n".join(lines[(n.decorator_list[0].lineno if getattr(n, "decorator_list", None) else n.lineno) - 1:n.end_lineno])
+    seg = seg.replace('import erp_origin as ORG', 'import _erp_origin as ORG')   # bản chép nguyên của erp_origin.py
     print(textwrap.dedent(seg) if nested else seg); print()

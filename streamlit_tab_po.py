@@ -848,14 +848,17 @@ def _render():
                             # Saved customer codes / SKU are exact aliases, never fuzzy substitutes.
                             pkey = norm_key(p_code)
                             psku = lookup_sku(alias_idx, [p_code], eff_cust)
-                            alias_hits = [h for h in hist_recs if has_price(h) and (
+                            alias_hits = [h for h in hist_recs if has_price(h) and not ORG.conflict(ORG.label(p_name, p_specs), ORG.label(h.get("item_name"), h.get("specs"))) and (
                                 (pkey and pkey == norm_key(h.get("cust_item_code"))) or
                                 (psku and safe_str(h.get("sku")).upper() == psku.upper()))]
                             if alias_hits:
                                 # Even a SKU alias can represent multiple variants in one revision.
                                 candidates = [h for h in alias_hits if h.get("history_id") == alias_hits[0].get("history_id")]
-                                if len(candidates) == 1: match_hist = alias_hits[0]
+                                kinds = {ORG.label(h.get("item_name"), h.get("specs")) for h in alias_hits} - {""}
+                                if len(candidates) == 1 and len(kinds) < 2: match_hist = alias_hits[0]
                                 else: match_status = "ambiguous"
+                        if match_hist and not reopening_saved and not ORG.label(p_name, p_specs):
+                            p_specs = ORG.put(p_specs, ORG.label(match_hist.get("item_name"), match_hist.get("specs")))   # nhãn Original / Copy đi theo báo giá
                         price_conflicts = []
                         stock_price = None
                         if not reopening_saved and match_status != "ambiguous" and (not _source_quote_no or match_hist):
@@ -945,10 +948,10 @@ def _render():
                             buy_vnd = to_float(saved_supplier.get("buying_price_vnd"))
                         # Giá đã mua / đã báo / đã bán của cùng hàng: chỉ gợi ý (khung 💡 phía dưới), người dùng bấm mới ghi giá vốn
                         if not reopening_saved:
-                            hits = PH.history(p_code, p_name, p_specs, _po_ph_rows, _po_ph_toks)
+                            hits = PH.history(p_code, p_name, p_specs, _po_ph_rows, _po_ph_toks, loose=True)
                             ref = {"key": order_line_key(p_code, p_name, p_specs), "buys": PH.buy_options(hits),
-                                   "quoted": (PH.price_history(p_code, p_name, p_specs, hits, eff_cust) or {}).get("sell"),
-                                   "sold": PH.last_sold(p_code, p_name, p_specs, _po_sold_rows, eff_cust, _po_sold_toks)}
+                                   "quoted": (PH.price_history(p_code, p_name, p_specs, hits, eff_cust, loose=True) or {}).get("sell"),
+                                   "sold": PH.last_sold(p_code, p_name, p_specs, _po_sold_rows, eff_cust, _po_sold_toks, loose=True)}
                             if ref["buys"] or ref["quoted"] or ref["sold"]: price_refs.append(ref)
                             if ref["sold"] and not match_hist:
                                 warning += f" | 🧾 Đã bán {fmt_num(ref['sold']['sell'])} – {PH.source_label(ref['sold'])}"
