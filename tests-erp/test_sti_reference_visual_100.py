@@ -355,6 +355,8 @@ OFFLINE_PORT_DEFS = {
     "quote_fix_images": "fe9e72212f5365712a8898da999743bf3096111660b20e94781c3e46b44c662b",
     "quote_fit_columns": "38b649b105b6de45edf75532821d31095e24ad8f63a44a708f28f8b2bab4d02a",
     "quote_fit_outer_rows": "825fff30a54607776c940c9c15f2d2fa82d72138b6b843f98d21202e490c9ba2",
+    # 23/12 anh Alex: báo giá có số tiền VAT thì bỏ "VAT not included" (tests/test_quote_vat_term.py). Ghim đúng mã đã duyệt.
+    "qf_drop_no_vat": "e960b679abe4ce0f27a85204e67468b83f9be53f3916fadb6f0af9342b3f16c5",
     # 23/12 anh Alex: nhãn Original / Copy ở cuối Specs, khác nhãn không dùng chung giá (tests/test_original_copy.py). Ghim đúng mã đã duyệt.
     "price_history_index": "fc234cb8b6fe049b23a0c3a44c0de16df3dedcb41366c3c97d5047fd3ef7f84b",
     "find_old_price": "fdb522a6e5122a19ee6d13b53ee8db119918a49f21565be615373aca6b84b248",
