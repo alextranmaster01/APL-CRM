@@ -6325,6 +6325,7 @@ QF_LABELS = {        # nhãn ô thông tin (khớp TRỌN nhãn, bỏ dấu ':')
     "leadtime": (["leadtime", "leadtimedays", "thoihangiaohang"], True),
     "prepared_by": (["preparedby", "nguoilap"], True),
 }
+_QF_LABEL_KEYS = {k for keys, _ in QF_LABELS.values() for k in keys}
 WARRANTY_OPTS = ["N/A", "3 tháng", "6 tháng", "12 tháng", "24 tháng"]
 WARRANTY_DEFAULT = "12 tháng"
 
@@ -7126,7 +7127,8 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     label_cells = [c for row in ws.iter_rows(max_row=hdr - 1) for c in row if not isinstance(c, MergedCell) and isinstance(c.value, str)]
     for f, (keys, inline) in QF_LABELS.items():
         v = vals.get(f)
-        if v in (None, "") and f != "customer": continue
+        blank = v in (None, "") and f in ("address", "contact", "phone")   # khách thiếu thông tin: để trống, không in người / địa chỉ mẫu của khách khác
+        if v in (None, "") and f != "customer" and not blank: continue
         hit = None
         for k in keys:                                              # theo THỨ TỰ ưu tiên nhãn ('Company Name' trước 'CUSTOMER')
             for cell in label_cells:
@@ -7144,6 +7146,9 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         r0, c0, c1 = topleft(cell.row, cell.column)                 # nhãn riêng 1 ô -> giá trị ở ô bên phải (sau vùng gộp của nhãn)
         vr, vcol, _ = topleft(r0, c1 + 1)
         vc = ws.cell(vr, vcol)
+        if blank:
+            if isinstance(vc.value, str) and norm_key(vc.value) in _QF_LABEL_KEYS: continue   # bên phải là nhãn khác, không phải giá trị
+            v = None
         if quote_leadtime and f == "leadtime":
             v = quote_leadtime_for_export(v, quote_leadtime_unit(cell.value, vc.value))
         vc.value = v

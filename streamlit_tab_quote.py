@@ -3345,9 +3345,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
-                                     "name_vn": safe_str(crow.get("vn_name")), "address": safe_str(crow.get("address_1")),
-                                     "address2": safe_str(crow.get("address_2")), "contact": safe_str(crow.get("contact_person")),
+                                     "name_vn": safe_str(crow.get("vn_name")), "address": safe_str(crow.get("address_1")) or safe_str(crow.get("address_2")),
+                                     "address2": safe_str(crow.get("address_2")) if safe_str(crow.get("address_1")) else "", "contact": safe_str(crow.get("contact_person")),
                                      "phone": safe_str(crow.get("phone")), "is_epe": safe_str(crow.get("is_epe"))}}
+                _lack = [t for k, t in (("address", "địa chỉ"), ("contact", "người liên hệ"), ("phone", "số điện thoại")) if not info["customer"][k]]
+                if _lack: st.warning(f"⚠️ Khách {cust_name} chưa có {', '.join(_lack)} trong Master data – ô đó trên báo giá để trống. Bổ sung rồi xuất lại nếu cần.")
                 return load_workbook(io.BytesIO(fill_entity_quote(fh_e.getvalue(), entity, info, lines,
                                                                    add_images=_img_on))), f"form pháp nhân {entity}"
             st.warning(f"⚠️ Chưa có form báo giá của pháp nhân {entity} (Master data › Template, tên QUOTE-{entity}) "
