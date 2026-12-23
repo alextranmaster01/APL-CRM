@@ -111,7 +111,7 @@ def test_actual_save_form_uses_selected_august_not_upload_time(monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setenv("CRM_TAB_FRAGMENT", "0")
-    at = AppTest.from_function(app).run(timeout=20)
+    at = AppTest.from_function(app, default_timeout=20).run()
     assert not at.exception
     at.date_input[0].set_value(date(2026, 8, 20))
     next(w for w in at.selectbox if w.label.startswith("Pháp nhân")).select("APL")
@@ -170,7 +170,7 @@ def test_missing_document_quick_save_uses_selected_date(monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setenv("CRM_TAB_FRAGMENT", "0")
-    at = AppTest.from_function(app, args=(True,)).run(timeout=20)
+    at = AppTest.from_function(app, args=(True,), default_timeout=20).run()
     assert not at.exception
     at.date_input[0].set_value(date(2026, 8, 31))
     next(w for w in at.button if "Lưu vào đúng hồ sơ PO" in w.label).click().run()
