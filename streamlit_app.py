@@ -265,7 +265,7 @@ import json
 import mimetypes
 import numpy as np
 import altair as alt # Thêm thư viện vẽ biểu đồ
-from supplier_po_reference import SUPPLIER_PO_REF, parse_supplier_po_ref
+from supplier_po_reference import SUPPLIER_PO_REF, parse_supplier_po_ref, renumbered_ref
 
 # Bảng sửa được bắt đầu TRỐNG (dự án mới, danh sách email…): cột toàn rỗng bị Streamlit coi là kiểu "empty"
 # -> giá trị gõ vào trả về dạng LIST ['abc'] (lỗi 24/10: "Email sai định dạng: ['ten@congty.vn']").
@@ -2253,21 +2253,6 @@ def line_keys_of(rows):
         out.append(safe_str(r.get("line_key")) or order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"), seen[k0])); seen[k0] += 1
     return out
 
-
-def rename_supplier_po(old, new):
-    """Đổi số PO NCC ở MỌI bảng trỏ vào nó (trước 06/11 chỉ đổi tracking -> sổ trả NCC, tờ khai thành mồ côi)."""
-    if not old or not new or old == new: return
-    db_update("crm_tracking", {"po_no": new}, "po_no", old)
-    for t, c in (("crm_supplier_payments", "supplier_po"), ("crm_customs_lines", "supplier_po")):
-        try:
-            if table_has_col(t, c): db_update(t, {c: new}, c, old)
-        except Exception as e: notify(f"Chưa đổi số PO NCC {old} -> {new} ở {t}: {str(e)[:120]}", "bad", key=f"ren:{t}:{old}")
-    try:
-        for d in fetch_all_rows("crm_customs_decl"):
-            pos = [x.strip() for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()]
-            if any(x.upper() == old.upper() for x in pos):
-                db_update("crm_customs_decl", {"supplier_pos": ", ".join(new if x.upper() == old.upper() else x for x in pos)}, "id", d.get("id"))
-    except Exception as e: notify(f"Chưa đổi số PO NCC {old} -> {new} ở tờ khai: {str(e)[:120]}", "bad", key=f"ren:decl:{old}")
 
 # =============================================================================
 # 2. HÀM HỖ TRỢ (UTILS)
@@ -11319,8 +11304,13 @@ def quote_followups(logs, outcomes, today, customers=None):
 def _po_groups_compute():
     orders = fetch_all_rows("db_customer_orders"); archives = fetch_all_rows("crm_po_archive"); customers = fetch_all_rows("crm_customers")
     stock = kho_sales_orders(fetch_all_rows("crm_purchases"), orders, customers, archives)
-    return po_register_groups(orders, fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"), fetch_all_rows("crm_po_follow"),
-                              fetch_all_rows("crm_payments"), _hq_hist(fetch_all_rows("crm_shared_history")), stock, sales_periods(load_sales_assignments()[0]))
+    groups = po_register_groups(orders, fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"), fetch_all_rows("crm_po_follow"),
+                                fetch_all_rows("crm_payments"), _hq_hist(fetch_all_rows("crm_shared_history")), stock, sales_periods(load_sales_assignments()[0]))
+    olds = po_old_numbers()   # 23/12: gõ số cũ (số tạm) vẫn ra PO
+    for g in groups:
+        g["old_numbers"] = olds.get(g["key"], [])
+        if g["old_numbers"]: g["search"] += norm_key(" " + " ".join(g["old_numbers"]))
+    return groups
 
 @st.cache_data(ttl=60, max_entries=8, show_spinner=False)
 def _po_groups_snapshot(versions, bucket):
@@ -11328,7 +11318,7 @@ def _po_groups_snapshot(versions, bucket):
 
 def cached_po_groups():
     tabs = ("db_customer_orders", "crm_po_archive", "crm_customers", "crm_purchases", "db_supplier_orders", "crm_tracking",
-            "crm_po_follow", "crm_payments", "crm_shared_history", "crm_sales_assignments")
+            "crm_po_follow", "crm_payments", "crm_shared_history", "crm_sales_assignments", "crm_po_change_log", "crm_supplier_po_change_log")
     return _po_groups_snapshot(table_versions(tabs), int(time.time() // 60)) if CACHE_TTL > 0 else _po_groups_compute()
 
 def _dash_kho_compute():
@@ -14797,6 +14787,95 @@ def rename_customer_po(customer, old, new, *, stock_only=None, reason=None):
     return result
 
 
+SUPPLIER_PO_TABLES = ("db_supplier_orders", "crm_tracking", "crm_order_tracking", "crm_supplier_payments", "crm_po_files", "crm_customs_decl",
+                      "crm_customs_lines", "crm_customs_valuation_batches", "crm_customs_valuation_lines", "crm_returns", "crm_payments",
+                      "crm_documents", "crm_bill_inbox", "crm_supplier_po_change_log")
+
+
+def can_rename_supplier_po(po):
+    """Như số PO khách: Admin/Giám đốc đổi mọi số; người tạo PO khách tự đổi được số PO NCC còn mang số tạm TAM-… (anh Alex 23/12)."""
+    if can("danger"): return True
+    import erp_po_repeat as RPT
+    m = SUPPLIER_PO_REF.fullmatch(safe_str(po).strip())
+    if not m: return False
+    owners = {po_register_key(r.get("customer"), r.get("customer_po")) for r in _read_table("db_supplier_orders") if po_key(r.get("po_number")) == po_key(po)}
+    creators = [r.get("created_by") for r in _read_table("db_customer_orders") if po_register_key(r.get("customer"), r.get("po_number")) in owners]
+    return RPT.own_temp(m["number"], creators, CURRENT_USER["username"])
+
+
+def rename_supplier_po(old, new, *, dry_run=False, reason=None):
+    """Đổi số PO NCC ở mọi bảng trỏ vào nó, trong 1 giao dịch DB (sql/20261223_doi_so_po_tam.sql). dry_run=True: chỉ kiểm tra."""
+    old, new = safe_str(old).strip(), safe_str(new).strip()
+    if not old or not new or old.upper() == new.upper(): raise ValueError("Điền số PO NCC mới, khác số đang dùng.")
+    if not can_rename_supplier_po(old):
+        raise PermissionError("Chỉ Admin/Giám đốc được đổi số PO NCC. Người tạo PO chỉ tự đổi được số còn mang số tạm (TAM-…) của mình.")
+    reason = safe_str(reason).strip() or None
+    if reason and not is_director(): raise PermissionError("Chỉ Giám đốc được duyệt đổi số PO NCC đã nhận hàng hoặc đã trả tiền.")
+    result = _raw_supabase.rpc("crm_rename_supplier_po_v1", dict(p_old=old, p_new=new, p_actor=CURRENT_USER["username"],
+                                                                 p_dry_run=dry_run, p_approved_reason=reason)).execute().data
+    if not isinstance(result, dict) or result.get("dry_run") is not dry_run:
+        raise RuntimeError("RPC không xác nhận trạng thái; cần đối soát trước khi tiếp tục.")
+    if dry_run: return result
+    try:   # DB đã ghi xong và có nhật ký riêng: lỗi dọn cache / nhật ký app không được báo thành đổi thất bại
+        for table in SUPPLIER_PO_TABLES: _bump(table)
+        _RUN_CACHE.clear()
+        audit("đổi số PO NCC", "crm_supplier_po_change_log", f"{old} -> {new}; {result}")
+    except Exception: pass
+    return result
+
+
+def po_old_numbers():
+    """{(khách, số PO khách hiện tại): [số cũ…]} gồm số PO khách và số PO NCC đã đổi, để tìm và xem lại theo số cũ."""
+    out, now = {}, {}
+    for r in sorted(_opt_rows("crm_po_change_log") or [], key=lambda r: to_float(r.get("id")), reverse=True):
+        cus, new = safe_str(r.get("customer_key")), safe_str(r.get("new_po"))
+        key = now.setdefault(safe_str(r.get("po_uid")), po_register_key(cus, new))
+        out.setdefault(key, []).append(safe_str(r.get("old_po")))
+    current = {po_key(r.get("po_number")): po_register_key(r.get("customer"), r.get("customer_po")) for r in fetch_all_rows("db_supplier_orders")}
+    for r in sorted(_opt_rows("crm_supplier_po_change_log") or [], key=lambda r: to_float(r.get("id")), reverse=True):
+        key = current.get(po_key(r.get("new_po")))
+        if key: current[po_key(r.get("old_po"))] = key; out.setdefault(key, []).append(safe_str(r.get("old_po")))
+    return out
+
+
+def render_supplier_po_rename(po, rows):
+    """🔢 Đổi số PO NCC (anh Alex 23/12): gợi ý số theo PO khách hiện tại, sửa tay được; kiểm tra trước rồi mới lưu."""
+    row = rows[0]
+    if not can_rename_supplier_po(po):
+        st.error("Chỉ Admin/Giám đốc được đổi số PO NCC. Người tạo PO chỉ tự đổi được số còn mang số tạm (TAM-…) của mình."); return
+    code = next((safe_str(r.get("supp_code")) for r in _read_table("crm_suppliers")
+                 if safe_str(r.get("short_name")).strip().casefold() == safe_str(row.get("supplier")).strip().casefold()), "")
+    hint = renumbered_ref(po, safe_str(row.get("customer_po")), code)
+    key = "ncc_rename_" + norm_key(po)
+    st.caption(f"NCC {safe_str(row.get('supplier'))} · PO khách {safe_str(row.get('customer_po'))} · Tracking, lịch trả, tờ khai, chứng từ đi theo số mới. Tiền và số lượng giữ nguyên.")
+    new = st.text_input("Số PO NCC mới", value=hint if hint.upper() != po.upper() else "", key=key + "_new", placeholder=po).strip()
+    served = st.session_state.get(key + "_served") == new and bool(new)
+    reason = ""
+    if served:
+        st.warning("PO NCC này đã nhận hàng hoặc đã trả tiền: chỉ Giám đốc được đổi số và phải ghi lý do.")
+        if not is_director(): return
+        reason = st.text_area("Lý do duyệt (tối thiểu 10 ký tự)", key=key + "_reason")
+    pw = st.text_input("Mật khẩu xác nhận", type="password", key=key + "_pw")
+    if st.button("Lưu số PO NCC", key=key + "_save", type="primary"):
+        try:
+            if not verify_password(pw): raise ValueError("Cần mật khẩu đúng.")
+            check = rename_supplier_po(po, new, dry_run=True)
+            if check.get("served") and len(reason.strip()) < 10:
+                st.session_state[key + "_served"] = new
+                if served: raise ValueError("Cần ghi lý do duyệt (tối thiểu 10 ký tự).")
+                st.rerun()
+            rename_supplier_po(po, new, reason=reason if check.get("served") else None)
+        except Exception as e:
+            missing = "crm_rename_supplier_po_v1" in str(e)
+            st.error("Chưa đổi số PO NCC: " + ("máy chủ dữ liệu chưa cài phần đổi số PO NCC, nhờ Admin chạy sql/20261223_doi_so_po_tam.sql." if missing else rename_err(e)))
+            return
+        for k in ("po_supplier_pick", "po_rename_target", "_po_tools_identity"): st.session_state.pop(k, None)
+        focus = st.session_state.get("_po_reg_selected")
+        if focus and focus[1] == po: st.session_state["_po_reg_selected"] = (focus[0], new)
+        st.session_state["_po_action_panel"] = "supplier"
+        st.toast(f"Đã đổi số PO NCC thành {new}. File cũ vẫn mang số cũ: vào ✏️ Sửa PO khách → 🏭 Đặt hàng NCC để xuất lại rồi gửi NCC.")
+        st.rerun()
+
 
 def _launch_kho_quote(payload):
     """Move a validated, ID-based warehouse selection to quotation workspace."""
@@ -14950,9 +15029,18 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 st.session_state["_po_tracking_customer"] = context["customer"]
                 st.session_state["_po_tracking_number"] = context["number"]
                 st.rerun()
-          if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not _saved):
+          if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not (_saved or context["suppliers"])):
             st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
     mode = st.session_state.get("_po_action_panel")
+    if mode == "rename" and context and context["suppliers"]:   # chọn đổi số PO khách hay 1 PO NCC của PO này
+        by_no = {}
+        for r in context["suppliers"]: by_no.setdefault(safe_str(r.get("po_number")), []).append(r)
+        targets = ([""] if _saved else []) + sorted(n for n in by_no if n)
+        if st.session_state.get("po_rename_target") not in targets:
+            st.session_state["po_rename_target"] = supplier_po if supplier_po in targets else targets[0]
+        target = st.radio("Đổi số nào", targets, key="po_rename_target",
+                          format_func=lambda n: f"PO NCC {safe_str(by_no[n][0].get('supplier'))} · {n}" if n else f"PO khách · {context['number']}")
+        if target: render_supplier_po_rename(target, by_no[target]); return
     if mode == "repeat" and _saved and not supplier_po:
         render_po_repeat(context["customer"], context["number"])
     elif mode == "supplier":
@@ -14975,6 +15063,9 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         stored = next((r for r in fetch_all_rows("crm_po_files") if r.get("supplier_po")==po),None)
         st.markdown("**② File PO NCC để gửi NCC**")
         if stored and stored.get("file_link"):
+            _old = {safe_str(r.get("old_po")) for r in _opt_rows("crm_supplier_po_change_log") or [] if safe_str(r.get("supplier")).upper() == safe_str(unique[po].get("supplier")).upper()}
+            if any(n and safe_str(stored.get("file_name")).upper().startswith(safe_fname(n).upper()) for n in _old):
+                st.warning("File này còn mang số PO NCC cũ. ✏️ Sửa PO khách → 🏭 Đặt hàng NCC để xuất lại trước khi gửi NCC.")
             st.caption(stored.get("stored_path","")); st.link_button("📂 Mở file PO NCC",stored["file_link"])
             if stored.get("folder_link"): st.link_button("📁 Mở thư mục PO NCC",stored["folder_link"])
         else: st.warning("PO NCC này chưa có file. Mở PO khách (✏️ Sửa PO khách) → 🏭 Đặt hàng NCC để xuất file rồi gửi NCC.")
@@ -15652,6 +15743,7 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
         # 22/11 anh Alex: bỏ trùng thanh 8 bước ngang + dọc → chỉ giữ khung dọc; thanh ngang (chuyển bước / bỏ qua / đóng PO, key flow_reg giữ nguyên) thu vào ⋯
         with st.expander("🧭 Chuyển tới bước · bỏ qua bước · đóng PO", expanded=False):
             _fs = po_flow_bar(chosen, "reg")
+        if chosen.get("old_numbers"): st.caption("Số cũ: " + " · ".join(chosen["old_numbers"]))
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
         linked = chosen["suppliers"]
         if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]

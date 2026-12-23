@@ -2,7 +2,8 @@ from datetime import date
 
 import pytest
 
-from supplier_po_reference import numeric_customer_po, parse_supplier_po_ref, supplier_po_intro, supplier_po_refs
+from supplier_po_reference import (SUPPLIER_PO_REF, numeric_customer_po, parse_supplier_po_ref, renumbered_ref, supplier_po_intro,
+                                   supplier_po_refs)
 
 
 ORDER_DATE = date(2026, 11, 25)
@@ -66,3 +67,24 @@ def test_customer_code_prefix():
     assert ref == "HS-2611-38-SKM482-1/1-25/11/26" and parse_supplier_po_ref(ref) == ref
     with pytest.raises(ValueError, match="mã kín khách"):
         supplier_po_refs("2611", {"KAMI": "SKM482"}, ORDER_DATE, customer_code="")
+
+
+def test_temporary_customer_po_is_kept_in_supplier_ref():
+    # 23/12 anh Alex: lấy số tạm thì PO xuất cho NCC phải theo số tạm, trước đây chỉ còn ngày đặt (20261223)
+    one = supplier_po_refs("TAM-20261223-A1B2C3", {"KAMI": "SKM482"}, ORDER_DATE, customer_code="APL1")["KAMI"]
+    two = supplier_po_refs("tam-20261223-D4E5F6", {"KAMI": "SKM482"}, ORDER_DATE, customer_code="APL1")["KAMI"]
+    assert one == "APL1-TAM-20261223-A1B2C3-SKM482-1/1-25/11/26" and two != one   # 2 đơn tạm cùng ngày không trùng số NCC
+    for ref in (one, two, supplier_po_refs("TAM-20261223-123456", {"KAMI": "SKM482"}, ORDER_DATE)["KAMI"]):
+        assert parse_supplier_po_ref(ref) == ref
+    assert SUPPLIER_PO_REF.fullmatch(one)["number"] == "TAM-20261223-A1B2C3" and SUPPLIER_PO_REF.fullmatch(one)["code"] == "SKM482"
+    assert numeric_customer_po("TAM-APOLLO-01") == "01"   # số tự gõ có thể lộ tên khách: vẫn chỉ lấy phần số
+
+
+@pytest.mark.parametrize("ref,po,code,out", [
+    ("APL1-TAM-20261223-A1B2C3-SKM482-2/3-23/12/26", "HP-APOLLO-2611-38", "", "APL1-2611-38-SKM482-2/3-23/12/26"),
+    ("APL1-20261223-SKM482-1/1-23/12/26", "2611", "", "APL1-2611-SKM482-1/1-23/12/26"),
+    ("20261223-03-KAMI-1/1-23/12/26", "2611", "03-KAMI", "2611-03-KAMI-1/1-23/12/26"),
+    ("SKM482-K7M3X-1-3", "2611", "", ""), ("APL1-20261223-SKM482-1/1-23/12/26", "KHONG SO", "", ""),
+])
+def test_suggested_ref_after_official_number(ref, po, code, out):
+    assert renumbered_ref(ref, po, code) == out
