@@ -26,13 +26,21 @@ def test_LK03_without_column_not_written(A, monkeypatch):
     assert "line_key" not in A.with_line_keys([{"item_code": "A"}], "db_supplier_orders")[0]
 
 
-def test_LK04_rename_supplier_po_everywhere(A, fakedb, monkeypatch):
-    monkeypatch.setitem(A._ns, "table_has_col", lambda t, c: True)
-    fakedb.tables.update({"crm_tracking": [{"id": 1, "po_no": "S-1-2"}], "crm_supplier_payments": [{"id": 2, "supplier_po": "S-1-2"}],
-                          "crm_customs_lines": [{"id": 3, "supplier_po": "S-1-2"}], "crm_customs_decl": [{"id": 4, "supplier_pos": "T-9, s-1-2"}]})
-    A.rename_supplier_po("S-1-2", "S-1-3")
-    assert fakedb.tables["crm_tracking"][0]["po_no"] == "S-1-3" and fakedb.tables["crm_supplier_payments"][0]["supplier_po"] == "S-1-3"
-    assert fakedb.tables["crm_customs_lines"][0]["supplier_po"] == "S-1-3" and fakedb.tables["crm_customs_decl"][0]["supplier_pos"] == "T-9, S-1-3"
+def test_LK04_rename_supplier_po_is_one_db_transaction(A, fakedb, monkeypatch):
+    """Đổi số PO NCC đi 1 RPC (sql/20261223_doi_so_po_tam.sql, thử thật ở test_doi_so_po_tam_sql.py); app không tự sửa từng bảng."""
+    calls = []
+    class Rpc:
+        def __init__(self, name, args): calls.append((name, args)); self.dry = args["p_dry_run"]
+        def execute(self): return type("R", (), {"data": {"dry_run": self.dry, "rows": 1}})()
+    monkeypatch.setitem(A._ns, "_raw_supabase", type("C", (), {"rpc": staticmethod(Rpc)}))
+    monkeypatch.setitem(A._ns, "CURRENT_USER", {"username": "u", "role": "Sales"})
+    allow = []
+    monkeypatch.setitem(A._ns, "can_rename_supplier_po", lambda po: bool(allow))
+    with pytest.raises(PermissionError): A.rename_supplier_po("S-1-2", "S-1-3")
+    with pytest.raises(ValueError): A.rename_supplier_po("S-1-2", "s-1-2")
+    assert not calls
+    allow.append(1); A.rename_supplier_po(" S-1-2 ", "S-1-3")
+    assert calls == [("crm_rename_supplier_po_v1", {"p_old": "S-1-2", "p_new": "S-1-3", "p_actor": "u", "p_dry_run": False, "p_approved_reason": None})]
 
 
 # ---------- B3 dòng tờ khai ↔ dòng PO NCC
