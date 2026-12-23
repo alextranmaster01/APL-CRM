@@ -348,6 +348,8 @@ OFFLINE_PORT_DEFS = {
     "quote_purchase_context": "64853c9089eca304d9afe39ab477c9d625ba2c4aaee917e7682e122d2c7e23f6",
     "quote_sales_history_text": "942b196db3540636cd9389354b8e1794a61ac494d952e4d0d4af2f6871d37ec1",
     "quote_buy_comparison": "a59864accb9769353b23b2934329812d243a23b4f1a980e8821e18abb8d9fada",
+    # 23/12 anh Alex: mở ↻ Repeat order thì ẩn chi tiết PO cũ (chỉ thêm 1 nhánh). Ghim đúng mã đã duyệt.
+    "render_po_register": "92e72c17210423aba922847b8436cf81e30a813b7d7b2f7b1cc57455e83cc22f",
     "render_po_print_preview": "c78e28d2aa57399fd88ce164a3070ba3b3b0392ad3cf6d3ccb7586a8582c5e50",
 }
 
