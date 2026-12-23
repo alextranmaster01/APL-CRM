@@ -784,6 +784,10 @@ def _render():
                     _po_ph_rows = PH.build_rows(po_stock_rows, supplier_orders, po_quote_rows,
                                                 kho_date=kho_row_date, kho_vnd=kho_buy_vnd, parse_date=parse_date, num=to_float)
 
+                    _po_sold_rows = PH.sold_rows(ordered_recs, parse_date=parse_date, num=to_float,
+                                                 exclude_po=next((p for p in df_po["po_no"] if p), "") if "po_no" in df_po.columns else "", customer=eff_cust)
+                    _po_ph_toks, _po_sold_toks = PH.row_tokens(_po_ph_rows), PH.row_tokens(_po_sold_rows)
+
                     reopening_saved = _fq is not None and "saved_full" in _fq
                     supplier_lines = {}
                     if reopening_saved and not _fq["saved_full"]:
@@ -795,7 +799,7 @@ def _render():
                     saved_keys = collections.Counter(
                         order_line_key(r["code"], r["name"], r["specs"]) for r in _fq["lines"]
                     ) if supplier_lines else {}
-                    res_po, buy_choices = [], []
+                    res_po, buy_choices, price_refs = [], [], []
                     for i, r in enumerate(df_po.to_dict('records')):
                         p_code, p_name, p_specs = r["code"], r["name"], r["specs"]
                         p_qty = r["qty"] or 1.0
@@ -911,6 +915,18 @@ def _render():
                             buy_rmb = to_float(saved_supplier.get("buying_price_rmb"))
                             ex_rate = to_float(saved_supplier.get("exchange_rate"))
                             buy_vnd = to_float(saved_supplier.get("buying_price_vnd"))
+                        # Giá đã mua / đã báo / đã bán của cùng hàng: chỉ gợi ý (khung 💡 phía dưới), người dùng bấm mới ghi giá vốn
+                        if not reopening_saved:
+                            hits = PH.history(p_code, p_name, p_specs, _po_ph_rows, _po_ph_toks)
+                            ref = {"key": order_line_key(p_code, p_name, p_specs), "buys": PH.buy_options(hits),
+                                   "quoted": (PH.price_history(p_code, p_name, p_specs, hits, eff_cust) or {}).get("sell"),
+                                   "sold": PH.last_sold(p_code, p_name, p_specs, _po_sold_rows, eff_cust, _po_sold_toks)}
+                            if ref["buys"] or ref["quoted"] or ref["sold"]: price_refs.append(ref)
+                            if ref["sold"] and not match_hist:
+                                warning += f" | 🧾 Đã bán {fmt_num(ref['sold']['sell'])} – {PH.source_label(ref['sold'])}"
+                            if ref["buys"] and buy_rmb <= 0 and buy_vnd <= 0:
+                                b = ref["buys"][0]
+                                warning += f" | 💡 Giá mua tham khảo {fmt_num(b['buy_vnd'])} – " + " · ".join(filter(None, (b["supplier"], PH.source_label(b)))) + " (chưa áp dụng)"
                         if buy_rmb <= 0 and buy_vnd <= 0:
                             if price_conflicts:
                                 choices = " | ".join(buy_candidate_label(candidate) for candidate in price_conflicts[:5])
@@ -1000,6 +1016,7 @@ def _render():
                     if _fq and _fq.get("po_no"): st.session_state["_po_edit_identity"]=(eff_cust,_fq["po_no"])
                     st.session_state.po_main_df = clean_po_items(pd.DataFrame((_fq or {}).get("saved_full") or res_po))
                     st.session_state["_po_load_buy_choices"] = buy_choices
+                    st.session_state["_po_load_price_refs"] = price_refs
                     st.session_state["_po_load_msgs"] = msgs   # giữ thông báo (vd kết quả OCR) sau khi tải lại trang
                     file_po = next((p for p in df_po["po_no"] if p), "")
                     if file_po: st.session_state["_pending_po_no"] = file_po
@@ -1112,6 +1129,48 @@ def _render():
                     st.session_state.po_main_df = recalculate_po_logic_final(_df)
                     st.session_state.pop("_po_load_buy_choices", None)
                     bump_po_editor(); st.rerun()
+        # Giá đã mua / đã báo / đã bán của từng dòng PO vừa tải. Nhận dòng theo mã + tên + specs (không theo No: No đổi khi xóa / sắp xếp dòng).
+        _refs = st.session_state.get("_po_load_price_refs") or []
+        if _refs and can("see_cost") and can("see_price"):
+            _by_key = {}
+            for r in st.session_state.po_main_df.to_dict("records"):
+                _by_key.setdefault(order_line_key(r.get("Item code"), r.get("Item name"), r.get("SPECS")), []).append(r)
+            _lines, _seen = [], set()
+            for ref in _refs:
+                if ref["key"] not in _by_key or ref["key"] in _seen: continue
+                _seen.add(ref["key"])
+                _rows, _q, _s = _by_key[ref["key"]], ref["quoted"], ref["sold"]
+                _need = any(local_parse_money(r.get("Buying price(VND)")) <= 0 and local_parse_money(r.get("Buying price(RMB)")) <= 0 for r in _rows)
+                for n, b in enumerate(ref["buys"] or [None]):
+                    _lines.append((_rows, b, {
+                        "Chọn": bool(b and _need and len(ref["buys"]) == 1),
+                        "No": ", ".join(safe_str(r.get("No")) for r in _rows),
+                        "Hàng": " · ".join(filter(None, (safe_str(_rows[0].get("Item code")), safe_str(_rows[0].get("Item name"))))),
+                        "Đã mua (VND)": (fmt_num(b["buy_vnd"]) + (f" ({fmt_num(b['buy_rmb'])} RMB)" if b["buy_rmb"] > 0 else "")) if b else "",
+                        "NCC": b["supplier"] if b else "", "Nguồn mua": PH.source_label(b) if b else "",
+                        "Đã báo (VND)": " · ".join(filter(None, (fmt_num(_q["sell"]), _q["customer"], PH.source_label(_q)))) if _q and not n else "",
+                        "Đã bán (VND)": " · ".join(filter(None, (fmt_num(_s["sell"]), _s["customer"], PH.source_label(_s)))) if _s and not n else ""}))
+            if _lines:
+                with st.container(key="card_po_priceref"):
+                    st.caption(f"💡 **Giá đã mua · đã báo · đã bán của {len(_seen)} mặt hàng.** Tick giá mua đúng rồi bấm Áp giá mua. Giá bán và AP giữ nguyên.")
+                    _df_ref = pd.DataFrame([x[2] for x in _lines])
+                    _ed_ref = st.data_editor(_df_ref, hide_index=True, width="stretch", disabled=[c for c in _df_ref.columns if c != "Chọn"],
+                                             key=f"po_priceref_ed_{st.session_state.get('po_editor_ver', 0)}")
+                    if any(x[1] for x in _lines) and st.button("✅ Áp giá mua đã tick", key="btn_po_priceref_apply", type="primary"):
+                        _picks = {}
+                        for (_rows, b, x), use in zip(_lines, _ed_ref["Chọn"].tolist()):
+                            if is_true(use) and b: _picks.setdefault(x["No"], []).append((_rows, b))
+                        _multi = [k for k, v in _picks.items() if len(v) > 1]
+                        if _multi: st.error(f"Dòng {'; '.join(_multi)}: chỉ tick 1 giá cho mỗi mặt hàng.")
+                        elif not _picks: st.error("Chưa tick giá mua nào.")
+                        else:
+                            _df = st.session_state.po_main_df
+                            for ((_rows, b),) in _picks.values():
+                                _opt = {"buying_price_rmb": b["buy_rmb"], "exchange_rate": b["rate"], "buying_price_vnd": b["buy_vnd"],
+                                        "supplier_name": b["supplier"], "po_date": b["date"].isoformat() if b.get("date") else ""}
+                                for r in _rows: po_apply_buy_choice(_df, r.get("No"), _opt, source=f"{b['src']} {b['ref']}".strip())
+                            st.session_state.po_main_df = recalculate_po_logic_final(_df)
+                            bump_po_editor(); st.toast(f"Đã áp giá mua cho {len(_picks)} mặt hàng", icon="💡"); st.rerun()
         cols_show = ["✅", "No", "Cảnh báo", "Item code", "Item name", "SPECS", CAT_COL, LOGO_COL, DECL_COL,
                      "Q'ty", "Exchange rate", "Buying price(RMB)", "Total buying price(rmb)",
                      "Buying price(VND)", "Total buying price(VND)",

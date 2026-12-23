@@ -6183,15 +6183,20 @@ def po_buy_needs_choice(quote_opt, kho_opt):
     qs, ks = norm_key(quote_opt.get("supplier_name")), norm_key(kho_opt.get("supplier_name"))
     return abs(qv - kv) > 0.5 or bool(qs and ks and qs != ks)
 
-def po_apply_buy_choice(df, no, o, keep=False):
+def po_apply_buy_choice(df, no, o, keep=False, source="Kho"):
     """Áp 1 giá mua đã chọn vào dòng PO số `no`. Giữ NGUYÊN giá bán và AP (chốt giá trị hiện tại) để 'Đối chiếu BG' vẫn khớp báo giá.
     keep=True: chọn giá báo giá -> không đổi số nào, chỉ ghi nhận đã chọn."""
     rows = df.index[df["No"].astype(str) == str(no)]
     rmb, rate = to_float(o.get("buying_price_rmb")), to_float(o.get("exchange_rate"))
     for i in rows:
         d = kho_row_date(o)
-        ws = [w for w in safe_str(df.at[i, "Cảnh báo"]).split(" | ") if w and not w.startswith(("⚖️", "✔️ Chọn giá"))]
-        df.at[i, "Cảnh báo"] = " | ".join(ws + [f"✔️ Chọn giá {'báo giá' if keep else 'Kho'} {kho_buy_vnd(o):,.0f} – {safe_str(o.get('supplier_name')) or '?'}" + (f" {d:%d/%m/%Y}" if d else "")])
+        note, drop = safe_str(df.at[i, "Cảnh báo"]), ("⚖️", "✔️ Chọn giá")
+        if not keep:   # đã có giá vốn / NCC -> bỏ cảnh báo thiếu tương ứng
+            note = re.sub(r"(^| \| )⚠️ (?:Có nhiều giá vốn|Chưa có giá vốn phù hợp).*?· Profit tạm tính", "", note)
+            drop += ("💡 Giá mua tham khảo", "⚠️ Báo giá chưa có giá mua")
+            if safe_str(o.get("supplier_name")): drop += ("⚠️ Chưa xác định NCC",)
+        ws = [w for w in note.split(" | ") if w and not w.startswith(drop)]
+        df.at[i, "Cảnh báo"] = " | ".join(ws + [f"✔️ Chọn giá {'báo giá' if keep else source} {kho_buy_vnd(o):,.0f} – {safe_str(o.get('supplier_name')) or '?'}" + (f" {d:%d/%m/%Y}" if d else "")])
         if keep: continue
         f0 = df.at[i, "__formulas"] if "__formulas" in df.columns else ""
         try: forms = dict(f0) if isinstance(f0, dict) else (json.loads(safe_str(f0) or "{}") or {})
