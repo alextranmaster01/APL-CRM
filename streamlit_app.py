@@ -2076,6 +2076,7 @@ def _money_before(table, op, args, raw):
 # T06 KHÓA KỲ (13/11/2026): chặn ghi chứng từ có ngày <= crm_settings.period_locked_until (luật trong erp_period_lock.py).
 # Chưa chạy sql/20261113_khoa_ky.sql / chưa đặt ngày -> không khóa (như cũ). Database cũng chặn bằng trigger.
 import erp_period_lock as _PL
+import erp_origin as ORG   # 23/12 nhãn Original / Copy ở cuối Specs
 from erp_grid import grid_row   # 16/11 lưới chuẩn ô nhập: mọi form thẳng hàng
 
 @st.cache_data(show_spinner=False, ttl=30)
@@ -4525,6 +4526,7 @@ def clear_deleted_quote_cache(customer=None, quote_no=None):
 
 def price_history_index(logs, customer, exclude_quote=""):
     """Giá đã báo cho 1 khách: khóa (SKU / mã hàng / mã khách / tên+quy cách) -> list lần báo, MỚI NHẤT trước."""
+    import erp_origin as ORG
     idx = {}
     for r in logs:
         if safe_str(r.get("customer")).lower() != safe_str(customer).lower() or to_float(r.get("unit_price")) <= 0: continue
@@ -4536,7 +4538,8 @@ def price_history_index(logs, customer, exclude_quote=""):
                 "c:" + norm_key(r.get("cust_item_code")) if norm_key(r.get("cust_item_code")) else "",
                 "n:" + norm_key(r.get("item_name")) + "|" + norm_key(r.get("specs")) if norm_key(r.get("item_name")) else ""} - {""}
         if not norm_key(r.get("item_code")): keys |= {"c:" + norm_key(c) for c in lead_codes(r.get("item_name"), r.get("specs"))}
-        for k in keys: idx.setdefault(k, []).append(v)
+        tag = ORG.suffix(r.get("item_name"), r.get("specs"))   # hàng Original / Copy: khóa riêng
+        for k in keys: idx.setdefault(k + tag, []).append(v)
     for k in idx: idx[k].sort(key=lambda v: (v["date"], v["quote_no"]), reverse=True)
     return idx
 
@@ -4660,12 +4663,14 @@ def sub_code_check(rfq_texts, kho_row):
 
 def find_old_price(idx, row):
     """(khóa, list lần báo) cho 1 dòng báo giá – ưu tiên SKU, mã khách, mã hàng, rồi tên+quy cách, rồi mã ở đầu tên (file không có cột mã)."""
+    import erp_origin as ORG
+    tag = ORG.suffix(row.get("Item name"), row.get("Specs"))
     for k in ["sku:" + safe_str(row.get("SKU")).upper() if safe_str(row.get("SKU")) else "",
               "c:" + norm_key(row.get("Item code 2")) if norm_key(row.get("Item code 2")) else "",
               "c:" + norm_key(row.get("Item code")) if norm_key(row.get("Item code")) else "",
               "n:" + norm_key(row.get("Item name")) + "|" + norm_key(row.get("Specs")) if norm_key(row.get("Item name")) else ""] + \
              ["c:" + norm_key(c) for c in lead_codes(row.get("Item name"), row.get("Specs"))]:
-        if k and k in idx: return k, idx[k]
+        if k and k + tag in idx: return k + tag, idx[k + tag]
     return "", []
 
 def fmt_dmy(iso):
@@ -6238,6 +6243,7 @@ def _one_edit(a, b):
 def similar_kho(prep, code, name, specs, min_ratio=SIMILAR_KHO_MIN, top=3):
     """Hàng trong kho giống hàng hỏi >= min_ratio (so mã với mã, và mã+tên+specs với nhau). Trả [{row, score, date}] giống nhất trước;
     cùng mã/tên/specs chỉ giữ 1 dòng (có giá mua, mới nhất). Mã ngắn (< 6 ký tự) không so riêng để tránh nhầm 'M3' với 'M4'."""
+    import erp_origin as ORG
     import bisect, difflib
     if not prep: return []
     q_code, q_full = norm_key(code), norm_key(code) + norm_key(name) + norm_key(specs)
@@ -6259,9 +6265,10 @@ def similar_kho(prep, code, name, specs, min_ratio=SIMILAR_KHO_MIN, top=3):
                 s = sm.ratio()
                 if s >= min_ratio and s > scores.get(i, 0): scores[i] = s
 
-    best = {}
+    best, mine = {}, ORG.label(name, specs)
     for i, s in scores.items():
         r = prep["rows"][i]
+        if ORG.conflict(mine, ORG.label(r.get("item_name"), r.get("specs"))): continue
         k = (norm_key(r.get("item_code")), norm_key(r.get("item_name")), norm_key(r.get("specs")))
         priced = to_float(r.get("buying_price_rmb")) > 0 or to_float(r.get("buying_price_vnd")) > 0
         cand = {"row": r, "score": round(s, 3), "date": kho_row_date(r), "_rank": (s, priced, kho_row_date(r) or datetime.min.date())}
@@ -6535,12 +6542,14 @@ def xl_insert_rows(ws, at, k, style_row=None):
 
 def quote_item_fields(name, code, specs):
     """Prepare customer-facing item fields without changing the saved row."""
+    import erp_origin as ORG
     from unicodedata import normalize
 
     def key(value):
         return " ".join(normalize("NFC", value).casefold().split())
 
     name, code, specs = map(safe_str, (name, code, specs))
+    name, specs = ORG.printed(name), ORG.printed(specs)   # nhãn Original / Copy chỉ dùng nội bộ
     # Older repair quotes can have the entire description in the code field.
     if not name and re.match(r"^(?:dịch vụ\b|sửa chữa\b|repair\s)", code, re.I):
         name, code = code, ""
@@ -7098,6 +7107,7 @@ PO_STD_COLS = ["No", "Item name", "Item code", "Specs (Part number)", "Q'ty", "U
 
 def build_po_standard_wb(customer, po_no, po_date, lines):
     """customer: {short, name, address}; lines: [{name, code, specs, qty, price, note}]. Trả bytes .xlsx."""
+    import erp_origin as ORG
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     wb = Workbook(); ws = wb.active; ws.title = "PO"
@@ -7114,7 +7124,7 @@ def build_po_standard_wb(customer, po_no, po_date, lines):
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for i, ln in enumerate(lines):
         r = h + 1 + i
-        row = [i + 1, safe_str(ln.get("name")), safe_str(ln.get("code")), safe_str(ln.get("specs")), to_float(ln.get("qty")),
+        row = [i + 1, ORG.printed(ln.get("name")), safe_str(ln.get("code")), ORG.printed(ln.get("specs")), to_float(ln.get("qty")),
                to_float(ln.get("price")), f"=E{r}*F{r}", safe_str(ln.get("note"))]
         for j, v in enumerate(row, start=1):
             c = ws.cell(r, j, v); c.border = box; c.alignment = Alignment(vertical="center", wrap_text=True)
@@ -7245,7 +7255,8 @@ def quote_rev_num(q):
     return int(m.group(1)) if m else 0
 
 def quote_item_key(code, name="", specs=""):
-    return norm_key(code) or (norm_key(name) + "|" + norm_key(specs))
+    import erp_origin as ORG
+    return norm_key(code) + ORG.suffix(specs) if norm_key(code) else norm_key(name) + "|" + norm_key(specs)
 
 TARGET_TYPE_COL = "Loại giá target"
 TARGET_PRICE_COL = "Giá target (USD)"   # 01/12 anh Alex: giá target tính bằng USD (bản lưu không có giá target VND)
@@ -7701,6 +7712,7 @@ def kho_sales_customers(r, customers, idx=None):
 def link_cust_info(lines, customer, kho_rows, aliases=(), customers=()):
     """Chọn khách là đủ (user 26/10, không cần pháp nhân): dòng báo giá tự điền MÃ NỘI BỘ của khách (HEV CODE / IMV CODE / bí danh đã học)
     vào 'Item code 2', SKU và NCC – lấy từ Kho của chính khách đó; chỉ điền ô đang TRỐNG. Dùng cho Import RFQ, Nhập tay, đổi khách. Trả số dòng đã điền."""
+    import erp_origin as ORG
     if not safe_str(customer) or not lines: return 0
     cn = norm_key(customer)
     first, other = ("imv_code", "hev_code") if cn.startswith(("imv", "imarket")) else ("hev_code", "imv_code")
@@ -7728,6 +7740,8 @@ def link_cust_info(lines, customer, kho_rows, aliases=(), customers=()):
         for c in codes:
             for r in by_code.get(norm_key(c), []) if norm_key(c) else []:
                 if not any(r is x for x in cands): cands.append(r)
+        cands, _ = ORG.best_first(cands, ORG.label(ln.get("Item name"), ln.get("Specs")))
+        if len({ORG.label(r.get("item_name"), r.get("specs")) for r in cands}) > 1: continue   # Kho có cả Original lẫn Copy: không tự chọn SKU / NCC
         if not cands and not (sku and sku in al): continue
         done = False
         if not sku:
@@ -10018,6 +10032,7 @@ def quote_draft_slot(mode):
 
 def quote_purchase_context(row, customer, orders, aliases=()):
     """Actual latest PO for this customer/item; never substitute quotation date."""
+    import erp_origin as ORG
     codes = {norm_key(row.get(k)) for k in ("Item code", "Item code 2", "SKU")} - {""}
     sku = norm_key(row.get("SKU"))
     for alias in aliases:
@@ -10027,6 +10042,7 @@ def quote_purchase_context(row, customer, orders, aliases=()):
     for order in orders:
         if not customer_match(customer, order.get("customer")): continue
         if not safe_str(order.get("po_number") or order.get("po_no")): continue
+        if ORG.label(row.get("Item name"), row.get("Specs")) != ORG.label(order.get("item_name"), order.get("specs")): continue
         same_code = bool(codes & {norm_key(order.get(k)) for k in ("item_code", "cust_item_code", "sku", "hev_code", "imv_code")})
         same_name = bool(safe_str(row.get("Item name"))) and norm_key(row.get("Item name")) == norm_key(order.get("item_name")) and norm_key(row.get("Specs")) == norm_key(order.get("specs"))
         if same_code or same_name: hits.append(order)
@@ -10049,6 +10065,7 @@ def quote_low_margin_rows(df,target):
 
 def quote_sales_history_text(row, orders, aliases=()):
     """Actual customer PO history across customers, never quotation-only price records."""
+    import erp_origin as ORG
     codes = {norm_key(row.get(k)) for k in ("Item code","Item code 2","SKU")} - {""}
     stock = (row.get("__stock_ref") or {}).get("stock",{}) if isinstance(row.get("__stock_ref"),dict) else {}
     codes |= {norm_key(stock.get(k)) for k in ("item_code","hev_code","imv_code","sku")} - {""}
@@ -10059,6 +10076,7 @@ def quote_sales_history_text(row, orders, aliases=()):
     for o in orders:
         po = safe_str(o.get("po_number") or o.get("po_no")); customer = safe_str(o.get("customer"))
         if not po or not customer or safe_str(o.get("note")).startswith("Giá NCC mới"): continue
+        if ORG.conflict(ORG.label(row.get("Item name"), row.get("Specs")), ORG.label(o.get("item_name"), o.get("specs"))): continue
         same = bool(codes & {norm_key(o.get(k)) for k in ("item_code","cust_item_code","sku","hev_code","imv_code")})
         same |= bool(safe_str(row.get("Item name"))) and norm_key(row.get("Item name"))==norm_key(o.get("item_name")) and norm_key(row.get("Specs"))==norm_key(o.get("specs"))
         if same:
@@ -10089,11 +10107,14 @@ def quote_set_stock(df, index, stock):
 
 def quote_buy_comparison(row, purchases):
     """Read-only comparison. Never starts matching or changes confirmation state."""
+    import erp_origin as ORG
     ref = row.get("__stock_ref")
     chosen = (ref.get("stock") if isinstance(ref, dict) and tuple(ref.get("query", ())) == quote_stock_identity(row) else None)
     codes = {norm_key(row.get(c)) for c in ("Item code", "Item code 2", "SKU")} - {""}
     matches = []
+    mine = ORG.label(row.get("Item name"), row.get("Specs"))
     for stock in purchases:
+        if ORG.label(stock.get("item_name"), stock.get("specs")) != mine: continue   # giá hàng Copy không phải giá hàng Original
         code_match = bool(codes & {norm_key(stock.get(c)) for c in ("item_code", "hev_code", "imv_code", "sku")})
         text_match = bool(safe_str(row.get("Item name"))) and norm_key(row.get("Item name")) == norm_key(stock.get("item_name")) and norm_key(row.get("Specs")) == norm_key(stock.get("specs"))
         if code_match or text_match: matches.append(stock)
@@ -10124,6 +10145,7 @@ def quote_stock_plan(rows, purchases, rate=0):
 
 def quote_same_stock_rows(rows, purchases, rate=0):
     """Dòng kho do Báo giá tạo ('Giá NCC mới…') trùng giá + NCC với bảng -> id để GHI ĐÈ ngày giá. Dòng kho từ PO thật không đụng."""
+    import erp_origin as ORG
     ids = []
     for r in rows:
         buy = round(quote_buy_for_stock(r, rate)[2]); sup = norm_key(r.get("Supplier"))
@@ -10132,6 +10154,7 @@ def quote_same_stock_rows(rows, purchases, rate=0):
         for s in purchases:
             if not safe_str(s.get("note")).startswith("Giá NCC mới") or round(kho_buy_vnd(s)) != buy: continue
             if sup and norm_key(s.get("supplier_name")) not in ("", sup): continue
+            if ORG.label(s.get("item_name"), s.get("specs")) != ORG.label(r.get("Item name"), r.get("Specs")): continue
             same_item = bool(codes & {norm_key(s.get(c)) for c in ("item_code", "hev_code", "imv_code", "sku")}) or (
                 bool(safe_str(r.get("Item name"))) and norm_key(r.get("Item name")) == norm_key(s.get("item_name")) and norm_key(r.get("Specs")) == norm_key(s.get("specs")))
             if same_item and s.get("id") is not None: ids.append(s["id"])
@@ -10429,6 +10452,7 @@ def quote_rescue_paste(edited, shown):
 
 def quote_sync_editor(edited, current, params, customer_code="", default_category="Spare part"):
     """Merge one dynamic editor into canonical rows without replaying row deltas."""
+    import erp_origin as ORG
     import uuid
     old = {safe_str(r.get("__row_id")): r for r in current.to_dict("records") if safe_str(r.get("__row_id"))}
     rows = []
@@ -10471,6 +10495,9 @@ def quote_sync_editor(edited, current, params, customer_code="", default_categor
                     row["__manual_buy"] = True
                 if col == "AP price(VND)" and safe_str(value): row["__ap_zero"] = numeric == 0
         row["__formulas"] = formulas
+        _specs = ORG.edited_specs(previous.get("Specs"), row.get("Specs"), incoming.get(ORG.COL, ORG.label(previous.get("Specs"))))
+        if ORG.label(_specs) != ORG.label(previous.get("Specs")) and previous: row["SKU"] = ""   # nhãn khác = mặt hàng khác, mã kho cũ không còn đúng
+        row["Specs"] = _specs
         # Xoá giá RMB -> giá vốn VND tự tính từ RMB cũng về 0 (không còn số cũ giữ dòng lại)
         if (parse_number(previous.get("Buying price(RMB)"), 0) > 0 and parse_number(row.get("Buying price(RMB)"), 0) == 0
                 and not is_true(row.get("__manual_buy")) and "Buying price(VND)" not in formulas):
@@ -12626,18 +12653,23 @@ def supplier_po_text(rows, rmb=False, po_no="", *, intro=""):
 
 def po_stock_match(rows, code, name, specs, aliases=None, customer=""):
     """Resolve exact SKU/partner aliases, then canonical codes; never fuzzy-match an item."""
+    import erp_origin as ORG
     key = norm_key(code)
     sku = lookup_sku(aliases or {}, [code], customer) if aliases else ""
     candidates = [r for r in rows if (sku and safe_str(r.get("sku")).upper()==sku.upper()) or
                   (key and key in {norm_key(r.get(f)) for f in ("item_code","hev_code","imv_code","specs")}) or
                   (norm_key(name) and norm_key(name)==norm_key(r.get("item_name")) and norm_key(specs)==norm_key(r.get("specs")))]
+    _found, _mine = bool(candidates), ORG.label(name, specs)
+    candidates, _unsure = ORG.best_first(candidates, _mine)
+    # Khác nhãn, hoặc cùng mã mà Kho có cả Original lẫn Copy trong khi PO không ghi: không tự lấy giá.
+    if _found and (not candidates or (_mine and _unsure) or len({ORG.label(r.get("item_name"), r.get("specs")) for r in candidates}) > 1): return None
     if not candidates or safe_str(code).strip().endswith(("-","/")):
         # Imports may contain a description in Item code; OCR may put the full
         # model in Item name while the narrow code cell is visibly truncated.
         # Use the same conservative identity rules as quotation matching.
         ordered=sorted(candidates or rows,key=lambda r:(safe_str(r.get("po_date")),safe_str(r.get("created_at")),to_float(r.get("id"))),reverse=True)
         matched,status=match_stock_line(ordered,code,name,specs)
-        return matched if status=="matched" else None
+        return matched if status=="matched" and (not _mine or ORG.label(matched.get("item_name"),matched.get("specs"))==_mine) else None
     return max(candidates,key=lambda r:(safe_str(r.get("po_date")),safe_str(r.get("created_at")),to_float(r.get("id")))) if candidates else None
 
 def store_supplier_po_file(supplier_po, supplier, customer_po, customer, filename, data):
@@ -16704,6 +16736,7 @@ def render_po_follow_sync():
 
 def render_po_print_preview(selected, rows):
     """Print-only draft for an exact customer/PO; never post a delivery."""
+    import erp_origin as ORG
     from delivery_batch import remaining
     from html import escape
     import hashlib
@@ -16746,7 +16779,7 @@ def render_po_print_preview(selected, rows):
         if not spec:
             found = {safe_str(o.get("specs")) for o in orders if safe_str(o.get("item_code")) == safe_str(r.get("item_code")) and safe_str(o.get("item_name")) == safe_str(r.get("item_name"))}
             if len(found) == 1: spec = next(iter(found))
-        data.append({"Mã hàng":safe_str(r.get("item_code")), "Tên hàng":safe_str(r.get("item_name")), "Quy cách":spec,
+        data.append({"Mã hàng":safe_str(r.get("item_code")), "Tên hàng":safe_str(r.get("item_name")), "Quy cách":ORG.printed(spec),
                      "ĐVT":safe_str(r.get("unit")), "SL còn":qty, "SL":qty, "Ghi chú":""})
     ed = st.data_editor(pd.DataFrame(data), hide_index=True, width="stretch", disabled=["SL còn"], key=key+"_ed",
                         column_config={"SL":st.column_config.NumberColumn("SL giao", min_value=0.0)})

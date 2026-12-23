@@ -25,6 +25,14 @@ def _key(value):
     return re.sub(r"[^a-z0-9]", "", _ascii(value))
 
 
+_ORIGIN_TAG = re.compile(r"\s*\[(original|copy)\]\s*$", re.I)   # nhãn nội bộ cuối Specs (erp_origin): file khách không có
+
+
+def _origin(record, *fields):
+    found = [m.group(1).lower() for f in fields for m in [_ORIGIN_TAG.search(_text(record.get(f)))] if m]
+    return found[-1] if found else ""
+
+
 def _description(name, specs):
     def clean(s):
         s = _ascii(s)
@@ -35,7 +43,7 @@ def _description(name, specs):
         s = re.sub(r"^\s*(?:(?:copy\s+part|copy\s+parts)\b\s*)+", "", s)
         s = re.sub(r"\b(\d+(?:[.,]\d+)?)\s+(mm|cm|kg|pcs)\b", r"\1\2", s)
         return re.findall(r"[a-z0-9]+", s)
-    return clean(name) + clean(specs)
+    return clean(_ORIGIN_TAG.sub("", _text(name))) + clean(_ORIGIN_TAG.sub("", _text(specs)))
 
 
 def _model_tokens(code, name, specs):
@@ -160,6 +168,9 @@ def match_quote_line(records, code, name, specs, *, code_field="item_code", name
     if price is not None and price > 0 and unit_price is not None:
         same = [x for x in options if abs(unit_price(x[1]) - price) <= 0.5]
         if same: options = same
+    # PO không ghi nhãn mà đã báo cả hàng Original lẫn hàng Copy: giá cũng không phân biệt được -> người dùng chọn.
+    if len({_origin(r, name_field, specs_field) for _, r in options} - {""}) > 1:
+        return None, "ambiguous"
     chosen = options[0][1]
     # Multiple conflicting lines in the SAME saved quote (same date) cannot be
     # distinguished: do not restore guesses. Imports keep one batch id for years
