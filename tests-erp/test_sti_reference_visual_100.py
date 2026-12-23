@@ -339,6 +339,16 @@ OFFLINE_PORT_DEFS = {
     "po_guard": "6d0d76537178f0bda144f1140ff450b1de0ae181d0c522968455367b5a440848",
     "po_open_saved": "4f9ad326dfbea51ac4a13e99c2dad646b22417c27d4cf487192b01c1578bb601",
     "reset_po_workspace": "5fd96396e3854d0d0172aa735eb110bb0b9dcff444a8a3b7ff51bc6d7b9d0913",
+    # 23/12 anh Alex: căn file báo giá theo form (số dài, thêm cột, dòng cao) – tests/test_quote_layout_fit.py. Ghim đúng mã đã duyệt.
+    "quote_text_px": "7f6f048c07040fda68e90f08ac773ab6a8a5cf6f498425956020c7b055fd27fe",
+    "quote_char_px": "9958d4ced6cc616c63ec84a9d0becfedcd9259ab0fba7b8d3b7a786114688a77",
+    "quote_wrap_lines": "41398d682a0523e353edb2304d3d2a5ceb3e5a7c06ec542dc256a28d36d97b49",
+    "quote_insert_col": "ce6b1b99bc86bcd09baeb9d52dafdc016dfdbd22e45fc09cad07bfcd882efa70",
+    "quote_extend_right": "8d0bf8b8ad0fe97d5c36720b2cc3f16642be90c9fd37afd127416add606f60ce",
+    "quote_image_px": "5c4fe38666787d1c3630b682da22be527d96c11010c4ba42783089e8ff197dfa",
+    "quote_fix_images": "fe9e72212f5365712a8898da999743bf3096111660b20e94781c3e46b44c662b",
+    "quote_fit_columns": "38b649b105b6de45edf75532821d31095e24ad8f63a44a708f28f8b2bab4d02a",
+    "quote_fit_outer_rows": "825fff30a54607776c940c9c15f2d2fa82d72138b6b843f98d21202e490c9ba2",
     # 23/12 anh Alex: nhãn Original / Copy ở cuối Specs, khác nhãn không dùng chung giá (tests/test_original_copy.py). Ghim đúng mã đã duyệt.
     "price_history_index": "fc234cb8b6fe049b23a0c3a44c0de16df3dedcb41366c3c97d5047fd3ef7f84b",
     "find_old_price": "fdb522a6e5122a19ee6d13b53ee8db119918a49f21565be615373aca6b84b248",

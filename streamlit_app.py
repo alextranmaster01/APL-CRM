@@ -6425,21 +6425,274 @@ def fill_supplier_po(data, entity, po_no, supplier, lines, currency="CNY", ship_
     put_document_number(ws, po_no, "po")
     out = io.BytesIO(); wb.save(out); return out.getvalue()
 
+def quote_text_px(size=11, bold=False, family="Arial"):
+    """Hàm đo độ rộng chữ (pixel 96 dpi) dùng chung khi căn file báo giá: đo bằng Arial (hoặc font tương đương có trên máy),
+    nhân theo font của ô (Times / Calibri hẹp hơn, Segoe UI -> Noto Sans rộng hơn), cộng 3% cho chắc."""
+    from PIL import ImageFont
+    px, fam = max(10, int(float(size) * 96 / 72)), safe_str(family).lower()
+    wide = 1.03 * (0.92 if "times" in fam else 0.93 if "calibri" in fam else 1.0 if fam.startswith(("arial", "helvetica", "liberation")) else 1.14)
+    for name, ratio in ((("arialbd.ttf", 1), ("LiberationSans-Bold.ttf", 1), ("DejaVuSans-Bold.ttf", 0.87)) if bold else
+                        (("arial.ttf", 1), ("LiberationSans-Regular.ttf", 1), ("DejaVuSans.ttf", 0.88))):
+        try: font = ImageFont.truetype(name, px)
+        except OSError: continue
+        wide *= ratio; break
+    else:
+        try: font = ImageFont.load_default(px)
+        except TypeError: font = ImageFont.load_default(); wide *= px / 9
+    return lambda s: (font.getlength(s) if hasattr(font, "getlength") else font.getbbox(s)[2]) * wide
+
+def quote_char_px(ws):
+    """1 đơn vị độ rộng cột = độ rộng chữ số '0' của font mặc định trong file (pixel): Calibri 11 -> 7, Arial 11 (form APL / CSG / OLP) -> 8."""
+    fonts = getattr(ws.parent, "_fonts", None)
+    font = fonts[0] if fonts else None
+    fam = safe_str(getattr(font, "name", "")).lower()
+    digit = 0.556 if fam.startswith(("arial", "helvetica", "liberation")) else 0.539 if "segoe" in fam else 0.5
+    return max(5, round(float(getattr(font, "sz", None) or 11) * 96 / 72 * digit))
+
+def quote_wrap_lines(text, room, measure):
+    """Số dòng của text khi tự xuống dòng trong ô rộng room pixel: ngắt ở dấu cách (từ dài quá thì cắt giữa từ).
+    LibreOffice ngắt được cả sau dấu '-' -> lấy số dòng lớn hơn của 2 cách."""
+    room = max(20, room)
+    def count(pattern):
+        n = 0
+        for paragraph in str(text).split("\n"):
+            line = ""
+            for word in re.findall(pattern, paragraph):
+                if line and measure((line + word).rstrip()) > room: n += 1; line = word
+                else: line += word
+                while line and measure(line.rstrip()) > room:
+                    cut = len(line) - 1
+                    while cut > 1 and measure(line[:cut]) > room: cut -= 1
+                    if cut < 1: break
+                    n += 1; line = line[cut:]
+            n += 1
+        return n
+    return max(count(r"\S+\s*"), count(r"[^\s-]*-+\s*|[^\s-]+\s*"))
+
+def quote_insert_col(ws, at, like, hdr, **kw):
+    """Chèn cột vào bảng hàng mà phần đầu form không bị tách: ô giá trị / ô gộp trên dòng tiêu đề bắt đầu đúng tại cột chèn
+    ('Quote No.' | 'APL-1') nới sang TRÁI để vẫn nằm sát nhãn (trước đây lệch 1 cột -> số báo giá mới ghi nhầm ô, số cũ của form còn nguyên)."""
+    from copy import copy as _copy
+    from openpyxl.cell.cell import MergedCell
+    inner = at <= ws.max_column
+    xl_insert_col(ws, at, like, hdr, **kw)
+    if not inner: return
+    done, labels = set(), {k for keys, _ in QF_LABELS.values() for k in keys} | {"validfor", "currency"}
+    for r in range(1, hdr):
+        if r in done or isinstance(ws.cell(r, at), MergedCell): continue
+        region = next((m for m in ws.merged_cells.ranges if m.min_row <= r <= m.max_row and m.min_col <= at + 1 <= m.max_col), None)
+        if region is not None and (region.min_row != r or region.min_col != at + 1): continue
+        left = next((m for m in ws.merged_cells.ranges if m.min_row <= r <= m.max_row and m.min_col <= at - 1 <= m.max_col), None)
+        tag = safe_str(ws.cell(left.min_row, left.min_col).value if left is not None else ws.cell(r, at - 1).value)
+        src, dst = ws.cell(r, at + 1), ws.cell(r, at)
+        if region is None and src.value is None and dst.value is None:   # ô trống: chỉ nối đường kẻ
+            if src.has_style: dst._style = _copy(src._style)
+            continue
+        if not (norm_key(tag) in labels or tag.endswith((":", "："))) or norm_key(src.value) in labels: continue   # chỉ ô giá trị ngay cạnh nhãn
+        r2, c2 = (region.max_row, region.max_col) if region is not None else (r, at + 1)
+        for rr in range(r, r2 + 1):
+            if ws.cell(rr, at + 1).has_style: ws.cell(rr, at)._style = _copy(ws.cell(rr, at + 1)._style)
+        if region is not None: ws.unmerge_cells(str(region))
+        dst.value, src.value = src.value, None
+        if region is None and not (src.alignment.wrap_text or src.alignment.horizontal in ("right", "center")): continue   # chữ thường: để tràn sang ô trống như form
+        ws.merge_cells(start_row=r, start_column=at, end_row=r2, end_column=c2)
+        done.update(range(r, r2 + 1))
+
+def quote_extend_right(ws, old_last, last_col, hdr, total_r):
+    """Bảng có thêm cột bên phải (Remark, Tên VAT, Image) -> đường kẻ, ô gộp, tiêu đề ở đầu và cuối form kéo tới hết bảng, 2 mép thẳng nhau."""
+    from copy import copy as _copy
+    from openpyxl.cell.cell import MergedCell
+    if last_col <= old_last: return
+    for r in [*range(1, hdr), *range(total_r, ws.max_row + 1)]:
+        if any(ws.cell(r, c).value is not None or isinstance(ws.cell(r, c), MergedCell) for c in range(old_last + 1, last_col + 1)): continue
+        region = next((m for m in ws.merged_cells.ranges if m.min_row <= r <= m.max_row and m.min_col <= old_last <= m.max_col), None)
+        cell = ws.cell(r, old_last)
+        if region is None and cell.value is not None: continue          # số tiền ở dòng tổng / ô riêng: giữ nguyên chỗ
+        if region is not None:
+            if region.min_row != r or region.max_col != old_last: continue
+            if r >= total_r and region.min_col == old_last: continue
+            top = ws.cell(region.min_row, region.min_col).value
+            if r >= total_r and (isinstance(top, (int, float)) or safe_str(top).startswith("=")): continue
+        rows = range(region.min_row, region.max_row + 1) if region is not None else [r]
+        for rr in rows:
+            for c in range(old_last + 1, last_col + 1):
+                if ws.cell(rr, old_last).has_style: ws.cell(rr, c)._style = _copy(ws.cell(rr, old_last)._style)
+        if region is not None:
+            box = (region.min_row, region.min_col, region.max_row)
+            ws.unmerge_cells(str(region))
+            ws.merge_cells(start_row=box[0], start_column=box[1], end_row=box[2], end_column=last_col)
+
+def quote_image_px(ws, img):
+    """(cột, dòng, rộng px, cao px) của ảnh trong sheet, tính từ 1."""
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
+    anc = img.anchor
+    if isinstance(anc, str):
+        col, row = coordinate_from_string(anc); return column_index_from_string(col), row, img.width, img.height
+    if getattr(anc, "_from", None) is None: return None
+    a, b = anc._from, getattr(anc, "to", None)
+    if b is None: return a.col + 1, a.row + 1, anc.ext.cx / 9525, anc.ext.cy / 9525
+    wide = sum((ws.column_dimensions[L(c + 1)].width or 8.43) * quote_char_px(ws) for c in range(a.col, b.col)) + (b.colOff - a.colOff) / 9525
+    tall = sum((ws.row_dimensions[r + 1].height or ws.sheet_format.defaultRowHeight or 15) * 96 / 72 for r in range(a.row, b.row)) + (b.rowOff - a.rowOff) / 9525
+    return a.col + 1, a.row + 1, max(1, wide), max(1, tall)
+
+def quote_fix_images(ws):
+    """Ảnh neo 2 góc (logo, con dấu) -> neo 1 góc đúng cỡ đang hiện, để đổi độ rộng cột / dòng không làm méo ảnh."""
+    from openpyxl.drawing.spreadsheet_drawing import OneCellAnchor
+    from openpyxl.drawing.xdr import XDRPositiveSize2D
+    for img in ws._images:
+        if isinstance(img.anchor, str) or getattr(img.anchor, "to", None) is None: continue
+        box = quote_image_px(ws, img)
+        img.anchor = OneCellAnchor(_from=img.anchor._from, ext=XDRPositiveSize2D(int(box[2] * 9525), int(box[3] * 9525)))
+
+def quote_fit_columns(ws, hdr, start, end, total_r, last_col, base_width, amount=None, total=0.0, number="", image=None):
+    """Chia lại độ rộng cột bảng hàng theo nội dung, GIỮ tổng độ rộng của form gốc (base_width) -> thêm cột vẫn nằm gọn trong lề A4:
+    cột trống (Note...) chỉ rộng bằng tiêu đề, chỗ dư chia cho cột chữ đang cần. Không đổi chữ, số, công thức."""
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.cell.cell import MergedCell
+    fonts = {}
+    def px(cell):
+        key = (float(cell.font.sz or 11), bool(cell.font.b), cell.font.name)
+        if key not in fonts: fonts[key] = quote_text_px(*key)
+        return fonts[key]
+    def shown(cell, v):
+        if isinstance(v, str): return v
+        if isinstance(v, (int, float)):
+            f = cell.number_format or ""
+            return ("VND " if "VND" in f.upper() else "") + (f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}")
+        return v.strftime("%d/%m/%Y") if hasattr(v, "strftime") else str(v)
+    char = quote_char_px(ws)
+    unit = lambda p: (p * 1.1 + 9) / char                                # pixel chữ (chừa lề ô) -> đơn vị độ rộng cột
+    seen = [c for c in range(1, last_col + 1) if not ws.column_dimensions[L(c)].hidden]   # cột form đang ẩn thì để yên
+    now = {c: (ws.column_dimensions[L(c)].width or 8.43) if c in seen else 0.0 for c in range(1, last_col + 1)}
+    regions = {}
+    for m in ws.merged_cells.ranges:
+        for r in range(m.min_row, m.max_row + 1):
+            for c in range(m.min_col, m.max_col + 1): regions[(r, c)] = m
+    tight = [(side - 0.8) / _CHAR_IN / PRINT_MIN_SCALE - 0.2 for side in (8.27, 11.69)]   # rộng nhất mà chữ còn >= 85%: dọc, ngang
+    low, want, soft, filled, spans = {}, {}, {}, set(), []               # soft: độ rộng tối thiểu khi mã dài được xuống dòng sau dấu '-'
+    for c in range(1, last_col + 1):
+        low[c] = want[c] = soft[c] = 0.0 if c not in seen else 16.0 if c == image else 3.0
+        if c not in seen: continue
+        for r in range(hdr, end + 1):
+            cell = ws.cell(r, c); m = regions.get((r, c))
+            if isinstance(cell, MergedCell) or cell.value is None: continue
+            text = shown(cell, cell.value)
+            if text.startswith("="): text = f"{total:,.0f}"
+            f = px(cell); lines = text.split("\n"); n = (m.max_col - m.min_col + 1) if m else 1
+            word = max((f(w) for x in lines for w in x.split()), default=0); full = max(f(x) for x in lines)
+            part = max((f(w) for w in re.findall(r"[^\s-]*-+|[^\s-]+", text)), default=0)
+            if r == hdr and len(text) <= 12: word = part = full         # tiêu đề ngắn ('Unit price') không xuống dòng
+            elif r == hdr:                                              # tiêu đề dài: tối đa 3 dòng
+                while quote_wrap_lines(text, max(word, part), f) > max(3, len(lines)): word = part = max(word, part) + 7
+            if not isinstance(cell.value, str) or cell.value.startswith("="): word = part = full   # số không được xuống dòng (####)
+            word, part, full = min(unit(word), 26 * n), min(unit(part), 26 * n), min(unit(full), 46 * n)
+            if r > hdr: filled.update(range(c, c + n))
+            if n > 1: spans.append((c, c + n - 1, word, part, full)); continue
+            low[c], soft[c], want[c] = max(low[c], word), max(soft[c], part), max(want[c], word, full)
+    if amount and amount <= last_col:                                   # cột tiền: đủ chỗ cho dòng tổng (cỡ chữ của dòng tổng)
+        for r in range(total_r, min(total_r + 8, ws.max_row) + 1):
+            cell = ws.cell(r, amount); m = regions.get((r, amount))
+            if isinstance(cell, MergedCell) or cell.value is None or r != total_r and not safe_str(cell.value).startswith("="): continue
+            pre = "VND " if "VND" in (cell.number_format or "").upper() else ""
+            need = unit(px(cell)(f"{pre}{total:,.0f}") * 1.05)
+            if m and m.max_col > m.min_col: spans.append((m.min_col, m.max_col, need, need, need))
+            else: low[amount], soft[amount], want[amount] = max(low[amount], need), max(soft[amount], need), max(want[amount], need)
+    def grow(a, b, need, box):
+        """Nới các cột a..b cho đủ need: ưu tiên cột đang có chữ, theo tỷ lệ độ rộng của form."""
+        miss = need - sum(box[c] for c in range(a, b + 1))
+        if miss <= 0: return
+        cs = [c for c in range(a, b + 1) if c in filled and now[c]] or [c for c in range(a, b + 1) if now[c]]
+        base = sum(now[c] for c in cs)
+        for c in cs: box[c] += miss * now[c] / base
+    for a, b, word, part, full in sorted(spans, key=lambda s: s[1] - s[0]): grow(a, b, word, low); grow(a, b, part, soft); grow(a, b, full, want)
+    # Chữ ngoài bảng (tên công ty, địa chỉ, nhãn, điều khoản) và ảnh: đủ chỗ như form đang có
+    outer, number_box = [], None
+    for r in [*range(1, hdr), *range(total_r, ws.max_row + 1)]:
+        for c in range(1, last_col + 1):
+            cell = ws.cell(r, c); v = cell.value
+            if v is None or isinstance(cell, MergedCell) or isinstance(v, str) and v.startswith("="): continue
+            m = regions.get((r, c)); b = min(m.max_col if m else c, last_col)
+            text, f = shown(cell, v), px(cell)
+            have = sum(now[k] for k in range(c, b + 1))
+            if number and r < hdr and v == number:                      # số báo giá: đủ rộng để không quá 3 dòng
+                need = 6 * (b - c + 1)
+                while need < have and quote_wrap_lines(text, need * char - 6, f) > 3: need += 1
+                number_box = (c, b, need); need = min(need, have)
+            elif cell.alignment.wrap_text and isinstance(v, str):
+                tall = sum(ws.row_dimensions[k].height or ws.sheet_format.defaultRowHeight or 15 for k in range(r, (m.max_row if m else r) + 1))
+                rows = max(1, int((tall + 2) / (float(cell.font.sz or 11) * 1.35)))
+                need = unit(max((f(w) for w in text.split()), default=0))
+                while need < have and quote_wrap_lines(text, need * char - 6, f) > rows: need += 1
+            else:
+                while b < last_col and isinstance(v, str) and ws.cell(r, b + 1).value is None and (r, b + 1) not in regions: b += 1
+                have = sum(now[k] for k in range(c, b + 1)); need = unit(max(f(x) for x in text.split("\n"))); have *= 1.15
+            outer.append((c, b, min(need, have)))
+    for img in ws._images:
+        box = quote_image_px(ws, img)
+        if not box or box[0] > last_col or hdr <= box[1] <= end: continue
+        rows = range(box[1], min(ws.max_row, box[1] + int(box[3] / 20)) + 1)
+        stop = next((c - 1 for c in range(box[0] + 1, last_col + 1) if any(ws.cell(r, c).value is not None for r in rows)), last_col) if box[1] < hdr else last_col
+        off = 0 if isinstance(img.anchor, str) else (img.anchor._from.colOff or 0) / 9525
+        outer.append((box[0], stop, min((box[2] + off) / char, sum(now[k] for k in range(box[0], stop + 1)))))
+        if off: outer.append((box[0], box[0], min(now[box[0]], off / char)))
+    for a, b, need in sorted(outer, key=lambda s: s[1] - s[0]): grow(a, b, need, low); grow(a, b, need, soft)
+    page = max(base_width, tight[0] * PRINT_MIN_SCALE) if base_width <= tight[0] else min(base_width, tight[1])   # form hẹp hơn khổ dọc: dùng hết khổ
+    if sum(want.values()) > page: low = soft                            # chật chỗ: mã dài được ngắt sau dấu '-', chỗ còn lại chia đều cho mọi cột
+    if number_box:
+        trial = dict(low); grow(*number_box, trial)
+        if sum(trial.values()) <= page: low = trial
+    for c in low: want[c] = max(want[c], low[c])
+    least, most = sum(low.values()), sum(want.values())
+    room = page
+    if least > page * 0.92: room = min(most, max(least, tight[0])) if least <= tight[0] else least   # sát quá thì nới tới mức chữ in còn 85%
+    if most <= room:
+        text_cols = [c for c in filled if want[c] > 8] or seen
+        share = sum(want[c] for c in text_cols)
+        wide = {c: want[c] + ((room - most) * want[c] / share if c in text_cols else 0) for c in want}
+    else:
+        wide = {c: low[c] + (room - least) * (want[c] - low[c]) / (most - least) for c in want}
+    if sum(wide.values()) > tight[0] + 0.1 and sum(wide.values()) < most:      # đã phải in ngang -> dùng hết khổ ngang
+        room = max(sum(wide.values()), min(most, (11.69 - 0.8) / _CHAR_IN))
+        wide = {c: low[c] + (room - least) * (want[c] - low[c]) / (most - least) for c in want}
+    for c in seen: ws.column_dimensions[L(c)].width = round(wide[c], 2)
+
+def quote_fit_outer_rows(ws, hdr, total_r, last_col, number=""):
+    """Đầu / cuối form: số báo giá dài tự xuống dòng (quá 3 dòng thì nhỏ chữ, không dưới cỡ 9), dòng nào thiếu chỗ thì cao thêm -> không đè, không mất chữ."""
+    from copy import copy as _copy
+    from openpyxl.cell.cell import MergedCell
+    from openpyxl.utils import get_column_letter as L
+    regions = {(m.min_row, m.min_col): m for m in ws.merged_cells.ranges}
+    for r in [*range(1, hdr), *range(total_r, ws.max_row + 1)]:
+        for c in range(1, last_col + 1):
+            cell = ws.cell(r, c)
+            if isinstance(cell, MergedCell) or not isinstance(cell.value, str) or not cell.value.strip() or cell.value.startswith("="): continue
+            m = regions.get((r, c)); own = bool(number) and r < hdr and cell.value == number
+            last = min(m.max_col, last_col) if m else c
+            room = sum(ws.column_dimensions[L(k)].width or 8.43 for k in range(c, last + 1)) * quote_char_px(ws) - 6
+            size = float(cell.font.sz or 11)
+            if own:
+                while size > 9 and quote_wrap_lines(cell.value, room, quote_text_px(size, bool(cell.font.b), cell.font.name)) > 3: size -= 0.5
+                if size != float(cell.font.sz or 11): font = _copy(cell.font); font.sz = size; cell.font = font
+                if quote_wrap_lines(cell.value, room, quote_text_px(size, bool(cell.font.b), cell.font.name)) == 1: continue
+                align = _copy(cell.alignment); align.wrap_text = True; align.shrink_to_fit = False; cell.alignment = align
+            elif not cell.alignment.wrap_text: continue
+            rows = range(r, (m.max_row if m else r) + 1)
+            if any(ws.row_dimensions[k].height is None for k in rows) and not own: continue      # dòng tự cao theo chữ
+            lines = quote_wrap_lines(cell.value, room, quote_text_px(size, bool(cell.font.b), cell.font.name))
+            tall = sum(ws.row_dimensions[k].height or ws.sheet_format.defaultRowHeight or 15 for k in rows)
+            if lines > int((tall + 2) / (size * 1.35)) or own and lines * size * 1.4 + 6 > tall:
+                ws.row_dimensions[rows[-1]].height = (ws.row_dimensions[rows[-1]].height or ws.sheet_format.defaultRowHeight or 15) + lines * size * 1.4 + 6 - tall
+
 def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
     """Measure wrapped table content, including merged-cell widths, for Excel/PDF. grow=False: giữ độ rộng cột, chỉ tính chiều cao dòng."""
     from copy import copy
     from openpyxl.utils import get_column_letter
-    from PIL import ImageFont
     fonts = {}
-    def font_for(size, bold=False):
-        key = (size, bold)
-        if key not in fonts:
-            for name in (["arialbd.ttf", "DejaVuSans-Bold.ttf"] if bold else ["arial.ttf", "DejaVuSans.ttf"]):
-                try: fonts[key] = ImageFont.truetype(name, max(10, int(size * 96 / 72))); break
-                except OSError: pass
-            if key not in fonts: fonts[key] = ImageFont.load_default()
+    def font_for(*key):
+        if key not in fonts: fonts[key] = quote_text_px(*key)
         return fonts[key]
-    merged = {}
+    merged, char = {}, quote_char_px(ws)
     for region in ws.merged_cells.ranges:
         if region.max_row < first_row or region.min_row > last_row: continue
         for r in range(region.min_row, region.max_row + 1):
@@ -6460,22 +6713,10 @@ def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
             align = copy(cell.alignment); align.wrap_text = True; align.vertical = "top"; cell.alignment = align
             if text.startswith("="): continue
             size = float(cell.font.sz or 11)
-            font = font_for(size, bool(cell.font.b))
+            font = font_for(size, bool(cell.font.b), cell.font.name)
             end_col = region.max_col if region else c
-            px = sum((ws.column_dimensions[get_column_letter(k)].width or 8.43) * 7 + 5 for k in range(c, end_col + 1)) - 12
-            count = 0
-            for paragraph in text.split('\n'):
-                line = ""
-                for word in re.findall(r"\S+\s*", paragraph):
-                    candidate = line + word
-                    width = font.getlength(candidate) if hasattr(font, "getlength") else font.getbbox(candidate)[2]
-                    if line and width > max(20, px): count += 1; line = word
-                    else: line = candidate
-                    while line and (font.getlength(line) if hasattr(font, "getlength") else font.getbbox(line)[2]) > max(20, px):
-                        cut = len(line) - 1
-                        while cut > 1 and (font.getlength(line[:cut]) if hasattr(font, "getlength") else font.getbbox(line[:cut])[2]) > max(20, px): cut -= 1
-                        count += 1; line = line[cut:]
-                count += 1
+            px = sum(ws.column_dimensions[get_column_letter(k)].width or 8.43 for k in range(c, end_col + 1)) * char - 6
+            count = quote_wrap_lines(text, px, font)
             align = copy(cell.alignment); align.wrap_text = True; align.vertical = "top"; cell.alignment = align
             row_span = region.max_row - region.min_row + 1 if region else 1
             needed = max(needed, (count * size * 1.4 + 8) / row_span)
@@ -6631,6 +6872,9 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     try: wb._external_links = []                                    # bỏ liên kết tới file khác ([1]QuotationV!A17...) -> không báo lỗi link
     except Exception: pass
 
+    # Báo giá cho khách: căn lại bảng theo nội dung trong đúng độ rộng của form; PO đặt NCC (không có cột Tên VAT) giữ cách cũ
+    fit = bool(info.get("include_vat_name"))
+    if fit: quote_fix_images(ws)
     def topleft(r, c):
         for mr in ws.merged_cells.ranges:
             if mr.min_row <= r <= mr.max_row and mr.min_col <= c <= mr.max_col: return mr.min_row, mr.min_col, mr.max_col
@@ -6651,15 +6895,18 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if len(m) >= 3 and ("name" in m or "code" in m or "specs" in m) and ("qty" in m or "price" in m): hdr, cols = r, m; break
     if hdr is None:
         raise ValueError("File mẫu báo giá không có dòng tiêu đề bảng hàng (cần các cột như: No, Item name / Tên hàng, Q'ty / SL, Unit price / Đơn giá, Amount)")
+    old_last = max(topleft(hdr, c)[2] for c in cols.values())       # cột cuối của bảng trên form gốc
+    if fit and info.get("remark") and "note" in cols: ws.column_dimensions[L(cols["note"])].hidden = False   # form ẩn cột Remark (NEXGA): bật Remark thì phải hiện
+    base_width = sum(ws.column_dimensions[L(c)].width or 8.43 for c in range(1, old_last + 1) if not ws.column_dimensions[L(c)].hidden)
     vat_out, nego = parse_number(info.get("vat_out"), 0), bool(info.get("nego")) and "price" in cols
     if nego and "nego" not in cols:                                 # 17/11 Nego bật: chèn cột "Nego price" ngay sau Unit price (form không có sẵn)
         at = topleft(hdr, cols["price"])[2] + 1
-        xl_insert_col(ws, at, cols["price"], hdr)
-        cols = {f: c + 1 if c >= at else c for f, c in cols.items()}; cols["nego"] = at
+        quote_insert_col(ws, at, cols["price"], hdr, keep_column_format=True)
+        cols = {f: c + 1 if c >= at else c for f, c in cols.items()}; cols["nego"] = at; old_last += at <= old_last
         ws.cell(hdr, at).value = "Nego price"
     if info.get("remark") and "note" not in cols:                   # 17/11 Remark bật: form không có cột Remark/Note -> thêm cột cuối bảng
         last = max(topleft(hdr, c)[2] for c in cols.values())
-        xl_insert_col(ws, last + 1, last, hdr); cols["note"] = last + 1
+        xl_insert_col(ws, last + 1, topleft(hdr, last)[1], hdr); cols["note"] = last + 1
         ws.cell(hdr, last + 1).value = "Remark"; ws.column_dimensions[L(last + 1)].width = 24
     if info.get("include_vat_name"):
         vat_col = next((cell.column for cell in ws[hdr] if norm_key(cell.value) in QUOTE_VAT_NAME_HEADERS), None)
@@ -6667,14 +6914,15 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if uom_col and vat_col != uom_col - 1:
             old_vat_col = vat_col
             vat_col = uom_col
-            xl_insert_col(ws, vat_col, uom_col, hdr, keep_column_format=True)
+            quote_insert_col(ws, vat_col, uom_col, hdr, keep_column_format=True)
+            old_last += vat_col <= old_last
             cols = {f: c + (c >= vat_col) for f, c in cols.items()}
             if old_vat_col is not None:
                 ws.cell(hdr, old_vat_col + (old_vat_col >= vat_col)).value = None
         elif vat_col is None:
             last = max(topleft(hdr, c)[2] for c in cols.values())
             vat_col = last + 1
-            xl_insert_col(ws, vat_col, last, hdr)
+            xl_insert_col(ws, vat_col, topleft(hdr, last)[1], hdr)
         cols["vat_name"] = vat_col
         ws.cell(hdr, vat_col).value = VAT_NAME_COL
         ws.column_dimensions[L(vat_col)].width = 24
@@ -6724,6 +6972,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         for rr, h in sorted(hs.items()): ws.row_dimensions[rr - fewer].height = h
         total_r -= fewer
     end = start + max(n, 1) - 1
+    if fit: ws.row_dimensions[start].height = min(ws.row_dimensions[start].height or 24, 24)   # dòng cao theo chữ, không theo dòng mẫu của form
     for rr in range(start + 1, total_r):                            # mọi dòng hàng: định dạng + ô gộp + chiều cao như dòng hàng đầu
         for cc in range(1, last_col + 1):
             src, dst = ws.cell(start, cc), ws.cell(rr, cc)
@@ -6799,6 +7048,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             raw = " ".join(safe_str(ws.cell(r, c).value) for c in range(1, last_col + 1)
                            if c != cols["amount"] and not safe_str(ws.cell(r, c).value).startswith("="))
             lab = norm_key(raw)
+            if sub_cell and lab.startswith(("terms", "remark", "ghichu", "dieukhoan", "payment")): break   # hết phần tổng: 'Invoice: VAT not included' là điều khoản
             tr0, tc0, _ = topleft(r, cols["amount"])
             if not lab or tc0 != cols["amount"] or tr0 != r: continue   # ô gộp cả dòng (đoạn ghi chú dài có chữ VAT...) -> không phải dòng tổng
             tgt = ws.cell(r, cols["amount"])
@@ -6816,6 +7066,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                         if c != cols["amount"] and isinstance(v, str) and "%" in v and not isinstance(ws.cell(r, c), MergedCell):
                             ws.cell(r, c).value = re.sub(r"\d+(?:[.,]\d+)?\s*%", f"{vat_out:g}%", v, count=1)
                     tgt.value = f"={sub_cell}*{vat_out / 100:g}"; vat_cells.append(tgt.coordinate)
+                    if tgt.number_format == "General": tgt.number_format = ws[sub_cell].number_format
                 elif pm and sub_cell: tgt.value = f"={sub_cell}*{float(pm.group(1).replace(',', '.')) / 100:g}"; vat_cells.append(tgt.coordinate)
                 elif isinstance(tgt.value, (int, float)) or safe_str(tgt.value).startswith("="): tgt.value = 0; vat_cells.append(tgt.coordinate)
             elif "other" in lab or "khac" in lab:
@@ -6887,14 +7138,17 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             if isinstance(cell.value, str) and cell.value.strip().upper() == "=TODAY()":
                 cell.value = today; cell.number_format = "dd/mm/yyyy"
     if info.get("warranty"): put_warranty(ws, info["warranty"], skip=(hdr, total_r - 1))
+    img_col = None
     # 7) Ảnh sản phẩm (tùy chọn): cột Hình ảnh của form; form không có cột ảnh -> thêm cột 'Image' bên phải bảng
     if add_images and any(ln.get("image") for ln in lines):
-        ic = cols.get("image")
+        ic = img_col = cols.get("image")
         if not ic:
-            ic = last_col + 1; h = ws.cell(hdr, ic); h.value = "Image"; h._style = _copy(ws.cell(hdr, last_col)._style)
+            ic = img_col = last_col + 1; h = ws.cell(hdr, ic); h.value = "Image"; h._style = _copy(ws.cell(hdr, last_col)._style)
             ws.column_dimensions[L(ic)].width = 16
+            for rr in range(start, total_r):
+                if fit and ws.cell(rr, last_col).has_style: ws.cell(rr, ic)._style = _copy(ws.cell(rr, last_col)._style)   # kẻ dòng liền tới cột ảnh
         for i, ln in enumerate(lines):
-            if ln.get("image"): xl_put_image(ws, start + i, topleft(start + i, ic)[1], ln["image"])
+            if ln.get("image"): xl_put_image(ws, start + i, topleft(start + i, ic)[1], ln["image"], inset=3 if fit else 0)
     # 8) Con dấu công ty dưới form (ô 'Authorized signature' / 'Signed by' / 'Giám đốc')
     if seal:
         from openpyxl.drawing.image import Image as XLImage
@@ -6917,7 +7171,18 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     ws.print_area = f"A1:{L(pcol)}{max([ws.max_row] + img_rows)}"
     # Form quá rộng (in ngang vẫn phải thu nhỏ chữ < 85%) -> thu cột bảng hàng rộng thừa về vừa nội dung, chữ in to hơn
     widths = {c: (ws.column_dimensions[L(c)].width or 8.43) for c in range(1, pcol + 1)}
-    if print_scale(sum(widths.values()), "landscape") < PRINT_MIN_SCALE:
+    if fit:
+        quote_extend_right(ws, old_last, pcol, hdr, total_r)
+        for r in range(total_r, min(total_r + 8, ws.max_row) + 1):   # dòng tổng: nhãn nới qua cột Nego vừa chèn, không hở nền giữa nhãn và số tiền
+            if not nego or cols["nego"] != cols.get("amount", 0) - 1 or isinstance(ws.cell(r, cols["nego"]), MergedCell) or ws.cell(r, cols["nego"]).value is not None: continue
+            if not safe_str(ws.cell(r, cols["amount"]).value).startswith("="): continue
+            r0, c0, c1 = topleft(r, cols["nego"] - 1)
+            if r0 != r or not safe_str(ws.cell(r, c0).value): continue
+            if c1 > c0: ws.unmerge_cells(start_row=r, start_column=c0, end_row=r, end_column=c1)
+            ws.merge_cells(start_row=r, start_column=c0, end_row=r, end_column=cols["nego"])
+        grand = sum((to_float(ln.get("qty")) or 1.0) * ((nego and to_float(ln.get("nego"))) or to_float(ln.get("price"))) for ln in lines) * (1 + max(vat_out, 10) / 100)
+        quote_fit_columns(ws, hdr, start, end, total_r, pcol, base_width, cols.get("amount"), grand, safe_str(info.get("quote_no")), img_col)
+    elif print_scale(sum(widths.values()), "landscape") < PRINT_MIN_SCALE:
         merged_multi = {(r, c) for mr in ws.merged_cells.ranges if mr.max_col > mr.min_col
                         for r in range(mr.min_row, mr.max_row + 1) for c in range(mr.min_col, mr.max_col + 1)}
         for c in range(1, pcol + 1):
@@ -6961,6 +7226,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 ws.merge_cells(start_row=rr, start_column=nc, end_row=rr, end_column=right)
     quote_autofit_sheet(ws, hdr, total_r - 1, pcol, grow=False)   # form pháp nhân: không nới cột lại (chữ in ≥ 72%, không tự đổi dọc → ngang)
     put_document_number(ws, info.get("quote_no"), header_row=hdr)
+    if fit: quote_fit_outer_rows(ws, hdr, total_r, pcol, safe_str(info.get("quote_no")))
     excel_print_setup(ws, header_row=hdr, last_col=pcol)
     quote_keep_seal_whole(ws, total_r + 1, header_row=hdr, last_col=pcol)
     out = io.BytesIO(); wb.save(out); return out.getvalue()
@@ -7037,14 +7303,18 @@ def quote_keep_seal_whole(ws, from_row, header_row=None, last_col=None):
         if from_row <= mr.min_row < top <= mr.max_row: top = mr.min_row
     width = sum((ws.column_dimensions[L(c)].width or 8.43) for c in range(1, lc + 1) if not ws.column_dimensions[L(c)].hidden)
     ps = ws.page_setup
-    page = ((11.69 if ps.orientation == "portrait" else 8.27) - 1.0) * 72 / print_scale(width, ps.orientation)
+    page = ((11.69 if ps.orientation == "portrait" else 8.27) - 1.0) * 72 / print_scale(width * quote_char_px(ws) / 7, ps.orientation)   # form font Arial: cột rộng hơn -> in thu nhỏ hơn, 1 trang chứa được nhiều hơn
     head = height(header_row) if header_row else 0                  # tiêu đề bảng lặp lại ở mỗi trang
     block = sum(height(r) for r in range(top, bottom + 1))
     if block > page - head: return None                             # khối cao hơn 1 trang thì không giữ trọn được
     if sum(height(r) for r in range(1, bottom + 1)) <= page * 0.88: return None   # chắc chắn vừa 1 trang -> giữ nguyên
     # Excel và LibreOffice tính chiều cao lệch nhau vài % -> tự ngắt từng trang ở 88%, sai số không cộng dồn tới trang có con dấu
+    # Dòng tổng tiền (từ dòng ngay trên from_row) đi cùng con dấu, không để TOTAL lẻ sang trang riêng; khối quá cao thì chỉ giữ con dấu
     full, used, begin = page * 0.88, 0, 1
-    for r in range(1, top):
+    whole = sum(height(r) for r in range(from_row - 1, bottom + 1))
+    if from_row - 1 > (header_row or 0) + 1 and whole <= full - head: top, block = from_row, whole
+    else: block += height(top - 1)
+    for r in range(1, top - 1):
         h = height(r)
         if used + h > full and r > begin:
             ws.row_breaks.append(Break(id=r - 1)); used, begin = head, r
@@ -7158,7 +7428,7 @@ def quote_image_upload(data, rows, overwrite=False):
         except Exception: pass
     return link, n
 
-def xl_put_image(ws, row, col, data, box=(110, 80)):
+def xl_put_image(ws, row, col, data, box=(110, 80), inset=0):
     """Chèn ảnh thu nhỏ vào ô (row, col), dòng cao >= 64pt. Ảnh lỗi -> bỏ qua."""
     from openpyxl.drawing.image import Image as XLImage
     from openpyxl.utils import get_column_letter as L
@@ -7167,6 +7437,10 @@ def xl_put_image(ws, row, col, data, box=(110, 80)):
         im = _PIL.open(io.BytesIO(data)).convert("RGB"); im.thumbnail(box)
         b = io.BytesIO(); im.save(b, "PNG"); b.seek(0)
         xi = XLImage(b); xi.anchor = f"{L(col)}{row}"; ws.add_image(xi)
+        if inset:                                                   # cách mép ô vài pixel -> không đè đường kẻ / lem sang trang trước
+            from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+            from openpyxl.drawing.xdr import XDRPositiveSize2D
+            xi.anchor = OneCellAnchor(_from=AnchorMarker(col=col - 1, row=row - 1, colOff=inset * 9525, rowOff=inset * 9525), ext=XDRPositiveSize2D(im.width * 9525, im.height * 9525))
         ws.row_dimensions[row].height = max(ws.row_dimensions[row].height or 15, 64)
         return True
     except Exception: return False
