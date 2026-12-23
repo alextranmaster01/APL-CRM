@@ -3726,13 +3726,20 @@ def doc_zip(rows):
 # --- NỐI LUỒNG PO (user 26/10): hàng về -> GIAO (bằng chứng = Biên bản giao hàng) -> XUẤT HOÁ ĐƠN (file HĐ) -> thu tiền.
 # Mọi file của luồng tự vào kho Hóa đơn & Chứng từ, gắn PO / khách / pháp nhân – 1 hệ thống, không lưu rời rạc.
 def po_entity(po_no, orders=None):
-    """Pháp nhân của PO khách: tiền tố số báo giá gốc (quote_ref = '<PN>-…'). Không rõ -> ''."""
+    """Pháp nhân của PO khách: cột entity, trống thì tiền tố số báo giá gốc (quote_ref = '<PN>-…'). Không rõ -> ''."""
+    from erp_document_dossier import order_entity
     k = po_key(po_no)
     for o in (orders if orders is not None else fetch_all_rows("db_customer_orders")):
         if po_key(o.get("po_number")) == k:
-            pre = safe_str(o.get("quote_ref")).split("-")[0].strip().upper()
-            if pre in ENTITIES: return pre
+            if ent := order_entity(o, ENTITIES): return ent
     return ""
+
+def po_entity_to_save(lines, picked, saved_rows):
+    """Pháp nhân ghi vào PO: ô chọn -> giá trị đã lưu -> báo giá nguồn (nơi lưu không có ô chọn, vd Web Grid)."""
+    import erp_po_entity
+    if picked in ENTITIES: return picked
+    saved = next((safe_str(r.get("entity")) for r in saved_rows if safe_str(r.get("entity")) in ENTITIES), "")
+    return saved or erp_po_entity.decide(erp_po_entity.from_quotes([r.get("_quote_no") for r in lines], ENTITIES))[0]
 
 def doc_pos(r):
     """Các PO của 1 chứng từ (1 hoá đơn / 1 biên bản có thể cho nhiều PO: 'PO1; PO2')."""
@@ -9169,6 +9176,7 @@ def _ocr_finish(lines, first_text, all_text, known_codes=None):
     else: msg = f"🔎 OCR đọc {len(df)} dòng (tổng {fmt_num(got)}; không thấy dòng TOTAL để đối chiếu) – hãy rà lại."
     bad = [str(k + 1) for k, r in enumerate(lines) if r.get("check")]
     if bad: msg += f" ⚠️ Dòng {', '.join(bad)}: SL × Đơn giá ≠ Thành tiền trên ảnh → kiểm tra lại số của dòng này."
+    df.attrs["po_text"] = all_text   # để nhận pháp nhân mà không phải OCR lần 2
     return df, msg
 
 def ocr_po_images(images, known_codes=None, lang=None):
@@ -13332,7 +13340,7 @@ def render_supplier_payments(one=False):
             if not cpo or len(owners) != 1:
                 st.session_state["_msg_suppay_doc"] = "⚠️ Đã ghi tiền nhưng chưa gắn UNC: PO khách chưa rõ hoặc trùng nhiều khách. Cần đối chiếu thủ công."
             else:
-                from erp_document_dossier import matching_saved_folders
+                from erp_document_dossier import matching_saved_folders, order_entity
                 customer = next(iter(owners.values()))
                 doc_day = vn_now().date()
                 doc_note = "PO NCC: " + safe_str(selected.get("supplier_po"))
@@ -13345,7 +13353,7 @@ def render_supplier_payments(one=False):
                     st.session_state["_msg_suppay_doc"] = "Đã ghi tiền nhưng chưa xác nhận được UNC trong kho chứng từ: " + err
                 else:
                     # Use only the persisted file/folder, never generate a link from a name.
-                    entities = {safe_str(o.get("quote_ref")).split("-")[0].strip().upper() for o in orders}
+                    entities = {order_entity(o, ENTITIES) for o in orders}
                     entity = next(iter(entities)) if len(entities) == 1 and entities <= set(ENTITIES) else ""
                     try:
                         folders = matching_saved_folders(_read_table(DOC_TABLE), po=cpo, customer=customer,

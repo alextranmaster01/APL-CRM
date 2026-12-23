@@ -629,6 +629,30 @@ def _render():
     _cur = safe_str(st.session_state.get("po_cust_sel"))
     if _cur and _cur not in cust_list: cust_list = cust_list + [_cur]   # khách trên PO cũ chưa có trong danh mục: vẫn giữ, không lỗi
     cust_name = customer_slot.selectbox("Khách hàng" if new_po_form else "Khách Hàng", [""] + cust_list, key="po_cust_sel")
+    entity_ready = table_has_col("db_customer_orders", "entity")
+    if entity_ready:
+        import erp_po_entity
+        _ent_for = st.session_state.get("_po_edit_identity")
+        if _ent_for != st.session_state.get("_po_load_entity_for"):   # mở PO đã lưu -> lấy pháp nhân PO đó; rời PO đang sửa -> bỏ, không mang sang PO khác
+            _saved = [r for r in fetch_all_rows("db_customer_orders") if _ent_for and
+                      po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(*_ent_for)]
+            st.session_state["_po_load_entity_keep"] = st.session_state["_po_load_entity_sel"] = po_entity(_ent_for[1], _saved) if _ent_for else ""
+            st.session_state["_po_load_entity_for"] = _ent_for
+            st.session_state.pop("_po_load_entity_auto", None)
+        _ent_auto, _ent_clash = erp_po_entity.decide(
+            erp_po_entity.from_quotes([r.get("_quote_no") for r in draft.to_dict("records")], ENTITIES) if draft is not None and not draft.empty else [],
+            st.session_state.get("_po_load_entities"), erp_po_entity.from_customer(cust_name, ENTITIES))
+        if st.session_state.get("_po_load_entity_sel") not in ENTITIES: st.session_state["_po_load_entity_sel"] = st.session_state.get("_po_load_entity_keep") or ""
+        _ent_prev = st.session_state.get("_po_load_entity_auto", "")
+        if _ent_auto != _ent_prev:   # kết quả nhận diện đổi -> điền lại; đã chọn tay (hoặc PO cũ đã lưu pháp nhân) thì giữ
+            st.session_state["_po_load_entity_auto"] = _ent_auto
+            if st.session_state["_po_load_entity_sel"] in ("", _ent_prev): st.session_state["_po_load_entity_sel"] = _ent_auto
+        _ent = st.session_state["_po_load_entity_keep"] = customer_slot.selectbox(
+            "Pháp nhân *", [""] + ENTITIES, key="_po_load_entity_sel",
+            help="Công ty mình nhận PO này. App tự nhận theo số báo giá, tên công ty trong file PO và tên khách; không nhận ra thì chọn tay.")
+        if _ent and _ent == _ent_auto: customer_slot.caption(f"✓ Tự nhận: {_ent}")
+        elif _ent and _ent_auto: customer_slot.warning(f"Báo giá / file PO ghi {_ent_auto}, đang chọn {_ent}. Kiểm tra lại.")
+        elif _ent_clash and not _ent: customer_slot.warning(f"Báo giá và file PO chỉ ra nhiều pháp nhân ({', '.join(_ent_clash)}). Chọn đúng pháp nhân.")
     # Multiple customers must not silently share one PO identifier: notify user before save.
     if po_no_input.strip() and cust_name:
         from erp_workflow import po_customers_for_number
@@ -733,12 +757,14 @@ def _render():
                     if "." not in f.name.rsplit("/", 1)[-1]:
                         import mimetypes
                         f.name += {"image/jpg": ".jpg", "application/vnd.ms-excel": ".xls"}.get(f.type) or mimetypes.guess_extension(f.type or "") or ""
-                separate_sources = []
+                separate_sources, file_entities = [], {}
                 prio = lambda f: 0 if f.name.lower().endswith(('.xlsx', '.xls', '.csv')) else (1 if f.name.lower().endswith('.pdf') else 2)
                 for f in sorted(uploaded_files or [], key=prio):   # Excel trước, rồi PDF, cuối cùng ảnh chụp (OCR)
                     if not f.name.lower().endswith(('.xlsx', '.xls', '.csv', '.pdf', '.png', '.jpg', '.jpeg','.webp','.bmp','.tif','.tiff','.docx','.doc','.odt','.rtf')): continue
                     with st.spinner(f"Đang đọc {f.name}{' (OCR có thể mất 10-40 giây)...' if f.name.lower().endswith(('.pdf', '.png', '.jpg', '.jpeg')) else '...'}"):
                         d, msg = read_po_file(f, known_codes)
+                        from erp_po_entity import file_text, from_text
+                        file_entities[f.name] = from_text(d.attrs.get("po_text") or file_text(f.name, f.getvalue()), ENTITIES, cust_name)
                     if msg: msgs.append(msg)
                     if read_separate_pos:
                         separate_sources.append((f.name, d.to_dict("records")))
@@ -762,6 +788,8 @@ def _render():
                     if not eff_cust and file_cust:   # vd OCR dòng 'Buyer: CÔNG TY TNHH HANSOL ELECTRONICS...' -> HANSOL
                         hits = [c for c in cust_list if len(c.strip()) >= 3 and re.search(rf"(?<!\w){re.escape(c.strip())}(?!\w)", file_cust, re.I)]
                         eff_cust = max(hits, key=len) if hits else ""
+                st.session_state["_po_load_entities"] = sorted({e for v in file_entities.values() for e in v})
+                st.session_state["_po_load_file_entities"] = file_entities
                 if batch:
                     st.session_state["_po_load_batch"] = batch
                     if separate_sources:
@@ -1047,6 +1075,21 @@ def _render():
                        "Số PO": g["poNo"], "Khách hàng": g["customer"], "Ngày PO": g["poDate"],
                        "Mã hàng": r["code"], "Tên hàng": r["name"], "Số lượng": r["qty"], "Đơn giá": r["price"]}
                       for g in batch for r in g["items"]], hide_index=True, width="stretch")
+        batch_entity = {}
+        if entity_ready:
+            _by_file = st.session_state.get("_po_load_file_entities") or {}
+            _all_files = st.session_state.get("_po_load_entities")
+            _manual_ent = _ent if _ent != _ent_auto else ""
+            def _batch_auto(g):   # nhận theo file của chính PO đó + tên khách; không ra thì theo ô chọn tay phía trên
+                return erp_po_entity.decide(_by_file.get(g.get("sourceFile"), _all_files),
+                                            erp_po_entity.from_customer(g["customer"], ENTITIES))[0] or _manual_ent
+            with st.container(key="card_po_batch_entity"):
+                st.caption("**Pháp nhân của từng PO.** App tự điền PO nhận ra được, PO còn trống thì chọn tay.")
+                _cols = st.columns(3)
+                for i, g in enumerate(batch):
+                    _auto = _batch_auto(g)
+                    batch_entity[i] = _cols[i % 3].selectbox(f"{g['poNo']} · {g['customer']}", [""] + ENTITIES,
+                                                             index=([""] + ENTITIES).index(_auto), key=f"po_batch_entity_{i}_{g['poNo']}_{_auto}")
         save_batch, cancel_batch = st.columns(2)
         if cancel_batch.button("Đóng bản xem trước Multi PO"):
             st.session_state.pop("_po_load_batch", None)
@@ -1056,7 +1099,10 @@ def _render():
                 with _po_save_lock():
                     existing = {po_batch_key(safe_str(r["customer"]), safe_str(r["po_number"]))
                                 for r in _read_table("db_customer_orders")}
+                    entity_of = {po_batch_key(g["customer"], g["poNo"]): batch_entity.get(i, "") for i, g in enumerate(batch)}
                     fresh = [g for g in batch if po_batch_key(g["customer"], g["poNo"]) not in existing]
+                    no_entity = [g["poNo"] for g in fresh if entity_ready and not entity_of[po_batch_key(g["customer"], g["poNo"])]]
+                    if no_entity: raise ValueError("Chưa lưu gì: chưa chọn Pháp nhân cho PO " + ", ".join(no_entity))
                     skipped = [f"{g['customer']} / {g['poNo']}" for g in batch
                                if po_batch_key(g["customer"], g["poNo"]) in existing]
                     today = vn_now().date()
@@ -1070,7 +1116,8 @@ def _render():
                              "item_code": r["code"], "item_name": r["name"], "specs": r["specs"],
                              "qty": r["qty"], "unit_price": r["price"], "total_price": round(r["qty"] * r["price"]),
                              "created_by": CURRENT_USER["username"], "sales_owner": owner,
-                             "eta": "", "category": "", "quote_ref": ""}
+                             "eta": "", "category": "", "quote_ref": "",
+                             **({"entity": entity_of[po_batch_key(g["customer"], g["poNo"])]} if entity_ready else {})}
                             for r in g["items"]], "db_customer_orders"))
                     if records:
                         db_insert("db_customer_orders", records)
@@ -1473,7 +1520,9 @@ def _render():
 
         def save_customer_po(track=True):
             curr_po = st.session_state["po_no_input"]; df = st.session_state.po_main_df
-            old_ids = [r["id"] for r in _read_table("db_customer_orders") if _same_po(r) and r.get("id") is not None]   # đọc thẳng DB trong khóa
+            _old = [r for r in _read_table("db_customer_orders") if _same_po(r)]   # đọc thẳng DB trong khóa
+            old_ids = [r["id"] for r in _old if r.get("id") is not None]
+            _ent_col = {"entity": po_entity_to_save(df.to_dict("records"), st.session_state.get("_po_load_entity_sel"), _old)} if table_has_col("db_customer_orders", "entity") else {}
             db_recs = []
             _owner = sales_of(sales_periods(load_sales_assignments()[0]), cust_name, now.date())   # Sales phụ trách lúc đặt PO (ghi lại)
             for r in df.to_dict('records'):
@@ -1483,7 +1532,7 @@ def _render():
                                 "total_price": to_float(r.get("Total price(VND)", 0)), "eta": calc_eta(now, r.get("Leadtime", 0)),
                                 "category": safe_str(r.get(CAT_COL)), "created_by": CURRENT_USER["username"],
                                 "quote_ref": safe_str(r.get("_quote_no")), "sales_owner": _owner,
-                                "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL))})
+                                "has_logo": safe_str(r.get(LOGO_COL)), "customs_method": safe_str(r.get(DECL_COL)), **_ent_col})
             db_replace_rows("db_customer_orders", old_ids, with_line_keys(db_recs, "db_customer_orders"))   # ghi mới xong mới xóa bản cũ (không mất PO khi lỗi)
             customs_save(df.to_dict('records'))
             if db_recs:   # Telegram: KHÔNG ghi giá trị tiền (nhóm có thể có người không được xem giá bán)
@@ -1728,6 +1777,9 @@ def _render():
                 st.error("Đang sửa PO đã lưu. Dùng Cập nhật số PO khách (mật khẩu + xác nhận) để đổi số đồng bộ; không tạo bản PO trùng."); return False
             if not st.session_state.get("po_no_input"): st.error("Thiếu số PO Khách Hàng!"); return False
             if need_cust and not cust_name: st.error("Chưa chọn Khách hàng!"); return False
+            # Chỉ bắt với PO mới; PO cũ chưa có pháp nhân vẫn sửa được. Web Grid không có ô này nên không bắt.
+            if need_cust and st.session_state.get("_po_load_entity_sel") == "" and not po_already_saved():
+                st.error("Chưa chọn Pháp nhân!"); return False
             missing = po_missing_suppliers(st.session_state.po_main_df) if need_supplier else []
             if missing:
                 st.error("Thiếu nhà cung cấp tại dòng " + ", ".join(missing) + ". Điền cột Supplier trước khi đặt hàng."); return False
