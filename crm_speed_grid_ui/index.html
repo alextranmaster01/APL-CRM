@@ -6,7 +6,8 @@
 <style>
   /* Theme giữ nguyên .streamlit/config.toml của app. Hướng Focus: 1 thanh trên, bỏ sọc vằn + kẻ dọc, bảng chi tiết ẩn (bấm để hiện). */
   :root { --bg:#0A1626; --bg2:#152740; --head:#101E30; --line:#1E3352; --border:#284466; --text:#EAF2FB; --muted:#8FA6C1; --primary:#2F9BFF; --link:#8FD0FF; --green:#26D991; --red:#F45D67; --orange:#FFB547; }
-  html, body { margin:0; padding:0; background:transparent; color:var(--text); font:13px/1.35 Inter, "Segoe UI", system-ui, sans-serif; overflow:hidden; }
+  html, body { margin:0; padding:0; background:transparent; color:var(--text); font:13px/1.35 Inter, "Segoe UI", system-ui, sans-serif; }
+  html { overflow:hidden; }   /* body không cắt: danh sách chọn / khung Tài chính được thò xuống dưới bảng ít dòng */
   #bar { display:flex; align-items:center; gap:10px; height:32px; padding:0 4px 4px; box-sizing:border-box; white-space:nowrap; }
   #quoteView[hidden] { display:none; }
   #quoteView { display:flex; flex:0 0 auto; gap:3px; }
@@ -94,7 +95,7 @@ function record(r, key, v) {
     while (added.length <= k) added.push({});
     added[k][key] = v;
   }
-  log.push({ seq: ++seq, w: widget, p: r, nk: r < baseLen ? undefined : r - baseLen, rid, key, v });
+  log.push({ seq: ++seq, s: (args.editor || {}).writer, w: widget, p: r, nk: r < baseLen ? undefined : r - baseLen, rid, key, v });
 }
 /* Ô đã gõ mà server chưa nhận (seq > ack) được giữ trong sessionStorage: khung lưới có bị vẽ lại (đổi bố cục trang) cũng không mất. */
 const LOG_KEY = () => "apl-sg-log:" + (args.scope || "") + ":" + ((args.editor || {}).draft || "");
@@ -104,7 +105,10 @@ function saveLog() {
 function loadLog() {
   try {
     const old = JSON.parse(sessionStorage.getItem(LOG_KEY()) || "[]");
-    if (Array.isArray(old) && old.length) { log = old.concat(log); seq = Math.max(seq, ...old.map(e => e.seq)); }
+    /* Phiên khác (tải lại trang, mở lại nháp): nháp của trang tự khôi phục, áp thêm nhật ký cũ sẽ chép trùng sang dòng khác / đè giá mới. */
+    const me = (args.editor || {}).writer;
+    if (Array.isArray(old) && old.some(e => e.s === me)) {
+      old.splice(0, old.length, ...old.filter(e => e.s === me)); log = old.concat(log); seq = Math.max(seq, ...old.map(e => e.seq)); }
   } catch (e) { /* ignore */ }
 }
 function delta() {
@@ -112,12 +116,57 @@ function delta() {
   for (const r of Object.keys(edited)) er[String(r)] = edited[r];
   return { edited_rows: er, added_rows: added, deleted_rows: [] };
 }
+/* Gõ nhanh: gửi lượt mới khi trang chưa vẽ xong lượt trước làm Streamlit gỡ cả khung lưới rồi dựng lại -> mất con trỏ, phím đang gõ rơi ra ngoài.
+ * Vì vậy mỗi lúc chỉ 1 lượt; ô gõ thêm được ghi nháp ngay và gửi gộp ngay khi trang rảnh. Rời khỏi lưới (bấm nút của trang) -> gửi liền, không chờ. */
+let postTimer = 0, postDue = 0, sent = null;           // sent = lượt đã gửi mà server chưa trả lời
+function pageBusy() {
+  if (sent && sent.w === args.widget && sent.seq > (Number(args.ack) || 0)) return true;
+  try {
+    const host = window.parent, state = host.document.querySelector('[data-testid="stApp"]')?.getAttribute("data-test-script-state");
+    return state === "running" || state === "rerunRequested" || Date.now() - (host.__aplQuotePost || 0) < 300;
+  } catch (e) { return false; }
+}
+function flushPost() { if (postTimer) { clearTimeout(postTimer); postTimer = 0; sendPost(); } }
+function waitPost() {
+  if (pageBusy() && Date.now() < postDue) { postTimer = setTimeout(waitPost, 40); return; }
+  postTimer = 0; sendPost();
+}
 function post(viewMode) {
+  if (viewMode) { clearTimeout(postTimer); postTimer = 0; return sendPost(viewMode); }
+  saveDraft(delta()); saveLog();
+  if (postTimer) return;
+  postDue = Date.now() + 10000;
+  if (document.hasFocus()) waitPost(); else sendPost();
+}
+window.addEventListener("blur", flushPost);
+/* Khung lưới vẫn bị trang dựng lại (đổi bố cục): nhớ con trỏ + chữ đang gõ, khung mới mở lại đúng chỗ (xem restoreCursor). */
+const CUR_KEY = "apl-sg-cursor";
+window.addEventListener("pagehide", () => {
+  if (!grid || !grid.root.contains(document.activeElement)) return;
+  const at = grid.editor || grid.sel, row = grid.rows[at.r];
+  try {
+    sessionStorage.setItem(CUR_KEY, JSON.stringify({ t: Date.now(), k: LOG_KEY(), s: (args.editor || {}).writer, w: widget, p: at.r, rid: row?.__row_id || null,
+      key: grid.cols[at.c]?.key, text: grid.editor ? grid.editor.input.value : null, caret: !!grid.editor?.caretMode }));
+  } catch (e) { /* ignore */ }
+});
+function restoreCursor(rowAt) {
+  let cur = null;
+  try { cur = JSON.parse(sessionStorage.getItem(CUR_KEY) || "null"); sessionStorage.removeItem(CUR_KEY); } catch (e) { return; }
+  if (!cur || cur.k !== LOG_KEY() || cur.s !== (args.editor || {}).writer || Date.now() - cur.t > 15000) return;
+  try { const a = window.parent.document.activeElement; if (a && a !== window.parent.document.body && a !== window.frameElement) return; } catch (e) { return; }
+  const r = rowAt(cur.w, cur.p, cur.rid), c = grid.cols.findIndex(k => k.key === cur.key);
+  if (r === undefined || c < 0) return;
+  window.focus(); grid.focus(); grid.select(r, c);
+  if (cur.text !== null && grid.cols[c].editable) grid.beginEdit(cur.text, cur.caret);
+}
+function sendPost(viewMode) {
   const d = delta();
   if (viewMode) ++seq;
   const value = { widget, seq, delta: d };
   if (viewMode) value.quote_view = viewMode;
   saveDraft(d); saveLog();
+  sent = { w: widget, seq };
+  try { window.parent.__aplQuotePost = Date.now(); } catch (e) { /* ignore */ }
   send("streamlit:setComponentValue", { value, dataType: "json" });
 }
 
@@ -245,6 +294,10 @@ function build() {
     rowHeight: Number(args.row_height) || 32, headerHeight: 36, wrap: true, dynamic: !!args.dynamic, columns: args.columns, rows: [],
     onChange: done => { done.forEach(d => record(d.r, d.key, d.v)); if (!switchingView) post(); fitGrid(); },
     onSelect, onStatus: flash, onImage,
+    onOverlay: list => {
+      const opened = list && list !== overlay; overlay = list; fitFrame();
+      if (opened) setTimeout(() => { if (overlay === list) list.scrollIntoView({ block: "nearest" }); }, 150);   /* ô ở cuối màn hình: cuộn trang vừa đủ thấy danh sách */
+    },
   });
   /* Xoá / nhân bản / đổi thứ tự dòng: dùng thanh chọn dòng sẵn có của app (đúng hàm cũ _q_del / _q_copy / move_rows). */
   const viaBar = () => flash("Tick ô ✓ của dòng: thanh thao tác (Xoá · Nhân bản · Vị trí · NCC) hiện ở đáy màn hình.");
@@ -254,34 +307,44 @@ function build() {
 function newBase() {
   const ack = Number(args.ack) || 0;
   const keep = log.filter(e => e.seq > ack);          // gõ trong lúc server đang vẽ lại cả trang -> áp lại lên bảng mới, không mất
+  const oldWidget = widget, oldIds = grid.rows.map(r => r.__row_id || null);
   widget = args.widget; edited = {}; added = []; log = [];
   const rows = args.rows || []; baseLen = rows.length;
-  grid.undo = []; grid.redo = [];
-  grid.setRows(rows, args.live || {}, {});
-  liveSig = JSON.stringify([args.live || {}, args.pos_ids || {}]);
-  if (!keep.length) return;
-  const byRid = new Map(rows.filter(r => r.__row_id).map((r, i) => [r.__row_id, rows.indexOf(r)]));
+  const byRid = new Map(rows.map((r, i) => [r.__row_id, i]).filter(([id]) => id));
   const prev = args.prev || {};                      // mã dòng server đã cấp cho dòng trống / dòng mới của lượt vẽ trước
   const free = rows.map((r, i) => r.__row_id ? -1 : i).filter(i => i >= 0);
-  const slot = new Map();                            // dòng trống cũ chưa có mã -> dòng trống kế tiếp / dòng mới
+  const slot = new Map(); let extra = 0;             // dòng trống cũ chưa có mã -> dòng trống kế tiếp / dòng mới
+  const idOf = (w, p, rid) => rid || (prev.widget === w ? (prev.ids || {})[String(p)] : null) || null;
+  const place = (w, p, rid) => {                     // vị trí của 1 dòng cũ trên bảng mới
+    const id = idOf(w, p, rid);
+    if (id) return byRid.get(id);
+    const k = w + ":" + p;
+    if (!slot.has(k)) slot.set(k, free.length ? free.shift() : (args.dynamic ? baseLen + extra++ : undefined));
+    return slot.get(k);
+  };
+  const spots = keep.map(e => place(e.w, e.p, e.rid));
+  /* Con trỏ / ô đang gõ: theo mã dòng; dòng trống thì giữ chỗ nếu chỗ đó vẫn trống, không thì sang dòng trống đầu tiên. */
+  const cursorOf = (w, r, rid) => {
+    const id = idOf(w, r, rid), k = w + ":" + r;
+    if (id) return byRid.get(id);
+    if (slot.has(k)) return slot.get(k);
+    return free.includes(r) ? r : free.length ? free[0] : args.dynamic ? baseLen + extra : undefined;
+  };
+  const cursorAt = r => cursorOf(oldWidget, r, oldIds[r]);
+  for (let i = 0; i < extra; i++) rows.push({ __new: true });
+  grid.undo = []; grid.redo = [];
+  grid.setRows(rows, args.live || {}, {}, oldWidget === null ? null : cursorAt);
+  liveSig = JSON.stringify([args.live || {}, args.pos_ids || {}]);
+  const done = () => { saveLog(); if (oldWidget === null) restoreCursor(cursorOf); };
+  if (!keep.length) return done();
   const edits = [];
-  for (const e of keep) {
-    let r = e.rid ? byRid.get(e.rid) : undefined;
-    if (r === undefined && !e.rid) {
-      const id = prev.widget === e.w ? (prev.ids || {})[String(e.p)] : null;
-      if (id) r = byRid.get(id);
-      else {
-        const k = e.w + ":" + e.p;
-        if (!slot.has(k)) slot.set(k, free.length ? free.shift() : (args.dynamic ? baseLen + slot.size : undefined));
-        r = slot.get(k);
-      }
-    }
+  keep.forEach((e, i) => {
+    const r = spots[i];
     const c = grid.cols.findIndex(k => k.key === e.key);
-    if (r === undefined || c < 0) continue;
-    edits.push({ r, c, v: e.v });
-  }
+    if (r !== undefined && c >= 0) edits.push({ r, c, v: e.v });
+  });
   if (edits.length) grid.apply(edits);
-  else saveLog();
+  done();
 }
 /* Dòng trống / dòng mới vừa có hàng: mã dòng app vừa cấp (sha của lượt vẽ + vị trí) -> lưới hiện ngay số tự tính của dòng đó. */
 function giveIds() {
@@ -291,6 +354,7 @@ window.addEventListener("message", ev => {
   if (ev.data?.type !== "streamlit:render") return;
   args = ev.data.args || {};
   if (!grid) { build(); loadLog(); }
+  if (log.length && log[0].seq <= (Number(args.ack) || 0) && args.widget === widget) { log = log.filter(e => e.seq > args.ack); saveLog(); }   // server đã nhận
   grid.o.dynamic = !!args.dynamic;
   const cs = JSON.stringify(args.columns || []);
   if (cs !== colSig) { colSig = cs; grid.setColumns(args.columns || []); }
@@ -321,7 +385,7 @@ window.addEventListener("message", ev => {
   drawPop();
 });
 /* ---------- FOCUS 2: Tài chính / Chi phí – dòng đang chọn, không chọn = cả báo giá ---------- */
-let picked = false, userAct = false, popKind = null, frameH = 0;
+let picked = false, userAct = false, popKind = null, frameH = 0, overlay = null;
 /* Tính theo số dòng và chiều cao thật sau khi xuống dòng. */
 function fitGrid() {
   const base = Number(args.height) || 420;
@@ -334,7 +398,9 @@ function fitGrid() {
 }
 function fitFrame() {
   const pop = $("pop"), need = pop.hidden ? 0 : pop.offsetTop + pop.offsetHeight + 6;
-  const h = Math.max(height + BAR + 2, need);
+  /* danh sách chọn (NCC, Loại hàng...) thò xuống dưới bảng ít dòng: khung cao thêm cho tới khi chọn xong */
+  const list = overlay && overlay.offsetHeight ? Math.ceil(overlay.getBoundingClientRect().bottom) + 12 : 0;
+  const h = Math.max(height + BAR + 2, need, list);
   if (h !== frameH) { frameH = h; send("streamlit:setFrameHeight", { height: h }); }
 }
 function curFin() {
