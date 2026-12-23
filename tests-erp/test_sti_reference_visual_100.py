@@ -220,6 +220,8 @@ DATA_CHANGES_20261106 = {
     # 16/11 tìm chung dữ liệu nghiệp vụ mọi tab (tests/test_universal_search.py, test_global_search_wiring.py) + bố cục in báo giá (tests/test_quote_print_layout.py)
     "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "gs_raw_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     "fill_entity_quote", "quote_autofit_sheet",
+    # 23/12 con dấu + chữ ký trên báo giá không bị cắt đôi giữa 2 trang (tests/test_quote_seal_page.py)
+    "quote_keep_seal_whole",
     # 18/11 Báo giá cột Image + nút gạt (handoff/HANDOFF_20261118_cot-image-bao-gia.md)
     "quote_kho_image_link", "quote_kho_image_maps", "quote_fill_images", "quote_image_fetch", "quote_line_images", "quote_image_upload", "quote_image_kho_rows", "xl_put_image", "quote_table_geometry",
     # 18/11 (anh Alex, 480a922 / ef26c49 / 0d68860) Tracking + Thanh toán: tick dòng mở thao tác ngay (action_grid), bảng thanh toán gập/đóng

@@ -3408,6 +3408,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             put_document_number(ws, export_number, header_row=start - 1)
             put_quote_business_date(ws, export_day, header_row=start - 1)
             excel_print_setup(ws, header_row=start - 1)
+            quote_keep_seal_whole(ws, start + n + 1, header_row=start - 1)
             return wb, "template AAA-QUOTATION"
         wb = Workbook(); ws = wb.active; ws.title = "QUOTATION"
         bold = Font(bold=True)

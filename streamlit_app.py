@@ -6946,6 +6946,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     quote_autofit_sheet(ws, hdr, total_r - 1, pcol, grow=False)   # form pháp nhân: không nới cột lại (chữ in ≥ 72%, không tự đổi dọc → ngang)
     put_document_number(ws, info.get("quote_no"), header_row=hdr)
     excel_print_setup(ws, header_row=hdr, last_col=pcol)
+    quote_keep_seal_whole(ws, total_r + 1, header_row=hdr, last_col=pcol)
     out = io.BytesIO(); wb.save(out); return out.getvalue()
 
 # In / PDF chuẩn (user 24/10: PDF chữ phải to rõ, vừa trang, đẹp): A4, vừa 1 trang NGANG (không bao giờ ép cả trang dọc
@@ -6973,6 +6974,68 @@ def excel_print_setup(ws, header_row=None, last_col=None):
     ws.print_options.horizontalCentered = True
     if header_row: ws.print_title_rows = f"{header_row}:{header_row}"
     return ps.orientation
+
+def quote_keep_seal_whole(ws, from_row, header_row=None, last_col=None):
+    """Con dấu + chữ ký (ảnh và nhãn từ from_row trở xuống) nằm trọn 1 trang: không đủ chỗ -> ngắt trang ngay trước khối này.
+    Gọi sau excel_print_setup. Trả về dòng đầu của trang chứa khối, vừa 1 trang thì None."""
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.utils.cell import coordinate_from_string
+    from openpyxl.worksheet.pagebreak import Break
+    lc = last_col or ws.max_column
+    default = ws.sheet_format.defaultRowHeight or 15
+    def height(r):                                                  # point; dòng không đặt chiều cao -> ước theo số dòng chữ
+        dim = ws.row_dimensions[r]
+        if dim.hidden: return 0
+        if dim.height: return dim.height
+        lines = 1
+        for c in range(1, lc + 1):
+            cell = ws.cell(r, c)
+            if isinstance(cell.value, str) and cell.alignment.wrap_text and cell.coordinate not in ws.merged_cells:
+                room = max(1, (ws.column_dimensions[L(c)].width or 8.43) - 1)
+                lines = max(lines, sum(math.ceil(max(1, len(x)) / room) for x in cell.value.split("\n")))
+        return default * lines
+    tops, bottoms = [], []
+    for img in ws._images:
+        anc = img.anchor
+        to = None
+        if isinstance(anc, str): first, off, tall = coordinate_from_string(anc)[1], 0, img.height * 0.75
+        elif getattr(anc, "_from", None) is not None:
+            first, off = anc._from.row + 1, (anc._from.rowOff or 0) / 12700
+            to = getattr(anc, "to", None)
+            tall = anc.ext.cy / 12700 if getattr(anc, "ext", None) is not None else img.height * 0.75
+        else: continue
+        if first < from_row: continue
+        last = first
+        if to is not None: last = max(first, to.row + 1)
+        else:
+            left = off + tall - height(first)
+            while left > 0 and last < first + 200: last += 1; left -= height(last)
+        tops.append(first); bottoms.append(last)
+    if not tops: return None
+    for row in ws.iter_rows(min_row=from_row):                      # nhãn 'Authorized signature' / 'Giám đốc' đi cùng con dấu
+        for cell in row:
+            lab = norm_key(cell.value) if isinstance(cell.value, str) else ""
+            if lab in SEAL_LABELS or lab.startswith("authorizedsignature"): tops.append(cell.row); bottoms.append(cell.row)
+    top, bottom = min(tops), max(bottoms)
+    for mr in ws.merged_cells.ranges:                               # không ngắt giữa ô gộp
+        if from_row <= mr.min_row < top <= mr.max_row: top = mr.min_row
+    width = sum((ws.column_dimensions[L(c)].width or 8.43) for c in range(1, lc + 1) if not ws.column_dimensions[L(c)].hidden)
+    ps = ws.page_setup
+    page = ((11.69 if ps.orientation == "portrait" else 8.27) - 1.0) * 72 / print_scale(width, ps.orientation)
+    head = height(header_row) if header_row else 0                  # tiêu đề bảng lặp lại ở mỗi trang
+    block = sum(height(r) for r in range(top, bottom + 1))
+    if block > page - head: return None                             # khối cao hơn 1 trang thì không giữ trọn được
+    if sum(height(r) for r in range(1, bottom + 1)) <= page * 0.88: return None   # chắc chắn vừa 1 trang -> giữ nguyên
+    # Excel và LibreOffice tính chiều cao lệch nhau vài % -> tự ngắt từng trang ở 88%, sai số không cộng dồn tới trang có con dấu
+    full, used, begin = page * 0.88, 0, 1
+    for r in range(1, top):
+        h = height(r)
+        if used + h > full and r > begin:
+            ws.row_breaks.append(Break(id=r - 1)); used, begin = head, r
+        used += h
+    if used + block > full and top - 1 > begin:                     # không đủ chỗ -> cả khối (kèm 1 dòng phía trên) sang trang sau
+        begin = top - 1; ws.row_breaks.append(Break(id=begin - 1))
+    return begin
 
 def find_soffice():
     """LibreOffice để đổi Excel -> PDF: bản Offline (tools/LibreOffice cạnh thư mục app), Windows (cài sẵn) hoặc Linux/Streamlit Cloud."""
