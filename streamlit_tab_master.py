@@ -551,6 +551,7 @@ def render(
             if n_name.strip():
                 target = norm_key(n_name + n_specs)
                 for it in items:
+                    if ORG.conflict(ORG.label(n_name, n_specs), ORG.label(it.get("item_name"), it.get("specs"))): continue   # Original và Copy là 2 mã
                     s = difflib.SequenceMatcher(None, target, norm_key(safe_str(it.get("item_name")) + safe_str(it.get("specs")))).ratio()
                     if s >= 0.8: similar.append((s, it))
                 similar.sort(key=lambda x: -x[0])
@@ -629,6 +630,7 @@ def render(
                     t1 = norm_key(safe_str(b.get("item_name")) + safe_str(b.get("specs"))); t2 = norm_key(b.get("item_name") or b.get("item_code"))
                     best, bs = None, 0.0
                     for k1, k2, it in keys_i:
+                        if ORG.conflict(ORG.label(b.get("item_name"), b.get("specs")), ORG.label(it.get("item_name"), it.get("specs"))): continue
                         s = max(difflib.SequenceMatcher(None, t1, k1).ratio(), difflib.SequenceMatcher(None, t2, k2).ratio())
                         if s > bs: best, bs = it, s
                     sug.append({"id": b["id"], "OK": bs >= 0.92, "Giá mua: mã/tên": f"{safe_str(b.get('item_code'))} | {safe_str(b.get('item_name'))}"[:80],

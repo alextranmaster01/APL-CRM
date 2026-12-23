@@ -337,6 +337,16 @@ OFFLINE_PORT_DEFS = {
     "po_guard": "6d0d76537178f0bda144f1140ff450b1de0ae181d0c522968455367b5a440848",
     "po_open_saved": "4f9ad326dfbea51ac4a13e99c2dad646b22417c27d4cf487192b01c1578bb601",
     "reset_po_workspace": "5fd96396e3854d0d0172aa735eb110bb0b9dcff444a8a3b7ff51bc6d7b9d0913",
+    # 23/12 anh Alex: nhãn Original / Copy ở cuối Specs, khác nhãn không dùng chung giá (tests/test_original_copy.py). Ghim đúng mã đã duyệt.
+    "price_history_index": "fc234cb8b6fe049b23a0c3a44c0de16df3dedcb41366c3c97d5047fd3ef7f84b",
+    "find_old_price": "fdb522a6e5122a19ee6d13b53ee8db119918a49f21565be615373aca6b84b248",
+    "similar_kho": "0ab56ea9a675086a51054933866e1096b03e00eb63d6d19cb28083f7845ffbf5",
+    "build_po_standard_wb": "3ffdae0cbdaabf9d41e62c8176922bfca5168b0cd7fb4769ee887943e0eec2b5",
+    "quote_item_key": "9577b1423746cd4af7fc0ea91140e39a851c8540e32daa9afbdff03699494c8e",
+    "quote_purchase_context": "64853c9089eca304d9afe39ab477c9d625ba2c4aaee917e7682e122d2c7e23f6",
+    "quote_sales_history_text": "942b196db3540636cd9389354b8e1794a61ac494d952e4d0d4af2f6871d37ec1",
+    "quote_buy_comparison": "a59864accb9769353b23b2934329812d243a23b4f1a980e8821e18abb8d9fada",
+    "render_po_print_preview": "c78e28d2aa57399fd88ce164a3070ba3b3b0392ad3cf6d3ccb7586a8582c5e50",
 }
 
 def assert_exact_service_sources():
