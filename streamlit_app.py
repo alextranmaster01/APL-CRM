@@ -14433,12 +14433,20 @@ def render_report(bar=None):
 
 
 
+def can_rename_po(customer, old):
+    """Admin/Giám đốc đổi mọi số PO; người tạo PO tự thay được số tạm TAM-… của chính mình (anh Alex 23/12)."""
+    if can("danger"): return True
+    import erp_po_repeat as RPT
+    rows = [r for r in _read_table("db_customer_orders") if po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(customer, old)]
+    return RPT.own_temp(old, [r.get("created_by") for r in rows], CURRENT_USER["username"])
+
+
 def preview_rename_customer_po(customer, old, new):
     """Read-only preflight on staging/production through the same atomic RPC guards."""
     customer, old, new = (safe_str(v).strip() for v in (customer, old, new))
     if not all((customer, old, new)) or old.upper() == new.upper():
         raise ValueError("Cần PO cũ/mới khác nhau và mã khách hàng hợp lệ.")
-    if not can("danger"):
+    if not can_rename_po(customer, old):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
     result = _raw_supabase.rpc("crm_rename_linked_customer_po_v8", dict(
         p_customer=customer, p_old=old, p_new=new,
@@ -14478,7 +14486,7 @@ def rename_customer_po(customer, old, new, *, stock_only=None, reason=None):
         raise ValueError("Điền đủ khách hàng, PO cũ/mới khác nhau.")
     if stock_only is None:
         stock_only = not is_customer_po(customer, old)
-    if not stock_only and not can("danger"):
+    if not stock_only and not can_rename_po(customer, old):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
     reason = (safe_str(reason).strip() if reason else "") or None
     if reason and not is_director():
@@ -14650,6 +14658,10 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         if context:
             if st.button("✏️ Sửa PO khách", key="po_register_edit", disabled=not _saved, type="primary"):
                 po_open_saved(context["customer"], context["number"])
+            if not supplier_po and st.button("↻ Repeat order", key="po_repeat_actions", disabled=not _saved,
+                                             help="Tạo PO mới từ PO này: cả PO hoặc vài dòng, giữ nguyên giá mua, giá bán, NCC."):
+                st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "repeat" else "repeat"
+                st.rerun()   # ẩn / hiện lại chi tiết PO phía trên
         if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
             st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
         # 22/11 Low clutter: 1 nút chính + 1 nút hay dùng, còn lại vào ⋯ (key giữ nguyên)
@@ -14667,7 +14679,9 @@ def render_po_workflow_actions(context=None, supplier_po=""):
           if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not _saved):
             st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
     mode = st.session_state.get("_po_action_panel")
-    if mode == "supplier":
+    if mode == "repeat" and _saved and not supplier_po:
+        render_po_repeat(context["customer"], context["number"])
+    elif mode == "supplier":
         orders = fetch_all_rows("db_supplier_orders")
         unique = {safe_str(r.get("po_number")):r for r in orders if safe_str(r.get("po_number"))}
         mine = sorted({safe_str(r.get("po_number")) for r in context["suppliers"]} if context and not supplier_po else {supplier_po}) if (context or supplier_po) else []
@@ -14709,8 +14723,8 @@ def render_po_workflow_actions(context=None, supplier_po=""):
             display=lambda p:f"{p[0]} · {p[1]}", index=_rename_search)
         if ren_pair is None: return
         customer, old = ren_pair
-        if not can("danger"):
-            st.error("Chức năng đổi PO khách đã liên kết chỉ dành cho Admin/Giám đốc.")
+        if not can_rename_po(customer, old):
+            st.error("Chức năng đổi PO khách đã liên kết chỉ dành cho Admin/Giám đốc. Người tạo PO chỉ tự thay được số tạm (TAM-…) của mình.")
             return
         new = st.text_input("Số PO final",key="po_final_number")
         pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
@@ -14906,6 +14920,107 @@ def po_register_filter(groups, keyword="", customer="Tất cả", year="Tất c�
             and (month == "Tất cả" or g["date"] and f'{g["date"].month:02d}' == month)
             and (not sources or g["source"] in sources) and (not sales or (g["sales"] or "Chưa gán sale") in sales)
             and (not stages or g["stage"] in stages) and (not alerts or any(a in g["alerts"] for a in alerts))]
+
+
+def po_saved_rows(customer, number):
+    """(dòng PO khách đã lưu, bảng PO đầy đủ lúc lưu – giá mua, NCC, % chi phí)."""
+    chosen = [r for r in fetch_all_rows("db_customer_orders") if po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(customer, number)]
+    saved = []
+    for r in fetch_all_rows("crm_shared_history"):
+        if po_register_key(r.get("customer"), r.get("quote_no")) != po_register_key(customer, number): continue
+        try:
+            cfg = r.get("config_data") or {}
+            if isinstance(cfg, str): cfg = json.loads(cfg)
+            saved = cfg.get("full_data", []) or saved
+        except (ValueError, TypeError, AttributeError): pass
+    return chosen, saved
+
+
+def new_temp_po_no():
+    import uuid
+    return f"TAM-{vn_now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+
+
+def po_repeat_kho_notes(lines):
+    """Giá Kho mới nhất khác giá mua của PO cũ: chỉ báo để biết, không tự thay (anh Alex 23/12)."""
+    import erp_origin as ORG
+    want = {norm_key(r["Item code"]) for r in lines if norm_key(r["Item code"])}
+    by_code = {}
+    for k in fetch_all_rows("crm_purchases"):
+        code = norm_key(k.get("item_code"))
+        if code in want and kho_buy_vnd(k) > 0: by_code.setdefault(code, []).append(k)
+    notes = []
+    for r in lines:
+        mine = ORG.label(r["Item name"], r["SPECS"])
+        hits = [k for k in by_code.get(norm_key(r["Item code"]), []) if ORG.label(k.get("item_name"), k.get("specs")) == mine]
+        last = max(hits, key=lambda k: (kho_row_date(k) or datetime.min.date(), to_float(k.get("id"))), default=None)
+        price = kho_buy_vnd(last) if last else 0
+        notes.append(f"{price:,.0f} ({kho_row_date(last):%d/%m/%Y})" if last and kho_row_date(last) and abs(price - to_float(r.get("Buying price(VND)"))) > 0.5
+                     else f"{price:,.0f}" if last and abs(price - to_float(r.get("Buying price(VND)"))) > 0.5 else "")
+    return notes
+
+
+def render_po_repeat(customer, number):
+    """↻ Repeat order (anh Alex 23/12): chọn cả PO hoặc vài dòng → số PO mới hoặc số tạm → tạo xong PO mới.
+    Dựng bảng hàng rồi giao cho đúng đường 'Lưu PO (đầy đủ)', không có đường ghi dữ liệu riêng."""
+    import erp_po_repeat as RPT
+    orders, full = po_saved_rows(customer, number)
+    if not orders: st.info("PO này chưa có trong PO khách đã lưu."); return
+    placed = [r for r in fetch_all_rows("db_supplier_orders") if po_register_key(r.get("customer"), r.get("customer_po")) == po_register_key(customer, number)]
+    lines = RPT.source_lines(orders, full, placed, logo_col=LOGO_COL, decl_col=DECL_COL, cat_col=CAT_COL)
+    see_cost, see_price = can("see_cost"), can("see_price")
+    grid = pd.DataFrame([{"✅": True, "Mã hàng": r["Item code"], "Tên hàng": r["Item name"], "Quy cách": r["SPECS"], "SL đặt": to_float(r["Q'ty"]),
+                          **({"Giá bán": to_float(r.get("Unit price(VND)"))} if see_price else {}),
+                          **({"Giá mua": to_float(r.get("Buying price(VND)")) or None} if see_cost else {}),
+                          "NCC": safe_str(r.get("Supplier")) or " ", LOGO_COL: safe_str(r.get(LOGO_COL)) or " ", DECL_COL: safe_str(r.get(DECL_COL)) or " "}
+                         for r in lines])
+    if see_cost and any(notes := po_repeat_kho_notes(lines)): grid["Giá Kho mới nhất"] = notes
+    key = "po_repeat_" + norm_key(f"{customer}_{number}")
+    entity_ready = table_has_col("db_customer_orders", "entity")
+    entity = po_entity(number, orders) if entity_ready else ""
+    money = st.column_config.NumberColumn(format="localized", min_value=0)
+    with st.form(key, enter_to_submit=False):
+        st.container(key=key + "_t").markdown(f"""<style>[class*="st-key-{key}_b"] button {{height:36px!important;min-height:36px!important;}}
+.st-key-{key}_t [data-testid="stMarkdownContainer"] {{margin-bottom:0!important;padding-bottom:6px;}}</style>
+
+**↻ Repeat order từ PO {_esc(number)} · {_esc(customer)}** · Bỏ tick dòng không đặt lại. Giá mua, giá bán, NCC giữ như PO cũ; sửa SL đặt nếu cần.""",
+                    unsafe_allow_html=True)
+        picked = st.data_editor(grid, key=key + "_grid", hide_index=True, width="stretch", height=min(430, 35 * (len(grid) + 1) + 3),
+            disabled=["Mã hàng", "Tên hàng", "Quy cách", "Giá bán", "Giá Kho mới nhất"],
+            column_config={"✅": st.column_config.CheckboxColumn("✅", width=42), "SL đặt": st.column_config.NumberColumn(min_value=0),
+                           "Giá bán": money, "Giá mua": money, "NCC": pick_col("NCC", supplier_options(grid["NCC"].tolist())),
+                           LOGO_COL: pick_col(LOGO_COL, LOGO_OPTS), DECL_COL: pick_col(DECL_COL, CUSTOMS_PROVIDERS)})
+        c1, c2, c3 = st.columns(3)
+        new_no = c1.text_input("Số PO mới", key=key + "_no", placeholder="Chưa có thì bấm Tạo PO bằng số tạm")
+        day = c2.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key=key + "_day")
+        if entity_ready:
+            entity = c3.selectbox("Pháp nhân *", [""] + ENTITIES, index=([""] + ENTITIES).index(entity) if entity in ENTITIES else 0, key=key + "_ent")
+        b1, b2, _ = st.columns(3)
+        go = b1.form_submit_button("Tạo PO", type="primary", width="stretch", key=key + "_b1")
+        temp = b2.form_submit_button("Tạo PO bằng số tạm", width="stretch", key=key + "_b2", help="Khách đặt trước, gửi PO chính thức sau: ⋯ Thao tác khác › Đổi số PO.")
+    if not (go or temp): return
+    new_no = new_temp_po_no() if temp else safe_str(new_no).strip()
+    rows = []
+    for old, r in zip(lines, picked.to_dict("records")):
+        if not is_true(r["✅"]): continue
+        rows.append(RPT.new_line(old, len(rows) + 1, number, to_float(r["SL đặt"]), to_float(r["Giá mua"]) if see_cost else None,
+                                 **{"Supplier": safe_str(r["NCC"]).strip(), LOGO_COL: safe_str(r[LOGO_COL]).strip(), DECL_COL: safe_str(r[DECL_COL]).strip()}))
+    errors = RPT.problems(rows, logo_opts=LOGO_OPTS, decl_opts=CUSTOMS_PROVIDERS, logo_col=LOGO_COL, decl_col=DECL_COL,
+                          free=lambda r: is_true(r.get(HANG_G_ON)))
+    if not rows: errors = ["chưa tick dòng hàng nào"]
+    if not new_no: errors.append("chưa điền số PO mới (hoặc bấm Tạo PO bằng số tạm)")
+    elif not re.search(r"\d", new_no): errors.append(f"số PO {new_no} không có chữ số nào")   # số PO NCC sinh từ chữ số của số PO khách
+    elif any(po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(customer, new_no) for r in _read_table("db_customer_orders")) \
+            or any(g["key"] == po_register_key(customer, new_no) for g in cached_po_groups()):
+        errors.append(f"số PO {new_no} đã có, chọn số khác")
+    if entity_ready and entity not in ENTITIES: errors.append("chưa chọn Pháp nhân")
+    if errors: st.error("Chưa tạo PO: " + "; ".join(errors) + "."); return
+    reset_po_workspace()
+    st.session_state.update(_pending_po_no=new_no, _pending_po_cust=customer, _pending_po_date=day,
+                            po_main_df=pd.DataFrame(rows), _po_load_repeat=(customer, new_no, number))
+    if entity_ready: st.session_state["_po_load_entity_keep"] = st.session_state["_po_load_entity_sel"] = entity
+    st.session_state["po_editor_ver"] = st.session_state.get("po_editor_ver", 0) + 1
+    st.rerun()
 
 
 def po_open_saved(customer, number):
@@ -15258,6 +15373,8 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
                 _sr = next((r for r in chosen["suppliers"] if safe_str(r.get("po_number")) == selected[1]), {})
                 po_delete_btn(chosen["customer"], selected[1], safe_str(_sr.get("supplier")), chosen["number"], key="reg")
             elif chosen["source"] == "PO đã lưu": po_delete_btn(chosen["customer"], chosen["number"], key="reg")
+        if st.session_state.get("_po_action_panel") == "repeat" and not selected[1] and chosen["source"] == "PO đã lưu":
+            render_po_workflow_actions(chosen); return   # đang Repeat order: chỉ hiện khung đó, ẩn chi tiết PO cũ
         # 22/11 anh Alex: bỏ trùng thanh 8 bước ngang + dọc → chỉ giữ khung dọc; thanh ngang (chuyển bước / bỏ qua / đóng PO, key flow_reg giữ nguyên) thu vào ⋯
         with st.expander("🧭 Chuyển tới bước · bỏ qua bước · đóng PO", expanded=False):
             _fs = po_flow_bar(chosen, "reg")

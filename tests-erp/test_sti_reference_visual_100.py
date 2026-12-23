@@ -136,6 +136,8 @@ DATA_CHANGES_20261106 = {
     "read_misa_book", "_inv_key", "misa_reconcile_sales", "misa_reconcile_ar", "misa_reconcile_purchases", "render_misa_reconcile",   # 08/11 đưa PR #162 (main) vào staging trước khi lên main
     # 23/12 anh Alex: ô Pháp nhân khi tạo PO, lưu cột db_customer_orders.entity (tests/test_po_entity.py, tests-audit/e2e_phap_nhan_po)
     "po_entity", "po_entity_to_save",
+    # 23/12 anh Alex: ↻ Repeat order từ PO đã lưu; người tạo PO tự thay số tạm của mình (tests/test_po_repeat.py, tests-audit/e2e_repeat_order)
+    "po_saved_rows", "new_temp_po_no", "po_repeat_kho_notes", "render_po_repeat", "can_rename_po",
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
     "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
     # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
@@ -346,6 +348,8 @@ OFFLINE_PORT_DEFS = {
     "quote_purchase_context": "64853c9089eca304d9afe39ab477c9d625ba2c4aaee917e7682e122d2c7e23f6",
     "quote_sales_history_text": "942b196db3540636cd9389354b8e1794a61ac494d952e4d0d4af2f6871d37ec1",
     "quote_buy_comparison": "a59864accb9769353b23b2934329812d243a23b4f1a980e8821e18abb8d9fada",
+    # 23/12 anh Alex: mở ↻ Repeat order thì ẩn chi tiết PO cũ (chỉ thêm 1 nhánh). Ghim đúng mã đã duyệt.
+    "render_po_register": "92e72c17210423aba922847b8436cf81e30a813b7d7b2f7b1cc57455e83cc22f",
     "render_po_print_preview": "c78e28d2aa57399fd88ce164a3070ba3b3b0392ad3cf6d3ccb7586a8582c5e50",
 }
 

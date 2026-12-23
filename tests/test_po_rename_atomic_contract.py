@@ -12,7 +12,7 @@ class RenameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tree=ast.parse(SRC)
-        functions=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('rename_customer_po','preview_rename_customer_po','is_customer_po')]
+        functions=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('rename_customer_po','preview_rename_customer_po','is_customer_po','can_rename_po','po_register_key')]
         ns={}
         exec(compile(ast.Module(body=functions,type_ignores=[]),'rename_funcs','exec'),ns)
         cls.funcs=ns
@@ -23,7 +23,26 @@ class RenameTests(unittest.TestCase):
         self.client=Mock(); self.client.rpc.return_value=self.rpc
         self.client.table.return_value.select.return_value.ilike.return_value.execute.return_value.data=[{'customer':' test ','po_number':'old '}]
         self.funcs.update({'_raw_supabase':self.client, 'CURRENT_USER':{'username':'test-staging'},
+            '_read_table': lambda t: self.orders,
             'safe_str':str,'_bump':Mock(),'_RUN_CACHE':{},'audit':Mock(), 'can': lambda x: True, 'is_director': lambda: True})
+
+    orders = []
+
+    def test_creator_replaces_only_own_temporary_number(self):
+        # 23/12 anh Alex: người tạo PO tự thay số tạm của mình; mọi trường hợp khác vẫn cần Admin/Giám đốc.
+        self.funcs['can'] = lambda x: False
+        mine = {'customer':'TEST','po_number':'TAM-1','created_by':'test-staging'}
+        self.orders = [mine]
+        self.client.table.return_value.select.return_value.ilike.return_value.execute.return_value.data=[mine]
+        self.funcs['rename_customer_po']('TEST','TAM-1','PO-9')
+        self.assertEqual(self.client.rpc.call_args[0][0],'crm_rename_linked_customer_po_v8')
+        for rows, old in (([mine, {**mine,'created_by':'other'}],'TAM-1'), ([{**mine,'po_number':'PO-1'}],'PO-1'), ([],'TAM-1')):
+            self.orders = rows
+            self.client.table.return_value.select.return_value.ilike.return_value.execute.return_value.data=[{**mine,'po_number':old}]
+            self.client.rpc.reset_mock()
+            with self.assertRaises(PermissionError): self.funcs['rename_customer_po']('TEST',old,'PO-9')
+            with self.assertRaises(PermissionError): self.funcs['preview_rename_customer_po']('TEST',old,'PO-9')
+            self.client.rpc.assert_not_called()
 
     def test_linked_rename_uses_atomic_rpc_once(self):
         out=self.funcs['rename_customer_po'](' TEST ',' OLD ',' NEW ')
