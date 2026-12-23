@@ -12935,7 +12935,7 @@ def po_guard(customer, po_no):
                          "thay đổi của họ. CHƯA GHI GÌ. Mở lại PO này (danh sách PO) để lấy bản mới nhất rồi sửa lại.")
 
 def clear_po_outputs():
-    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig"):
+    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig", "_po_save_feedback"):
         st.session_state.pop(key, None)
 
 def reset_po_workspace():
