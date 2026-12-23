@@ -6352,6 +6352,43 @@ def put_warranty(ws, warranty, skip=(0, -1)):
     ws.cell(ws.max_row + 2, 1).value = "Bảo hành / Warranty: N/A" if na else f"Bảo hành / Warranty: {n} tháng ({n} months)"
 
 QF_TEXT_FIX = [(re.compile(r"VAT\s+is\s+not\s+excluded", re.I), "VAT excluded")]
+QF_NO_VAT = {p + k for p in ("", "price", "prices", "unitprice", "pricesare", "priceis", "invoice", "gia", "dongia", "thue")
+             for k in ("vatnotincluded", "vatisnotincluded", "vatnotyetincluded", "vatnotinclude", "vatexcluded", "vatisexcluded", "vatnotexcluded", "vatisnotexcluded",
+                       "vatexclusive", "exclusiveofvat", "notincludedvat", "notincludingvat", "notincludevat", "excludingvat", "excludedvat", "excludevat", "exclvat", "withoutvat",
+                       "chuabaogomvat", "chuabaogomthuevat", "chuabaogomthuegtgt", "chuabaogomthuegtgtvat", "chuagomvat", "chuagomthuevat", "chuagomthuegtgt", "vatchuabaogom")}
+
+def qf_drop_no_vat(ws, first, amount_col, topleft):
+    """Báo giá đã in số tiền VAT -> bỏ điều khoản 'VAT not included' / 'VAT excluded' của form (Alex 23/12). Điều khoản chỉ có ý đó
+    thì các dòng dưới dồn lên và đánh lại số, không để dòng trống. Dòng có tiền (tổng) giữ nguyên."""
+    num = re.compile(r"^\s*(\d+)(\s*[.)]\s*)")
+    txt = lambda r, c: safe_str(ws.cell(r, c).value)
+    for r in range(first, ws.max_row + 1):
+        if txt(*topleft(r, amount_col)[:2]).startswith("=") or isinstance(ws.cell(*topleft(r, amount_col)[:2]).value, (int, float)): continue
+        for c in range(1, ws.max_column + 1):
+            v = ws.cell(r, c).value
+            if not isinstance(v, str) or v.startswith("=") or "vat" not in v.lower() and "gtgt" not in v.lower(): continue
+            parts = re.split(r"(\s*[;,/\n]\s*)", v)
+            keep = [i for i in range(0, len(parts), 2) if re.sub(r"\d", "", norm_key(parts[i])) not in QF_NO_VAT]
+            if len(keep) == (len(parts) + 1) // 2: continue
+            no = num.match(v)
+            left = "".join((parts[i - 1] if n else "") + parts[i] for n, i in enumerate(keep)).strip()
+            if left:
+                ws.cell(r, c).value = (no.group(0).lstrip() if no and 0 not in keep else "") + left
+                continue
+            cols = [c] + ([k] if (k := next((k for k in range(c - 1, 0, -1) if txt(r, k)), None)) else [])
+            for k in cols: ws.cell(r, k).value = None
+            to = r
+            for f in range(r + 1, ws.max_row + 1):
+                if not any(txt(f, k) for k in cols) or any(txt(f, k).startswith("=") or topleft(f, k)[:2] != (f, k) for k in cols): break
+                for k in cols:
+                    x = ws.cell(f, k).value
+                    m = num.match(x) if no and isinstance(x, str) else None
+                    ws.cell(to, k).value = f"{int(m.group(1)) - 1}{m.group(2)}{x[m.end():]}" if m else x
+                    ws.cell(f, k).value = None
+                a, b = ws.row_dimensions[to].height, ws.row_dimensions[f].height
+                if a and b and b > a: ws.row_dimensions[to].height = b
+                to = f
+
 SEAL_LABELS = ["authorizedsignaturecompanyseal", "authorizedsignature", "signedby", "giamdoc", "director", "daidiencongty"]
 
 def _qf_norms(v):
@@ -7040,6 +7077,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     # 5) Dòng tổng: Subtotal = SUM; VAT x% = Subtotal * x%; Other giữ; Total = Subtotal + VAT + Other (công thức – sửa trong Excel tự tính)
     if "amount" in cols:
         a = C["amount"]; sub_cell, vat_cells, other_cells, last_tot = None, [], [], None
+        vat_shown = bool(vat_out)
         for r in range(total_r, min(total_r + 8, ws.max_row) + 1):
             raw = " ".join(safe_str(ws.cell(r, c).value) for c in range(1, last_col + 1)
                            if c != cols["amount"] and not safe_str(ws.cell(r, c).value).startswith("="))
@@ -7063,7 +7101,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                             ws.cell(r, c).value = re.sub(r"\d+(?:[.,]\d+)?\s*%", f"{vat_out:g}%", v, count=1)
                     tgt.value = f"={sub_cell}*{vat_out / 100:g}"; vat_cells.append(tgt.coordinate)
                     if tgt.number_format == "General": tgt.number_format = ws[sub_cell].number_format
-                elif pm and sub_cell: tgt.value = f"={sub_cell}*{float(pm.group(1).replace(',', '.')) / 100:g}"; vat_cells.append(tgt.coordinate)
+                elif pm and sub_cell: tgt.value = f"={sub_cell}*{float(pm.group(1).replace(',', '.')) / 100:g}"; vat_cells.append(tgt.coordinate); vat_shown = float(pm.group(1).replace(',', '.')) > 0
                 elif isinstance(tgt.value, (int, float)) or safe_str(tgt.value).startswith("="): tgt.value = 0; vat_cells.append(tgt.coordinate)
             elif "other" in lab or "khac" in lab:
                 if not isinstance(tgt.value, (int, float)): tgt.value = None
@@ -7077,6 +7115,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             ws.cell(sr + 1, lab_c).value = f"VAT {vat_out:g}%"; ws.cell(sr + 2, lab_c).value = "TOTAL (INCL. VAT)"
             ws.cell(sr + 1, cols["amount"]).value = f"={sub_cell}*{vat_out / 100:g}"
             ws.cell(sr + 2, cols["amount"]).value = f"={sub_cell}+{a}{sr + 1}"
+        if vat_shown and sub_cell: qf_drop_no_vat(ws, total_r, cols["amount"], topleft)
     # 6) Ô thông tin theo nhãn
     today = info.get("date") or _dt.date.today()
     vi = any(norm_key(c.value) in ("kinhgui", "diachi", "nguoinhan") for row in ws.iter_rows(max_row=hdr) for c in row if isinstance(c.value, str))

@@ -3467,7 +3467,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             ws.append(["TOTAL (INCL. VAT)", ""] + ([""] if has2 else []) + ["", "", "", ""] + _ip + _pad + [_sub + _v, ""])
             for c in ws[ws.max_row]: c.font = bold
             _n_tot = 3
-        ws.append([]); ws.append(["Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT); Tổng cộng đã gồm VAT. / Unit prices exclude VAT; total includes VAT."
+        ws.append([]); ws.append(["Ghi chú: Tổng cộng đã gồm thuế GTGT (VAT). / Total includes VAT."
                                   if vat_out else "Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT). / Prices exclude VAT."])
         _wn = re.sub(r"\D", "", warranty)
         ws.append([f"Bảo hành / Warranty: {warranty} ({_wn} months)"])
