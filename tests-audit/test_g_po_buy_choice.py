@@ -71,3 +71,14 @@ def test_PB07_ui_wired_to_existing_frame():
     src = "\n".join(_p.read_text(encoding="utf-8") for _p in [Path(__file__).resolve().parents[1] / "streamlit_app.py", *sorted((Path(__file__).resolve().parents[1]).glob("streamlit_tab_*.py"))])
     assert "**buy_option_cells(o, today)" in src and "**buy_option_cells(o, _today)" in src   # 1 khung chung Báo giá / PO
     assert 'key="btn_po_buyopt_yes"' in src and '"_po_load_buy_choices"' in src
+
+
+def test_PB08_reference_price_clears_only_missing_cost_notes(A):
+    r = dict(po_row(), **{"Cảnh báo": "💬 Đã báo 500,000 – BG-1 | 💡 Giá mua tham khảo 432,000 – NCC B (chưa áp dụng)"
+                          " | ⚠️ Có nhiều giá vốn, xác nhận và nhập giá thủ công: 1 VND – Kho | 2 VND – Kho · Profit tạm tính | ⚠️ Chưa xác định NCC – chọn Supplier trước khi đặt hàng"})
+    df = pd.DataFrame([r])
+    A.po_apply_buy_choice(df, 1, KHO, source="PO NCC X")
+    assert df.at[0, "Cảnh báo"] == "💬 Đã báo 500,000 – BG-1 | ✔️ Chọn giá PO NCC X 432,000 – NCC B 20/10/2026"
+    df = pd.DataFrame([r])
+    A.po_apply_buy_choice(df, 1, dict(KHO, supplier_name=""))
+    assert "Chưa xác định NCC" in df.at[0, "Cảnh báo"]
