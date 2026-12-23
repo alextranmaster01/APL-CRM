@@ -134,6 +134,8 @@ DATA_CHANGES_20261106 = {
     "supplier_po_pay_guard", "customer_po_pay_guard", "clear_po_outputs", "render_po_manager", "deleted_po_rows", "fold_row",   # 16/11 Đã xoá: 1 bảng, không ô tìm riêng; fold_row: hàng nút ẩn/hiện gọn Tracking
       # 08/11 chặn sửa/lưu trữ PO đã trả / đã xuất HĐ (tests-audit/test_k_supplier_pay_guard.py)
     "read_misa_book", "_inv_key", "misa_reconcile_sales", "misa_reconcile_ar", "misa_reconcile_purchases", "render_misa_reconcile",   # 08/11 đưa PR #162 (main) vào staging trước khi lên main
+    # 23/12 anh Alex: ô Pháp nhân khi tạo PO, lưu cột db_customer_orders.entity (tests/test_po_entity.py, tests-audit/e2e_phap_nhan_po)
+    "po_entity", "po_entity_to_save",
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
     "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
     # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
@@ -316,6 +318,8 @@ OFFLINE_PORT_DEFS = {
     "doc_folder": "3e1f00bb3801426e4424a564c865739b6a1745df776066bec5551442b704ac0d",
     "doc_link_po": "60daa5935d7409a023f80e8b9ed40a809b40522ac090d3df2c94eefbf059543f",
     "doc_zip": "7018bea5f2c24eb0734d79db4f4d038988f1d6ca9d33376e2f154f878f331f6f",
+    # 23/12: thư mục UNC tìm theo pháp nhân đã lưu của PO (order_entity) thay vì chỉ tiền tố số báo giá; không đổi phần ghi tiền.
+    "render_supplier_payments": "596055dc4b91e14491e8a72e7dea05d9eaf19f06118620483610c88c59047d06",
     # Tab-scoped search and price masking (tests/test_global_search_wiring.py).
     "_gs_business_hits": "8883700be1095a556ec6aa2c152d2dc75d39b1b8eb6beff9637cbdbeba944b4b",
     "render_gsearch_results": "7050e82d7e0dca973e5a283e03d2933833f3da61117b228fc8c7f232c256d220",

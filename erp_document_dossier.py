@@ -25,6 +25,12 @@ def _active(row):
 def _positions(value):
     return dict.fromkeys(_s(pos).upper() for pos in re.split(r"[;,]", _s(value)) if _s(pos))
 
+def order_entity(order, allowed_entities):
+    """Pháp nhân của 1 dòng PO khách: cột entity đã chọn, trống thì theo tiền tố số báo giá gốc. Không rõ -> ''."""
+    valid = {_key(x): x for x in allowed_entities}
+    return valid.get(_key(order.get("entity"))) or valid.get(_key(_s(order.get("quote_ref")).split("-")[0]), "")
+
+
 def dossier_key(po, customer, entity):
     return (_s(po).upper(), _key(customer), _key(entity))
 
@@ -52,7 +58,7 @@ def build_dossiers(orders, payments, docs, entities):
         po, customer = o.get("po_number"), o.get("customer")
         if not (_s(po) and _s(customer)):
             continue
-        entity = allowed.get(_key(_s(o.get("quote_ref")).split("-")[0]), "")
+        entity = order_entity(o, entities)
         entry = get(po, customer, entity)
         scope.setdefault(entry["key"][:2], set()).add(entity)
         date_into(entry, o.get("po_date") or o.get("created_at"))
@@ -122,8 +128,7 @@ def resolve_document_entity(positions, customer, explicit, orders, allowed_entit
         owned = [o for o in group if _key(o.get("customer")) == _key(customer)]
         if not owned and (group or len(wanted) > 1):
             return ""
-        found = {valid.get(_key(_s(o.get("quote_ref")).split("-")[0])) for o in owned}
-        found.discard(None)
+        found = {order_entity(o, allowed_entities) for o in owned} - {""}
         if len(found) > 1 or (stated and found and stated not in found):
             return ""
         if not found and not stated:
@@ -145,7 +150,7 @@ def supplier_document_orders(suppliers, customer_orders):
         parents = by_parent.get((_s(o.get("customer_po")).upper(), _key(o.get("customer"))), [])
         for row in parents or [{}]:
             contexts.append(dict(po_number=o.get("po_number"), customer=o.get("customer"),
-                                 quote_ref=row.get("quote_ref")))
+                                 quote_ref=row.get("quote_ref"), entity=row.get("entity")))
     return contexts
 
 def same_document_scope(row, expected):
