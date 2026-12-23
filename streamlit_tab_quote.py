@@ -167,7 +167,7 @@ def _render():
                       "_q_cfg_cust", "_q_costs_active", "_q_tax_seen", "_q_restore_costs", "_q_reset_source",
                       "_q_entry_context", "_draft_saved_hash", "_skip_draft_once", "_quote_browser_recovery",
                       "_quote_project", "_quote_kho_origin", "quote_code_labels", "loaded_quote_id",
-                      "_q_confirm_save", "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log",
+                      "_q_confirm_save", "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log", "_q_remark_seen", "_q_remark_turned",
                       "_q_export_go", "_q_export_date", "_q_export_snapshot", "_q_drive_overwrite_warn")
         for key in reset_keys:
             state.pop(key, None)
@@ -2010,7 +2010,9 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         if st.session_state.pop("_q_image_turn_on", False): st.session_state["q_image_on"] = True
         image_on = quote_options.toggle("Image", key="q_image_on", help="Bật: thêm cột ảnh sản phẩm vào bảng + Review + file báo giá (tự lấy ảnh từ Kho theo item; "
                               "tick dòng → 📷 upload ảnh tay). Tắt: ẩn khỏi bảng và file (ảnh đã gắn vẫn giữ).")
-        remark_on = quote_options.toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
+        remark_on = quote_options.toggle("Remark", key="q_remark_on", on_change=lambda: st.session_state.update(_q_remark_turned=True),
+                               help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách; dòng có nhãn Original / Copy mà Remark trống thì tự điền nhãn đó, "
+                                    "chữ đã gõ không bị thay. Tắt: ẩn khỏi bảng và file.")
         nego_on = quote_options.toggle("Nego", key="q_nego_on",
                                 help="Bật: thêm cột Nego price (giá sau giảm) ngay sau Unit price. Thành tiền, lãi, PO tính theo Nego; dòng để trống Nego = theo Unit price.")
         target_on = False
@@ -2038,6 +2040,12 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 st.session_state.quote_df = _qd
                 st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                 if _n_img: st.toast(f"Đã lấy {_n_img} ảnh từ Kho", icon="🖼")
+        _remark_turned = st.session_state.pop("_q_remark_turned", False)
+        if remark_on and not st.session_state.quote_df.empty:   # 23/12 anh Alex: bật Remark -> tự điền Original / Copy vào ô còn trống
+            _qd = st.session_state.quote_df
+            if "__row_id" not in _qd: _qd["__row_id"] = [uuid.uuid4().hex for _ in range(len(_qd))]
+            st.session_state.quote_df, _filled = ORG.remark_frame(_qd, st.session_state, _remark_turned)
+            if _filled: st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
         if st.session_state.get("_q_nego_prev", False) != bool(nego_on):   # bật/tắt Nego -> tính lại thành tiền + lãi ngay
             st.session_state["_q_nego_prev"] = bool(nego_on)
             if not st.session_state.quote_df.empty:
@@ -3013,6 +3021,9 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                         if inferred and inferred != safe_str(row.get(CAT_COL)):
                             updated.at[idx, CAT_COL] = inferred
                             st.session_state["_quote_grid_refresh"] = True
+            if grid_params.get("remark") and not updated.empty:
+                updated, filled = ORG.remark_frame(updated, st.session_state)   # vừa chọn nhãn Original / Copy -> hiện ngay ở Remark
+                if filled: st.session_state["_quote_grid_refresh"] = True
             st.session_state.quote_df = updated
             marker = {"writer": writer, "edit": edit_digest(widget, delta)}
             st.session_state[f"_quote_draft_grid_{grid_draft_key}"] = marker

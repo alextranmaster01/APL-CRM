@@ -100,6 +100,21 @@ class App(unittest.TestCase):
     def test_khong_in_nhan_cho_khach(self):
         self.assertEqual(self.g["quote_item_fields"]("Nozzle", "V-2045", "DN20 [Copy]"), ("Nozzle", "V-2045", "DN20"))
 
+    def test_remark_tu_dien(self):
+        row = lambda rid, specs, remark="": {"__row_id": rid, "Item name": "Nozzle", "Specs": specs, "Remark": remark}
+        rows = [row("a", "DN20 [Copy]"), row("b", "DN20 [Original]", "Giao gấp"), row("c", "DN20"), row("d", "DN20 [Copy]", float("nan"))]
+        self.assertEqual(ORG.fill_remarks(rows, None)[0], {})                       # mở báo giá cũ: không đổi gì
+        fill, seen = ORG.fill_remarks(rows, None, True)                             # vừa bật nút
+        self.assertEqual(fill, {0: "Copy", 3: "Copy"})
+        rows[0]["Remark"] = ""; rows[3]["Remark"] = "Copy"
+        self.assertEqual(ORG.fill_remarks(rows, seen)[0], {})                       # cố ý xoá trống thì để trống
+        rows[2]["Specs"], rows[3]["Specs"] = "DN20 [Original]", "DN20 [Original]"   # chọn nhãn sau: điền, và đổi theo nhãn
+        rows.append(row("e", "DN25 [Copy]"))
+        fill, seen = ORG.fill_remarks(rows, seen)
+        self.assertEqual(fill, {2: "Original", 3: "Original", 4: "Copy"})
+        rows[3].update(Specs="DN20", Remark="Original")
+        self.assertEqual(ORG.fill_remarks(rows, seen)[0].get(3), "")                # bỏ nhãn: bỏ chữ tự điền
+
     def test_kho_khac_loai(self):
         m = self.g["po_stock_match"]
         row = lambda s, i: {"id": i, "item_code": "V-2045", "item_name": "Nozzle", "specs": s, "po_date": f"2026-12-0{i}"}

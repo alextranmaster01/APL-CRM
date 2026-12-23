@@ -69,6 +69,31 @@ def best_first(rows, mine, name="item_name", specs="specs"):
 UNSURE = "🏷️ Kho chưa ghi rõ Original/Copy – kiểm tra trước khi lấy giá"
 
 
+def fill_remarks(rows, seen, every=False):
+    """Remark bật: ô Remark trống nhận nhãn Original / Copy của dòng (every = vừa bật nút: mọi dòng; sau đó chỉ dòng có nhãn mới),
+    Remark đang đúng bằng nhãn cũ thì đổi theo nhãn mới. Chữ người dùng gõ hoặc cố ý xoá trống được giữ.
+    seen: {__row_id: nhãn} lần trước, None = báo giá vừa mở (không đổi gì). -> ({vị trí: Remark mới}, seen mới)"""
+    out, now = {}, {}
+    for i, r in enumerate(rows):
+        rid, mine, remark = _s(r.get("__row_id")) or f"#{i}", label(r.get("Item name"), r.get("Specs")), _s(r.get("Remark"))
+        old = None if seen is None else seen.get(rid, "")
+        now[rid] = mine
+        if remark: change = bool(old) and old != mine and remark == old
+        else: change = bool(mine) and (every or (old is not None and old != mine))
+        if change: out[i] = mine
+    return out, now
+
+
+def remark_frame(df, state, every=False, col="Remark"):
+    """Như fill_remarks cho bảng báo giá; nhớ nhãn từng dòng trong state. -> (bảng, True nếu có ô vừa điền)."""
+    fill, state["_q_remark_seen"] = fill_remarks(df.to_dict("records"), state.get("_q_remark_seen"), every)
+    if not fill: return df, False
+    values = list(df[col]) if col in df else [""] * len(df)
+    for i, v in fill.items(): values[i] = v
+    df = df.copy(); df[col] = values
+    return df, True
+
+
 def edited_specs(old_specs, new_specs, cell):
     """Specs sau khi sửa bảng: đổi cột nhãn thì theo cột; sửa Specs thì giữ nhãn cũ (trừ khi gõ thẳng nhãn mới)."""
     old, typed, want = label(old_specs), label(new_specs), parse(cell)
