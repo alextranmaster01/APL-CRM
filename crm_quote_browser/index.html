@@ -7,6 +7,16 @@
     isStreamlitMessage: true, type, ...fields,
   }, window.location.origin);
 
+  // Two runs back to back make Streamlit drop and rebuild the quotation grid while the user types:
+  // wait until the page is idle (and no grid edit has just been sent) before asking for a run.
+  function whenIdle(run, until = Date.now() + 10000) {
+    const state = window.parent.document.querySelector('[data-testid="stApp"]')?.getAttribute("data-test-script-state");
+    const busy = state === "running" || state === "rerunRequested" || Date.now() - (window.parent.__aplQuotePost || 0) < 300;
+    if (busy && Date.now() < until) { timerId = setTimeout(() => whenIdle(run, until), 60); return; }
+    window.parent.__aplQuotePost = Date.now();
+    run();
+  }
+
   let reportedScope;
   let timerId, timerToken;
   window.addEventListener("message", event => {
@@ -19,9 +29,9 @@
         clearTimeout(timerId);
         timerToken = nextToken;
         if (nextToken) {
-          timerId = setTimeout(() => send("streamlit:setComponentValue", {
+          timerId = setTimeout(() => whenIdle(() => send("streamlit:setComponentValue", {
             value: nextToken, dataType: "json",
-          }), args.timer.delay);
+          })), args.timer.delay);
         }
       }
       if (args.acks?.length) {
