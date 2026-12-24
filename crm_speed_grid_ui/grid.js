@@ -30,6 +30,26 @@
     const f = Number(s);
     return Number.isFinite(f) ? f : undefined;
   }
+  /* Bảng chép từ Excel (TSV). Ô có xuống dòng / tab được Excel bọc trong "..." ("" = 1 dấu "): phải đọc là MỘT ô, tách theo dòng sẽ đẩy
+   * dữ liệu sang ô khác. Ô chỉ có dấu " bình thường (3/4", "DN20") giữ nguyên chữ. */
+  function parseTsv(text) {
+    const t = String(text).replace(/\r\n?/g, "\n"), rows = [[]];
+    let i = 0;
+    while (true) {
+      const m = t[i] === '"' ? /^"((?:[^"]|"")*)"(?=[\t\n]|$)/.exec(t.slice(i)) : null;
+      let v;
+      if (m && /[\t\n]/.test(m[1])) { v = m[1].replace(/""/g, '"'); i += m[0].length; }
+      else { let j = i; while (j < t.length && t[j] !== "\t" && t[j] !== "\n") j++; v = t.slice(i, j); i = j; }
+      rows[rows.length - 1].push(v);
+      if (i >= t.length) break;
+      if (t[i++] === "\n") { if (i >= t.length) break; rows.push([]); }
+    }
+    return rows;
+  }
+  const tsvCell = s => /[\t\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  /* Chữ hiểu được ở cột nhãn Original / Copy (cùng danh sách với erp_origin.parse). */
+  const ORIGIN = /^(original|o|org|orig|ori|genuine|chinhhang|hangchinhhang|hanghang|hanggoc|copy|c|cp|hangcopy|replica|hangnhai|nhai)$/;
+  const isOrigin = v => ORIGIN.test(String(v).toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/[^a-z]/g, ""));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
@@ -118,7 +138,19 @@
       this._schedule(true);
     }
 
-    setRows(rows, live, formulas) {
+    /* at(r) = vị trí mới của dòng r cũ (undefined: dòng không còn). Bảng vẽ lại có thể bỏ dòng trống / dòng xoá -> con trỏ và ô đang gõ
+     * phải đi theo ĐÚNG DÒNG, không giữ số thứ tự (giữ số thì chữ gõ tiếp rơi vào mặt hàng khác). */
+    setRows(rows, live, formulas, at) {
+      if (at) {
+        const s = this.sel, r = at(s.r), r2 = s.r2 === s.r ? r : at(s.r2);
+        if (this.editor) {
+          const er = at(this.editor.r);
+          if (er === undefined) { this._closeEditor(); this.root.focus({ preventScroll: true }); this._flash("Dòng đang sửa đã bị xoá. Chưa lưu nội dung đang gõ."); }
+          else this.editor.r = er;
+        }
+        s.r = r ?? s.r; s.r2 = r === undefined || r2 === undefined ? s.r : r2;
+        this.copyRange = null; this._fill = null;
+      }
       this.rows = rows;
       if (live) this.live = live;
       if (formulas) this.formulas = formulas;
@@ -213,7 +245,7 @@
           let L = 1;
           for (const i of wc) {
             const c = this.cols[i], t = this.displayText(c, this.valueAt(r, i));
-            if (t && t.length * 5 > c.width - 20) L = Math.max(L, this._textLines(t, c.width - 18 - (c.type === "select" && c.editable ? 16 : 0)));
+            if (t && t.length * 9 > c.width - 20) L = Math.max(L, this._textLines(t, c.width - 18 - (c.type === "select" && c.editable ? 16 : 0)));
           }
           L = Math.min(L, this.o.maxLines);
           if (L > 1) h = Math.max(rh, L * this.o.lineHeight + 12);
@@ -439,7 +471,7 @@
       input.addEventListener("compositionstart", () => { if (this.editor?.input === input) this.editor.composing = true; });
       input.addEventListener("compositionend", () => { if (this.editor?.input === input) this.editor.composing = false; });
       input.addEventListener("input", () => { if (this.editor?.list) this._filterList(); this._emitTyping(); });
-      this._placeEditor(); input.focus();
+      this._placeEditor(); input.focus({ preventScroll: true });
       const L = input.value.length; input.setSelectionRange(L, L);
       this._emitTyping();
     }
@@ -448,15 +480,25 @@
       const ed = this.editor; if (!ed) return;
       const cell = this._cellEl(ed.r, ed.c);
       const rb = this.root.getBoundingClientRect();
-      if (!cell) { ed.input.style.display = "none"; return; }
+      /* Không dùng display:none: ẩn ô đang gõ làm mất focus -> tự ghi chữ gõ dở, phím gõ tiếp bị mất. */
+      ed.input.style.opacity = cell ? "" : "0"; ed.input.style.pointerEvents = cell ? "" : "none";
+      if (ed.list) ed.list.style.visibility = cell ? "" : "hidden";
+      if (!cell) return;
       const b = cell.getBoundingClientRect();
-      Object.assign(ed.input.style, { display: "", left: b.left - rb.left - 1 + "px", top: b.top - rb.top - 1 + "px", minWidth: b.width + 2 + "px", width: Math.max(b.width + 2, Math.min(420, ed.input.value.length * 7.6 + 24)) + "px", height: b.height + 2 + "px", lineHeight: b.height - 4 + "px" });
-      if (ed.list) Object.assign(ed.list.style, { left: b.left - rb.left + "px", top: b.bottom - rb.top + 2 + "px", minWidth: Math.max(180, b.width) + "px" });
+      Object.assign(ed.input.style, { left: b.left - rb.left - 1 + "px", top: b.top - rb.top - 1 + "px", minWidth: b.width + 2 + "px", width: Math.max(b.width + 2, Math.min(420, ed.input.value.length * 7.6 + 24)) + "px", height: b.height + 2 + "px", lineHeight: b.height - 4 + "px" });
+      if (ed.list) {
+        /* Dưới ô không đủ chỗ mà trên ô đủ -> mở lên trên; còn lại mở xuống dưới, khung cao thêm (onOverlay) để không bị mép bảng cắt. */
+        const h = ed.list.offsetHeight, below = b.bottom - rb.top + 2, above = b.top - rb.top - h - 2;
+        const up = below + h > this.root.clientHeight && above >= this.o.headerHeight;
+        Object.assign(ed.list.style, { left: Math.max(0, Math.min(b.left - rb.left, this.root.clientWidth - ed.list.offsetWidth)) + "px", top: (up ? above : below) + "px", minWidth: Math.max(180, b.width) + "px" });
+        this.o.onOverlay && this.o.onOverlay(ed.list);
+      }
     }
     _cellEl(r, c) { const p = this.pool.find(p => p.r === r); return p ? p.cells[c] : null; }
     _openList(showAll) {
-      const list = el("div", "sg-list"); this.editor.list = list; this.root.append(list);
-      list.addEventListener("mousedown", e => { const d = e.target.closest("[data-v]"); if (d) { e.preventDefault(); this.editor.input.value = d.dataset.v; this.commitEdit(true); this.root.focus(); } });
+      const list = el("div", "sg-list"); this.editor.list = list; this.root.classList.add("listing"); this.root.append(list);
+      /* luôn preventDefault: kéo thanh cuộn của danh sách không làm ô sửa mất focus (mất focus = tự ghi ô) */
+      list.addEventListener("mousedown", e => { e.preventDefault(); const d = e.target.closest("[data-v]"); if (d) { this.editor.input.value = d.dataset.v; this.commitEdit(true); this.root.focus(); } });
       this._filterList(showAll);
     }
     _filterList(initial) {
@@ -466,14 +508,17 @@
       ed.list.textContent = "";
       opts.forEach(o => { const d = el("div", "", o); d.dataset.v = o; ed.list.append(d); });
       ed.li = opts.length ? (initial ? Math.max(0, opts.indexOf(ed.input.value)) : 0) : -1;
-      if (!q && !initial) ed.li = -1;
-      this._moveList(0);
+      ed.list.style.display = opts.length ? "" : "none";
+      if (!q && !initial) ed.li = -1; else this._moveList(0);
+      this._placeEditor();
     }
     _moveList(d) {
       const ed = this.editor, items = ed.list.children; if (!items.length) return;
       ed.li = clamp(ed.li + d, 0, items.length - 1);
       [...items].forEach((x, i) => x.classList.toggle("on", i === ed.li));
-      items[ed.li]?.scrollIntoView({ block: "nearest" });
+      /* chỉ cuộn trong danh sách: scrollIntoView cuộn luôn cả bảng và trang */
+      const it = items[ed.li], L = ed.list; if (!it) return;
+      if (it.offsetTop < L.scrollTop) L.scrollTop = it.offsetTop; else if (it.offsetTop + it.offsetHeight > L.scrollTop + L.clientHeight) L.scrollTop = it.offsetTop + it.offsetHeight - L.clientHeight;
     }
     /* fillRange (Ctrl+Enter như Excel): ghi cùng 1 giá trị/công thức vào MỌI ô đang chọn. */
     commitEdit(fromList, fillRange) {
@@ -504,7 +549,7 @@
     }
     cancelEdit() { this._closeEditor(); this.root.focus({ preventScroll: true }); this._emitSelect(); }
     /* editor = null TRƯỚC khi gỡ ô sửa: gỡ phần tử đang focus bắn focusout đồng bộ -> commitEdit lồng nhau làm Tab/Enter không chuyển ô. */
-    _closeEditor() { const ed = this.editor; if (!ed) return; this.editor = null; this.root.classList.remove("editing"); if (ed.input.isConnected) ed.input.remove(); if (ed.list?.isConnected) ed.list.remove(); }
+    _closeEditor() { const ed = this.editor; if (!ed) return; this.editor = null; this.root.classList.remove("editing"); if (ed.input.isConnected) ed.input.remove(); if (ed.list?.isConnected) ed.list.remove(); this.root.classList.remove("listing"); if (ed.list && this.o.onOverlay) this.o.onOverlay(null); }
 
     /* ---------- ghi thay đổi (1 thao tác = 1 bước Undo) ---------- */
     apply(edits, isHistory) {
@@ -578,10 +623,11 @@
       const g = this.range(), lines = [];
       for (let r = g.r0; r <= Math.min(g.r1, this.rows.length - 1); r++) {
         const vals = [];
-        for (let c = g.c0; c <= g.c1; c++) { const v = this.valueAt(r, c); vals.push(isBlank(v) ? "" : (typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : String(v).replace(/[\t\n]/g, " "))); }
+        for (let c = g.c0; c <= g.c1; c++) { const v = this.valueAt(r, c); vals.push(isBlank(v) ? "" : (typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : tsvCell(String(v)))); }
         lines.push(vals.join("\t"));
       }
-      e.clipboardData.setData("text/plain", lines.join("\r\n"));
+      const text = lines.join("\r\n");
+      e.clipboardData.setData("text/plain", text); this._copied = text.replace(/\r/g, "");
       this.copyRange = g; this._schedule(true);
       if (cut) this.clearRange();
       this._flash(`Đã copy ${g.r1 - g.r0 + 1} × ${g.c1 - g.c0 + 1} ô`);
@@ -590,15 +636,25 @@
       if (this.editor) return;
       e.preventDefault();
       const text = e.clipboardData.getData("text/plain"); if (!text) return;
-      const grid = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map(l => l.split("\t"));
+      const grid = parseTsv(text), own = this._copied !== undefined && text.replace(/\r/g, "").replace(/\n$/, "") === this._copied;
       const g = this.range(), edits = [];
       const tileR = (g.r1 > g.r0 && (g.r1 - g.r0 + 1) % grid.length === 0) ? g.r1 - g.r0 + 1 : grid.length;
       const width = Math.max(...grid.map(l => l.length));
       const tileC = (g.c1 > g.c0 && (g.c1 - g.c0 + 1) % width === 0) ? g.c1 - g.c0 + 1 : width;
+      /* Cột nhãn Original / Copy không có trong file Excel của khách / NCC: dán khối nhiều cột từ ngoài đi ngang qua mà cột đó không phải
+       * nhãn thì nhảy qua cột nhãn, để NCC, English name, Q'ty... vào đúng cột. Chép trong bảng hoặc dán đúng cột nhãn: dán bình thường. */
+      const at = [];
+      for (let c = g.c0; at.length < tileC && c < this.cols.length; c++) {
+        if (this.cols[c].aux && !own && at.length && at.length < width) {
+          const vals = grid.map(l => String(l[at.length] ?? "").trim()).filter(Boolean);
+          if (!vals.length || !vals.every(isOrigin)) continue;
+        }
+        at.push(c);
+      }
       const maxRow = this.o.dynamic ? Infinity : this.rows.length - 1;
       let skipped = 0;
       for (let i = 0; i < tileR; i++) for (let j = 0; j < tileC; j++) {
-        const r = g.r0 + i, c = g.c0 + j; if (r > maxRow || c >= this.cols.length) continue;
+        const r = g.r0 + i, c = at[j]; if (r > maxRow || c === undefined) continue;
         const col = this.cols[c]; if (!col.editable) { skipped++; continue; }
         let v = grid[i % grid.length][j % width] ?? "";
         if (col.type === "check") v = /^(true|1|x|✓|có|yes)$/i.test(v.trim());
@@ -606,7 +662,7 @@
         edits.push({ r, c, v });
       }
       this.apply(edits);
-      this.sel = { r: g.r0, c: g.c0, r2: Math.min(g.r0 + tileR - 1, this.rowCount() - 1), c2: Math.min(g.c0 + tileC - 1, this.cols.length - 1) };
+      this.sel = { r: g.r0, c: g.c0, r2: Math.min(g.r0 + tileR - 1, this.rowCount() - 1), c2: at[at.length - 1] ?? g.c0 };
       this.copyRange = null; this._schedule(true); this._emitSelect();
       this._flash(`Đã dán ${edits.length} ô` + (skipped ? ` · bỏ qua ${skipped} ô tự tính` : ""));
     }
@@ -774,6 +830,7 @@
   }
 
   SpeedGrid.parseTypedNumber = parseTypedNumber;
+  SpeedGrid.parseTsv = parseTsv;
   root.SpeedGrid = SpeedGrid;
   if (typeof module !== "undefined") module.exports = SpeedGrid;
 })(typeof window !== "undefined" ? window : globalThis);

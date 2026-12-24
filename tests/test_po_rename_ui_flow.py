@@ -99,6 +99,7 @@ class PORenameUiFlowTests(unittest.TestCase):
             "rename_err": lambda e: str(getattr(e, "message", None) or e),
             "verify_password": lambda value: value == "correct",
             "can": lambda perm: perm == "danger" and self.allow_danger,
+            "can_rename_po": lambda customer, old: self.allow_danger,
             "is_director": lambda: self.director,
             "ihint": lambda st, text: st.caption(text),
         }

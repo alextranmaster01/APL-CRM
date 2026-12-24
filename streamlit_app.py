@@ -265,7 +265,7 @@ import json
 import mimetypes
 import numpy as np
 import altair as alt # Thêm thư viện vẽ biểu đồ
-from supplier_po_reference import SUPPLIER_PO_REF, parse_supplier_po_ref
+from supplier_po_reference import SUPPLIER_PO_REF, parse_supplier_po_ref, renumbered_ref
 
 # Bảng sửa được bắt đầu TRỐNG (dự án mới, danh sách email…): cột toàn rỗng bị Streamlit coi là kiểu "empty"
 # -> giá trị gõ vào trả về dạng LIST ['abc'] (lỗi 24/10: "Email sai định dạng: ['ten@congty.vn']").
@@ -306,6 +306,9 @@ def _typed_editor(fn):
     return wrapped
 # MỌI BẢNG TỰ XUỐNG DÒNG (user 25/10): bảng của Streamlit chỉ xuống dòng khi dòng đủ cao -> tự tăng row_height theo chữ dài nhất / độ rộng cột
 _COL_PX = {"small": 75, "medium": 200, "large": 400}
+def _text_px(text):
+    """Bề rộng ước tính của 1 dòng chữ trong bảng (chữ hoa và số rộng hơn chữ thường, tính cả khi in đậm)."""
+    return sum(8.4 if ch.isupper() or ch.isdigit() else 7 for ch in text)
 def _auto_row_height(df, cfg, max_lines=None):
     import textwrap
     lines = 1
@@ -315,11 +318,14 @@ def _auto_row_height(df, cfg, max_lines=None):
         if not (df[c].dtype == object or str(df[c].dtype) == "string"): continue
         w = (cfg.get(c) or {}).get("width") if isinstance(cfg.get(c), dict) else None
         px = _COL_PX.get(w, w if isinstance(w, int) else 260)       # cột tự co giãn: rộng tối đa ~260px rồi xuống dòng
-        width = max(3, int((px - 20) / 7))
-        wrap = textwrap.TextWrapper(width=width, replace_whitespace=False)
+        wrap = textwrap.TextWrapper(replace_whitespace=False)
         vals = df[c].dropna().astype(str)
-        for value in vals[(vals.str.len() > width) | vals.str.contains("\n", regex=False)]:
-            lines = max(lines, sum(max(1, len(wrap.wrap(part))) for part in value.split('\n')))
+        for value in vals[(vals.str.len() * 8.4 > px - 20) | vals.str.contains("\n", regex=False)]:
+            count = 0
+            for part in value.split('\n'):
+                wrap.width = max(3, int((px - 20) * len(part) / _text_px(part))) if part else 3
+                count += max(1, len(wrap.wrap(part)))
+            lines = max(lines, count)
             if max_lines and lines >= max_lines: return 16+20*max_lines
     return 16 + 20 * lines
 
@@ -347,8 +353,10 @@ def grid_column_pages(df, cfg, order=None, budget=1040):
         label = str(config.get("label") or c)
         typ = (config.get("type_config") or {}).get("type")
         header = 28 + len(label) * 7
-        sample = max([len(str(v)) for v in df[c].dropna().head(100)] + [0])
-        widths[c] = 44 if typ == "checkbox" or c in ("Select", "✅", "Chọn", DEL_COL) else max(header, min(220, 24 + sample * 7), 70)
+        parts = {part for v in df[c].dropna().head(1000) for part in str(v).split("\n")}
+        longest = max(map(len, parts), default=0)
+        sample = max((_text_px(part) for part in parts if len(part) * 8.4 >= longest * 7), default=0)
+        widths[c] = 44 if typ == "checkbox" or c in ("Select", "✅", "Chọn", DEL_COL) else max(header, min(260, int(24 + sample)), 70)
         if c in ("No", "no"): widths[c] = max(header, 48)
     for c in columns:
         config = cfg.get(c) if isinstance(cfg.get(c), dict) else {}
@@ -377,6 +385,7 @@ def cost_overview_data(df, cfg=None):
     return rows,costs,totals
 
 def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_editor=None, slots=None):
+    from crm_grid_scroll import with_scrollbar_room
     rows,costs,totals=cost_overview_data(df,cfg)
     if not costs:return []
     # 20/11 UI (duyệt): bảng chưa có hạng mục thật (chỉ dòng trống) -> ẩn hẳn dải chi phí / Tài chính, bảng nhập trồi lên sát thanh công cụ
@@ -419,12 +428,12 @@ def render_cost_overview(df, cfg, identity, finance=None, editable=False, pct_ed
                 config={c:st.column_config.NumberColumn(COST_OVERVIEW[c]+" (VND)",format="%.0f",disabled=not editable or c=="GAP") for c in costs}
                 config.update({c:{"pinned":True} for c in identifiers if c!="No"})
                 if editable:
-                    updated=_st_base(st.data_editor)(detail,hide_index=True,column_config=config,disabled=identifiers,
+                    updated=with_scrollbar_room(_st_base(st.data_editor))(detail,hide_index=True,column_config=config,disabled=identifiers,
                         key="cost_detail_"+identity,width="stretch")
                     for idx in detail.index:
                         for c in costs:
                             if c!="GAP" and parse_number(updated.at[idx,c],0)!=detail.at[idx,c]:changes.append((idx,c,parse_number(updated.at[idx,c],0)))
-                else:_st_base(st.dataframe)(detail,hide_index=True,column_config=config,width="stretch")
+                else:with_scrollbar_room(_st_base(st.dataframe))(detail,hide_index=True,column_config=config,width="stretch")
     return changes
 
 def grid_identity_columns(columns):
@@ -470,8 +479,8 @@ def money_column_format(df, c, config):
     config["type_config"] = tc
 
 def _crm_grid_height(rows, row_height, requested):
-    default_height = min(720, 38 + 10 * row_height)
-    viewport_height = max(requested, default_height) if isinstance(requested, int) else default_height
+    """Bảng dãn đúng số dòng; chỉ cuộn trong bảng khi quá 720px."""
+    viewport_height = max(requested, 720) if isinstance(requested, int) else 720
     return min(38 + rows * row_height, viewport_height)
 
 
@@ -968,6 +977,8 @@ div.stButton > button p, div.stDownloadButton > button p, div.stFormSubmitButton
   background: #8FA3B8 !important; border-radius: 7px; border: 3px solid #1A2633; min-width: 40px; }
 [data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar-thumb:hover, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar-thumb:hover { background: #3DD6C3 !important; }
 [data-testid="stDataFrame"] .dvn-scroller::-webkit-scrollbar-track, [data-testid="stDataEditor"] .dvn-scroller::-webkit-scrollbar-track { background: #1A2633 !important; }
+/* Streamlit đo bề rộng thanh cuộn bằng 1 ô ẩn rồi trừ vào vùng cuộn của bảng -> cuộn hết cỡ dòng / cột cuối vẫn bị thanh cuộn che. Cho ô đo = 0 để vùng cuộn đủ. */
+body > div[style*="-9999px"][style*="overflow: scroll"][style*="width: 50px"] { scrollbar-width: none !important; }
 .stProgress > div > div > div { background-color: #1A2531; }
 .stProgress > div > div > div > div { background-color: #3DD6C3; }
 [data-testid="stAlert"] { border-radius: 12px; }
@@ -2253,21 +2264,6 @@ def line_keys_of(rows):
         out.append(safe_str(r.get("line_key")) or order_line_key(r.get("item_code"), r.get("item_name"), r.get("specs"), seen[k0])); seen[k0] += 1
     return out
 
-
-def rename_supplier_po(old, new):
-    """Đổi số PO NCC ở MỌI bảng trỏ vào nó (trước 06/11 chỉ đổi tracking -> sổ trả NCC, tờ khai thành mồ côi)."""
-    if not old or not new or old == new: return
-    db_update("crm_tracking", {"po_no": new}, "po_no", old)
-    for t, c in (("crm_supplier_payments", "supplier_po"), ("crm_customs_lines", "supplier_po")):
-        try:
-            if table_has_col(t, c): db_update(t, {c: new}, c, old)
-        except Exception as e: notify(f"Chưa đổi số PO NCC {old} -> {new} ở {t}: {str(e)[:120]}", "bad", key=f"ren:{t}:{old}")
-    try:
-        for d in fetch_all_rows("crm_customs_decl"):
-            pos = [x.strip() for x in safe_str(d.get("supplier_pos")).split(",") if x.strip()]
-            if any(x.upper() == old.upper() for x in pos):
-                db_update("crm_customs_decl", {"supplier_pos": ", ".join(new if x.upper() == old.upper() else x for x in pos)}, "id", d.get("id"))
-    except Exception as e: notify(f"Chưa đổi số PO NCC {old} -> {new} ở tờ khai: {str(e)[:120]}", "bad", key=f"ren:decl:{old}")
 
 # =============================================================================
 # 2. HÀM HỖ TRỢ (UTILS)
@@ -3727,13 +3723,20 @@ def doc_zip(rows):
 # --- NỐI LUỒNG PO (user 26/10): hàng về -> GIAO (bằng chứng = Biên bản giao hàng) -> XUẤT HOÁ ĐƠN (file HĐ) -> thu tiền.
 # Mọi file của luồng tự vào kho Hóa đơn & Chứng từ, gắn PO / khách / pháp nhân – 1 hệ thống, không lưu rời rạc.
 def po_entity(po_no, orders=None):
-    """Pháp nhân của PO khách: tiền tố số báo giá gốc (quote_ref = '<PN>-…'). Không rõ -> ''."""
+    """Pháp nhân của PO khách: cột entity, trống thì tiền tố số báo giá gốc (quote_ref = '<PN>-…'). Không rõ -> ''."""
+    from erp_document_dossier import order_entity
     k = po_key(po_no)
     for o in (orders if orders is not None else fetch_all_rows("db_customer_orders")):
         if po_key(o.get("po_number")) == k:
-            pre = safe_str(o.get("quote_ref")).split("-")[0].strip().upper()
-            if pre in ENTITIES: return pre
+            if ent := order_entity(o, ENTITIES): return ent
     return ""
+
+def po_entity_to_save(lines, picked, saved_rows):
+    """Pháp nhân ghi vào PO: ô chọn -> giá trị đã lưu -> báo giá nguồn (nơi lưu không có ô chọn, vd Web Grid)."""
+    import erp_po_entity
+    if picked in ENTITIES: return picked
+    saved = next((safe_str(r.get("entity")) for r in saved_rows if safe_str(r.get("entity")) in ENTITIES), "")
+    return saved or erp_po_entity.decide(erp_po_entity.from_quotes([r.get("_quote_no") for r in lines], ENTITIES))[0]
 
 def doc_pos(r):
     """Các PO của 1 chứng từ (1 hoá đơn / 1 biên bản có thể cho nhiều PO: 'PO1; PO2')."""
@@ -6322,6 +6325,7 @@ QF_LABELS = {        # nhãn ô thông tin (khớp TRỌN nhãn, bỏ dấu ':')
     "leadtime": (["leadtime", "leadtimedays", "thoihangiaohang"], True),
     "prepared_by": (["preparedby", "nguoilap"], True),
 }
+_QF_LABEL_KEYS = {k for keys, _ in QF_LABELS.values() for k in keys}
 WARRANTY_OPTS = ["N/A", "3 tháng", "6 tháng", "12 tháng", "24 tháng"]
 WARRANTY_DEFAULT = "12 tháng"
 
@@ -6349,6 +6353,43 @@ def put_warranty(ws, warranty, skip=(0, -1)):
     ws.cell(ws.max_row + 2, 1).value = "Bảo hành / Warranty: N/A" if na else f"Bảo hành / Warranty: {n} tháng ({n} months)"
 
 QF_TEXT_FIX = [(re.compile(r"VAT\s+is\s+not\s+excluded", re.I), "VAT excluded")]
+QF_NO_VAT = {p + k for p in ("", "price", "prices", "unitprice", "pricesare", "priceis", "invoice", "gia", "dongia", "thue")
+             for k in ("vatnotincluded", "vatisnotincluded", "vatnotyetincluded", "vatnotinclude", "vatexcluded", "vatisexcluded", "vatnotexcluded", "vatisnotexcluded",
+                       "vatexclusive", "exclusiveofvat", "notincludedvat", "notincludingvat", "notincludevat", "excludingvat", "excludedvat", "excludevat", "exclvat", "withoutvat",
+                       "chuabaogomvat", "chuabaogomthuevat", "chuabaogomthuegtgt", "chuabaogomthuegtgtvat", "chuagomvat", "chuagomthuevat", "chuagomthuegtgt", "vatchuabaogom")}
+
+def qf_drop_no_vat(ws, first, amount_col, topleft):
+    """Báo giá đã in số tiền VAT -> bỏ điều khoản 'VAT not included' / 'VAT excluded' của form (Alex 23/12). Điều khoản chỉ có ý đó
+    thì các dòng dưới dồn lên và đánh lại số, không để dòng trống. Dòng có tiền (tổng) giữ nguyên."""
+    num = re.compile(r"^\s*(\d+)(\s*[.)]\s*)")
+    txt = lambda r, c: safe_str(ws.cell(r, c).value)
+    for r in range(first, ws.max_row + 1):
+        if txt(*topleft(r, amount_col)[:2]).startswith("=") or isinstance(ws.cell(*topleft(r, amount_col)[:2]).value, (int, float)): continue
+        for c in range(1, ws.max_column + 1):
+            v = ws.cell(r, c).value
+            if not isinstance(v, str) or v.startswith("=") or "vat" not in v.lower() and "gtgt" not in v.lower(): continue
+            parts = re.split(r"(\s*[;,/\n]\s*)", v)
+            keep = [i for i in range(0, len(parts), 2) if re.sub(r"\d", "", norm_key(parts[i])) not in QF_NO_VAT]
+            if len(keep) == (len(parts) + 1) // 2: continue
+            no = num.match(v)
+            left = "".join((parts[i - 1] if n else "") + parts[i] for n, i in enumerate(keep)).strip()
+            if left:
+                ws.cell(r, c).value = (no.group(0).lstrip() if no and 0 not in keep else "") + left
+                continue
+            cols = [c] + ([k] if (k := next((k for k in range(c - 1, 0, -1) if txt(r, k)), None)) else [])
+            for k in cols: ws.cell(r, k).value = None
+            to = r
+            for f in range(r + 1, ws.max_row + 1):
+                if not any(txt(f, k) for k in cols) or any(txt(f, k).startswith("=") or topleft(f, k)[:2] != (f, k) for k in cols): break
+                for k in cols:
+                    x = ws.cell(f, k).value
+                    m = num.match(x) if no and isinstance(x, str) else None
+                    ws.cell(to, k).value = f"{int(m.group(1)) - 1}{m.group(2)}{x[m.end():]}" if m else x
+                    ws.cell(f, k).value = None
+                a, b = ws.row_dimensions[to].height, ws.row_dimensions[f].height
+                if a and b and b > a: ws.row_dimensions[to].height = b
+                to = f
+
 SEAL_LABELS = ["authorizedsignaturecompanyseal", "authorizedsignature", "signedby", "giamdoc", "director", "daidiencongty"]
 
 def _qf_norms(v):
@@ -6418,21 +6459,274 @@ def fill_supplier_po(data, entity, po_no, supplier, lines, currency="CNY", ship_
     put_document_number(ws, po_no, "po")
     out = io.BytesIO(); wb.save(out); return out.getvalue()
 
+def quote_text_px(size=11, bold=False, family="Arial"):
+    """Hàm đo độ rộng chữ (pixel 96 dpi) dùng chung khi căn file báo giá: đo bằng Arial (hoặc font tương đương có trên máy),
+    nhân theo font của ô (Times / Calibri hẹp hơn, Segoe UI -> Noto Sans rộng hơn), cộng 3% cho chắc."""
+    from PIL import ImageFont
+    px, fam = max(10, int(float(size) * 96 / 72)), safe_str(family).lower()
+    wide = 1.03 * (0.92 if "times" in fam else 0.93 if "calibri" in fam else 1.0 if fam.startswith(("arial", "helvetica", "liberation")) else 1.14)
+    for name, ratio in ((("arialbd.ttf", 1), ("LiberationSans-Bold.ttf", 1), ("DejaVuSans-Bold.ttf", 0.87)) if bold else
+                        (("arial.ttf", 1), ("LiberationSans-Regular.ttf", 1), ("DejaVuSans.ttf", 0.88))):
+        try: font = ImageFont.truetype(name, px)
+        except OSError: continue
+        wide *= ratio; break
+    else:
+        try: font = ImageFont.load_default(px)
+        except TypeError: font = ImageFont.load_default(); wide *= px / 9
+    return lambda s: (font.getlength(s) if hasattr(font, "getlength") else font.getbbox(s)[2]) * wide
+
+def quote_char_px(ws):
+    """1 đơn vị độ rộng cột = độ rộng chữ số '0' của font mặc định trong file (pixel): Calibri 11 -> 7, Arial 11 (form APL / CSG / OLP) -> 8."""
+    fonts = getattr(ws.parent, "_fonts", None)
+    font = fonts[0] if fonts else None
+    fam = safe_str(getattr(font, "name", "")).lower()
+    digit = 0.556 if fam.startswith(("arial", "helvetica", "liberation")) else 0.539 if "segoe" in fam else 0.5
+    return max(5, round(float(getattr(font, "sz", None) or 11) * 96 / 72 * digit))
+
+def quote_wrap_lines(text, room, measure):
+    """Số dòng của text khi tự xuống dòng trong ô rộng room pixel: ngắt ở dấu cách (từ dài quá thì cắt giữa từ).
+    LibreOffice ngắt được cả sau dấu '-' -> lấy số dòng lớn hơn của 2 cách."""
+    room = max(20, room)
+    def count(pattern):
+        n = 0
+        for paragraph in str(text).split("\n"):
+            line = ""
+            for word in re.findall(pattern, paragraph):
+                if line and measure((line + word).rstrip()) > room: n += 1; line = word
+                else: line += word
+                while line and measure(line.rstrip()) > room:
+                    cut = len(line) - 1
+                    while cut > 1 and measure(line[:cut]) > room: cut -= 1
+                    if cut < 1: break
+                    n += 1; line = line[cut:]
+            n += 1
+        return n
+    return max(count(r"\S+\s*"), count(r"[^\s-]*-+\s*|[^\s-]+\s*"))
+
+def quote_insert_col(ws, at, like, hdr, **kw):
+    """Chèn cột vào bảng hàng mà phần đầu form không bị tách: ô giá trị / ô gộp trên dòng tiêu đề bắt đầu đúng tại cột chèn
+    ('Quote No.' | 'APL-1') nới sang TRÁI để vẫn nằm sát nhãn (trước đây lệch 1 cột -> số báo giá mới ghi nhầm ô, số cũ của form còn nguyên)."""
+    from copy import copy as _copy
+    from openpyxl.cell.cell import MergedCell
+    inner = at <= ws.max_column
+    xl_insert_col(ws, at, like, hdr, **kw)
+    if not inner: return
+    done, labels = set(), {k for keys, _ in QF_LABELS.values() for k in keys} | {"validfor", "currency"}
+    for r in range(1, hdr):
+        if r in done or isinstance(ws.cell(r, at), MergedCell): continue
+        region = next((m for m in ws.merged_cells.ranges if m.min_row <= r <= m.max_row and m.min_col <= at + 1 <= m.max_col), None)
+        if region is not None and (region.min_row != r or region.min_col != at + 1): continue
+        left = next((m for m in ws.merged_cells.ranges if m.min_row <= r <= m.max_row and m.min_col <= at - 1 <= m.max_col), None)
+        tag = safe_str(ws.cell(left.min_row, left.min_col).value if left is not None else ws.cell(r, at - 1).value)
+        src, dst = ws.cell(r, at + 1), ws.cell(r, at)
+        if region is None and src.value is None and dst.value is None:   # ô trống: chỉ nối đường kẻ
+            if src.has_style: dst._style = _copy(src._style)
+            continue
+        if not (norm_key(tag) in labels or tag.endswith((":", "："))) or norm_key(src.value) in labels: continue   # chỉ ô giá trị ngay cạnh nhãn
+        r2, c2 = (region.max_row, region.max_col) if region is not None else (r, at + 1)
+        for rr in range(r, r2 + 1):
+            if ws.cell(rr, at + 1).has_style: ws.cell(rr, at)._style = _copy(ws.cell(rr, at + 1)._style)
+        if region is not None: ws.unmerge_cells(str(region))
+        dst.value, src.value = src.value, None
+        if region is None and not (src.alignment.wrap_text or src.alignment.horizontal in ("right", "center")): continue   # chữ thường: để tràn sang ô trống như form
+        ws.merge_cells(start_row=r, start_column=at, end_row=r2, end_column=c2)
+        done.update(range(r, r2 + 1))
+
+def quote_extend_right(ws, old_last, last_col, hdr, total_r):
+    """Bảng có thêm cột bên phải (Remark, Tên VAT, Image) -> đường kẻ, ô gộp, tiêu đề ở đầu và cuối form kéo tới hết bảng, 2 mép thẳng nhau."""
+    from copy import copy as _copy
+    from openpyxl.cell.cell import MergedCell
+    if last_col <= old_last: return
+    for r in [*range(1, hdr), *range(total_r, ws.max_row + 1)]:
+        if any(ws.cell(r, c).value is not None or isinstance(ws.cell(r, c), MergedCell) for c in range(old_last + 1, last_col + 1)): continue
+        region = next((m for m in ws.merged_cells.ranges if m.min_row <= r <= m.max_row and m.min_col <= old_last <= m.max_col), None)
+        cell = ws.cell(r, old_last)
+        if region is None and cell.value is not None: continue          # số tiền ở dòng tổng / ô riêng: giữ nguyên chỗ
+        if region is not None:
+            if region.min_row != r or region.max_col != old_last: continue
+            if r >= total_r and region.min_col == old_last: continue
+            top = ws.cell(region.min_row, region.min_col).value
+            if r >= total_r and (isinstance(top, (int, float)) or safe_str(top).startswith("=")): continue
+        rows = range(region.min_row, region.max_row + 1) if region is not None else [r]
+        for rr in rows:
+            for c in range(old_last + 1, last_col + 1):
+                if ws.cell(rr, old_last).has_style: ws.cell(rr, c)._style = _copy(ws.cell(rr, old_last)._style)
+        if region is not None:
+            box = (region.min_row, region.min_col, region.max_row)
+            ws.unmerge_cells(str(region))
+            ws.merge_cells(start_row=box[0], start_column=box[1], end_row=box[2], end_column=last_col)
+
+def quote_image_px(ws, img):
+    """(cột, dòng, rộng px, cao px) của ảnh trong sheet, tính từ 1."""
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
+    anc = img.anchor
+    if isinstance(anc, str):
+        col, row = coordinate_from_string(anc); return column_index_from_string(col), row, img.width, img.height
+    if getattr(anc, "_from", None) is None: return None
+    a, b = anc._from, getattr(anc, "to", None)
+    if b is None: return a.col + 1, a.row + 1, anc.ext.cx / 9525, anc.ext.cy / 9525
+    wide = sum((ws.column_dimensions[L(c + 1)].width or 8.43) * quote_char_px(ws) for c in range(a.col, b.col)) + (b.colOff - a.colOff) / 9525
+    tall = sum((ws.row_dimensions[r + 1].height or ws.sheet_format.defaultRowHeight or 15) * 96 / 72 for r in range(a.row, b.row)) + (b.rowOff - a.rowOff) / 9525
+    return a.col + 1, a.row + 1, max(1, wide), max(1, tall)
+
+def quote_fix_images(ws):
+    """Ảnh neo 2 góc (logo, con dấu) -> neo 1 góc đúng cỡ đang hiện, để đổi độ rộng cột / dòng không làm méo ảnh."""
+    from openpyxl.drawing.spreadsheet_drawing import OneCellAnchor
+    from openpyxl.drawing.xdr import XDRPositiveSize2D
+    for img in ws._images:
+        if isinstance(img.anchor, str) or getattr(img.anchor, "to", None) is None: continue
+        box = quote_image_px(ws, img)
+        img.anchor = OneCellAnchor(_from=img.anchor._from, ext=XDRPositiveSize2D(int(box[2] * 9525), int(box[3] * 9525)))
+
+def quote_fit_columns(ws, hdr, start, end, total_r, last_col, base_width, amount=None, total=0.0, number="", image=None):
+    """Chia lại độ rộng cột bảng hàng theo nội dung, GIỮ tổng độ rộng của form gốc (base_width) -> thêm cột vẫn nằm gọn trong lề A4:
+    cột trống (Note...) chỉ rộng bằng tiêu đề, chỗ dư chia cho cột chữ đang cần. Không đổi chữ, số, công thức."""
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.cell.cell import MergedCell
+    fonts = {}
+    def px(cell):
+        key = (float(cell.font.sz or 11), bool(cell.font.b), cell.font.name)
+        if key not in fonts: fonts[key] = quote_text_px(*key)
+        return fonts[key]
+    def shown(cell, v):
+        if isinstance(v, str): return v
+        if isinstance(v, (int, float)):
+            f = cell.number_format or ""
+            return ("VND " if "VND" in f.upper() else "") + (f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}")
+        return v.strftime("%d/%m/%Y") if hasattr(v, "strftime") else str(v)
+    char = quote_char_px(ws)
+    unit = lambda p: (p * 1.1 + 9) / char                                # pixel chữ (chừa lề ô) -> đơn vị độ rộng cột
+    seen = [c for c in range(1, last_col + 1) if not ws.column_dimensions[L(c)].hidden]   # cột form đang ẩn thì để yên
+    now = {c: (ws.column_dimensions[L(c)].width or 8.43) if c in seen else 0.0 for c in range(1, last_col + 1)}
+    regions = {}
+    for m in ws.merged_cells.ranges:
+        for r in range(m.min_row, m.max_row + 1):
+            for c in range(m.min_col, m.max_col + 1): regions[(r, c)] = m
+    tight = [(side - 0.8) / _CHAR_IN / PRINT_MIN_SCALE - 0.2 for side in (8.27, 11.69)]   # rộng nhất mà chữ còn >= 85%: dọc, ngang
+    low, want, soft, filled, spans = {}, {}, {}, set(), []               # soft: độ rộng tối thiểu khi mã dài được xuống dòng sau dấu '-'
+    for c in range(1, last_col + 1):
+        low[c] = want[c] = soft[c] = 0.0 if c not in seen else 16.0 if c == image else 3.0
+        if c not in seen: continue
+        for r in range(hdr, end + 1):
+            cell = ws.cell(r, c); m = regions.get((r, c))
+            if isinstance(cell, MergedCell) or cell.value is None: continue
+            text = shown(cell, cell.value)
+            if text.startswith("="): text = f"{total:,.0f}"
+            f = px(cell); lines = text.split("\n"); n = (m.max_col - m.min_col + 1) if m else 1
+            word = max((f(w) for x in lines for w in x.split()), default=0); full = max(f(x) for x in lines)
+            part = max((f(w) for w in re.findall(r"[^\s-]*-+|[^\s-]+", text)), default=0)
+            if r == hdr and len(text) <= 12: word = part = full         # tiêu đề ngắn ('Unit price') không xuống dòng
+            elif r == hdr:                                              # tiêu đề dài: tối đa 3 dòng
+                while quote_wrap_lines(text, max(word, part), f) > max(3, len(lines)): word = part = max(word, part) + 7
+            if not isinstance(cell.value, str) or cell.value.startswith("="): word = part = full   # số không được xuống dòng (####)
+            word, part, full = min(unit(word), 26 * n), min(unit(part), 26 * n), min(unit(full), 46 * n)
+            if r > hdr: filled.update(range(c, c + n))
+            if n > 1: spans.append((c, c + n - 1, word, part, full)); continue
+            low[c], soft[c], want[c] = max(low[c], word), max(soft[c], part), max(want[c], word, full)
+    if amount and amount <= last_col:                                   # cột tiền: đủ chỗ cho dòng tổng (cỡ chữ của dòng tổng)
+        for r in range(total_r, min(total_r + 8, ws.max_row) + 1):
+            cell = ws.cell(r, amount); m = regions.get((r, amount))
+            if isinstance(cell, MergedCell) or cell.value is None or r != total_r and not safe_str(cell.value).startswith("="): continue
+            pre = "VND " if "VND" in (cell.number_format or "").upper() else ""
+            need = unit(px(cell)(f"{pre}{total:,.0f}") * 1.05)
+            if m and m.max_col > m.min_col: spans.append((m.min_col, m.max_col, need, need, need))
+            else: low[amount], soft[amount], want[amount] = max(low[amount], need), max(soft[amount], need), max(want[amount], need)
+    def grow(a, b, need, box):
+        """Nới các cột a..b cho đủ need: ưu tiên cột đang có chữ, theo tỷ lệ độ rộng của form."""
+        miss = need - sum(box[c] for c in range(a, b + 1))
+        if miss <= 0: return
+        cs = [c for c in range(a, b + 1) if c in filled and now[c]] or [c for c in range(a, b + 1) if now[c]]
+        base = sum(now[c] for c in cs)
+        for c in cs: box[c] += miss * now[c] / base
+    for a, b, word, part, full in sorted(spans, key=lambda s: s[1] - s[0]): grow(a, b, word, low); grow(a, b, part, soft); grow(a, b, full, want)
+    # Chữ ngoài bảng (tên công ty, địa chỉ, nhãn, điều khoản) và ảnh: đủ chỗ như form đang có
+    outer, number_box = [], None
+    for r in [*range(1, hdr), *range(total_r, ws.max_row + 1)]:
+        for c in range(1, last_col + 1):
+            cell = ws.cell(r, c); v = cell.value
+            if v is None or isinstance(cell, MergedCell) or isinstance(v, str) and v.startswith("="): continue
+            m = regions.get((r, c)); b = min(m.max_col if m else c, last_col)
+            text, f = shown(cell, v), px(cell)
+            have = sum(now[k] for k in range(c, b + 1))
+            if number and r < hdr and v == number:                      # số báo giá: đủ rộng để không quá 3 dòng
+                need = 6 * (b - c + 1)
+                while need < have and quote_wrap_lines(text, need * char - 6, f) > 3: need += 1
+                number_box = (c, b, need); need = min(need, have)
+            elif cell.alignment.wrap_text and isinstance(v, str):
+                tall = sum(ws.row_dimensions[k].height or ws.sheet_format.defaultRowHeight or 15 for k in range(r, (m.max_row if m else r) + 1))
+                rows = max(1, int((tall + 2) / (float(cell.font.sz or 11) * 1.35)))
+                need = unit(max((f(w) for w in text.split()), default=0))
+                while need < have and quote_wrap_lines(text, need * char - 6, f) > rows: need += 1
+            else:
+                while b < last_col and isinstance(v, str) and ws.cell(r, b + 1).value is None and (r, b + 1) not in regions: b += 1
+                have = sum(now[k] for k in range(c, b + 1)); need = unit(max(f(x) for x in text.split("\n"))); have *= 1.15
+            outer.append((c, b, min(need, have)))
+    for img in ws._images:
+        box = quote_image_px(ws, img)
+        if not box or box[0] > last_col or hdr <= box[1] <= end: continue
+        rows = range(box[1], min(ws.max_row, box[1] + int(box[3] / 20)) + 1)
+        stop = next((c - 1 for c in range(box[0] + 1, last_col + 1) if any(ws.cell(r, c).value is not None for r in rows)), last_col) if box[1] < hdr else last_col
+        off = 0 if isinstance(img.anchor, str) else (img.anchor._from.colOff or 0) / 9525
+        outer.append((box[0], stop, min((box[2] + off) / char, sum(now[k] for k in range(box[0], stop + 1)))))
+        if off: outer.append((box[0], box[0], min(now[box[0]], off / char)))
+    for a, b, need in sorted(outer, key=lambda s: s[1] - s[0]): grow(a, b, need, low); grow(a, b, need, soft)
+    page = max(base_width, tight[0] * PRINT_MIN_SCALE) if base_width <= tight[0] else min(base_width, tight[1])   # form hẹp hơn khổ dọc: dùng hết khổ
+    if sum(want.values()) > page: low = soft                            # chật chỗ: mã dài được ngắt sau dấu '-', chỗ còn lại chia đều cho mọi cột
+    if number_box:
+        trial = dict(low); grow(*number_box, trial)
+        if sum(trial.values()) <= page: low = trial
+    for c in low: want[c] = max(want[c], low[c])
+    least, most = sum(low.values()), sum(want.values())
+    room = page
+    if least > page * 0.92: room = min(most, max(least, tight[0])) if least <= tight[0] else least   # sát quá thì nới tới mức chữ in còn 85%
+    if most <= room:
+        text_cols = [c for c in filled if want[c] > 8] or seen
+        share = sum(want[c] for c in text_cols)
+        wide = {c: want[c] + ((room - most) * want[c] / share if c in text_cols else 0) for c in want}
+    else:
+        wide = {c: low[c] + (room - least) * (want[c] - low[c]) / (most - least) for c in want}
+    if sum(wide.values()) > tight[0] + 0.1 and sum(wide.values()) < most:      # đã phải in ngang -> dùng hết khổ ngang
+        room = max(sum(wide.values()), min(most, (11.69 - 0.8) / _CHAR_IN))
+        wide = {c: low[c] + (room - least) * (want[c] - low[c]) / (most - least) for c in want}
+    for c in seen: ws.column_dimensions[L(c)].width = round(wide[c], 2)
+
+def quote_fit_outer_rows(ws, hdr, total_r, last_col, number=""):
+    """Đầu / cuối form: số báo giá dài tự xuống dòng (quá 3 dòng thì nhỏ chữ, không dưới cỡ 9), dòng nào thiếu chỗ thì cao thêm -> không đè, không mất chữ."""
+    from copy import copy as _copy
+    from openpyxl.cell.cell import MergedCell
+    from openpyxl.utils import get_column_letter as L
+    regions = {(m.min_row, m.min_col): m for m in ws.merged_cells.ranges}
+    for r in [*range(1, hdr), *range(total_r, ws.max_row + 1)]:
+        for c in range(1, last_col + 1):
+            cell = ws.cell(r, c)
+            if isinstance(cell, MergedCell) or not isinstance(cell.value, str) or not cell.value.strip() or cell.value.startswith("="): continue
+            m = regions.get((r, c)); own = bool(number) and r < hdr and cell.value == number
+            last = min(m.max_col, last_col) if m else c
+            room = sum(ws.column_dimensions[L(k)].width or 8.43 for k in range(c, last + 1)) * quote_char_px(ws) - 6
+            size = float(cell.font.sz or 11)
+            if own:
+                while size > 9 and quote_wrap_lines(cell.value, room, quote_text_px(size, bool(cell.font.b), cell.font.name)) > 3: size -= 0.5
+                if size != float(cell.font.sz or 11): font = _copy(cell.font); font.sz = size; cell.font = font
+                if quote_wrap_lines(cell.value, room, quote_text_px(size, bool(cell.font.b), cell.font.name)) == 1: continue
+                align = _copy(cell.alignment); align.wrap_text = True; align.shrink_to_fit = False; cell.alignment = align
+            elif not cell.alignment.wrap_text: continue
+            rows = range(r, (m.max_row if m else r) + 1)
+            if any(ws.row_dimensions[k].height is None for k in rows) and not own: continue      # dòng tự cao theo chữ
+            lines = quote_wrap_lines(cell.value, room, quote_text_px(size, bool(cell.font.b), cell.font.name))
+            tall = sum(ws.row_dimensions[k].height or ws.sheet_format.defaultRowHeight or 15 for k in rows)
+            if lines > int((tall + 2) / (size * 1.35)) or own and lines * size * 1.4 + 6 > tall:
+                ws.row_dimensions[rows[-1]].height = (ws.row_dimensions[rows[-1]].height or ws.sheet_format.defaultRowHeight or 15) + lines * size * 1.4 + 6 - tall
+
 def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
     """Measure wrapped table content, including merged-cell widths, for Excel/PDF. grow=False: giữ độ rộng cột, chỉ tính chiều cao dòng."""
     from copy import copy
     from openpyxl.utils import get_column_letter
-    from PIL import ImageFont
     fonts = {}
-    def font_for(size, bold=False):
-        key = (size, bold)
-        if key not in fonts:
-            for name in (["arialbd.ttf", "DejaVuSans-Bold.ttf"] if bold else ["arial.ttf", "DejaVuSans.ttf"]):
-                try: fonts[key] = ImageFont.truetype(name, max(10, int(size * 96 / 72))); break
-                except OSError: pass
-            if key not in fonts: fonts[key] = ImageFont.load_default()
+    def font_for(*key):
+        if key not in fonts: fonts[key] = quote_text_px(*key)
         return fonts[key]
-    merged = {}
+    merged, char = {}, quote_char_px(ws)
     for region in ws.merged_cells.ranges:
         if region.max_row < first_row or region.min_row > last_row: continue
         for r in range(region.min_row, region.max_row + 1):
@@ -6453,22 +6747,10 @@ def quote_autofit_sheet(ws, first_row, last_row, last_col, grow=True):
             align = copy(cell.alignment); align.wrap_text = True; align.vertical = "top"; cell.alignment = align
             if text.startswith("="): continue
             size = float(cell.font.sz or 11)
-            font = font_for(size, bool(cell.font.b))
+            font = font_for(size, bool(cell.font.b), cell.font.name)
             end_col = region.max_col if region else c
-            px = sum((ws.column_dimensions[get_column_letter(k)].width or 8.43) * 7 + 5 for k in range(c, end_col + 1)) - 12
-            count = 0
-            for paragraph in text.split('\n'):
-                line = ""
-                for word in re.findall(r"\S+\s*", paragraph):
-                    candidate = line + word
-                    width = font.getlength(candidate) if hasattr(font, "getlength") else font.getbbox(candidate)[2]
-                    if line and width > max(20, px): count += 1; line = word
-                    else: line = candidate
-                    while line and (font.getlength(line) if hasattr(font, "getlength") else font.getbbox(line)[2]) > max(20, px):
-                        cut = len(line) - 1
-                        while cut > 1 and (font.getlength(line[:cut]) if hasattr(font, "getlength") else font.getbbox(line[:cut])[2]) > max(20, px): cut -= 1
-                        count += 1; line = line[cut:]
-                count += 1
+            px = sum(ws.column_dimensions[get_column_letter(k)].width or 8.43 for k in range(c, end_col + 1)) * char - 6
+            count = quote_wrap_lines(text, px, font)
             align = copy(cell.alignment); align.wrap_text = True; align.vertical = "top"; cell.alignment = align
             row_span = region.max_row - region.min_row + 1 if region else 1
             needed = max(needed, (count * size * 1.4 + 8) / row_span)
@@ -6624,6 +6906,9 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     try: wb._external_links = []                                    # bỏ liên kết tới file khác ([1]QuotationV!A17...) -> không báo lỗi link
     except Exception: pass
 
+    # Báo giá cho khách: căn lại bảng theo nội dung trong đúng độ rộng của form; PO đặt NCC (không có cột Tên VAT) giữ cách cũ
+    fit = bool(info.get("include_vat_name"))
+    if fit: quote_fix_images(ws)
     def topleft(r, c):
         for mr in ws.merged_cells.ranges:
             if mr.min_row <= r <= mr.max_row and mr.min_col <= c <= mr.max_col: return mr.min_row, mr.min_col, mr.max_col
@@ -6644,15 +6929,18 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if len(m) >= 3 and ("name" in m or "code" in m or "specs" in m) and ("qty" in m or "price" in m): hdr, cols = r, m; break
     if hdr is None:
         raise ValueError("File mẫu báo giá không có dòng tiêu đề bảng hàng (cần các cột như: No, Item name / Tên hàng, Q'ty / SL, Unit price / Đơn giá, Amount)")
+    old_last = max(topleft(hdr, c)[2] for c in cols.values())       # cột cuối của bảng trên form gốc
+    if fit and info.get("remark") and "note" in cols: ws.column_dimensions[L(cols["note"])].hidden = False   # form ẩn cột Remark (NEXGA): bật Remark thì phải hiện
+    base_width = sum(ws.column_dimensions[L(c)].width or 8.43 for c in range(1, old_last + 1) if not ws.column_dimensions[L(c)].hidden)
     vat_out, nego = parse_number(info.get("vat_out"), 0), bool(info.get("nego")) and "price" in cols
     if nego and "nego" not in cols:                                 # 17/11 Nego bật: chèn cột "Nego price" ngay sau Unit price (form không có sẵn)
         at = topleft(hdr, cols["price"])[2] + 1
-        xl_insert_col(ws, at, cols["price"], hdr)
-        cols = {f: c + 1 if c >= at else c for f, c in cols.items()}; cols["nego"] = at
+        quote_insert_col(ws, at, cols["price"], hdr, keep_column_format=True)
+        cols = {f: c + 1 if c >= at else c for f, c in cols.items()}; cols["nego"] = at; old_last += at <= old_last
         ws.cell(hdr, at).value = "Nego price"
     if info.get("remark") and "note" not in cols:                   # 17/11 Remark bật: form không có cột Remark/Note -> thêm cột cuối bảng
         last = max(topleft(hdr, c)[2] for c in cols.values())
-        xl_insert_col(ws, last + 1, last, hdr); cols["note"] = last + 1
+        xl_insert_col(ws, last + 1, topleft(hdr, last)[1], hdr); cols["note"] = last + 1
         ws.cell(hdr, last + 1).value = "Remark"; ws.column_dimensions[L(last + 1)].width = 24
     if info.get("include_vat_name"):
         vat_col = next((cell.column for cell in ws[hdr] if norm_key(cell.value) in QUOTE_VAT_NAME_HEADERS), None)
@@ -6660,14 +6948,15 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         if uom_col and vat_col != uom_col - 1:
             old_vat_col = vat_col
             vat_col = uom_col
-            xl_insert_col(ws, vat_col, uom_col, hdr, keep_column_format=True)
+            quote_insert_col(ws, vat_col, uom_col, hdr, keep_column_format=True)
+            old_last += vat_col <= old_last
             cols = {f: c + (c >= vat_col) for f, c in cols.items()}
             if old_vat_col is not None:
                 ws.cell(hdr, old_vat_col + (old_vat_col >= vat_col)).value = None
         elif vat_col is None:
             last = max(topleft(hdr, c)[2] for c in cols.values())
             vat_col = last + 1
-            xl_insert_col(ws, vat_col, last, hdr)
+            xl_insert_col(ws, vat_col, topleft(hdr, last)[1], hdr)
         cols["vat_name"] = vat_col
         ws.cell(hdr, vat_col).value = VAT_NAME_COL
         ws.column_dimensions[L(vat_col)].width = 24
@@ -6717,6 +7006,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         for rr, h in sorted(hs.items()): ws.row_dimensions[rr - fewer].height = h
         total_r -= fewer
     end = start + max(n, 1) - 1
+    if fit: ws.row_dimensions[start].height = min(ws.row_dimensions[start].height or 24, 24)   # dòng cao theo chữ, không theo dòng mẫu của form
     for rr in range(start + 1, total_r):                            # mọi dòng hàng: định dạng + ô gộp + chiều cao như dòng hàng đầu
         for cc in range(1, last_col + 1):
             src, dst = ws.cell(start, cc), ws.cell(rr, cc)
@@ -6788,10 +7078,12 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     # 5) Dòng tổng: Subtotal = SUM; VAT x% = Subtotal * x%; Other giữ; Total = Subtotal + VAT + Other (công thức – sửa trong Excel tự tính)
     if "amount" in cols:
         a = C["amount"]; sub_cell, vat_cells, other_cells, last_tot = None, [], [], None
+        vat_shown = bool(vat_out)
         for r in range(total_r, min(total_r + 8, ws.max_row) + 1):
             raw = " ".join(safe_str(ws.cell(r, c).value) for c in range(1, last_col + 1)
                            if c != cols["amount"] and not safe_str(ws.cell(r, c).value).startswith("="))
             lab = norm_key(raw)
+            if sub_cell and lab.startswith(("terms", "remark", "ghichu", "dieukhoan", "payment")): break   # hết phần tổng: 'Invoice: VAT not included' là điều khoản
             tr0, tc0, _ = topleft(r, cols["amount"])
             if not lab or tc0 != cols["amount"] or tr0 != r: continue   # ô gộp cả dòng (đoạn ghi chú dài có chữ VAT...) -> không phải dòng tổng
             tgt = ws.cell(r, cols["amount"])
@@ -6809,7 +7101,8 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                         if c != cols["amount"] and isinstance(v, str) and "%" in v and not isinstance(ws.cell(r, c), MergedCell):
                             ws.cell(r, c).value = re.sub(r"\d+(?:[.,]\d+)?\s*%", f"{vat_out:g}%", v, count=1)
                     tgt.value = f"={sub_cell}*{vat_out / 100:g}"; vat_cells.append(tgt.coordinate)
-                elif pm and sub_cell: tgt.value = f"={sub_cell}*{float(pm.group(1).replace(',', '.')) / 100:g}"; vat_cells.append(tgt.coordinate)
+                    if tgt.number_format == "General": tgt.number_format = ws[sub_cell].number_format
+                elif pm and sub_cell: tgt.value = f"={sub_cell}*{float(pm.group(1).replace(',', '.')) / 100:g}"; vat_cells.append(tgt.coordinate); vat_shown = float(pm.group(1).replace(',', '.')) > 0
                 elif isinstance(tgt.value, (int, float)) or safe_str(tgt.value).startswith("="): tgt.value = 0; vat_cells.append(tgt.coordinate)
             elif "other" in lab or "khac" in lab:
                 if not isinstance(tgt.value, (int, float)): tgt.value = None
@@ -6823,6 +7116,7 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             ws.cell(sr + 1, lab_c).value = f"VAT {vat_out:g}%"; ws.cell(sr + 2, lab_c).value = "TOTAL (INCL. VAT)"
             ws.cell(sr + 1, cols["amount"]).value = f"={sub_cell}*{vat_out / 100:g}"
             ws.cell(sr + 2, cols["amount"]).value = f"={sub_cell}+{a}{sr + 1}"
+        if vat_shown and sub_cell: qf_drop_no_vat(ws, total_r, cols["amount"], topleft)
     # 6) Ô thông tin theo nhãn
     today = info.get("date") or _dt.date.today()
     vi = any(norm_key(c.value) in ("kinhgui", "diachi", "nguoinhan") for row in ws.iter_rows(max_row=hdr) for c in row if isinstance(c.value, str))
@@ -6833,7 +7127,8 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     label_cells = [c for row in ws.iter_rows(max_row=hdr - 1) for c in row if not isinstance(c, MergedCell) and isinstance(c.value, str)]
     for f, (keys, inline) in QF_LABELS.items():
         v = vals.get(f)
-        if v in (None, "") and f != "customer": continue
+        blank = v in (None, "") and f in ("address", "contact", "phone")   # khách thiếu thông tin: để trống, không in người / địa chỉ mẫu của khách khác
+        if v in (None, "") and f != "customer" and not blank: continue
         hit = None
         for k in keys:                                              # theo THỨ TỰ ưu tiên nhãn ('Company Name' trước 'CUSTOMER')
             for cell in label_cells:
@@ -6851,6 +7146,9 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
         r0, c0, c1 = topleft(cell.row, cell.column)                 # nhãn riêng 1 ô -> giá trị ở ô bên phải (sau vùng gộp của nhãn)
         vr, vcol, _ = topleft(r0, c1 + 1)
         vc = ws.cell(vr, vcol)
+        if blank:
+            if isinstance(vc.value, str) and norm_key(vc.value) in _QF_LABEL_KEYS: continue   # bên phải là nhãn khác, không phải giá trị
+            v = None
         if quote_leadtime and f == "leadtime":
             v = quote_leadtime_for_export(v, quote_leadtime_unit(cell.value, vc.value))
         vc.value = v
@@ -6880,14 +7178,17 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
             if isinstance(cell.value, str) and cell.value.strip().upper() == "=TODAY()":
                 cell.value = today; cell.number_format = "dd/mm/yyyy"
     if info.get("warranty"): put_warranty(ws, info["warranty"], skip=(hdr, total_r - 1))
+    img_col = None
     # 7) Ảnh sản phẩm (tùy chọn): cột Hình ảnh của form; form không có cột ảnh -> thêm cột 'Image' bên phải bảng
     if add_images and any(ln.get("image") for ln in lines):
-        ic = cols.get("image")
+        ic = img_col = cols.get("image")
         if not ic:
-            ic = last_col + 1; h = ws.cell(hdr, ic); h.value = "Image"; h._style = _copy(ws.cell(hdr, last_col)._style)
+            ic = img_col = last_col + 1; h = ws.cell(hdr, ic); h.value = "Image"; h._style = _copy(ws.cell(hdr, last_col)._style)
             ws.column_dimensions[L(ic)].width = 16
+            for rr in range(start, total_r):
+                if fit and ws.cell(rr, last_col).has_style: ws.cell(rr, ic)._style = _copy(ws.cell(rr, last_col)._style)   # kẻ dòng liền tới cột ảnh
         for i, ln in enumerate(lines):
-            if ln.get("image"): xl_put_image(ws, start + i, topleft(start + i, ic)[1], ln["image"])
+            if ln.get("image"): xl_put_image(ws, start + i, topleft(start + i, ic)[1], ln["image"], inset=3 if fit else 0)
     # 8) Con dấu công ty dưới form (ô 'Authorized signature' / 'Signed by' / 'Giám đốc')
     if seal:
         from openpyxl.drawing.image import Image as XLImage
@@ -6910,7 +7211,18 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
     ws.print_area = f"A1:{L(pcol)}{max([ws.max_row] + img_rows)}"
     # Form quá rộng (in ngang vẫn phải thu nhỏ chữ < 85%) -> thu cột bảng hàng rộng thừa về vừa nội dung, chữ in to hơn
     widths = {c: (ws.column_dimensions[L(c)].width or 8.43) for c in range(1, pcol + 1)}
-    if print_scale(sum(widths.values()), "landscape") < PRINT_MIN_SCALE:
+    if fit:
+        quote_extend_right(ws, old_last, pcol, hdr, total_r)
+        for r in range(total_r, min(total_r + 8, ws.max_row) + 1):   # dòng tổng: nhãn nới qua cột Nego vừa chèn, không hở nền giữa nhãn và số tiền
+            if not nego or cols["nego"] != cols.get("amount", 0) - 1 or isinstance(ws.cell(r, cols["nego"]), MergedCell) or ws.cell(r, cols["nego"]).value is not None: continue
+            if not safe_str(ws.cell(r, cols["amount"]).value).startswith("="): continue
+            r0, c0, c1 = topleft(r, cols["nego"] - 1)
+            if r0 != r or not safe_str(ws.cell(r, c0).value): continue
+            if c1 > c0: ws.unmerge_cells(start_row=r, start_column=c0, end_row=r, end_column=c1)
+            ws.merge_cells(start_row=r, start_column=c0, end_row=r, end_column=cols["nego"])
+        grand = sum((to_float(ln.get("qty")) or 1.0) * ((nego and to_float(ln.get("nego"))) or to_float(ln.get("price"))) for ln in lines) * (1 + max(vat_out, 10) / 100)
+        quote_fit_columns(ws, hdr, start, end, total_r, pcol, base_width, cols.get("amount"), grand, safe_str(info.get("quote_no")), img_col)
+    elif print_scale(sum(widths.values()), "landscape") < PRINT_MIN_SCALE:
         merged_multi = {(r, c) for mr in ws.merged_cells.ranges if mr.max_col > mr.min_col
                         for r in range(mr.min_row, mr.max_row + 1) for c in range(mr.min_col, mr.max_col + 1)}
         for c in range(1, pcol + 1):
@@ -6954,7 +7266,9 @@ def fill_entity_quote(data, entity, info, lines, add_images=False, seal=None):
                 ws.merge_cells(start_row=rr, start_column=nc, end_row=rr, end_column=right)
     quote_autofit_sheet(ws, hdr, total_r - 1, pcol, grow=False)   # form pháp nhân: không nới cột lại (chữ in ≥ 72%, không tự đổi dọc → ngang)
     put_document_number(ws, info.get("quote_no"), header_row=hdr)
+    if fit: quote_fit_outer_rows(ws, hdr, total_r, pcol, safe_str(info.get("quote_no")))
     excel_print_setup(ws, header_row=hdr, last_col=pcol)
+    quote_keep_seal_whole(ws, total_r + 1, header_row=hdr, last_col=pcol)
     out = io.BytesIO(); wb.save(out); return out.getvalue()
 
 # In / PDF chuẩn (user 24/10: PDF chữ phải to rõ, vừa trang, đẹp): A4, vừa 1 trang NGANG (không bao giờ ép cả trang dọc
@@ -6982,6 +7296,72 @@ def excel_print_setup(ws, header_row=None, last_col=None):
     ws.print_options.horizontalCentered = True
     if header_row: ws.print_title_rows = f"{header_row}:{header_row}"
     return ps.orientation
+
+def quote_keep_seal_whole(ws, from_row, header_row=None, last_col=None):
+    """Con dấu + chữ ký (ảnh và nhãn từ from_row trở xuống) nằm trọn 1 trang: không đủ chỗ -> ngắt trang ngay trước khối này.
+    Gọi sau excel_print_setup. Trả về dòng đầu của trang chứa khối, vừa 1 trang thì None."""
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.utils.cell import coordinate_from_string
+    from openpyxl.worksheet.pagebreak import Break
+    lc = last_col or ws.max_column
+    default = ws.sheet_format.defaultRowHeight or 15
+    def height(r):                                                  # point; dòng không đặt chiều cao -> ước theo số dòng chữ
+        dim = ws.row_dimensions[r]
+        if dim.hidden: return 0
+        if dim.height: return dim.height
+        lines = 1
+        for c in range(1, lc + 1):
+            cell = ws.cell(r, c)
+            if isinstance(cell.value, str) and cell.alignment.wrap_text and cell.coordinate not in ws.merged_cells:
+                room = max(1, (ws.column_dimensions[L(c)].width or 8.43) - 1)
+                lines = max(lines, sum(math.ceil(max(1, len(x)) / room) for x in cell.value.split("\n")))
+        return default * lines
+    tops, bottoms = [], []
+    for img in ws._images:
+        anc = img.anchor
+        to = None
+        if isinstance(anc, str): first, off, tall = coordinate_from_string(anc)[1], 0, img.height * 0.75
+        elif getattr(anc, "_from", None) is not None:
+            first, off = anc._from.row + 1, (anc._from.rowOff or 0) / 12700
+            to = getattr(anc, "to", None)
+            tall = anc.ext.cy / 12700 if getattr(anc, "ext", None) is not None else img.height * 0.75
+        else: continue
+        if first < from_row: continue
+        last = first
+        if to is not None: last = max(first, to.row + 1)
+        else:
+            left = off + tall - height(first)
+            while left > 0 and last < first + 200: last += 1; left -= height(last)
+        tops.append(first); bottoms.append(last)
+    if not tops: return None
+    for row in ws.iter_rows(min_row=from_row):                      # nhãn 'Authorized signature' / 'Giám đốc' đi cùng con dấu
+        for cell in row:
+            lab = norm_key(cell.value) if isinstance(cell.value, str) else ""
+            if lab in SEAL_LABELS or lab.startswith("authorizedsignature"): tops.append(cell.row); bottoms.append(cell.row)
+    top, bottom = min(tops), max(bottoms)
+    for mr in ws.merged_cells.ranges:                               # không ngắt giữa ô gộp
+        if from_row <= mr.min_row < top <= mr.max_row: top = mr.min_row
+    width = sum((ws.column_dimensions[L(c)].width or 8.43) for c in range(1, lc + 1) if not ws.column_dimensions[L(c)].hidden)
+    ps = ws.page_setup
+    page = ((11.69 if ps.orientation == "portrait" else 8.27) - 1.0) * 72 / print_scale(width * quote_char_px(ws) / 7, ps.orientation)   # form font Arial: cột rộng hơn -> in thu nhỏ hơn, 1 trang chứa được nhiều hơn
+    head = height(header_row) if header_row else 0                  # tiêu đề bảng lặp lại ở mỗi trang
+    block = sum(height(r) for r in range(top, bottom + 1))
+    if block > page - head: return None                             # khối cao hơn 1 trang thì không giữ trọn được
+    if sum(height(r) for r in range(1, bottom + 1)) <= page * 0.88: return None   # chắc chắn vừa 1 trang -> giữ nguyên
+    # Excel và LibreOffice tính chiều cao lệch nhau vài % -> tự ngắt từng trang ở 88%, sai số không cộng dồn tới trang có con dấu
+    # Dòng tổng tiền (từ dòng ngay trên from_row) đi cùng con dấu, không để TOTAL lẻ sang trang riêng; khối quá cao thì chỉ giữ con dấu
+    full, used, begin = page * 0.88, 0, 1
+    whole = sum(height(r) for r in range(from_row - 1, bottom + 1))
+    if from_row - 1 > (header_row or 0) + 1 and whole <= full - head: top, block = from_row, whole
+    else: block += height(top - 1)
+    for r in range(1, top - 1):
+        h = height(r)
+        if used + h > full and r > begin:
+            ws.row_breaks.append(Break(id=r - 1)); used, begin = head, r
+        used += h
+    if used + block > full and top - 1 > begin:                     # không đủ chỗ -> cả khối (kèm 1 dòng phía trên) sang trang sau
+        begin = top - 1; ws.row_breaks.append(Break(id=begin - 1))
+    return begin
 
 def find_soffice():
     """LibreOffice để đổi Excel -> PDF: bản Offline (tools/LibreOffice cạnh thư mục app), Windows (cài sẵn) hoặc Linux/Streamlit Cloud."""
@@ -7088,7 +7468,7 @@ def quote_image_upload(data, rows, overwrite=False):
         except Exception: pass
     return link, n
 
-def xl_put_image(ws, row, col, data, box=(110, 80)):
+def xl_put_image(ws, row, col, data, box=(110, 80), inset=0):
     """Chèn ảnh thu nhỏ vào ô (row, col), dòng cao >= 64pt. Ảnh lỗi -> bỏ qua."""
     from openpyxl.drawing.image import Image as XLImage
     from openpyxl.utils import get_column_letter as L
@@ -7097,6 +7477,10 @@ def xl_put_image(ws, row, col, data, box=(110, 80)):
         im = _PIL.open(io.BytesIO(data)).convert("RGB"); im.thumbnail(box)
         b = io.BytesIO(); im.save(b, "PNG"); b.seek(0)
         xi = XLImage(b); xi.anchor = f"{L(col)}{row}"; ws.add_image(xi)
+        if inset:                                                   # cách mép ô vài pixel -> không đè đường kẻ / lem sang trang trước
+            from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+            from openpyxl.drawing.xdr import XDRPositiveSize2D
+            xi.anchor = OneCellAnchor(_from=AnchorMarker(col=col - 1, row=row - 1, colOff=inset * 9525, rowOff=inset * 9525), ext=XDRPositiveSize2D(im.width * 9525, im.height * 9525))
         ws.row_dimensions[row].height = max(ws.row_dimensions[row].height or 15, 64)
         return True
     except Exception: return False
@@ -9120,6 +9504,7 @@ def _ocr_finish(lines, first_text, all_text, known_codes=None):
     else: msg = f"🔎 OCR đọc {len(df)} dòng (tổng {fmt_num(got)}; không thấy dòng TOTAL để đối chiếu) – hãy rà lại."
     bad = [str(k + 1) for k, r in enumerate(lines) if r.get("check")]
     if bad: msg += f" ⚠️ Dòng {', '.join(bad)}: SL × Đơn giá ≠ Thành tiền trên ảnh → kiểm tra lại số của dòng này."
+    df.attrs["po_text"] = all_text   # để nhận pháp nhân mà không phải OCR lần 2
     return df, msg
 
 def ocr_po_images(images, known_codes=None, lang=None):
@@ -10974,8 +11359,13 @@ def quote_followups(logs, outcomes, today, customers=None):
 def _po_groups_compute():
     orders = fetch_all_rows("db_customer_orders"); archives = fetch_all_rows("crm_po_archive"); customers = fetch_all_rows("crm_customers")
     stock = kho_sales_orders(fetch_all_rows("crm_purchases"), orders, customers, archives)
-    return po_register_groups(orders, fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"), fetch_all_rows("crm_po_follow"),
-                              fetch_all_rows("crm_payments"), _hq_hist(fetch_all_rows("crm_shared_history")), stock, sales_periods(load_sales_assignments()[0]))
+    groups = po_register_groups(orders, fetch_all_rows("db_supplier_orders"), fetch_all_rows("crm_tracking"), fetch_all_rows("crm_po_follow"),
+                                fetch_all_rows("crm_payments"), _hq_hist(fetch_all_rows("crm_shared_history")), stock, sales_periods(load_sales_assignments()[0]))
+    olds = po_old_numbers()   # 23/12: gõ số cũ (số tạm) vẫn ra PO
+    for g in groups:
+        g["old_numbers"] = olds.get(g["key"], [])
+        if g["old_numbers"]: g["search"] += norm_key(" " + " ".join(g["old_numbers"]))
+    return groups
 
 @st.cache_data(ttl=60, max_entries=8, show_spinner=False)
 def _po_groups_snapshot(versions, bucket):
@@ -10983,7 +11373,7 @@ def _po_groups_snapshot(versions, bucket):
 
 def cached_po_groups():
     tabs = ("db_customer_orders", "crm_po_archive", "crm_customers", "crm_purchases", "db_supplier_orders", "crm_tracking",
-            "crm_po_follow", "crm_payments", "crm_shared_history", "crm_sales_assignments")
+            "crm_po_follow", "crm_payments", "crm_shared_history", "crm_sales_assignments", "crm_po_change_log", "crm_supplier_po_change_log")
     return _po_groups_snapshot(table_versions(tabs), int(time.time() // 60)) if CACHE_TTL > 0 else _po_groups_compute()
 
 def _dash_kho_compute():
@@ -12589,7 +12979,7 @@ def po_guard(customer, po_no):
                          "thay đổi của họ. CHƯA GHI GÌ. Mở lại PO này (danh sách PO) để lấy bản mới nhất rồi sửa lại.")
 
 def clear_po_outputs():
-    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig"):
+    for key in ("_ncc_out", "_ncc_form_err", "_ncc_pay_warn", "_ncc_drive_err", "_po_std_file", "_po_doc_err", "_po_quote_ref", "_follow_err", "_po_clean_sig", "_po_save_feedback"):
         st.session_state.pop(key, None)
 
 def reset_po_workspace():
@@ -13301,7 +13691,7 @@ def render_supplier_payments(one=False):
             if not cpo or len(owners) != 1:
                 st.session_state["_msg_suppay_doc"] = "⚠️ Đã ghi tiền nhưng chưa gắn UNC: PO khách chưa rõ hoặc trùng nhiều khách. Cần đối chiếu thủ công."
             else:
-                from erp_document_dossier import matching_saved_folders
+                from erp_document_dossier import matching_saved_folders, order_entity
                 customer = next(iter(owners.values()))
                 doc_day = vn_now().date()
                 doc_note = "PO NCC: " + safe_str(selected.get("supplier_po"))
@@ -13314,7 +13704,7 @@ def render_supplier_payments(one=False):
                     st.session_state["_msg_suppay_doc"] = "Đã ghi tiền nhưng chưa xác nhận được UNC trong kho chứng từ: " + err
                 else:
                     # Use only the persisted file/folder, never generate a link from a name.
-                    entities = {safe_str(o.get("quote_ref")).split("-")[0].strip().upper() for o in orders}
+                    entities = {order_entity(o, ENTITIES) for o in orders}
                     entity = next(iter(entities)) if len(entities) == 1 and entities <= set(ENTITIES) else ""
                     try:
                         folders = matching_saved_folders(_read_table(DOC_TABLE), po=cpo, customer=customer,
@@ -14362,12 +14752,20 @@ def render_report(bar=None):
 
 
 
+def can_rename_po(customer, old):
+    """Admin/Giám đốc đổi mọi số PO; người tạo PO tự thay được số tạm TAM-… của chính mình (anh Alex 23/12)."""
+    if can("danger"): return True
+    import erp_po_repeat as RPT
+    rows = [r for r in _read_table("db_customer_orders") if po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(customer, old)]
+    return RPT.own_temp(old, [r.get("created_by") for r in rows], CURRENT_USER["username"])
+
+
 def preview_rename_customer_po(customer, old, new):
     """Read-only preflight on staging/production through the same atomic RPC guards."""
     customer, old, new = (safe_str(v).strip() for v in (customer, old, new))
     if not all((customer, old, new)) or old.upper() == new.upper():
         raise ValueError("Cần PO cũ/mới khác nhau và mã khách hàng hợp lệ.")
-    if not can("danger"):
+    if not can_rename_po(customer, old):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
     result = _raw_supabase.rpc("crm_rename_linked_customer_po_v8", dict(
         p_customer=customer, p_old=old, p_new=new,
@@ -14407,7 +14805,7 @@ def rename_customer_po(customer, old, new, *, stock_only=None, reason=None):
         raise ValueError("Điền đủ khách hàng, PO cũ/mới khác nhau.")
     if stock_only is None:
         stock_only = not is_customer_po(customer, old)
-    if not stock_only and not can("danger"):
+    if not stock_only and not can_rename_po(customer, old):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
     reason = (safe_str(reason).strip() if reason else "") or None
     if reason and not is_director():
@@ -14443,6 +14841,95 @@ def rename_customer_po(customer, old, new, *, stock_only=None, reason=None):
     except Exception: pass   # đổi số đã commit; dọn màn lỗi cũng không được báo đổi thất bại
     return result
 
+
+SUPPLIER_PO_TABLES = ("db_supplier_orders", "crm_tracking", "crm_order_tracking", "crm_supplier_payments", "crm_po_files", "crm_customs_decl",
+                      "crm_customs_lines", "crm_customs_valuation_batches", "crm_customs_valuation_lines", "crm_returns", "crm_payments",
+                      "crm_documents", "crm_bill_inbox", "crm_supplier_po_change_log")
+
+
+def can_rename_supplier_po(po):
+    """Như số PO khách: Admin/Giám đốc đổi mọi số; người tạo PO khách tự đổi được số PO NCC còn mang số tạm TAM-… (anh Alex 23/12)."""
+    if can("danger"): return True
+    import erp_po_repeat as RPT
+    m = SUPPLIER_PO_REF.fullmatch(safe_str(po).strip())
+    if not m: return False
+    owners = {po_register_key(r.get("customer"), r.get("customer_po")) for r in _read_table("db_supplier_orders") if po_key(r.get("po_number")) == po_key(po)}
+    creators = [r.get("created_by") for r in _read_table("db_customer_orders") if po_register_key(r.get("customer"), r.get("po_number")) in owners]
+    return RPT.own_temp(m["number"], creators, CURRENT_USER["username"])
+
+
+def rename_supplier_po(old, new, *, dry_run=False, reason=None):
+    """Đổi số PO NCC ở mọi bảng trỏ vào nó, trong 1 giao dịch DB (sql/20261223_doi_so_po_tam.sql). dry_run=True: chỉ kiểm tra."""
+    old, new = safe_str(old).strip(), safe_str(new).strip()
+    if not old or not new or old.upper() == new.upper(): raise ValueError("Điền số PO NCC mới, khác số đang dùng.")
+    if not can_rename_supplier_po(old):
+        raise PermissionError("Chỉ Admin/Giám đốc được đổi số PO NCC. Người tạo PO chỉ tự đổi được số còn mang số tạm (TAM-…) của mình.")
+    reason = safe_str(reason).strip() or None
+    if reason and not is_director(): raise PermissionError("Chỉ Giám đốc được duyệt đổi số PO NCC đã nhận hàng hoặc đã trả tiền.")
+    result = _raw_supabase.rpc("crm_rename_supplier_po_v1", dict(p_old=old, p_new=new, p_actor=CURRENT_USER["username"],
+                                                                 p_dry_run=dry_run, p_approved_reason=reason)).execute().data
+    if not isinstance(result, dict) or result.get("dry_run") is not dry_run:
+        raise RuntimeError("RPC không xác nhận trạng thái; cần đối soát trước khi tiếp tục.")
+    if dry_run: return result
+    try:   # DB đã ghi xong và có nhật ký riêng: lỗi dọn cache / nhật ký app không được báo thành đổi thất bại
+        for table in SUPPLIER_PO_TABLES: _bump(table)
+        _RUN_CACHE.clear()
+        audit("đổi số PO NCC", "crm_supplier_po_change_log", f"{old} -> {new}; {result}")
+    except Exception: pass
+    return result
+
+
+def po_old_numbers():
+    """{(khách, số PO khách hiện tại): [số cũ…]} gồm số PO khách và số PO NCC đã đổi, để tìm và xem lại theo số cũ."""
+    out, now = {}, {}
+    for r in sorted(_opt_rows("crm_po_change_log") or [], key=lambda r: to_float(r.get("id")), reverse=True):
+        cus, new = safe_str(r.get("customer_key")), safe_str(r.get("new_po"))
+        key = now.setdefault(safe_str(r.get("po_uid")), po_register_key(cus, new))
+        out.setdefault(key, []).append(safe_str(r.get("old_po")))
+    current = {po_key(r.get("po_number")): po_register_key(r.get("customer"), r.get("customer_po")) for r in fetch_all_rows("db_supplier_orders")}
+    for r in sorted(_opt_rows("crm_supplier_po_change_log") or [], key=lambda r: to_float(r.get("id")), reverse=True):
+        key = current.get(po_key(r.get("new_po")))
+        if key: current[po_key(r.get("old_po"))] = key; out.setdefault(key, []).append(safe_str(r.get("old_po")))
+    return out
+
+
+def render_supplier_po_rename(po, rows):
+    """🔢 Đổi số PO NCC (anh Alex 23/12): gợi ý số theo PO khách hiện tại, sửa tay được; kiểm tra trước rồi mới lưu."""
+    row = rows[0]
+    if not can_rename_supplier_po(po):
+        st.error("Chỉ Admin/Giám đốc được đổi số PO NCC. Người tạo PO chỉ tự đổi được số còn mang số tạm (TAM-…) của mình."); return
+    code = next((safe_str(r.get("supp_code")) for r in _read_table("crm_suppliers")
+                 if safe_str(r.get("short_name")).strip().casefold() == safe_str(row.get("supplier")).strip().casefold()), "")
+    hint = renumbered_ref(po, safe_str(row.get("customer_po")), code)
+    key = "ncc_rename_" + norm_key(po)
+    st.caption(f"NCC {safe_str(row.get('supplier'))} · PO khách {safe_str(row.get('customer_po'))} · Tracking, lịch trả, tờ khai, chứng từ đi theo số mới. Tiền và số lượng giữ nguyên.")
+    new = st.text_input("Số PO NCC mới", value=hint if hint.upper() != po.upper() else "", key=key + "_new", placeholder=po).strip()
+    served = st.session_state.get(key + "_served") == new and bool(new)
+    reason = ""
+    if served:
+        st.warning("PO NCC này đã nhận hàng hoặc đã trả tiền: chỉ Giám đốc được đổi số và phải ghi lý do.")
+        if not is_director(): return
+        reason = st.text_area("Lý do duyệt (tối thiểu 10 ký tự)", key=key + "_reason")
+    pw = st.text_input("Mật khẩu xác nhận", type="password", key=key + "_pw")
+    if st.button("Lưu số PO NCC", key=key + "_save", type="primary"):
+        try:
+            if not verify_password(pw): raise ValueError("Cần mật khẩu đúng.")
+            check = rename_supplier_po(po, new, dry_run=True)
+            if check.get("served") and len(reason.strip()) < 10:
+                st.session_state[key + "_served"] = new
+                if served: raise ValueError("Cần ghi lý do duyệt (tối thiểu 10 ký tự).")
+                st.rerun()
+            rename_supplier_po(po, new, reason=reason if check.get("served") else None)
+        except Exception as e:
+            missing = "crm_rename_supplier_po_v1" in str(e)
+            st.error("Chưa đổi số PO NCC: " + ("máy chủ dữ liệu chưa cài phần đổi số PO NCC, nhờ Admin chạy sql/20261223_doi_so_po_tam.sql." if missing else rename_err(e)))
+            return
+        for k in ("po_supplier_pick", "po_rename_target", "_po_tools_identity"): st.session_state.pop(k, None)
+        focus = st.session_state.get("_po_reg_selected")
+        if focus and focus[1] == po: st.session_state["_po_reg_selected"] = (focus[0], new)
+        st.session_state["_po_action_panel"] = "supplier"
+        st.toast(f"Đã đổi số PO NCC thành {new}. File cũ vẫn mang số cũ: vào ✏️ Sửa PO khách → 🏭 Đặt hàng NCC để xuất lại rồi gửi NCC.")
+        st.rerun()
 
 
 def _launch_kho_quote(payload):
@@ -14579,6 +15066,10 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         if context:
             if st.button("✏️ Sửa PO khách", key="po_register_edit", disabled=not _saved, type="primary"):
                 po_open_saved(context["customer"], context["number"])
+            if not supplier_po and st.button("↻ Repeat order", key="po_repeat_actions", disabled=not _saved,
+                                             help="Tạo PO mới từ PO này: cả PO hoặc vài dòng, giữ nguyên giá mua, giá bán, NCC."):
+                st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "repeat" else "repeat"
+                st.rerun()   # ẩn / hiện lại chi tiết PO phía trên
         if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
             st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
         # 22/11 Low clutter: 1 nút chính + 1 nút hay dùng, còn lại vào ⋯ (key giữ nguyên)
@@ -14593,10 +15084,21 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 st.session_state["_po_tracking_customer"] = context["customer"]
                 st.session_state["_po_tracking_number"] = context["number"]
                 st.rerun()
-          if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not _saved):
+          if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not (_saved or context["suppliers"])):
             st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
     mode = st.session_state.get("_po_action_panel")
-    if mode == "supplier":
+    if mode == "rename" and context and context["suppliers"]:   # chọn đổi số PO khách hay 1 PO NCC của PO này
+        by_no = {}
+        for r in context["suppliers"]: by_no.setdefault(safe_str(r.get("po_number")), []).append(r)
+        targets = ([""] if _saved else []) + sorted(n for n in by_no if n)
+        if st.session_state.get("po_rename_target") not in targets:
+            st.session_state["po_rename_target"] = supplier_po if supplier_po in targets else targets[0]
+        target = st.radio("Đổi số nào", targets, key="po_rename_target",
+                          format_func=lambda n: f"PO NCC {safe_str(by_no[n][0].get('supplier'))} · {n}" if n else f"PO khách · {context['number']}")
+        if target: render_supplier_po_rename(target, by_no[target]); return
+    if mode == "repeat" and _saved and not supplier_po:
+        render_po_repeat(context["customer"], context["number"])
+    elif mode == "supplier":
         orders = fetch_all_rows("db_supplier_orders")
         unique = {safe_str(r.get("po_number")):r for r in orders if safe_str(r.get("po_number"))}
         mine = sorted({safe_str(r.get("po_number")) for r in context["suppliers"]} if context and not supplier_po else {supplier_po}) if (context or supplier_po) else []
@@ -14616,6 +15118,9 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         stored = next((r for r in fetch_all_rows("crm_po_files") if r.get("supplier_po")==po),None)
         st.markdown("**② File PO NCC để gửi NCC**")
         if stored and stored.get("file_link"):
+            _old = {safe_str(r.get("old_po")) for r in _opt_rows("crm_supplier_po_change_log") or [] if safe_str(r.get("supplier")).upper() == safe_str(unique[po].get("supplier")).upper()}
+            if any(n and safe_str(stored.get("file_name")).upper().startswith(safe_fname(n).upper()) for n in _old):
+                st.warning("File này còn mang số PO NCC cũ. ✏️ Sửa PO khách → 🏭 Đặt hàng NCC để xuất lại trước khi gửi NCC.")
             st.caption(stored.get("stored_path","")); st.link_button("📂 Mở file PO NCC",stored["file_link"])
             if stored.get("folder_link"): st.link_button("📁 Mở thư mục PO NCC",stored["folder_link"])
         else: st.warning("PO NCC này chưa có file. Mở PO khách (✏️ Sửa PO khách) → 🏭 Đặt hàng NCC để xuất file rồi gửi NCC.")
@@ -14638,8 +15143,8 @@ def render_po_workflow_actions(context=None, supplier_po=""):
             display=lambda p:f"{p[0]} · {p[1]}", index=_rename_search)
         if ren_pair is None: return
         customer, old = ren_pair
-        if not can("danger"):
-            st.error("Chức năng đổi PO khách đã liên kết chỉ dành cho Admin/Giám đốc.")
+        if not can_rename_po(customer, old):
+            st.error("Chức năng đổi PO khách đã liên kết chỉ dành cho Admin/Giám đốc. Người tạo PO chỉ tự thay được số tạm (TAM-…) của mình.")
             return
         new = st.text_input("Số PO final",key="po_final_number")
         pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
@@ -14835,6 +15340,107 @@ def po_register_filter(groups, keyword="", customer="Tất cả", year="Tất c�
             and (month == "Tất cả" or g["date"] and f'{g["date"].month:02d}' == month)
             and (not sources or g["source"] in sources) and (not sales or (g["sales"] or "Chưa gán sale") in sales)
             and (not stages or g["stage"] in stages) and (not alerts or any(a in g["alerts"] for a in alerts))]
+
+
+def po_saved_rows(customer, number):
+    """(dòng PO khách đã lưu, bảng PO đầy đủ lúc lưu – giá mua, NCC, % chi phí)."""
+    chosen = [r for r in fetch_all_rows("db_customer_orders") if po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(customer, number)]
+    saved = []
+    for r in fetch_all_rows("crm_shared_history"):
+        if po_register_key(r.get("customer"), r.get("quote_no")) != po_register_key(customer, number): continue
+        try:
+            cfg = r.get("config_data") or {}
+            if isinstance(cfg, str): cfg = json.loads(cfg)
+            saved = cfg.get("full_data", []) or saved
+        except (ValueError, TypeError, AttributeError): pass
+    return chosen, saved
+
+
+def new_temp_po_no():
+    import uuid
+    return f"TAM-{vn_now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+
+
+def po_repeat_kho_notes(lines):
+    """Giá Kho mới nhất khác giá mua của PO cũ: chỉ báo để biết, không tự thay (anh Alex 23/12)."""
+    import erp_origin as ORG
+    want = {norm_key(r["Item code"]) for r in lines if norm_key(r["Item code"])}
+    by_code = {}
+    for k in fetch_all_rows("crm_purchases"):
+        code = norm_key(k.get("item_code"))
+        if code in want and kho_buy_vnd(k) > 0: by_code.setdefault(code, []).append(k)
+    notes = []
+    for r in lines:
+        mine = ORG.label(r["Item name"], r["SPECS"])
+        hits = [k for k in by_code.get(norm_key(r["Item code"]), []) if ORG.label(k.get("item_name"), k.get("specs")) == mine]
+        last = max(hits, key=lambda k: (kho_row_date(k) or datetime.min.date(), to_float(k.get("id"))), default=None)
+        price = kho_buy_vnd(last) if last else 0
+        notes.append(f"{price:,.0f} ({kho_row_date(last):%d/%m/%Y})" if last and kho_row_date(last) and abs(price - to_float(r.get("Buying price(VND)"))) > 0.5
+                     else f"{price:,.0f}" if last and abs(price - to_float(r.get("Buying price(VND)"))) > 0.5 else "")
+    return notes
+
+
+def render_po_repeat(customer, number):
+    """↻ Repeat order (anh Alex 23/12): chọn cả PO hoặc vài dòng → số PO mới hoặc số tạm → tạo xong PO mới.
+    Dựng bảng hàng rồi giao cho đúng đường 'Lưu PO (đầy đủ)', không có đường ghi dữ liệu riêng."""
+    import erp_po_repeat as RPT
+    orders, full = po_saved_rows(customer, number)
+    if not orders: st.info("PO này chưa có trong PO khách đã lưu."); return
+    placed = [r for r in fetch_all_rows("db_supplier_orders") if po_register_key(r.get("customer"), r.get("customer_po")) == po_register_key(customer, number)]
+    lines = RPT.source_lines(orders, full, placed, logo_col=LOGO_COL, decl_col=DECL_COL, cat_col=CAT_COL)
+    see_cost, see_price = can("see_cost"), can("see_price")
+    grid = pd.DataFrame([{"✅": True, "Mã hàng": r["Item code"], "Tên hàng": r["Item name"], "Quy cách": r["SPECS"], "SL đặt": to_float(r["Q'ty"]),
+                          **({"Giá bán": to_float(r.get("Unit price(VND)"))} if see_price else {}),
+                          **({"Giá mua": to_float(r.get("Buying price(VND)")) or None} if see_cost else {}),
+                          "NCC": safe_str(r.get("Supplier")) or " ", LOGO_COL: safe_str(r.get(LOGO_COL)) or " ", DECL_COL: safe_str(r.get(DECL_COL)) or " "}
+                         for r in lines])
+    if see_cost and any(notes := po_repeat_kho_notes(lines)): grid["Giá Kho mới nhất"] = notes
+    key = "po_repeat_" + norm_key(f"{customer}_{number}")
+    entity_ready = table_has_col("db_customer_orders", "entity")
+    entity = po_entity(number, orders) if entity_ready else ""
+    money = st.column_config.NumberColumn(format="localized", min_value=0)
+    with st.form(key, enter_to_submit=False):
+        st.container(key=key + "_t").markdown(f"""<style>[class*="st-key-{key}_b"] button {{height:36px!important;min-height:36px!important;}}
+.st-key-{key}_t [data-testid="stMarkdownContainer"] {{margin-bottom:0!important;padding-bottom:6px;}}</style>
+
+**↻ Repeat order từ PO {_esc(number)} · {_esc(customer)}** · Bỏ tick dòng không đặt lại. Giá mua, giá bán, NCC giữ như PO cũ; sửa SL đặt nếu cần.""",
+                    unsafe_allow_html=True)
+        picked = st.data_editor(grid, key=key + "_grid", hide_index=True, width="stretch", height=min(430, 35 * (len(grid) + 1) + 3),
+            disabled=["Mã hàng", "Tên hàng", "Quy cách", "Giá bán", "Giá Kho mới nhất"],
+            column_config={"✅": st.column_config.CheckboxColumn("✅", width=42), "SL đặt": st.column_config.NumberColumn(min_value=0),
+                           "Giá bán": money, "Giá mua": money, "NCC": pick_col("NCC", supplier_options(grid["NCC"].tolist())),
+                           LOGO_COL: pick_col(LOGO_COL, LOGO_OPTS), DECL_COL: pick_col(DECL_COL, CUSTOMS_PROVIDERS)})
+        c1, c2, c3 = st.columns(3)
+        new_no = c1.text_input("Số PO mới", key=key + "_no", placeholder="Chưa có thì bấm Tạo PO bằng số tạm")
+        day = c2.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key=key + "_day")
+        if entity_ready:
+            entity = c3.selectbox("Pháp nhân *", [""] + ENTITIES, index=([""] + ENTITIES).index(entity) if entity in ENTITIES else 0, key=key + "_ent")
+        b1, b2, _ = st.columns(3)
+        go = b1.form_submit_button("Tạo PO", type="primary", width="stretch", key=key + "_b1")
+        temp = b2.form_submit_button("Tạo PO bằng số tạm", width="stretch", key=key + "_b2", help="Khách đặt trước, gửi PO chính thức sau: ⋯ Thao tác khác › Đổi số PO.")
+    if not (go or temp): return
+    new_no = new_temp_po_no() if temp else safe_str(new_no).strip()
+    rows = []
+    for old, r in zip(lines, picked.to_dict("records")):
+        if not is_true(r["✅"]): continue
+        rows.append(RPT.new_line(old, len(rows) + 1, number, to_float(r["SL đặt"]), to_float(r["Giá mua"]) if see_cost else None,
+                                 **{"Supplier": safe_str(r["NCC"]).strip(), LOGO_COL: safe_str(r[LOGO_COL]).strip(), DECL_COL: safe_str(r[DECL_COL]).strip()}))
+    errors = RPT.problems(rows, logo_opts=LOGO_OPTS, decl_opts=CUSTOMS_PROVIDERS, logo_col=LOGO_COL, decl_col=DECL_COL,
+                          free=lambda r: is_true(r.get(HANG_G_ON)))
+    if not rows: errors = ["chưa tick dòng hàng nào"]
+    if not new_no: errors.append("chưa điền số PO mới (hoặc bấm Tạo PO bằng số tạm)")
+    elif not re.search(r"\d", new_no): errors.append(f"số PO {new_no} không có chữ số nào")   # số PO NCC sinh từ chữ số của số PO khách
+    elif any(po_register_key(r.get("customer"), r.get("po_number")) == po_register_key(customer, new_no) for r in _read_table("db_customer_orders")) \
+            or any(g["key"] == po_register_key(customer, new_no) for g in cached_po_groups()):
+        errors.append(f"số PO {new_no} đã có, chọn số khác")
+    if entity_ready and entity not in ENTITIES: errors.append("chưa chọn Pháp nhân")
+    if errors: st.error("Chưa tạo PO: " + "; ".join(errors) + "."); return
+    reset_po_workspace()
+    st.session_state.update(_pending_po_no=new_no, _pending_po_cust=customer, _pending_po_date=day,
+                            po_main_df=pd.DataFrame(rows), _po_load_repeat=(customer, new_no, number))
+    if entity_ready: st.session_state["_po_load_entity_keep"] = st.session_state["_po_load_entity_sel"] = entity
+    st.session_state["po_editor_ver"] = st.session_state.get("po_editor_ver", 0) + 1
+    st.rerun()
 
 
 def po_open_saved(customer, number):
@@ -15187,9 +15793,12 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
                 _sr = next((r for r in chosen["suppliers"] if safe_str(r.get("po_number")) == selected[1]), {})
                 po_delete_btn(chosen["customer"], selected[1], safe_str(_sr.get("supplier")), chosen["number"], key="reg")
             elif chosen["source"] == "PO đã lưu": po_delete_btn(chosen["customer"], chosen["number"], key="reg")
+        if st.session_state.get("_po_action_panel") == "repeat" and not selected[1] and chosen["source"] == "PO đã lưu":
+            render_po_workflow_actions(chosen); return   # đang Repeat order: chỉ hiện khung đó, ẩn chi tiết PO cũ
         # 22/11 anh Alex: bỏ trùng thanh 8 bước ngang + dọc → chỉ giữ khung dọc; thanh ngang (chuyển bước / bỏ qua / đóng PO, key flow_reg giữ nguyên) thu vào ⋯
         with st.expander("🧭 Chuyển tới bước · bỏ qua bước · đóng PO", expanded=False):
             _fs = po_flow_bar(chosen, "reg")
+        if chosen.get("old_numbers"): st.caption("Số cũ: " + " · ".join(chosen["old_numbers"]))
         if chosen["alerts"]: st.caption("Cần xử lý: " + " · ".join(chosen["alerts"]))
         linked = chosen["suppliers"]
         if selected[1]: linked = [r for r in linked if safe_str(r.get("po_number")) == selected[1]]
@@ -15989,6 +16598,17 @@ for _ in _page_slot("Kho hàng"):
 # --- TAB 3: BÁO GIÁ (GIỮ NGUYÊN NHƯ CŨ - CHỈ CHỈNH LẠI FORMAT CHUẨN) ---
 # =============================================================================
 for _ in _page_slot("Báo giá"):
+    import erp_web_grid_embed as _WG   # LOCAL SERVER: nhúng Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc bên dưới
+    st.html("""<style>
+      html body .stApp .block-container:has(.st-key-wg_wrap_quote) .st-key-crm_header {
+        background: #101E30 !important;
+        border-radius: 0 !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        box-shadow: none !important;
+      }
+    </style>""")
+    if _WG.render(st, "quote", "quote"): break
     from streamlit_tab_quote import render as _render_quote_tab
     _render_quote_tab(globals())
 import pandas as pd
@@ -16028,6 +16648,8 @@ from po_quote_identity import match_quote_line, match_stock_line
 # =============================================================================
 # LƯU Ý: Đảm bảo không có lệnh 'try:' nào bị bỏ dở ngay phía trên dòng này
 for _ in _page_slot("Quản lý PO"):
+    import erp_web_grid_embed as _WG   # LOCAL SERVER: nhúng Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc bên dưới
+    if _WG.render(st, "po", "po"): break
     from streamlit_tab_po import render as _render_po_tab
     _render_po_tab(globals())
 

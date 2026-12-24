@@ -134,6 +134,12 @@ DATA_CHANGES_20261106 = {
     "supplier_po_pay_guard", "customer_po_pay_guard", "clear_po_outputs", "render_po_manager", "deleted_po_rows", "fold_row",   # 16/11 Đã xoá: 1 bảng, không ô tìm riêng; fold_row: hàng nút ẩn/hiện gọn Tracking
       # 08/11 chặn sửa/lưu trữ PO đã trả / đã xuất HĐ (tests-audit/test_k_supplier_pay_guard.py)
     "read_misa_book", "_inv_key", "misa_reconcile_sales", "misa_reconcile_ar", "misa_reconcile_purchases", "render_misa_reconcile",   # 08/11 đưa PR #162 (main) vào staging trước khi lên main
+    # 23/12 anh Alex: ô Pháp nhân khi tạo PO, lưu cột db_customer_orders.entity (tests/test_po_entity.py, tests-audit/e2e_phap_nhan_po)
+    "po_entity", "po_entity_to_save",
+    # 23/12 anh Alex: ↻ Repeat order từ PO đã lưu; người tạo PO tự thay số tạm của mình (tests/test_po_repeat.py, tests-audit/e2e_repeat_order)
+    "po_saved_rows", "new_temp_po_no", "po_repeat_kho_notes", "render_po_repeat", "can_rename_po",
+    # 23/12 anh Alex: đổi số PO NCC, tìm PO theo số cũ (tests-audit/test_doi_so_po_tam_sql.py, tests-audit/e2e_repeat_order/apptest_doi_so_ncc.py)
+    "can_rename_supplier_po", "po_old_numbers", "render_supplier_po_rename", "_po_groups_compute", "cached_po_groups",
     "buy_option_cells", "quote_buy_option", "po_buy_needs_choice", "po_apply_buy_choice",   # 06/11 d49: chọn giá mua BG/Kho khi chuyển sang PO (test_g_po_buy_choice)
     "require_login", "render_progress_update", "_wrap_rows", "po_dialog", "render_my_work", "my_work_items", "queue_extra", "po_dossier", "render_po_register", "render_qc", "_erp_section_fold", "render_po_workflow_actions", "open_work_item",   # 06/11 test thật: bỏ form đăng nhập mờ + nút "Đi tới" mang theo PO (tests-audit/test_h_login_focus.py)
     # 06/11 tăng tốc x2: cache / đọc song song / memo – KHÔNG đổi kết quả (tests-audit/test_h_perf_equivalence.py so với bản cũ)
@@ -220,6 +226,8 @@ DATA_CHANGES_20261106 = {
     # 16/11 tìm chung dữ liệu nghiệp vụ mọi tab (tests/test_universal_search.py, test_global_search_wiring.py) + bố cục in báo giá (tests/test_quote_print_layout.py)
     "_gs_business_hits", "_gs_item_pick", "_gs_open_record", "gs_quote_display", "gs_raw_record", "_gs_table_pick", "gsearch_record_dialog", "render_gsearch_results",
     "fill_entity_quote", "quote_autofit_sheet",
+    # 23/12 con dấu + chữ ký trên báo giá không bị cắt đôi giữa 2 trang (tests/test_quote_seal_page.py)
+    "quote_keep_seal_whole",
     # 18/11 Báo giá cột Image + nút gạt (handoff/HANDOFF_20261118_cot-image-bao-gia.md)
     "quote_kho_image_link", "quote_kho_image_maps", "quote_fill_images", "quote_image_fetch", "quote_line_images", "quote_image_upload", "quote_image_kho_rows", "xl_put_image", "quote_table_geometry",
     # 18/11 (anh Alex, 480a922 / ef26c49 / 0d68860) Tracking + Thanh toán: tick dòng mở thao tác ngay (action_grid), bảng thanh toán gập/đóng
@@ -306,7 +314,11 @@ for revision, names in STAGING_REFERENCES.items():
 # remain compared against the historical/staging references below.
 OFFLINE_PORT_DEFS = {
     # Read-only grid geometry and entry hubs.
-    "_crm_grid_height": "15c3288243f44f5fcbd4579b344c575daf1e8958d001419e10e366e821437089",
+    # 23/12 anh Alex: bảng dãn đủ dòng, cột dãn đủ chữ (chỉ kích thước hiển thị). Ghim đúng mã đã duyệt.
+    "_text_px": "fb53908687c4bc4f8de28fa062f89e42c83246e8e7f4cfd5a2c1df801c64beff",
+    "_auto_row_height": "08dd461ba5ae717d003091d6be05877081de5d55eaf3ff37c7957c94967960e7",
+    "grid_column_pages": "59b13e45dbd30e13180091e067e6382866846850951e9aad94b3fe0641cff9ae",
+    "_crm_grid_height": "c811192d241c2a2212c8623a1be00f8a9a0007b6593f2677c5bbfd6e0803e178",
     "entry_hub": "57b2b79a15ef4362954d6f8761b9c1e5a13c3fdb72d8ac81bdd4ade27f821a94",
     "hub_go": "b099d7d971130c46b5c4a2314c8a08d5cfce13662f611c5ad406c9bd4dbc34c8",
     "po_item_table": "f09460399ec546058f50e33e3364807581816e14063e0e49665d6afd162656d7",
@@ -316,6 +328,8 @@ OFFLINE_PORT_DEFS = {
     "doc_folder": "3e1f00bb3801426e4424a564c865739b6a1745df776066bec5551442b704ac0d",
     "doc_link_po": "60daa5935d7409a023f80e8b9ed40a809b40522ac090d3df2c94eefbf059543f",
     "doc_zip": "7018bea5f2c24eb0734d79db4f4d038988f1d6ca9d33376e2f154f878f331f6f",
+    # 23/12: thư mục UNC tìm theo pháp nhân đã lưu của PO (order_entity) thay vì chỉ tiền tố số báo giá; không đổi phần ghi tiền.
+    "render_supplier_payments": "596055dc4b91e14491e8a72e7dea05d9eaf19f06118620483610c88c59047d06",
     # Tab-scoped search and price masking (tests/test_global_search_wiring.py).
     "_gs_business_hits": "8883700be1095a556ec6aa2c152d2dc75d39b1b8eb6beff9637cbdbeba944b4b",
     "render_gsearch_results": "7050e82d7e0dca973e5a283e03d2933833f3da61117b228fc8c7f232c256d220",
@@ -331,6 +345,18 @@ OFFLINE_PORT_DEFS = {
     "po_guard": "6d0d76537178f0bda144f1140ff450b1de0ae181d0c522968455367b5a440848",
     "po_open_saved": "4f9ad326dfbea51ac4a13e99c2dad646b22417c27d4cf487192b01c1578bb601",
     "reset_po_workspace": "5fd96396e3854d0d0172aa735eb110bb0b9dcff444a8a3b7ff51bc6d7b9d0913",
+    # 23/12 anh Alex: căn file báo giá theo form (số dài, thêm cột, dòng cao) – tests/test_quote_layout_fit.py. Ghim đúng mã đã duyệt.
+    "quote_text_px": "7f6f048c07040fda68e90f08ac773ab6a8a5cf6f498425956020c7b055fd27fe",
+    "quote_char_px": "9958d4ced6cc616c63ec84a9d0becfedcd9259ab0fba7b8d3b7a786114688a77",
+    "quote_wrap_lines": "41398d682a0523e353edb2304d3d2a5ceb3e5a7c06ec542dc256a28d36d97b49",
+    "quote_insert_col": "ce6b1b99bc86bcd09baeb9d52dafdc016dfdbd22e45fc09cad07bfcd882efa70",
+    "quote_extend_right": "8d0bf8b8ad0fe97d5c36720b2cc3f16642be90c9fd37afd127416add606f60ce",
+    "quote_image_px": "5c4fe38666787d1c3630b682da22be527d96c11010c4ba42783089e8ff197dfa",
+    "quote_fix_images": "fe9e72212f5365712a8898da999743bf3096111660b20e94781c3e46b44c662b",
+    "quote_fit_columns": "38b649b105b6de45edf75532821d31095e24ad8f63a44a708f28f8b2bab4d02a",
+    "quote_fit_outer_rows": "825fff30a54607776c940c9c15f2d2fa82d72138b6b843f98d21202e490c9ba2",
+    # 23/12 anh Alex: báo giá có số tiền VAT thì bỏ "VAT not included" (tests/test_quote_vat_term.py). Ghim đúng mã đã duyệt.
+    "qf_drop_no_vat": "e960b679abe4ce0f27a85204e67468b83f9be53f3916fadb6f0af9342b3f16c5",
     # 23/12 anh Alex: nhãn Original / Copy ở cuối Specs, khác nhãn không dùng chung giá (tests/test_original_copy.py). Ghim đúng mã đã duyệt.
     "price_history_index": "fc234cb8b6fe049b23a0c3a44c0de16df3dedcb41366c3c97d5047fd3ef7f84b",
     "find_old_price": "fdb522a6e5122a19ee6d13b53ee8db119918a49f21565be615373aca6b84b248",
@@ -340,6 +366,8 @@ OFFLINE_PORT_DEFS = {
     "quote_purchase_context": "64853c9089eca304d9afe39ab477c9d625ba2c4aaee917e7682e122d2c7e23f6",
     "quote_sales_history_text": "942b196db3540636cd9389354b8e1794a61ac494d952e4d0d4af2f6871d37ec1",
     "quote_buy_comparison": "a59864accb9769353b23b2934329812d243a23b4f1a980e8821e18abb8d9fada",
+    # 23/12 anh Alex: mở ↻ Repeat order thì ẩn chi tiết PO cũ (chỉ thêm 1 nhánh). Ghim đúng mã đã duyệt.
+    "render_po_register": "496fdaf44abef1135e7ec3f8f27a7efbebe56280f78724d3500e7cb314990218",   # 23/12: thêm dòng "Số cũ: …" ở chi tiết PO
     "render_po_print_preview": "c78e28d2aa57399fd88ce164a3070ba3b3b0392ad3cf6d3ccb7586a8582c5e50",
 }
 

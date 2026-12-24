@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APL ERP · Web Grid</title>
+<link rel="stylesheet" href="vendor/tabulator.min.css">
+<link rel="stylesheet" href="style.css?v=20261202-quote">
+</head>
+<body>
+<header class="top">
+  <div class="brand">APL ERP <span>Web Grid</span></div>
+  <nav class="tabs">
+    <button class="tab active" data-tab="quote">Báo giá</button>
+    <button class="tab" data-tab="po">Quản lý PO</button>
+  </nav>
+  <div class="status" id="status">Đang kết nối…</div>
+</header>
+
+<!-- ======================= BÁO GIÁ ======================= -->
+<section id="tab-quote" class="page active">
+ <div class="shell">
+  <!-- Header 1 (38px): hồ sơ + hành động chính -->
+  <div class="hdr">
+   <div class="hl">
+    <label>Khách hàng <input id="q-customer" list="dl-customers" placeholder="Tên ngắn" size="14"></label>
+    <label>Số báo giá <input id="q-no" placeholder="VD: APL-..." size="18"><button id="q-autono" type="button" class="mini" title="🔢 Số tự động: BGyymmdd-NN chưa dùng">🔢</button></label>
+    <label>Pháp nhân <select id="q-entity"></select></label>
+    <label>Ngày <input id="q-date" type="date"></label>
+    <label>Loại hàng
+      <select id="q-type"><option value="new">Hàng mới</option><option value="service">Sửa chữa / Dịch vụ</option></select>
+    </label>
+    <span id="q-badges"></span>
+    <button id="q-match-chip" class="chip" hidden title="Bấm để chọn giá mua tham khảo"></button>
+   </div>
+   <div class="hr">
+    <button id="q-save" class="primary" title="Như nút 💾 LƯU LỊCH SỬ của app cũ">Lưu lịch sử</button>
+    <div class="menu">
+      <button class="menu-btn" title="Thao tác khác">⋯</button>
+      <div class="menu-pop">
+        <button id="q-new">✚ Báo giá mới</button>
+        <button id="q-outcome-btn" title="Kết quả từng item của báo giá đã lưu: ✅ Ghi TRÚNG · ❌ Đánh dấu trượt">🏁 Trúng / Trượt…</button>
+        <button id="q-delquote" title="Xoá phiên bản báo giá đang mở (tự lưu bản chụp khôi phục được)">🗑 Xoá báo giá…</button>
+        <button id="q-newcust-btn">＋ KH mới</button>
+      </div>
+    </div>
+   </div>
+  </div>
+
+  <div class="quote-tools" role="group" aria-label="Công cụ báo giá">
+    <button id="q-rfq-btn" title="Upload RFQ (Excel / CSV / PDF / Ảnh) + 🔍 Matching (3 Biến Tuyệt Đối)">Import RFQ</button>
+    <button id="q-match" title="Như nút Matching & tính giá tại bảng này của tab gốc">Matching kho / giá cũ</button>
+    <button id="q-add">+ 10 dòng</button>
+    <button id="q-clone" title="Giữ bảng, khách và pháp nhân, bỏ số báo giá để lưu bản mới">Nhân bản báo giá</button>
+    <button id="q-open">Mở lịch sử</button>
+    <button id="q-xlsx">Xuất Excel</button>
+    <button id="q-pdf">Xuất PDF</button>
+    <button id="q-csv" title="Xuất nguyên bảng tính (gồm chi phí, lãi)">Bảng tính</button>
+    <label title="Nhập giá target nội bộ và lưu để tra trong Kho hàng. Tắt để ẩn cột, giá đã nhập vẫn được giữ."><input type="checkbox" id="q-target-on">Giá target</label>
+    <label><input type="checkbox" id="q-line-costs">Phí từng dòng</label>
+    <button class="go-old" title="Chuyển sang tab Streamlit gốc (không tải lại trang)">Về bản cũ</button>
+    <span id="q-grid-help" class="quote-grid-help">Ctrl+C / Ctrl+V theo vùng · Kéo tay nắm để đổi thứ tự dòng</span>
+  </div>
+  <!-- Tóm tắt, thao tác theo lựa chọn và công cụ bổ sung -->
+  <div class="ribbon">
+    <span id="q-cfg-sum" class="sum"></span>
+    <div class="ctx" id="q-ctx" hidden>
+      <b id="q-ctx-n"></b>
+      <button id="q-del">Xóa dòng chọn</button>
+      <span class="bulk">↕ Chuyển tới No<input id="q-move-to" size="3"><button id="q-move-btn">Chuyển</button></span>
+      <span class="bulk"><input id="q-bulk-ncc" list="dl-suppliers" placeholder="NCC" size="14"><button id="q-bulk-ncc-btn">🏭 Áp NCC</button></span>
+      <button id="q-ctx-buyopt" hidden>⚖️ Chọn giá mua</button>
+      <button id="q-ctx-clear">✕ Bỏ chọn</button>
+    </div>
+    <span class="grow"></span>
+    <button class="rb" data-pop="pop-formula">🧮 Công thức giá ▾</button>
+    <button class="rb" data-pop="pop-opts">☑️ Tùy chọn &amp; Không HĐ ▾</button>
+  </div>
+
+  <!-- Các ô áp hàng loạt dùng cùng handler và data-p gốc. -->
+  <section id="pop-cost" class="quote-apply" aria-label="Áp chi phí hàng loạt">
+    <button id="q-apply" class="primary" title="Áp chi phí chung cho mọi dòng">Apply All</button>
+    <div class="grid3">
+      <label>End user %<input data-p="end" value="0"></label>
+      <label>Buyer %<input data-p="buy" value="0"></label>
+      <label>Payback %<input data-p="pay" value="0"></label>
+      <label>Quản lý %<input data-p="mgmt" value="0"></label>
+      <label>Thuế NK %<input data-p="tax" value="0"></label>
+      <label>VAT %<select data-p="vat"><option>0</option><option>8</option><option>10</option></select></label>
+      <label>Vận chuyển<input data-p="trans" value="0"></label>
+      <label>Tỷ giá RMB<input data-p="rate" value="" placeholder="theo dòng"></label>
+      <label>TNDN %<input data-p="cit" value="20"></label>
+      <label>Lãi khai HQ %<input data-p="hqm" value="5"></label>
+      <label>VAT khấu trừ %<input data-p="vatr" value="0"></label>
+      <label>Làm tròn
+        <select data-p="round_step"><option value="0">Không</option><option value="100">Lên 100</option>
+          <option value="1000">Lên 1.000</option><option value="10000">Lên 10.000</option></select>
+      </label>
+      <label id="q-invoice-wrap" hidden>Hóa đơn đầu vào
+        <select id="q-invoice"><option value="yes">Có hóa đơn</option><option value="no">Không có hóa đơn</option></select>
+      </label>
+    </div>
+
+  </section>
+
+  <div class="pop" id="pop-formula" hidden title="Dùng BUY (giá mua VND), RMB (giá mua RMB), AP (giá AP); phép tính + − x * : / %, dấu phẩy thập phân. VD: buy*1,1 · ap x 1.2 · RMB*3650*1.3 · (buy+50000)/0.9">
+    <div class="pop-h">🧮 Công thức giá</div>
+    <div class="rows3">
+      <label>🧮 AP (mọi dòng)</label><input id="f-ap" placeholder="vd BUY*1.1"><button id="f-ap-btn">Apply AP</button>
+      <label>🧮 Giá bán (mọi dòng)</label><input id="f-unit" placeholder="vd AP*1.2"><button id="f-unit-btn">Apply Unit</button>
+      <label>🎯 % lãi mục tiêu</label><input id="q-target" value="15"><button id="f-target-btn" title="Tự tính giá để lãi trước thuế (đã gồm Payback) = % này. Dòng đã có giá bán: giữ giá bán, tính AP.">🎯 Theo % lãi</button>
+    </div>
+  </div>
+
+  <div class="pop" id="pop-opts" hidden>
+    <div class="pop-h">☑️ Tùy chọn &amp; Chi không hóa đơn</div>
+    <div class="cols2">
+      <div id="q-nondeduct-wrap"><div class="sub">Chi không hóa đơn</div>
+        <label><input type="checkbox" data-nd="GAP" checked>GAP</label>
+        <label><input type="checkbox" data-nd="End user" checked>End user</label>
+        <label><input type="checkbox" data-nd="Buyer" checked>Buyer</label>
+        <label><input type="checkbox" data-nd="Quản lý">Quản lý</label>
+        <label><input type="checkbox" data-nd="Vận chuyển">Vận chuyển</label>
+      </div>
+      <div><div class="sub">Hiển thị</div>
+        <label><input type="checkbox" id="q-nego">Nego</label>
+        <label><input type="checkbox" id="q-vat-on">VAT trên báo giá <select id="q-vat-rate"><option value="8">8%</option><option value="10">10%</option></select></label>
+        <label><input type="checkbox" id="q-remark">Remark</label>
+        <label><input type="checkbox" id="q-image">Image</label>
+        <label title="Hiện cột mã thay thế dùng khi tạo PO nhà cung cấp. Tắt để ẩn cột và giữ mã đã nhập."><input type="checkbox" id="q-repl">Tên quy đổi</label>
+        <label>Bảo hành <input id="q-warranty" size="10" placeholder="N/A"></label>
+      </div>
+    </div>
+  </div>
+
+  <div id="q-grid" class="grid" aria-describedby="q-grid-help"></div>
+  <footer class="summary" id="q-summary"></footer>
+  <div class="warns" id="q-warns"></div>
+ </div>
+</section>
+
+<!-- ======================= QUẢN LÝ PO ======================= -->
+<!-- 29/11 v3: LIST_VIEW (danh sách PO toàn màn hình + xổ 4 sub-tab + ngăn kéo phải) ⇄ DETAIL_VIEW (sửa / tạo PO toàn màn hình). Hai màn loại trừ nhau. -->
+<section id="tab-po" class="page">
+ <div class="shell" id="po-shell">
+  <!-- ===== LIST_VIEW ===== -->
+  <div id="po-listview" class="view">
+    <div class="hdr">
+      <!-- 30/11: 3 màn danh sách như Hub gốc (📋 PO khách · 🏭 Quản lý PO NCC · 📁 PO Hoàn tất & Lưu trữ) -->
+      <div class="seg" id="po-mode">
+        <button data-mode="cust" class="on" title="Quản lý PO khách">📋 PO khách</button>
+        <button data-mode="ncc" title="Quản lý PO NCC">🏭 PO NCC</button>
+        <button data-mode="arc" title="PO Hoàn tất &amp; Lưu trữ">📁 Hoàn tất &amp; Lưu trữ</button>
+      </div>
+      <input id="po-search" class="search" placeholder="🔍 Tìm số PO, khách, NCC, mã hàng, specs…">
+      <div class="seg" id="po-filter">
+        <button data-st="" class="on">Tất cả <i></i></button>
+        <button data-st="Chờ xử lý">Chờ xử lý <i></i></button>
+        <button data-st="Đang giao">Đang giao <i></i></button>
+        <button data-st="Hoàn tất">Hoàn tất <i></i></button>
+      </div>
+      <select id="po-ncc-state" hidden title="Trạng thái PO NCC (theo Tracking)"><option value="">Trạng thái PO NCC: Tất cả</option></select>
+      <div class="seg" id="po-arc" hidden>
+        <button data-arc="done" class="on">✅ Hoàn tất <i></i></button>
+        <button data-arc="del">🗑 Đã xoá <i></i></button>
+      </div>
+      <span id="po-list-sum" class="muted"></span>
+      <span class="grow"></span>
+      <button id="po-new" class="primary">＋ Nhập PO mới</button>
+      <div class="menu">
+        <button class="menu-btn" title="Thao tác khác">⋯</button>
+        <div class="menu-pop">
+          <button id="po-list-reload">⟳ Tải lại danh sách</button>
+          <button id="po-list-expand">▼ Xổ / thu tất cả</button>
+          <button id="po-list-csv">⬇ Xuất danh sách (CSV)</button>
+          <button id="po-done-xlsx" hidden title="Như nút ⬇ Xuất Excel ở tab ✅ Hoàn tất gốc">⬇ Xuất Excel PO hoàn tất</button>
+          <hr>
+          <button class="go-old" title="Chuyển sang tab Streamlit gốc (không tải lại trang)">↩ Chuyển về Bản cũ</button>
+        </div>
+      </div>
+    </div>
+    <div id="po-note" class="muted po-note" hidden></div>
+    <div id="po-reg" class="grid"></div>
+    <div id="po-ncc-reg" class="grid" hidden></div>
+    <div id="po-del-reg" class="grid" hidden></div>
+  </div>
+
+  <!-- ===== DETAIL_VIEW ===== -->
+  <div id="po-detailview" class="view" hidden>
+    <div class="hdr">
+      <button id="po-back" title="Về danh sách PO (bảng đang sửa được giữ làm nháp trong trình duyệt)">← Quay lại danh sách PO</button>
+      <b id="po-title" class="ttl">PO</b>
+      <span class="grow"></span>
+      <button id="po-save-full" class="primary" title="Lưu PO khách + tách PO NCC + chi phí + tracking (nút 💾 Lưu PO (đầy đủ) gốc)">💾 Lưu PO</button>
+      <div class="menu">
+        <button class="menu-btn" title="Thao tác khác">⋯</button>
+        <div class="menu-pop">
+          <label class="chk"><input type="checkbox" id="po-overwrite"> Ghi đè nếu PO đã tồn tại</label>
+          <button id="po-save" hidden title="PO đã lưu: chỉ cập nhật End user, Buyer, Thuế, VAT, Quản lý, Payback, lãi (như nút gốc)">💾 Lưu chi phí</button>
+          <button id="po-save-sales" title="PO không qua báo giá / PO cũ: chỉ lưu PO khách vào doanh số theo Ngày PO">💰 Chỉ lưu doanh số (không đặt NCC)</button>
+          <button id="po-save-ncc" title="Chỉ tách & đặt PO cho từng NCC + lưu chi phí">🏭 Đặt hàng NCC (link sang chi phí)</button>
+          <hr>
+          <button id="po-add10">＋ 10 dòng</button>
+          <button id="po-xlsx">📥 Tải form PO chuẩn</button>
+          <button id="po-actual">💰 Lãi thực (giá vốn thực tế)</button>
+          <button id="po-hq">🛃 Lãi báo giá ↔ Lãi HQ</button>
+          <button id="po-csv">⬇ Bảng tính</button>
+          <hr>
+          <button class="go-old" title="Chuyển sang tab Streamlit gốc (không tải lại trang)">↩ Chuyển về Bản cũ</button>
+          <hr>
+          <button id="po-delete" class="danger" title="Xoá PO khách và toàn bộ dữ liệu liên quan (tự lưu bản chụp để khôi phục)">🗑️ Xóa PO</button>
+        </div>
+      </div>
+    </div>
+    <div class="po-sumbox">
+      <dl><dt>Số PO</dt><dd id="ps-no"></dd><dt>Khách hàng</dt><dd id="ps-cust"></dd><dt>End user</dt><dd id="ps-eu"></dd><dt>Ngày PO</dt><dd id="ps-date"></dd></dl>
+      <dl><dt>Số item</dt><dd id="ps-n"></dd><dt>Trạng thái</dt><dd id="ps-st"></dd><dt>Tổng trị giá</dt><dd id="ps-val"></dd></dl>
+    </div>
+    <div class="ribbon">
+      <span id="po-cfg-sum" class="sum"></span>
+      <div class="ctx" id="po-ctx" hidden>
+        <b id="po-ctx-n"></b>
+        <button id="po-del">🗑 Xoá dòng chọn</button>
+        <span class="bulk">↕ Chuyển tới No<input id="po-move-to" size="3"><button id="po-move-btn">Chuyển</button></span>
+        <button id="po-hs" title="Gợi ý mã HS + thuế NK % (erp_hs_suggest)">🔎 Gợi ý HS</button>
+        <button id="po-ctx-clear">✕ Bỏ chọn</button>
+      </div>
+      <span class="grow"></span>
+      <button class="rb" data-pop="po-pop-cost">💰 Chi phí cả PO ▾</button>
+      <button class="rb" data-pop="po-pop-decl">🏷 Logo &amp; Khai báo ▾</button>
+    </div>
+    <div class="pop" id="po-pop-cost" hidden>
+      <div class="pop-h">💰 % chi phí cả PO</div>
+      <div class="grid3">
+        <label>End user (%)<input data-pp="end"></label><label>Buyer (%)<input data-pp="buy"></label><label>Thuế NK (%)<input data-pp="tax"></label>
+        <label>VAT chi phí (%)<input data-pp="vat"></label><label>Quản lý (%)<input data-pp="mgmt"></label><label>Payback (%)<input data-pp="pay"></label>
+        <label>TNDN %<input id="po-cit" value="20"></label>
+      </div>
+      <p class="hint">Nhập % cho cả PO → Enter: tiền từng dòng tự tính lại (giống Báo giá). Sửa riêng 1 dòng: gõ số tiền trong bảng.</p>
+    </div>
+    <div class="pop" id="po-pop-decl" hidden>
+      <div class="pop-h">🏷 Áp cho cả PO</div>
+      <div class="grid3">
+        <label>Logo<select id="po-all-logo"></select></label>
+        <label>Khai báo<select id="po-all-decl"></select></label>
+      </div>
+    </div>
+    <div id="po-ncc-out"></div>
+    <div id="po-grid" class="grid"></div>
+    <footer class="summary" id="po-summary"></footer>
+    <div class="warns" id="po-warns"></div>
+  </div>
+
+  <!-- ===== Ngăn kéo hồ sơ PO (trượt từ mép phải, 45%) ===== -->
+  <div id="po-drawer-mask" class="drawer-mask" hidden></div>
+  <aside id="po-drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-h"><b id="dr-title"></b><span class="grow"></span><button id="dr-edit" class="primary">Sửa</button><button id="dr-close" title="Đóng (Esc)">✕</button></div>
+    <div id="dr-body" class="drawer-b"></div>
+  </aside>
+ </div>
+</section>
+
+<dialog id="dlg-open">
+  <form method="dialog">
+    <h3>Mở báo giá cũ</h3>
+    <input id="open-search" placeholder="🔍 Số báo giá / khách…" autofocus>
+    <div id="open-grid"></div>
+    <menu><button value="cancel">Đóng</button></menu>
+  </form>
+</dialog>
+
+<datalist id="dl-customers"></datalist>
+<datalist id="dl-suppliers"></datalist>
+
+<dialog id="dlg-rfq">
+  <form method="dialog">
+    <h3>📥 Upload RFQ</h3>
+    <div class="bar"><label>File RFQ (Excel / CSV / PDF / Ảnh) <input id="rfq-file" type="file" accept=".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"></label></div>
+    <p class="hint">Tự tìm dòng tiêu đề (file có logo/tiêu đề phía trên vẫn đọc được). Cột: Item code / Part No / Mã hàng, Item name / Description / Tên hàng, Specs / Quy cách, Q'ty / Quantity / Số lượng.</p>
+    <div class="bar"><label><input type="checkbox" id="rfq-append"> ➕ Thêm vào bảng đang làm (không xóa các dòng hiện có)</label></div>
+    <menu><button type="button" id="rfq-go" class="primary">🔍 Matching (3 Biến Tuyệt Đối)</button><button value="cancel">Đóng</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-newcust">
+  <form method="dialog">
+    <h3>＋ KH mới</h3>
+    <div class="bar"><label>Tên viết tắt * <input id="nk-short"></label><label>Tên công ty <input id="nk-name" size="30"></label><label>Payment term (ngày) <input id="nk-term" value="30" size="4"></label></div>
+    <menu><button type="button" id="nk-save" class="primary">💾 Lưu khách hàng</button><button value="cancel">Đóng</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-newpo">
+  <form method="dialog">
+    <h3>＋ Nhập PO mới</h3>
+    <div class="bar">
+      <label>Khách hàng <input id="np-cust" list="dl-customers" placeholder="Tên ngắn"></label>
+      <label>Số PO <input id="np-no" size="22" placeholder="Số PO khách"></label>
+      <button type="button" id="np-tam" title="Chưa có PO final · tạo số tạm (như bản gốc)">Tạo số tạm</button>
+      <label>Ngày PO <input id="np-date" type="date"></label>
+    </div>
+    <div class="bar"><label>Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm) <input id="np-files" type="file" multiple></label></div>
+    <p class="hint">Multi PO (Excel/CSV): điền Số PO trên mỗi dòng hàng. Các dòng cùng khách hàng và số PO sẽ vào cùng một đơn.</p>
+    <div class="bar params"><b>Cấu hình chi phí</b>
+      <label>Thuế NK (%)<input data-np="tax"></label><label>End User (%)<input data-np="end"></label><label>Buyer (%)<input data-np="buy"></label>
+      <label>VAT chi phí (%)<input data-np="vat"></label><label>Mgmt Fee (%)<input data-np="mgmt"></label><label>Payback (%)<input data-np="pay"></label>
+    </div>
+    <menu><button type="button" id="np-empty">Bảng trống (nhập tay)</button><button type="button" id="np-load" class="primary">🚀 Tải PO &amp; Load Lịch Sử</button><button value="cancel">Đóng</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-podel" class="danger-dlg">
+  <form method="dialog">
+    <h3>Xác nhận xoá Purchase Order</h3>
+    <p id="podel-what" class="podel-what"></p>
+    <p class="hint">⚠️ Sẽ xoá PO này cùng <b>toàn bộ dòng hàng và dữ liệu liên quan</b> (PO NCC, tracking, theo dõi giao, thanh toán, chứng từ…).
+      Hệ thống tự lưu bản chụp trước khi xoá (cơ chế <code>recoverable_delete.sql</code> / RPC <code>crm_recover_data</code>):
+      khôi phục lại được ở <b>Quản lý PO › 🗑 Đã xoá</b> (Bản cũ). Chỉ Giám đốc / Admin được xoá.</p>
+    <div class="bar"><label>Mật khẩu của bạn <input id="podel-pw" type="password" autocomplete="current-password"></label></div>
+    <menu><button value="cancel" id="podel-cancel" autofocus>Huỷ (An toàn)</button><button type="button" id="podel-go" class="danger-fill">🗑️ Xác nhận xoá</button></menu>
+  </form>
+</dialog>
+
+<!-- 30/11: ↩ Khôi phục PO (tab 🗑 Đã xoá gốc – render_po_manager: Giám đốc / Admin + mật khẩu) -->
+<dialog id="dlg-porestore">
+  <form method="dialog">
+    <h3>↩ Khôi phục PO</h3>
+    <p id="pores-what" class="podel-what"></p>
+    <p class="hint">Khôi phục ghi lại PO + dữ liệu liên quan từ bản chụp lúc xoá. Chỉ Giám đốc / Admin.</p>
+    <div class="bar"><label>Mật khẩu của bạn <input id="pores-pw" type="password" autocomplete="current-password"></label></div>
+    <menu><button value="cancel">Huỷ</button><button type="button" id="pores-go" class="primary">↩ Khôi phục PO</button></menu>
+  </form>
+</dialog>
+
+<!-- 30/11: Multi PO (file có nhiều số PO) – bản xem trước + 'Lưu PO mới vào doanh số' như tab PO gốc (~856-898) -->
+<dialog id="dlg-multipo" class="wide-dlg">
+  <form method="dialog">
+    <h3 id="mp-title">Multi PO</h3>
+    <div id="mp-body" class="tblwrap"></div>
+    <p class="hint">PO đã tồn tại (cùng khách + số PO) sẽ được bỏ qua. Lưu vào doanh số theo Ngày PO của từng đơn (như bản gốc).</p>
+    <menu><button value="cancel" id="mp-cancel">Đóng bản xem trước Multi PO</button><button type="button" id="mp-save" class="primary">Lưu PO mới vào doanh số</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-outcome" class="wide-dlg">
+  <form method="dialog">
+    <h3 id="oc-title">🏁 Kết quả báo giá</h3>
+    <p class="hint" id="oc-sum"></p>
+    <p class="hint" id="oc-qalock" hidden>⚠️ Báo giá lãi thấp chưa được Giám đốc duyệt – chưa ghi TRÚNG được (như bản gốc).</p>
+    <div id="oc-grid"></div>
+    <div class="bar"><label>Số PO khách <input id="oc-po" size="20"></label><button type="button" id="oc-won" class="primary" title="Item đã chọn -> trạng thái TRÚNG">✅ Ghi TRÚNG</button></div>
+    <div class="bar"><label>Lý do trượt <select id="oc-reason"></select></label><label>Ghi chú (tùy chọn) <input id="oc-note" size="24"></label><button type="button" id="oc-lost">❌ Xác nhận TRƯỢT</button></div>
+    <div class="bar" id="oc-reset-wrap" hidden><label>Mật khẩu của bạn <input id="oc-pw" type="password" autocomplete="current-password"></label><button type="button" id="oc-reset" title="Đưa item đã chọn về 'Chờ PO' (đánh dấu nhầm)">↩️ Bỏ trạng thái</button></div>
+    <menu><button value="cancel">Đóng</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-qdel" class="danger-dlg">
+  <form method="dialog">
+    <h3>Xác nhận xoá báo giá</h3>
+    <p id="qdel-what" class="podel-what"></p>
+    <p class="hint">Chỉ xoá phiên bản này (bản -R khác giữ nguyên); kết quả trượt / chờ chỉ xoá khi không còn bản nào.
+      Tự lưu bản chụp, khôi phục ở 🗂 Lịch sử báo giá › ↩ Khôi phục báo giá đã xoá (Bản cũ).</p>
+    <div class="bar"><label>Mật khẩu của bạn <input id="qdel-pw" type="password" autocomplete="current-password"></label></div>
+    <menu><button value="cancel" autofocus>Huỷ (An toàn)</button><button type="button" id="qdel-go" class="danger-fill">🗑 Xoá</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-info">
+  <form method="dialog"><h3 id="info-title"></h3><div id="info-body"></div><menu><button value="cancel">Đóng</button></menu></form>
+</dialog>
+
+<dialog id="dlg-buyopt">
+  <form method="dialog">
+    <h3>⚖️ Chọn giá mua tham khảo</h3>
+    <p class="hint">Đối chiếu độ tương đồng, SPECS, khách và chứng từ nguồn. Chọn một giá cho mỗi dòng cần áp dụng, hoặc bỏ qua để giữ giá đang nhập.</p>
+    <div id="buyopt-grid"></div>
+    <menu><button type="button" id="buyopt-skip">Không lấy giá kho – giữ giá đang nhập</button><button type="button" id="buyopt-apply" class="primary">✅ Áp giá đã chọn</button><button value="cancel">Đóng</button></menu>
+  </form>
+</dialog>
+<div id="toast"></div>
+
+<script src="vendor/tabulator.min.js"></script>
+<script src="app.js?v=20261201e"></script>
+<script src="quote.js?v=20261201f"></script>
+<script src="po.js?v=20261201e"></script>
+</body>
+</html>

@@ -11,6 +11,8 @@ from pathlib import Path
 
 from streamlit.components.v1 import declare_component
 
+from erp_origin import COL as ORIGIN_COL
+
 _component = declare_component("crm_speed_grid", path=str(Path(__file__).with_name("crm_speed_grid_ui")))
 
 _TYPES = {"text": "text", "number": "number", "checkbox": "check", "selectbox": "select", "image": "image", "link": "text"}
@@ -54,6 +56,8 @@ def grid_columns(data, cfg, order):
         col = {"key": key, "label": str(conf.get("label") or key), "type": kind, "editable": bool(editable),
                "width": int(conf.get("width") or 120) if isinstance(conf.get("width"), (int, float)) else 120,
                "pinned": bool(conf.get("pinned")), "help": str(conf.get("help") or "")}
+        if key == ORIGIN_COL:   # dán khối từ Excel ngoài (không có cột nhãn này) thì nhảy qua
+            col["aux"] = True
         if kind == "image":   # FOCUS: ô ảnh đủ rộng để xem đúng ảnh / thấy nút "＋ Ảnh"
             col["width"] = max(col["width"], 92)
         if kind == "select":

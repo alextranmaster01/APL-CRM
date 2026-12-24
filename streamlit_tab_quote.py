@@ -554,6 +554,7 @@ def _render():
         return qdf.assign(**dict(pd.DataFrame(clean, index=qdf.index, columns=fields)))
 
     def render_customer_review(warranty, entity, customer_cols, vat_out, review_day=None):
+        from crm_grid_scroll import with_scrollbar_room
         st.markdown(f"**📋 BẢNG REVIEW (Bản khách hàng nhìn thấy)** · 🛡 Bảo hành: **{warranty}**"   # 1 dòng: không còn caption đè tiêu đề
                     + (f" · Pháp nhân: **{entity}**" if entity else " · Chưa chọn pháp nhân (xuất form mặc định)"))
         if review_day:
@@ -574,7 +575,7 @@ def _render():
         df_review = df_review.astype(object).where(df_review.notna(), "")   # dòng TOTAL: ô trống thay vì "None"
         df_review["No"] = df_review["No"].astype(str)
         if IMAGE_COL in df_review: df_review[IMAGE_COL] = df_review[IMAGE_COL].map(lambda v: drive_img_url(v, 200) or None)
-        _st_base(st.dataframe)(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
+        with_scrollbar_room(_st_base(st.dataframe))(df_review, width="stretch", hide_index=True, row_height=32 if IMAGE_COL not in df_review else 68,   # FOCUS 2: bảng xem trước gọn, không tự giãn dòng
                      height=min(36 + 32 * len(df_review) + 3 if IMAGE_COL not in df_review else 68 * len(df_review) + 40, 720), column_config={IMAGE_COL: st.column_config.ImageColumn("Image", width="small"),
                                                                                 "No": st.column_config.TextColumn("No", width=70),
                                                                                  VAT_NAME_COL: st.column_config.TextColumn(VAT_NAME_COL, width="medium")})   # "TOTAL" không gãy dòng
@@ -3344,9 +3345,11 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                         "prepared_by": CURRENT_USER.get("full_name") or CURRENT_USER.get("username", ""),
                         "known_shorts": cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else [],
                         "customer": {"short": cust_name, "name": safe_str(crow.get("eng_name")) or safe_str(crow.get("vn_name")) or cust_name,
-                                     "name_vn": safe_str(crow.get("vn_name")), "address": safe_str(crow.get("address_1")),
-                                     "address2": safe_str(crow.get("address_2")), "contact": safe_str(crow.get("contact_person")),
+                                     "name_vn": safe_str(crow.get("vn_name")), "address": safe_str(crow.get("address_1")) or safe_str(crow.get("address_2")),
+                                     "address2": safe_str(crow.get("address_2")) if safe_str(crow.get("address_1")) else "", "contact": safe_str(crow.get("contact_person")),
                                      "phone": safe_str(crow.get("phone")), "is_epe": safe_str(crow.get("is_epe"))}}
+                _lack = [t for k, t in (("address", "địa chỉ"), ("contact", "người liên hệ"), ("phone", "số điện thoại")) if not info["customer"][k]]
+                if _lack: st.warning(f"⚠️ Khách {cust_name} chưa có {', '.join(_lack)} trong Master data – ô đó trên báo giá để trống. Bổ sung rồi xuất lại nếu cần.")
                 return load_workbook(io.BytesIO(fill_entity_quote(fh_e.getvalue(), entity, info, lines,
                                                                    add_images=_img_on))), f"form pháp nhân {entity}"
             st.warning(f"⚠️ Chưa có form báo giá của pháp nhân {entity} (Master data › Template, tên QUOTE-{entity}) "
@@ -3427,6 +3430,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             put_document_number(ws, export_number, header_row=start - 1)
             put_quote_business_date(ws, export_day, header_row=start - 1)
             excel_print_setup(ws, header_row=start - 1)
+            quote_keep_seal_whole(ws, start + n + 1, header_row=start - 1)
             return wb, "template AAA-QUOTATION"
         wb = Workbook(); ws = wb.active; ws.title = "QUOTATION"
         bold = Font(bold=True)
@@ -3467,7 +3471,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             ws.append(["TOTAL (INCL. VAT)", ""] + ([""] if has2 else []) + ["", "", "", ""] + _ip + _pad + [_sub + _v, ""])
             for c in ws[ws.max_row]: c.font = bold
             _n_tot = 3
-        ws.append([]); ws.append(["Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT); Tổng cộng đã gồm VAT. / Unit prices exclude VAT; total includes VAT."
+        ws.append([]); ws.append(["Ghi chú: Tổng cộng đã gồm thuế GTGT (VAT). / Total includes VAT."
                                   if vat_out else "Ghi chú: Đơn giá chưa bao gồm thuế GTGT (VAT). / Prices exclude VAT."])
         _wn = re.sub(r"\D", "", warranty)
         ws.append([f"Bảo hành / Warranty: {warranty} ({_wn} months)"])

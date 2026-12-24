@@ -28,3 +28,14 @@ def test_dict_rows_and_dynamic_empty_editors_get_scrollbar_space():
     assert grid_with_scrollbar_room({"a":[1], "b":[2]}, {"height":"auto"})["height"] == 82
     blank = pd.DataFrame({"a":[], "b":[]})
     assert grid_with_scrollbar_room(blank, {"height":"auto", "num_rows":"dynamic"})["height"] == 82
+
+
+def test_styled_tables_also_get_scrollbar_room():
+    """23/12: bảng PO khách tô màu (Styler) mất chỗ thanh cuộn ngang nên dòng cuối bị che."""
+    frame = pd.DataFrame({"Số PO": ["A"] * 7, "Khách hàng": ["B"] * 7})
+    assert grid_with_scrollbar_room(frame.style, {"height": 262})["height"] == 262 + GUTTER_PX
+
+
+def test_column_named_data_is_not_mistaken_for_a_styler():
+    frame = pd.DataFrame({"data": [1, 2], "b": [3, 4]})
+    assert grid_with_scrollbar_room(frame, {"height": "auto"})["height"] == 32 + 2 * 32 + GUTTER_PX

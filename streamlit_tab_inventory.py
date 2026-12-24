@@ -123,6 +123,9 @@ def render(
     xlsx_bytes,
     stock_now=None,
 ):
+    from erp_web_grid_embed import render as render_web_grid   # LOCAL SERVER: Web Grid (FastAPI :8000); "Bản cũ" = tab Streamlit gốc
+    if render_web_grid(st, "inventory", "inventory"):
+        return
     _inv_rows = fetch_all_rows("crm_purchases")
     state = st.session_state
     if "ondemand_stock_open" not in state: state["ondemand_stock_open"] = False
