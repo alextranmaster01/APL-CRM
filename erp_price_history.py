@@ -10,6 +10,7 @@ from datetime import date
 
 _SPLIT = re.compile(r"[\s,;:()\[\]{}|\"'*]+")
 _SIZE = re.compile(r"\d+(?:[.,]\d+)?(?:[/x×*]\d+(?:[.,]\d+)?)+")
+_TAG = re.compile(r"\[(original|copy)\]\s*$", re.I)   # nhãn cuối Specs (erp_origin)
 _COND = {"copy", "used", "new", "original", "oem", "refurbished", "2nd"}
 
 
@@ -43,14 +44,27 @@ def same_item(query, texts, toks=None):
     return not words or bool(words & toks)
 
 
+def row_label(r):
+    """'Original' / 'Copy' / '' của dòng nguồn."""
+    return next((m.group(1).capitalize() for t in r.get("texts", ()) for m in [_TAG.search(str(t or ""))] if m), "")
+
+
+def _same_row(q, r, toks=None, loose=False):
+    """loose: dòng hỏi CHƯA ghi Original/Copy (PO khách) vẫn thấy giá của cả 2 loại – nguồn giá có ghi nhãn (source_label)."""
+    toks = _tokens(*r.get("texts", ())) if toks is None else toks
+    if same_item(q, (), toks): return True
+    mark = row_label(r).lower() if loose and not q[2] & {"original", "copy"} else ""
+    return bool(mark) and same_item(q, (), toks - {mark})
+
+
 def _key_date(r):
     return (r.get("date") or date.min, r.get("order", 0))
 
 
-def price_history(code, name, specs, rows, customer=""):
+def price_history(code, name, specs, rows, customer="", loose=False):
     """-> {"buy": dòng giá mua mới nhất | None, "sell": dòng giá đã báo mới nhất (ưu tiên cùng khách) | None, "n": số dòng khớp}."""
     q = item_identity(code, name, specs)
-    hits = [r for r in rows if same_item(q, r.get("texts", ()))]
+    hits = [r for r in rows if _same_row(q, r, loose=loose)]
     buys = [r for r in hits if (r.get("buy_vnd") or 0) > 0 or (r.get("buy_rmb") or 0) > 0]
     sells = [r for r in hits if (r.get("sell") or 0) > 0]
     cu = str(customer or "").strip().casefold()
@@ -59,10 +73,15 @@ def price_history(code, name, specs, rows, customer=""):
             "sell": max(mine or sells, key=_key_date) if sells else None, "n": len(hits)}
 
 
-def history(code, name, specs, rows):
+def row_tokens(rows):
+    """Tách từ sẵn 1 lần cho history(..., toks=) khi tra nhiều dòng PO trên cùng bộ nguồn."""
+    return [_tokens(*r.get("texts", ())) for r in rows]
+
+
+def history(code, name, specs, rows, toks=None, loose=False):
     """Mọi dòng nguồn cùng hàng, mới nhất trước (để hiện đủ lịch sử cũ trong khung chọn giá)."""
     q = item_identity(code, name, specs)
-    return sorted((r for r in rows if same_item(q, r.get("texts", ()))), key=_key_date, reverse=True)
+    return sorted((r for i, r in enumerate(rows) if _same_row(q, r, toks[i] if toks else None, loose)), key=_key_date, reverse=True)
 
 
 def history_text(hits, limit=4):
@@ -109,9 +128,38 @@ def build_rows(purchases, supplier_orders, quote_logs, *, kho_date, kho_vnd, par
     return rows
 
 
+def buy_options(hits, limit=3):
+    """Các giá đã mua khác nhau của cùng 1 hàng, mới nhất trước. Cùng giá nhiều nguồn -> giữ 1 dòng, ưu tiên dòng có NCC."""
+    out = {}
+    for r in hits:
+        if (r.get("buy_vnd") or 0) <= 0: continue
+        key = round(r["buy_vnd"])
+        if key not in out or (r.get("supplier") and not out[key].get("supplier")): out[key] = r
+    return list(out.values())[:limit]
+
+
+def sold_rows(orders, *, parse_date, num, exclude_po="", customer=""):
+    """PO khách đã lưu -> dòng giá đã bán, bỏ chính PO đang tải."""
+    s = lambda v: "" if v is None else str(v).strip()
+    me = (s(exclude_po).upper(), s(customer).casefold())
+    return [{"src": "PO", "id": o.get("id"), "ref": s(o.get("po_number")), "order": i,
+             "date": parse_date(o.get("order_date")) or parse_date(o.get("created_at")),
+             "texts": [o.get(c) for c in ("item_code", "item_name", "specs")],
+             "sell": num(o.get("unit_price")), "customer": s(o.get("customer"))}
+            for i, o in enumerate(orders)
+            if num(o.get("unit_price")) > 0 and not (me[0] and (s(o.get("po_number")).upper(), s(o.get("customer")).casefold()) == me)]
+
+
+def last_sold(code, name, specs, rows, customer="", toks=None, loose=False):
+    """Giá đã bán mới nhất cùng hàng, ưu tiên cùng khách."""
+    hits = history(code, name, specs, rows, toks, loose)
+    cu = str(customer or "").strip().casefold()
+    return next((r for r in hits if cu and r["customer"].casefold() == cu), hits[0] if hits else None)
+
+
 def source_label(r):
     d = r.get("date")
-    return f"{r.get('src')} {r.get('ref') or ''}".strip() + (f" {d:%d/%m/%Y}" if d else "")
+    return f"{r.get('src')} {r.get('ref') or ''}".strip() + (f" {d:%d/%m/%Y}" if d else "") + (f" [{row_label(r)}]" if row_label(r) else "")
 
 
 def reference_candidates(code, name, specs, rows, minimum=75, limit=8):
@@ -140,6 +188,8 @@ def reference_candidates(code, name, specs, rows, minimum=75, limit=8):
         k = (r.get("src"), r.get("id"))
         if r.get("id") is not None and k in seen: continue
         toks = _tokens(*(r.get("texts") or ()))
+        mark = row_label(r).lower()
+        if mark and {"original": "copy", "copy": "original"}[mark] in q[2]: continue   # Original không tham khảo giá Copy
         if not sizes <= toks: continue
         same = bool(q[0]) and same_item(q, r.get("texts") or ())
         score = round(100 * SequenceMatcher(None, target, source, autojunk=False).ratio(), 1)

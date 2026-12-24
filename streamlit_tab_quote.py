@@ -167,7 +167,7 @@ def _render():
                       "_q_cfg_cust", "_q_costs_active", "_q_tax_seen", "_q_restore_costs", "_q_reset_source",
                       "_q_entry_context", "_draft_saved_hash", "_skip_draft_once", "_quote_browser_recovery",
                       "_quote_project", "_quote_kho_origin", "quote_code_labels", "loaded_quote_id",
-                      "_q_confirm_save", "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log",
+                      "_q_confirm_save", "_q_overwrite_ask", "_q_newbuy_open", "_q_match_msg", "quote_msg", "_q_hang_g_log", "_q_remark_seen", "_q_remark_turned",
                       "_q_export_go", "_q_export_date", "_q_export_snapshot", "_q_drive_overwrite_warn")
         for key in reset_keys:
             state.pop(key, None)
@@ -772,12 +772,12 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         buying_vnd = float(buying_vnd_manual or 0.0)
         if buying_rmb > 0 and exchange_rate > 0: buying_vnd = buying_rmb * exchange_rate
         row = {
-            "Select": False, "No": no, "Cảnh báo": warning, "SKU": safe_str(sku).upper(),
+            "Select": False, "No": no, "Cảnh báo": warning, "SKU": "" if ORG.UNSURE in safe_str(warning) else safe_str(sku).upper(),
             "Item code": code, "Item code 2": code2, "Item name": name, "Specs": specs, "Q'ty": float(qty or 1.0), UNIT_COL: "EA",
             "Buying price(RMB)": float(buying_rmb), "Exchange rate": float(exchange_rate), "Buying price(VND)": float(buying_vnd),
             "AP price(VND)": 0.0, "Unit price(VND)": 0.0, "Total price(VND)": 0.0,
             "VAT %": float(vat if vat is not None else params_vat_default()),
-            "Leadtime": LEADTIME_DEFAULT, "Supplier": safe_str(match.get('supplier_name')) if match else ""
+            "Leadtime": LEADTIME_DEFAULT, "Supplier": safe_str(match.get('supplier_name')) if match and ORG.UNSURE not in safe_str(warning) else ""
         }
         if match: row["__stock_ref"] = quote_stock_reference(row, match)
         return row
@@ -899,6 +899,10 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
             if sim and (all(o["kind"] == "specs" for o in hits) or not any(h is sim[0]["row"] for o in hits for h in o["hits"])):
                 hits = []      # mã gõ sai 1 ký tự (cùng tên/quy cách, hoặc ứng viên mã chính không có dòng đó) -> '🔎 Giống kho' (note_similar)
             if hits: note = (note + " | " if note else "") + PN_MATCH_TAG
+        found = bool(hits)
+        hits, unsure = ORG.best_first(hits, ORG.label(name, specs)) if hits and isinstance(hits[0], dict) and "hits" not in hits[0] else (hits, False)
+        if found and not hits: note = "🏷️ Kho chỉ có hàng khác loại Original/Copy"
+        elif unsure: note = (note + " | " if note else "") + ORG.UNSURE
         return hits, note, sku
 
     # -------------------------------------------------------------------------
@@ -2006,7 +2010,9 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         if st.session_state.pop("_q_image_turn_on", False): st.session_state["q_image_on"] = True
         image_on = quote_options.toggle("Image", key="q_image_on", help="Bật: thêm cột ảnh sản phẩm vào bảng + Review + file báo giá (tự lấy ảnh từ Kho theo item; "
                               "tick dòng → 📷 upload ảnh tay). Tắt: ẩn khỏi bảng và file (ảnh đã gắn vẫn giữ).")
-        remark_on = quote_options.toggle("Remark", key="q_remark_on", help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách. Tắt: ẩn khỏi bảng và file.")
+        remark_on = quote_options.toggle("Remark", key="q_remark_on", on_change=lambda: st.session_state.update(_q_remark_turned=True),
+                               help="Bật: thêm cột Remark (ghi chú từng dòng) vào bảng báo giá và file gửi khách; dòng có nhãn Original / Copy mà Remark trống thì tự điền nhãn đó, "
+                                    "chữ đã gõ không bị thay. Tắt: ẩn khỏi bảng và file.")
         nego_on = quote_options.toggle("Nego", key="q_nego_on",
                                 help="Bật: thêm cột Nego price (giá sau giảm) ngay sau Unit price. Thành tiền, lãi, PO tính theo Nego; dòng để trống Nego = theo Unit price.")
         target_on = False
@@ -2034,6 +2040,12 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 st.session_state.quote_df = _qd
                 st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
                 if _n_img: st.toast(f"Đã lấy {_n_img} ảnh từ Kho", icon="🖼")
+        _remark_turned = st.session_state.pop("_q_remark_turned", False)
+        if remark_on and not st.session_state.quote_df.empty:   # 23/12 anh Alex: bật Remark -> tự điền Original / Copy vào ô còn trống
+            _qd = st.session_state.quote_df
+            if "__row_id" not in _qd: _qd["__row_id"] = [uuid.uuid4().hex for _ in range(len(_qd))]
+            st.session_state.quote_df, _filled = ORG.remark_frame(_qd, st.session_state, _remark_turned)
+            if _filled: st.session_state.editor_ver = st.session_state.get("editor_ver", 0) + 1
         if st.session_state.get("_q_nego_prev", False) != bool(nego_on):   # bật/tắt Nego -> tính lại thành tiền + lãi ngay
             st.session_state["_q_nego_prev"] = bool(nego_on)
             if not st.session_state.quote_df.empty:
@@ -2146,7 +2158,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                     item = index["items"].get(sku, {})
                     if match is not None: warning = note_buy_options(index, code1, r["name"] or safe_str(item.get("item_name")), r["specs"] or safe_str(item.get("specs")), codes, cust_name, warning)
                     new_row = make_quote_row(len(cur) + len(res) + 1, code1, r["name"] or safe_str(item.get("item_name")),
-                                              r["specs"] or safe_str(item.get("specs")), r["qty"] or 1.0, match, warning,
+                                              r["specs"] or ORG.printed(item.get("specs")), r["qty"] or 1.0, match, warning,
                                               sku=sku, code2=code2, vat=line_vat_default(item))
                     extra = r.get("__quote_inputs") if isinstance(r.get("__quote_inputs"), dict) else {}
                     new_row.update(extra)
@@ -2241,9 +2253,10 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 warning = quote_apply_price_history(r, _ph)
             elif match:
                 hits += 1
-                r["SKU"] = sku or r.get("SKU", "")
+                r["SKU"] = (sku if ORG.UNSURE not in warning else "") or r.get("SKU", "")
                 for src, dst in [("item_name", "Item name"), ("specs", "Specs"), ("supplier_name", "Supplier")]:
-                    if not safe_str(r.get(dst)): r[dst] = safe_str(match.get(src))
+                    if dst == "Supplier" and ORG.UNSURE in warning: continue   # chưa rõ Original / Copy thì chưa chọn NCC
+                    if not safe_str(r.get(dst)): r[dst] = ORG.printed(match.get(src))   # không tự gắn nhãn Original / Copy
                 # Matching identifies the item; applying stock prices requires explicit consent below.
                 warning = note_buy_options(index, code, r.get("Item name"), r.get("Specs"), None, cust_name, warning)
                 r["__stock_ref"] = quote_stock_reference(r, match)
@@ -2560,6 +2573,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                 h = find_old_price(px_idx, row)[1]
                 return f"{local_fmt_vnd(h[0]['price'])} ({h[0]['quote_no']} · {fmt_dmy(h[0]['date'])})" + (f" +{len(h) - 1} lần" if len(h) > 1 else "") if h else ""
             df_display.insert(pos, "Giá đã báo", [_last(r) for r in st.session_state.quote_df.to_dict("records")])
+        df_display[ORG.COL] = [ORG.label(r.get("Item name"), r.get("Specs")) for r in st.session_state.quote_df.to_dict("records")]
 
         # --- TOTAL ROW ---
         total_row = {"Select": False, "No": "TOTAL", "Cảnh báo": "", "Item code": "", "Item name": "", "Specs": "", "Q'ty": 0}
@@ -2878,16 +2892,16 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                           f"**Tổng gồm VAT {local_fmt_vnd(_sub + round(_sub * _vo / 100))}** VND")
         else: title.caption(f"{len(st.session_state.quote_df)} hạng mục · Đơn vị: VND")   # 20/11 (duyệt): bỏ chữ công thức (đã có ở Cấu hình chi phí & Công thức giá)
         full_cols = bool(st.session_state.get("q_full_cols"))   # FOCUS: chọn ở nút Gọn / Chi phí / Đủ cột trên thanh trên
-        compact = ["Select", "No", "Item code", "Item name", "Specs", IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)", *target_columns,
+        compact = ["Select", "No", "Item code", "Item name", "Specs", ORG.COL, IMAGE_COL, CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", "Buying price(RMB)", "Buying price(VND)", *target_columns,
                    "AP price(VND)", "Unit price(VND)", NEGO_COL, "Supplier", "Leadtime", CAT_COL, "Total price(VND)", REMARK_COL,
                    "End user(%)", "Buyer(%)", "Import tax(%)", "VAT", "Transportation", "Management fee(%)", "Payback(%)", "Profit(VND)","Profit(%)"]
         _show_line_costs = bool(st.session_state.get("q_line_costs"))   # FOCUS: chế độ "Chi phí" / "Đủ cột" = sửa chi phí từng dòng
-        visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, "Cảnh báo"] if full_cols else compact) if c in df_display]
+        visible = [c for c in (["Select", *QUOTE_SHEET_LABELS, ORG.COL, "Cảnh báo"] if full_cols else compact) if c in df_display]
         if _show_line_costs:
             visible += [c for c in _line_cost_inputs.values() if c not in visible]
         if st.session_state.get("q_show_replacement"):
             visible.append(PO_REPLACEMENT_COL)
-        quote_first = [c for c in ("Select", "No", "Item code", PO_REPLACEMENT_COL, "Item name", "Specs") if c in visible]
+        quote_first = [c for c in ("Select", "No", "Item code", PO_REPLACEMENT_COL, "Item name", "Specs", ORG.COL) if c in visible]
         # 16/11 anh Alex: cột ĐIỀN TAY đứng ngay sau Item code/Tên/Specs (dễ điền, tránh nhầm dòng); cột tự tính để sau
         hand = [c for c in (IMAGE_COL, "Supplier", CUSTOMS_EN_COL, VAT_NAME_COL, "Q'ty", UNIT_COL, "Buying price(RMB)", "Exchange rate", "Buying price(VND)", *target_columns,
                             "AP price(VND)", "Unit price(VND)", NEGO_COL, "Leadtime", REMARK_COL, CAT_COL) if c in visible]
@@ -2931,6 +2945,8 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         _sup_opts = supplier_options(st.session_state.quote_df.get("Supplier", ()))
         _pick = {"Supplier": supplier_options(), CAT_COL: PRODUCT_CATS, UNIT_COL: UNIT_OPTS}
         col_cfg[CAT_COL] = pick_col(QUOTE_SHEET_LABELS[CAT_COL], PRODUCT_CATS, width=widths.get(CAT_COL, 140))
+        _pick[ORG.COL] = ORG.OPTIONS
+        col_cfg[ORG.COL] = pick_col(ORG.COL, ORG.OPTIONS, help="Hàng chính hãng hay hàng copy: khác nhãn thì không dùng chung giá. Chỉ nội bộ, không in cho khách", width=120)
         col_cfg[UNIT_COL] = pick_col(QUOTE_SHEET_LABELS[UNIT_COL], UNIT_OPTS, width=widths.get(UNIT_COL, 90))
         if target_columns and params.get("target_on"):
             col_cfg[TARGET_TYPE_COL] = pick_col(TARGET_TYPE_COL, TARGET_PRICE_TYPES, width=150)
@@ -2966,7 +2982,7 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
         grid_dynamic = manual_source
         grid_customer_code, grid_category = customer_code, cat_default
         grid_line_costs = _show_line_costs
-        grid_access = {"Select", *QUOTE_EDIT_FIELDS}
+        grid_access = {"Select", ORG.COL, *QUOTE_EDIT_FIELDS}
         if hang_g_cols:   # quyền kiểm ở server: không có quyền -> ô Hàng G không bao giờ được áp
             grid_access.update(HG.COLS)
         if grid_line_costs:
@@ -3005,6 +3021,9 @@ html.apl-q-open body .stApp .st-key-q_edit_area .st-key-q_editor_full_settings {
                         if inferred and inferred != safe_str(row.get(CAT_COL)):
                             updated.at[idx, CAT_COL] = inferred
                             st.session_state["_quote_grid_refresh"] = True
+            if grid_params.get("remark") and not updated.empty:
+                updated, filled = ORG.remark_frame(updated, st.session_state)   # vừa chọn nhãn Original / Copy -> hiện ngay ở Remark
+                if filled: st.session_state["_quote_grid_refresh"] = True
             st.session_state.quote_df = updated
             marker = {"writer": writer, "edit": edit_digest(widget, delta)}
             st.session_state[f"_quote_draft_grid_{grid_draft_key}"] = marker

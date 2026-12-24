@@ -4,6 +4,7 @@ Server-side authenticated role context inherited from existing Streamlit app.
 """
 from __future__ import annotations
 from erp_hint import hint as ihint  # 23/11: chữ giải thích → nút ⓘ
+from erp_origin import printed
 import ast
 import io
 import operator
@@ -91,7 +92,7 @@ def row_from_supplier(source):
     return dict(source_supplier_line_id=source.get("id"),supplier_po=str(source.get("po_number") or ""),
         customer_po=str(source.get("customer_po") or ""),customer=str(source.get("customer") or ""),
         supplier=str(source.get("supplier") or ""),item_code=str(source.get("item_code") or ""),
-        item_name=str(source.get("item_name") or ""),specs=str(source.get("specs") or ""),
+        item_name=printed(source.get("item_name")),specs=printed(source.get("specs")),   # khai HQ: không in nhãn Original/Copy nội bộ
         qty=float(qty),uom="PCS",buy_unit=float(buy) if buy is not None else None,
         buy_currency="RMB",sale_unit=sale,sale_currency="VND",
         formula="=BUY",review_status="UNVERIFIED",declaration_currency="RMB")
