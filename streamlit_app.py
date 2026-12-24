@@ -51,7 +51,7 @@ def _import_po_hub_once_after_hot_reload():
 
 _po_hub_module = _import_po_hub_once_after_hot_reload()
 po_group_stock = _po_hub_module.group_stock
-po_dossier = _po_hub_module.dossier
+po_hub_dossier = _po_hub_module.dossier  # 24/12: tên riêng, tránh bị def po_dossier(g, key) (UI) ghi đè
 po_impact = _po_hub_module.impact
 po_quote_from_stock = _po_hub_module.quote_from_stock
 po_customer_identity = _po_hub_module.customer_identity
@@ -15005,7 +15005,7 @@ def render_unified_po_hub(stock_rows=None, default=None, expanded=False):
                       "crm_po_files","crm_supplier_payments","crm_quote_outcomes","crm_payments","crm_tracking")
             data = {"crm_purchases":stock_rows,"db_customer_orders":order_rows}
             for tb in tables[1:]: data[tb] = fetch_all_rows(tb)
-            record = po_dossier(customer,number,data)
+            record = po_hub_dossier(customer,number,data)
             summary = {"Kho":len(record["related"]["crm_purchases"]),"PO khách":len(record["related"]["db_customer_orders"]),
                        "PO NCC":len(record["related"]["db_supplier_orders"]),"Giao hàng":len(record["related"]["crm_po_follow"]),
                        "Chứng từ":len(record["related"]["crm_documents"]),"Thanh toán NCC":len(record["related"]["crm_supplier_payments"]),
