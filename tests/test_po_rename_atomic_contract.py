@@ -12,7 +12,7 @@ class RenameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tree=ast.parse(SRC)
-        functions=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('rename_customer_po','preview_rename_customer_po','is_customer_po','can_rename_po','po_register_key')]
+        functions=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('rename_customer_po','preview_rename_customer_po','is_customer_po','rename_target_taken','can_rename_po','po_register_key')]
         ns={}
         exec(compile(ast.Module(body=functions,type_ignores=[]),'rename_funcs','exec'),ns)
         cls.funcs=ns
