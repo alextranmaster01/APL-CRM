@@ -14767,6 +14767,7 @@ def preview_rename_customer_po(customer, old, new):
         raise ValueError("Cần PO cũ/mới khác nhau và mã khách hàng hợp lệ.")
     if not can_rename_po(customer, old):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
+    rename_target_taken(customer, new)
     result = _raw_supabase.rpc("crm_rename_linked_customer_po_v8", dict(
         p_customer=customer, p_old=old, p_new=new,
         p_actor=CURRENT_USER["username"], p_dry_run=True, p_approved_reason=None)).execute().data
@@ -14788,6 +14789,17 @@ def rename_err(e):
     return m
 
 
+def rename_target_taken(customer, new):
+    """24/12: số mới đã là 1 PO khách khác của cùng khách → câu rõ ràng thay cho lỗi RPC 'PO mới đã có dữ liệu tại …'."""
+    if not is_customer_po(customer, new): return
+    n = safe_str(new).strip()
+    items = sum(1 for r in fetch_rows("db_customer_orders", ("customer", "po_number"))
+                if safe_str(r.get("customer")).strip().upper() == safe_str(customer).strip().upper()
+                and safe_str(r.get("po_number")).strip().upper() == n.upper())
+    raise ValueError(f"Số PO {n} đã là một PO khác của {safe_str(customer).strip()} ({items} item). "
+                     "Đổi sang số này là gộp 2 PO nên hệ thống chặn. Chọn số khác, hoặc kiểm tra lại PO đó ở Quản lý PO.")
+
+
 def is_customer_po(customer, old):
     """Fresh DB check (no cache): does (customer, old) exist as an official customer PO?"""
     c, o = safe_str(customer).strip().upper(), safe_str(old).strip().upper()
@@ -14807,6 +14819,7 @@ def rename_customer_po(customer, old, new, *, stock_only=None, reason=None):
         stock_only = not is_customer_po(customer, old)
     if not stock_only and not can_rename_po(customer, old):
         raise PermissionError("Chỉ Admin/Giám đốc được phép đổi số PO khách đã liên kết.")
+    if not stock_only: rename_target_taken(customer, new)
     reason = (safe_str(reason).strip() if reason else "") or None
     if reason and not is_director():
         raise PermissionError("Chỉ Giám đốc được duyệt đổi số PO đã giao.")
