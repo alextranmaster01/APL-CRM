@@ -14784,7 +14784,7 @@ def rename_err(e):
     """Câu lỗi gọn cho người dùng từ lỗi RPC (bỏ dict code/hint)."""
     m = getattr(e, "message", None) or (e.args[0].get("message") if e.args and isinstance(e.args[0], dict) else None)
     m = safe_str(m or e)
-    if "nhập lý do duyệt" in m: m += " → Vào Quản lý PO › Công cụ hồ sơ PO › Đổi số PO để Giám đốc ghi lý do."
+    if "nhập lý do duyệt" in m: m += " → Vào Quản lý PO › chọn PO › 🔢 Đổi số PO để Giám đốc ghi lý do."
     return m
 
 
@@ -14998,7 +14998,11 @@ def render_unified_po_hub(stock_rows=None, default=None, expanded=False):
                 po_customer_identity(customer, fetch_all_rows("crm_customers"))
                 _queue_kho_quote(po_quote_selection(stock_rows, anchor_id=stock[0]["id"]))
             except Exception as exc: st.error(f"Không thể tạo báo giá: {exc}")
-        if c.button("✏️ Đổi số PO", key="po_hub_rename_toggle", width="stretch", disabled=not stock or not can("danger")):
+        # 24/12: PO khách chưa có dòng kho vẫn đổi được (rename_customer_po tự chọn RPC PO khách)
+        order_name = next((safe_str(o.get("customer")).strip() for o in order_rows
+                           if (safe_str(o.get("customer")).strip().upper(), safe_str(o.get("po_number")).strip().upper()) == (customer, number)), "")
+        if c.button("✏️ Đổi số PO", key="po_hub_rename_toggle", width="stretch", disabled=not (stock or order_name) or not can("danger"),
+                    help=None if can("danger") else "Chỉ Admin/Giám đốc được đổi số PO."):
             st.session_state["_hub_rename_key"] = (customer, number)
         if st.session_state.get("_hub_show_key") == (customer, number):
             tables = ("db_customer_orders","db_supplier_orders","crm_po_follow","crm_documents",
@@ -15039,7 +15043,7 @@ def render_unified_po_hub(stock_rows=None, default=None, expanded=False):
             if st.button("Kiểm tra và đổi PO", key="po_hub_commit",type="primary"):
                 try:
                     if not agree or not verify_password(password): raise ValueError("Cần xác nhận và mật khẩu hợp lệ.")
-                    r = rename_customer_po(customer, number, new_po, stock_only=None) or {}
+                    r = rename_customer_po(order_name or customer, number, new_po, stock_only=None) or {}
                     st.toast(f"Đã đổi số PO ({r.get('rows', r.get('stock_items',0))} dòng); lưu mã gốc và lịch sử.")
                     st.rerun()
                 except Exception as exc: st.error(f"Không đổi PO: {rename_err(exc)}")
@@ -15070,6 +15074,9 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                                              help="Tạo PO mới từ PO này: cả PO hoặc vài dòng, giữ nguyên giá mua, giá bán, NCC."):
                 st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "repeat" else "repeat"
                 st.rerun()   # ẩn / hiện lại chi tiết PO phía trên
+        if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not (_saved or context["suppliers"]),
+                                 help="Sửa số PO khách hoặc số PO NCC của PO này (đổi đồng bộ mọi tab)."):
+            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
         if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
             st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
         # 22/11 Low clutter: 1 nút chính + 1 nút hay dùng, còn lại vào ⋯ (key giữ nguyên)
@@ -15084,8 +15091,6 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 st.session_state["_po_tracking_customer"] = context["customer"]
                 st.session_state["_po_tracking_number"] = context["number"]
                 st.rerun()
-          if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not (_saved or context["suppliers"])):
-            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
     mode = st.session_state.get("_po_action_panel")
     if mode == "rename" and context and context["suppliers"]:   # chọn đổi số PO khách hay 1 PO NCC của PO này
         by_no = {}
@@ -15417,7 +15422,7 @@ def render_po_repeat(customer, number):
             entity = c3.selectbox("Pháp nhân *", [""] + ENTITIES, index=([""] + ENTITIES).index(entity) if entity in ENTITIES else 0, key=key + "_ent")
         b1, b2, _ = st.columns(3)
         go = b1.form_submit_button("Tạo PO", type="primary", width="stretch", key=key + "_b1")
-        temp = b2.form_submit_button("Tạo PO bằng số tạm", width="stretch", key=key + "_b2", help="Khách đặt trước, gửi PO chính thức sau: ⋯ Thao tác khác › Đổi số PO.")
+        temp = b2.form_submit_button("Tạo PO bằng số tạm", width="stretch", key=key + "_b2", help="Khách đặt trước, gửi PO chính thức sau: chọn PO › 🔢 Đổi số PO.")
     if not (go or temp): return
     new_no = new_temp_po_no() if temp else safe_str(new_no).strip()
     rows = []
