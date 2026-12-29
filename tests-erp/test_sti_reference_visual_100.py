@@ -368,7 +368,7 @@ OFFLINE_PORT_DEFS = {
     "quote_sales_history_text": "942b196db3540636cd9389354b8e1794a61ac494d952e4d0d4af2f6871d37ec1",
     "quote_buy_comparison": "a59864accb9769353b23b2934329812d243a23b4f1a980e8821e18abb8d9fada",
     # 23/12 anh Alex: mở ↻ Repeat order thì ẩn chi tiết PO cũ (chỉ thêm 1 nhánh). Ghim đúng mã đã duyệt.
-    "render_po_register": "496fdaf44abef1135e7ec3f8f27a7efbebe56280f78724d3500e7cb314990218",   # 23/12: thêm dòng "Số cũ: …" ở chi tiết PO
+    "render_po_register": "94f7375ed4a8e24ec9dd5e04438049724357637d4952326bf0a384d44f05fada",   # 29/12: filter + Back rebuild one coherent PO list
     "render_po_print_preview": "c78e28d2aa57399fd88ce164a3070ba3b3b0392ad3cf6d3ccb7586a8582c5e50",
 }
 
