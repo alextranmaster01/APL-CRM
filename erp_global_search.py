@@ -185,17 +185,46 @@ def search(query, fetch, pages, *, scope=None, visible=lambda table, row: True, 
                     selected[t].add(i)
                     related.update(refs)
                     changed = True
+    # A saved PO's historical alias is an exact customer + registry identity,
+    # not an item code or punctuation-insensitive search expansion.
+    alias_hits = {}
+    if 'db_customer_orders' in rows and scope in (None, "Quản lý PO", "Kho hàng"):
+        exact_po = lambda v: str(v or '').strip().casefold()
+        needle = exact_po(query)
+        try:
+            aliases = [a for a in fetch('crm_po_aliases')
+                       if exact_po(a.get('alias_po')) == needle and a.get('po_uid') and a.get('customer_key')]
+            if aliases:
+                registry = {(str(r.get('po_uid')), exact_po(r.get('customer_key'))): exact_po(r.get('current_po'))
+                            for r in fetch('crm_po_registry') if r.get('po_uid') and r.get('current_po')}
+                targets = {}
+                for a in aliases:
+                    customer = exact_po(a.get('customer_key'))
+                    current = registry.get((str(a['po_uid']), customer))
+                    if current and current != needle:
+                        targets[(customer, current)] = str(a['alias_po']).strip()
+                for i, r in enumerate(rows['db_customer_orders']):
+                    pair = (exact_po(r.get('customer')), exact_po(r.get('po_number')))
+                    if pair in targets:
+                        alias_hits[i] = targets[pair]
+        except (KeyError, TypeError, ValueError):
+            # Older/offline repositories may not have the optional registry.
+            pass
     out = {}
     for t, label, page in sources:
         hits = []
         direct_ids = set(direct[t])
         for i, r in enumerate(rows[t]):
-            if i in selected[t]:
+            alias = alias_hits.get(i) if t == 'db_customer_orders' else None
+            if i in selected[t] or alias:
                 title = ' · '.join(dict.fromkeys(str(r.get(f)) for f in
                     ('quote_no', 'po_number', 'po_no', 'invoice_no', 'sku', 'alias_code', 'item_code',
                      'item_name', 'name', 'short_name', 'project_code', 'project_key', 'project_name', 'serial_no', 'customer', 'partner', 'specs') if r.get(f)))
                 hit = {'table': t, 'page': page, 'label': title or label,
-                       'row': projection(r), 'query': query, 'direct': i in direct_ids}
+                       'row': projection(r), 'query': query, 'direct': i in direct_ids or bool(alias)}
+                if alias:
+                    hit['renamed_from'] = alias
+                    hit['label'] += f' · Số cũ: {alias}'
                 if see_price and t == "db_customer_orders" and item_matches(query, r):
                     hit["sale_preview"] = preview_unit_price(t, r, see_price=True)
                     hit["sale_preview_date"] = str(r.get("order_date") or "")

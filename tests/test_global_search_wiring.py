@@ -22,6 +22,7 @@ class SearchWiringTests(unittest.TestCase):
                  'NAV_PAGES':{p for _,_,p in SOURCES},'can':lambda p:True,
                  'is_true':bool, 'safe_str':lambda v: '' if v is None else str(v),
                  'norm_key':key,'po_key':key,'_gs_groups':lambda:[],
+                 'po_register_key':lambda c,p:(c.strip().casefold(),p.strip().casefold()),
                  'fetch_all_rows':lambda t:self.db.get(t,[]),
                  'fetch_rows':lambda t,cols=None,filters=None:[r for r in self.db.get(t,[]) if all(r.get(k)==v for k,v in (filters or {}).items())],'global_search':lambda q:[],
                  'customer_match':lambda a,b:key(a)==key(b),
@@ -60,6 +61,12 @@ class SearchWiringTests(unittest.TestCase):
         self.ns['_gs_open_record']({'page':'Quản lý PO','query':'x','row':{'po_number':'PO-NCC-1','customer_po':'PO-1'}})
         self.assertEqual(self.state['_po_open'],'PO-NCC-1')
         self.assertEqual(self.state['_pending_nav'],'Quản lý PO')
+    def test_open_old_po_alias_targets_exact_current_customer_and_po(self):
+        self.ns['_gs_open_record']({'page':'Quản lý PO','query':'OLD-1','renamed_from':'OLD-1',
+                                    'row':{'po_number':'NEW-1','customer':'A'}})
+        self.assertEqual(self.state['_po_hub_identity'],('a','new-1'))
+        self.assertEqual(self.state['_po_kw_next'],'NEW-1')
+        self.assertNotIn('_po_open',self.state)
     def test_sales_hidden_customer_cannot_seed_related_results(self):
         self.ns['CURRENT_USER']={'role':'Sales'}
         self.ns['MY_CUSTOMERS']=['B']

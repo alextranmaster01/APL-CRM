@@ -11910,7 +11910,11 @@ def _gs_open_record(hit):
     if page == "Quản lý PO":
         st.session_state["_po_kw_next"] = query
         po = next((safe_str(row.get(f)) for f in ("po_number", "po_no", "customer_po") if safe_str(row.get(f))), "")
-        if po: po_open(po)      # 28/11: mở thẳng hồ sơ PO như nút PO khách/PO NCC, không chỉ lọc danh sách
+        if hit.get("renamed_from") and row.get("customer") and row.get("po_number"):
+            st.session_state.pop("_po_open", None)
+            st.session_state.update(_po_mode_next="PO khách", _po_filters_reset_next=True,
+                                    _po_hub_identity=po_register_key(row["customer"],row["po_number"]))
+        elif po: po_open(po)      # 28/11: mở thẳng hồ sơ PO như nút PO khách/PO NCC, không chỉ lọc danh sách
     if page == "Tracking":      # 28/11: Tracking mở màn chọn (hub) -> vào thẳng màn của bản ghi; dòng Tracking KH -> tra cứu đúng PO
         table = hit.get("table")
         st.session_state["tracking_view_mode"] = {"crm_tracking": "active", "crm_po_follow": "countdown"}.get(table, "customs")
