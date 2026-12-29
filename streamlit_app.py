@@ -15572,6 +15572,10 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
     archives = fetch_all_rows("crm_po_archive")
     customers = fetch_all_rows("crm_customers")
     groups = cached_po_groups()   # = po_register_groups(...) trên đúng các bảng này, cache theo phiên bản bảng (trước: tính lại ~1s mỗi lần bấm)
+    def _po_unpick():
+        for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
+        st.session_state["_po_action_panel"] = ""
+        st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
     if st.session_state.get("_po_mode_next"): st.session_state["po_register_mode"] = st.session_state.pop("_po_mode_next")
     if "_po_kw_next" in st.session_state: st.session_state["po_search_kw"] = st.session_state.pop("_po_kw_next")
     if st.session_state.pop("_po_filters_reset_next", False):   # mở 1 PO cụ thể: bỏ mọi bộ lọc cũ để PO đó chắc chắn hiện
@@ -15625,9 +15629,11 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
                     ncc_states = st.multiselect("Trạng thái PO NCC", NCC_STATE_OPTS, key="po_reg_ncc_states", placeholder="Tất cả")
                 alerts = st.multiselect("Việc cần xử lý", sorted({a for g in groups for a in g["alerts"]}), key="po_reg_alerts", placeholder="Tất cả")
                 note("Bỏ chọn nguồn để xem tất cả nguồn. Các phiếu đã thu chưa đủ căn cứ tự đóng toàn bộ PO.")
-            st.form_submit_button("Áp dụng", type="primary")
+            if st.form_submit_button("Áp dụng", type="primary", on_click=_po_unpick):
+                st.rerun()
         if mode != PO_DELETED:
             def clear_filters():
+                _po_unpick()
                 for key in ("po_reg_sales", "po_reg_stages", "po_reg_alerts", "po_reg_ncc_states"): st.session_state[key] = []
                 st.session_state.update(po_reg_sources=["PO đã lưu"], po_search_kw="", po_f_cust="Tất cả", po_f_year="Tất cả", po_f_mon="Tất cả")
                 if customer_header is not None: st.session_state["po_customer_stage_pill"] = "Tất cả"
@@ -15755,10 +15761,12 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
     signature = repr((mode, keyword, customer, year, month, sources, sales, stages, ncc_states, alerts, identities))
     if st.session_state.get("_po_reg_signature") != signature:
         st.session_state["_po_reg_signature"] = signature
-        st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
-        st.session_state.pop("_po_reg_selected", None)
-        st.session_state.pop("_po_tools_identity", None)
-        st.session_state["_po_action_panel"] = ""
+        had_selection = bool(st.session_state.get("_po_reg_selected"))
+        _po_unpick()
+        # Outer header was built against the previous selection. Rebuild
+        # before drawing any results, not a detail heading above a list.
+        if had_selection:
+            st.rerun()
         # 15/11 anh Alex: gõ đúng số PO chỉ lọc, tick dòng mới mở chi tiết
     _fs = st.session_state.pop("_po_focus_select", None)     # đến từ hồ sơ PO / Việc của tôi: chọn sẵn đúng PO
     _hub_identity = st.session_state.pop("_po_hub_identity", None)
@@ -15790,10 +15798,15 @@ def render_po_register(bar=None, workspace=None, customer_header=None):
         _flush_reg_notes()
         if not _orphan: st.info("Không có PO phù hợp bộ lọc.")   # PO NCC mồ côi đã hiện 🔎 + ô PO khách gốc ở trên
         render_po_workflow_actions(); return
-    def _po_unpick():
-        for _k in ("_po_reg_selected", "_po_tools_identity"): st.session_state.pop(_k, None)
-        st.session_state["_po_action_panel"] = ""; st.session_state["_po_reg_version"] = st.session_state.get("_po_reg_version", 0) + 1
-    table, identities, _one = pick_view(table, identities, st.session_state.get("_po_reg_selected"), _po_unpick, "po_reg", back=True)
+    _selected = st.session_state.get("_po_reg_selected")
+    _one = _selected in identities
+    if _one:
+        _idx = identities.index(_selected)
+        st.button("← Quay lại danh sách (Esc)", key="pickv_po_reg",
+                  on_click=_po_unpick, help="Hiện lại cả bảng để chọn dòng khác")
+        from erp_expenses import _esc_hook
+        _esc_hook(st)
+        table, identities = [table[_idx]], [identities[_idx]]
     if not _one: _flush_reg_notes()
     widget_key = f"po_register_table_{st.session_state.get('_po_reg_version', 0)}" + ("_one" if _one else "")
     def choose_po():
