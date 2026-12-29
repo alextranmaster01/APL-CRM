@@ -12,7 +12,7 @@ START = '    elif mode == "rename":\n'
 END = "\n# Dashboard PO editor đã loại bỏ"
 assert SOURCE.count(START) == 1 and SOURCE.count(END) >= 1
 part = SOURCE.split(START, 1)[1].split(END, 1)[0]
-render_source = "def render_po_rename():\n" + textwrap.indent(textwrap.dedent(part), "    ")
+render_source = "def render_po_rename(customer_rename_only=None):\n" + textwrap.indent(textwrap.dedent(part), "    ")
 compile(render_source, "<po-rename-streamlit-branch>", "exec")
 
 
@@ -72,6 +72,7 @@ class PORenameUiFlowTests(unittest.TestCase):
         self.st = FakeStreamlit()
         self.preview_calls = []
         self.commit_calls = []
+        self.routes = []
         self.preview_error = None
         self.allow_danger = True
         self.director = True
@@ -83,7 +84,8 @@ class PORenameUiFlowTests(unittest.TestCase):
                 raise ValueError(self.preview_error)
             return {"dry_run": True, "rows": 3, "served": self.served, "tables": {"db_customer_orders": 1, "crm_po_follow": 2}}
 
-        def commit(c, o, n, reason=None):
+        def commit(c, o, n, reason=None, stock_only=None):
+            self.routes.append(stock_only)
             self.commit_calls.append((c, o, n) if reason is None else (c, o, n, reason))
             return {"dry_run": False, "rows": 3}
 
@@ -173,6 +175,24 @@ class PORenameUiFlowTests(unittest.TestCase):
         self.assertEqual(self.st.reruns, 1)
         self.assertEqual(self.st.errors, [])
 
+
+    def test_editor_uses_saved_identity_not_register_selection_and_forces_linked_route(self):
+        self.st.session_state["_po_ctx_pair"] = ("OTHER", "OTHER-PO")
+        self.st.session_state["_po_editor_rename_target"] = ("4P HP", "OLD")
+        self.st.clicks = {"po_rename_preview"}
+        self.render(("4P HP", "OLD"))
+        self.st.clicks = {"po_rename_save"}
+        self.render(("4P HP", "OLD"))
+        self.assertEqual(self.preview_calls, [("4P HP", "OLD", "NEW")])
+        self.assertEqual(self.commit_calls, [("4P HP", "OLD", "NEW")])
+        self.assertEqual(self.routes, [False])
+        self.assertNotIn("_po_editor_rename_target", self.st.session_state)
+
+    def test_editor_missing_saved_identity_fails_closed(self):
+        self.st.clicks = {"po_rename_preview", "po_rename_save"}
+        self.render(("OTHER", "MISSING"))
+        self.assertFalse(self.preview_calls or self.commit_calls)
+        self.assertTrue(any("không còn tồn tại" in x for x in self.st.errors))
 
     def test_served_po_non_director_cannot_save(self):
         self.served = True; self.director = False
