@@ -358,8 +358,19 @@ def _render():
         headers = tuple(po_state.get(key) for key in
                         ("po_no_input_val", "po_cust_sel", "po_date_val", "_po_load_entity_sel"))
         upload_key = f"po_upload_{po_state.get('po_upload_ver', 0)}"
-        uploads = tuple((f.file_id, f.name) for f in (po_state.get(upload_key) or []))
+        uploads = tuple((f.file_id, f.name) for f in
+                        (po_state.get(upload_key) or po_state.get("_po_load_nav_uploads") or ()))
         return (po_editor_sig(po_state.get("po_main_df")), headers, uploads)
+
+    def po_has_draft():
+        draft = po_state.get("po_main_df")
+        saved = po_state.get("_po_load_nav_snapshot") or {}
+        return (bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")
+                     or saved.get("po_no_input_val") or saved.get("po_cust_sel")
+                     or saved.get("_po_load_entity_sel") or po_state.get("_po_load_nav_uploads"))
+                or ("_po_manual_date_upload_ver" in po_state
+                    and po_state.get("_po_manual_date_upload_ver") == po_state.get("po_upload_ver", 0))
+                or (draft is not None and not draft.empty))
 
     def open_po_view(view):
         if view == "hub" and po_state.get("po_view_mode") == "create":
@@ -368,6 +379,18 @@ def _render():
             if baseline is not None and baseline == po_exit_snapshot() and feedback[1] != "error":
                 reset_po_workspace()
                 bump_po_editor()
+            else:
+                # Plain keys survive widget destruction/recreation in the real browser.
+                keys = ("po_no_input_val", "po_cust_sel", "po_date_val", "_po_load_entity_sel",
+                        "po_overwrite", "po_all_logo", "po_all_decl", "po_paste_c", "po_paste_t",
+                        f"po_independent_files_{po_state.get('po_upload_ver', 0)}")
+                snapshot = {key: po_state[key] for key in keys if key in po_state}
+                if "po_no_input_val" not in snapshot and po_state.get("po_no_input"):
+                    snapshot["po_no_input_val"] = po_state["po_no_input"]
+                po_state["_po_load_nav_snapshot"] = snapshot
+                upload_key = f"po_upload_{po_state.get('po_upload_ver', 0)}"
+                po_state["_po_load_nav_uploads"] = tuple(
+                    po_state.get(upload_key) or po_state.get("_po_load_nav_uploads") or ())
         po_state.po_view_mode = po_state["_po_hub_seen"] = view
         hub_go("po", None if view == "hub" else view)
         for key in ("_po_reg_selected", "_po_tools_identity", "_po_editor_rename_target", "_po_load_rename_success"):
@@ -445,7 +468,7 @@ def _render():
         done_count = len(done)
         ncc_count = len({safe_str(r.get("po_number")) for r in fetch_all_rows("db_supplier_orders") if safe_str(r.get("po_number"))})
         draft = po_state.get("po_main_df")
-        has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
+        has_draft = po_has_draft()
         def open_recent(customer, number):
             open_po_view("list_customer")
             po_state.update(_po_hub_identity=po_register_key(customer, number), _po_kw_next=number, _po_filters_reset_next=True)
@@ -535,7 +558,7 @@ def _render():
                         _pill_cols = [st.container(key=f"po_chip_{_i}", width="content") for _i in range(1, 8)]
                     if not _detail_open:
                         draft = po_state.get("po_main_df")
-                        has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
+                        has_draft = po_has_draft()
                         _create.button("Tiếp tục PO đang sửa" if has_draft else "＋ Nhập PO mới", key="po_open_editor",
                                        type="primary", on_click=open_po_view, args=("create",))
                 render_po_register(bar=_filter, workspace=view_mode, customer_header=(_total_slot, None, _pill_cols))
@@ -553,7 +576,7 @@ def _render():
                 po_seg(left, view_mode)
                 if view_mode == "list_customer":
                     draft = po_state.get("po_main_df")
-                    has_draft = bool(po_state.get("po_no_input_val") or po_state.get("po_cust_sel")) or (draft is not None and not draft.empty)
+                    has_draft = po_has_draft()
                     right.button("Tiếp tục PO đang sửa" if has_draft else "＋ Nhập PO mới", key="po_open_editor",
                                  type="primary", on_click=open_po_view, args=("create",))
             render_po_register(bar=left, workspace=view_mode)
@@ -602,7 +625,9 @@ def _render():
             return
         close_editor_rename()
     _restore = po_state.pop("_po_load_rename_editor_restore", None)
-    _restore_header = _restore[1] if _restore and _saved_identity and _restore[0] == tuple(_saved_identity) else {}
+    _restore_header = dict(po_state.pop("_po_load_nav_snapshot", None) or {})
+    if _restore and _saved_identity and _restore[0] == tuple(_saved_identity):
+        _restore_header.update(_restore[1])
     for _hk, _hv in _restore_header.items():
         po_state[_hk] = _hv
     draft = po_state.get("po_main_df")
@@ -691,6 +716,7 @@ def _render():
         po_state["po_no_input_val"] = _saved_identity[1]
         po_state["po_cust_sel"] = _saved_identity[0]
     po_no_input = c_in1.text_input("Số PO", key="po_no_input_val", disabled=bool(_saved_identity),
+                                   value=safe_str(_restore_header.get("po_no_input_val")),
                                    help="PO đã lưu: dùng nút Cập nhật số PO khách ở thanh trên." if _saved_identity else None)
     customer_slot = c_in2.container() if new_po_form else c_in2
     temporary_slot = c_in2.container() if new_po_form else c_in1
@@ -702,7 +728,11 @@ def _render():
     cust_list = cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else []
     _cur = safe_str(st.session_state.get("po_cust_sel"))
     if _cur and _cur not in cust_list: cust_list = cust_list + [_cur]   # khách trên PO cũ chưa có trong danh mục: vẫn giữ, không lỗi
-    cust_name = customer_slot.selectbox("Khách hàng" if new_po_form else "Khách Hàng", [""] + cust_list, key="po_cust_sel", disabled=bool(_saved_identity))
+    _customer_options = [""] + cust_list
+    _restored_customer = _restore_header.get("po_cust_sel")
+    cust_name = customer_slot.selectbox("Khách hàng" if new_po_form else "Khách Hàng", _customer_options,
+                                        key="po_cust_sel", disabled=bool(_saved_identity),
+                                        index=_customer_options.index(_restored_customer) if _restored_customer in _customer_options else 0)
     entity_ready = table_has_col("db_customer_orders", "entity")
     if entity_ready:
         import erp_po_entity
@@ -745,11 +775,19 @@ def _render():
         # Reset/open a different PO advances po_upload_ver; do not carry a manual choice across drafts.
         st.session_state["_po_manual_date_upload_ver"] = st.session_state.get("po_upload_ver", 0)
 
-    po_date = c_inD.date_input("Ngày PO", value=vn_now().date(), format="DD/MM/YYYY", key="po_date_val",
+    po_date = c_inD.date_input("Ngày PO", value=_restore_header.get("po_date_val") or vn_now().date(), format="DD/MM/YYYY", key="po_date_val",
                                on_change=remember_po_date_choice,
                                help="Ngày PO dùng cho doanh số và thư mục Drive. Nếu chưa đổi ngày, app lấy ngày hợp lệ từ tệp PO.")
     uploaded_files = c_in3.file_uploader("Upload PO (Excel, CSV, PDF, Word, Ảnh / file đính kèm)",
                                          type=None, accept_multiple_files=True, key=f"po_upload_{st.session_state.get('po_upload_ver',0)}")
+    if uploaded_files:
+        po_state.pop("_po_load_nav_uploads", None)   # newly selected files replace the restored set
+    elif po_state.get("_po_load_nav_uploads"):
+        if c_in3.button("Bỏ tệp đã giữ từ nháp", key="po_resume_clear_uploads"):
+            po_state.pop("_po_load_nav_uploads", None)
+            st.rerun()
+        uploaded_files = list(po_state["_po_load_nav_uploads"])
+        c_in3.caption("Tệp đã giữ từ nháp: " + " · ".join(f.name for f in uploaded_files))
     if new_po_form:
         c_in3.caption("Excel, CSV, PDF, Word hoặc ảnh. Khi nhập nhiều PO từ Excel hoặc CSV, điền số PO trên từng dòng hàng.")
     else:
@@ -762,6 +800,7 @@ def _render():
     read_separate_pos = multi_spreadsheets and c_in3.checkbox(
         "Mỗi tệp Excel/CSV là một PO riêng",
         key=f"po_independent_files_{st.session_state.get('po_upload_ver', 0)}",
+        value=bool(_restore_header.get(f"po_independent_files_{st.session_state.get('po_upload_ver', 0)}")),
         help="Bật để xem trước và lưu nhiều PO mới vào doanh số. Cần cột Số PO trong từng tệp. "
              "Không lưu tệp đính kèm theo chế độ này; tắt nếu các tệp thuộc cùng một PO.",
     )

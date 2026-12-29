@@ -85,3 +85,21 @@ def test_existing_po_opened_but_not_changed_can_exit_cleanly():
         state["_po_edit_identity"] = ("QA-CUSTOMER", "QA-PO")
     state, calls = run_back(opened)
     assert "reset" in calls
+
+
+def test_unsaved_header_survives_widget_instance_cleanup():
+    def draft(s):
+        s.pop("_po_load_saved_exit_snapshot")
+        s.pop("_po_save_feedback")
+        s.update(po_main_df=None, po_no_input_val="QA-NAV-UNSAVED")
+    state, calls = run_back(draft)
+    assert "reset" not in calls
+    # Streamlit can remove widget-owned keys when a screen is absent.
+    for key in ("po_no_input_val", "po_cust_sel", "po_date_val", "_po_load_entity_sel", "po_upload_2"):
+        state.pop(key, None)
+    snapshot = state.get("_po_load_nav_snapshot", {})
+    assert snapshot.get("po_no_input_val") == "QA-NAV-UNSAVED"
+    assert snapshot.get("po_cust_sel") == "QA-CUSTOMER"
+    assert snapshot.get("po_date_val") == "2026-12-29"
+    assert snapshot.get("_po_load_entity_sel") == "NEXGA"
+    assert tuple(f.file_id for f in state.get("_po_load_nav_uploads", ())) == ("f1",)
