@@ -356,7 +356,7 @@ def _render():
     def open_po_view(view):
         po_state.po_view_mode = po_state["_po_hub_seen"] = view
         hub_go("po", None if view == "hub" else view)
-        for key in ("_po_reg_selected", "_po_tools_identity"):
+        for key in ("_po_reg_selected", "_po_tools_identity", "_po_editor_rename_target"):
             po_state.pop(key, None)
         po_state["_po_action_panel"] = ""
         po_state["_po_reg_version"] = po_state.get("_po_reg_version", 0) + 1
@@ -545,7 +545,33 @@ def _render():
         _render_po_list()
         return
 
-    _po_head_no = safe_str((po_state.get("_po_edit_identity") or ("", ""))[1])
+    _saved_identity = po_state.get("_po_edit_identity")
+    _po_head_no = safe_str((_saved_identity or ("", ""))[1])
+    _rename_keys = ("po_final_number", "po_rename_password", "po_rename_confirm",
+                    "po_rename_reason", "_po_rename_review")
+
+    def close_editor_rename():
+        po_state.pop("_po_editor_rename_target", None)
+        close_done(*_rename_keys)
+
+    def open_editor_rename():
+        close_editor_rename()
+        po_state["_po_editor_rename_target"] = tuple(_saved_identity)
+
+    if po_state.get("_po_editor_rename_target"):
+        if _saved_identity and tuple(_saved_identity) == po_state["_po_editor_rename_target"]:
+            # Keep the PO draft while the single-purpose rename screen is open.
+            keep_widget_values(
+                key for key in list(po_state)
+                if key in ("po_no_input_val", "po_cust_sel", "po_date_val", "po_overwrite",
+                           "po_all_logo", "po_all_decl", "po_paste_c", "po_paste_t", "_po_load_entity_sel")
+                or key.startswith(("gtax_", "gend_", "gbuy_", "gvat_", "gmgmt_", "gpay_", "po_pct_"))
+            )
+            actions = page_head("QUẢN LÝ PO", "Cập nhật số PO khách", key="po_editor_change_number")
+            actions.button("← Quay lại bảng PO", key="po_editor_rename_back", on_click=close_editor_rename)
+            render_po_workflow_actions(customer_rename_only=tuple(_saved_identity))
+            return
+        close_editor_rename()
     draft = po_state.get("po_main_df")
     new_po_form = not _po_head_no and (draft is None or draft.empty)
     if new_po_form:
@@ -593,6 +619,9 @@ def _render():
     _po_notice = st.container(key="po_save_notice").empty()   # 23/12 anh Alex: lưu được hay chưa phải thấy ngay đầu trang, không nằm dưới bảng
     with _po_br:
         _po_side_slot = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content")
+        if _saved_identity:
+            st.button("🔢 Cập nhật số PO khách", key="po_editor_rename", on_click=open_editor_rename,
+                      help="Đổi số PO tạm hoặc sửa số PO đã lưu, đồng bộ các liên kết; không tạo PO mới.")
         po_import = more_menu(st, help="Lưu kiểu khác · Cấu hình chi phí · Xoá bảng đang làm")
         _po_save_slot = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content", key="po_save_slot")
         if new_po_form:
@@ -618,10 +647,15 @@ def _render():
         c_in1, c_in2, c_inD = st.columns([1.2, 1.2, 1])
         c_in3 = st.expander("📎 Tải file PO", expanded=draft is None or draft.empty)
         load_slot = c_in3
-    po_no_input = c_in1.text_input("Số PO", key="po_no_input_val")
+    if _saved_identity:
+        # The persisted pair is authoritative; editing these fields never renames a PO.
+        po_state["po_no_input_val"] = _saved_identity[1]
+        po_state["po_cust_sel"] = _saved_identity[0]
+    po_no_input = c_in1.text_input("Số PO", key="po_no_input_val", disabled=bool(_saved_identity),
+                                   help="PO đã lưu: dùng nút Cập nhật số PO khách ở thanh trên." if _saved_identity else None)
     customer_slot = c_in2.container() if new_po_form else c_in2
     temporary_slot = c_in2.container() if new_po_form else c_in1
-    if temporary_slot.button("Tạo số PO tạm" if new_po_form else "Chưa có PO final · tạo số tạm", key="po_make_temporary"):
+    if not _saved_identity and temporary_slot.button("Tạo số PO tạm" if new_po_form else "Chưa có PO final · tạo số tạm", key="po_make_temporary"):
         st.session_state["_pending_po_no"] = new_temp_po_no()
         st.rerun()
     st.session_state["po_no_input"] = po_no_input.strip()
@@ -629,7 +663,7 @@ def _render():
     cust_list = cust_db["short_name"].astype(str).tolist() if not cust_db.empty and "short_name" in cust_db.columns else []
     _cur = safe_str(st.session_state.get("po_cust_sel"))
     if _cur and _cur not in cust_list: cust_list = cust_list + [_cur]   # khách trên PO cũ chưa có trong danh mục: vẫn giữ, không lỗi
-    cust_name = customer_slot.selectbox("Khách hàng" if new_po_form else "Khách Hàng", [""] + cust_list, key="po_cust_sel")
+    cust_name = customer_slot.selectbox("Khách hàng" if new_po_form else "Khách Hàng", [""] + cust_list, key="po_cust_sel", disabled=bool(_saved_identity))
     entity_ready = table_has_col("db_customer_orders", "entity")
     if entity_ready:
         import erp_po_entity
@@ -1790,7 +1824,7 @@ def _render():
                 if _m: _save_fail("Dòng " + ", ".join(_m) + " chưa ghi Logo / Khai báo. Chọn ở cột Logo, Khai báo hoặc ô 'áp cho cả PO'."); return False
             editing=st.session_state.get("_po_edit_identity")
             if editing and editing != (cust_name,st.session_state.get("po_no_input")):
-                _save_fail("Đang sửa PO đã lưu. Dùng Cập nhật số PO khách (mật khẩu + xác nhận) để đổi số đồng bộ; không tạo bản PO trùng."); return False
+                _save_fail("Đang sửa PO đã lưu. Bấm nút Cập nhật số PO khách ở thanh trên (mật khẩu + xác nhận) để đổi số đồng bộ; không tạo bản PO trùng."); return False
             if not st.session_state.get("po_no_input"): _save_fail("Thiếu số PO Khách Hàng!"); return False
             if need_cust and not cust_name: _save_fail("Chưa chọn Khách hàng!"); return False
             # Chỉ bắt với PO mới; PO cũ chưa có pháp nhân vẫn sửa được. Web Grid không có ô này nên không bắt.
