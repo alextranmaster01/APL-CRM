@@ -141,3 +141,27 @@ def test_new_draft_resume_preserves_header_when_widgets_recreate(monkeypatch):
     assert a.selectbox(key="po_cust_sel").value == "QA-NAV-A"
     assert a.date_input(key="po_date_val").value == date(2026, 8, 15)
     assert a.selectbox(key="_po_load_entity_sel").value == "NEXGA"
+
+
+def test_clear_draft_button_removes_all_headers_and_keeps_new_po(monkeypatch):
+    from datetime import date
+    a = start(monkeypatch)
+    a.button(key="hub_back_po").click().run()
+    a.button(key="hub_po_new").click().run()
+    a.text_input(key="po_no_input_val").set_value("QA-CLEAR-ONLY")
+    a.selectbox(key="po_cust_sel").set_value("QA-NAV-A")
+    a.date_input(key="po_date_val").set_value(date(2026, 8, 15)).run()
+    a.selectbox(key="_po_load_entity_sel").set_value("NEXGA").run()
+    a.button(key="hub_back_po").click().run()
+    a.button(key="hub_po_new").click().run()
+    assert a.text_input(key="po_no_input_val").value == "QA-CLEAR-ONLY"
+    before = list(fake.WRITES)
+    a.button(key="btn_reset_po_t4").click().run()
+    assert not a.exception, [x.message for x in a.exception]
+    assert a.text_input(key="po_no_input_val").value == ""
+    assert a.selectbox(key="po_cust_sel").value == ""
+    assert a.selectbox(key="_po_load_entity_sel").value == ""
+    assert a.date_input(key="po_date_val").value != date(2026, 8, 15)
+    assert fake.WRITES == before
+    a.button(key="hub_back_po").click().run()
+    assert a.button(key="hub_po_new").label.endswith("Nhập PO mới")
