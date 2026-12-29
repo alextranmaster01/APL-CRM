@@ -103,3 +103,28 @@ def test_unsaved_header_survives_widget_instance_cleanup():
     assert snapshot.get("po_date_val") == "2026-12-29"
     assert snapshot.get("_po_load_entity_sel") == "NEXGA"
     assert tuple(f.file_id for f in state.get("_po_load_nav_uploads", ())) == ("f1",)
+
+
+def test_clear_button_runs_before_widget_render_and_sets_blank_header():
+    button = next(node for node in ast.walk(RENDER) if isinstance(node, ast.Call)
+                  and any(kw.arg == "key" and isinstance(kw.value, ast.Constant)
+                          and kw.value.value == "btn_reset_po_t4" for kw in node.keywords))
+    callback = next((kw.value for kw in button.keywords if kw.arg == "on_click"), None)
+    assert isinstance(callback, ast.Name), "reset must run as a widget callback before fields are rebuilt"
+    node = next(n for n in RENDER.body if isinstance(n, ast.FunctionDef) and n.name == callback.id)
+    from datetime import date
+    state = State(po_no_input_val="QA-NAV-UNSAVED", po_cust_sel="QA-CUSTOMER",
+                  po_date_val=date(2026, 8, 15), _po_load_entity_sel="NEXGA")
+    calls = []
+    def reset():
+        calls.append("reset")
+        state.clear()
+    env = dict(po_state=state, reset_po_workspace=reset, bump_po_editor=lambda: calls.append("bump"),
+               vn_now=lambda: SimpleNamespace(date=lambda: date(2026, 12, 29)))
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), env)
+    env[callback.id]()
+    assert calls == ["reset", "bump"]
+    assert state.get("po_no_input_val") == ""
+    assert state.get("po_cust_sel") == ""
+    assert state.get("po_date_val") == date(2026, 12, 29)
+    assert state.get("_po_load_entity_sel") == ""

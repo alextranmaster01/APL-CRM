@@ -372,6 +372,15 @@ def _render():
                     and po_state.get("_po_manual_date_upload_ver") == po_state.get("po_upload_ver", 0))
                 or (draft is not None and not draft.empty))
 
+    def clear_po_editor_from_button():
+        # Callback runs before Streamlit reconstructs the editor. Explicit
+        # defaults prevent old front-end input state from reviving a cleared PO.
+        reset_po_workspace()
+        bump_po_editor()
+        po_state.update(po_no_input="", po_no_input_val="", po_cust_sel="",
+                        po_date_val=vn_now().date(), _po_load_entity_sel="",
+                        _po_load_entity_keep="", po_overwrite=False)
+
     def open_po_view(view):
         if view == "hub" and po_state.get("po_view_mode") == "create":
             baseline = po_state.get("_po_load_saved_exit_snapshot")
@@ -692,9 +701,8 @@ def _render():
             load_slot = st.container(width="content", key="po_load_slot")
         # Thứ tự trong ⋯: lưu kiểu khác → cấu hình chi phí → xoá (việc mất dữ liệu để cuối)
         _po_more_save, _po_more_cfg, _po_more_del = po_import.container(), po_import.container(), po_import.container()
-        if _po_more_del.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm"):
-            reset_po_workspace(); bump_po_editor()
-            st.rerun()
+        _po_more_del.button("🗑 Xoá bảng đang làm", key="btn_reset_po_t4", help="Xóa bảng PO đang làm",
+                            on_click=clear_po_editor_from_button)
 
     if 'po_main_df' not in st.session_state: st.session_state.po_main_df = pd.DataFrame()
 
