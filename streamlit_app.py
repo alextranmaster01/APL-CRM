@@ -12985,6 +12985,7 @@ def clear_po_outputs():
 def reset_po_workspace():
     clear_po_outputs()
     st.session_state.pop("_po_edit_identity",None)
+    st.session_state.pop("_po_editor_rename_target", None)
     st.session_state.pop("_po_base_ver", None)   # 04/12: bảng mới / mở PO khác -> ghi nhận lại phiên bản
     for key in list(st.session_state):
         if key.startswith(("_pending_po_", "_po_load_")) or key in ("po_no_input", "po_no_input_val", "po_cust_sel", "po_date_val", "po_overwrite", "_po_from_quote", "_po_action_panel"):
@@ -15062,49 +15063,50 @@ def render_unified_po_hub(stock_rows=None, default=None, expanded=False):
                 except Exception as exc: st.error(f"Không đổi PO: {rename_err(exc)}")
 
 
-def render_po_workflow_actions(context=None, supplier_po=""):
-    if context:
-        identity = (context["customer"], context["number"], supplier_po)
-        if st.session_state.get("_po_tools_identity") != identity:
-            st.session_state["_po_tools_identity"] = identity
-            pairs = {(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders")}
-            if identity[:2] in pairs: st.session_state["po_rename_pick"] = identity[:2]
-            numbers = sorted({safe_str(r.get("po_number")) for r in context["suppliers"]})
-            if numbers: st.session_state["po_supplier_pick"] = supplier_po or numbers[0]
-    elif supplier_po:
-        st.session_state["po_supplier_pick"] = supplier_po
-    # 16/11 anh Alex: KHÔNG ô tìm riêng trong thao tác. Chưa chọn PO (tìm bằng 🔍 + tick dòng) thì không hiện thao tác nào;
-    # chọn rồi thì mọi thao tác dùng đúng PO đó (không hỏi lại "Tìm PO…").
-    st.session_state["_po_ctx_pair"] = (context["customer"], context["number"]) if context else None
-    if not context and not supplier_po:
-        st.session_state["_po_action_panel"] = ""; return
-    _saved = bool(context and context["source"] == "PO đã lưu")
-    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_act_bar"):
+def render_po_workflow_actions(context=None, supplier_po="", *, customer_rename_only=None):
+    if not customer_rename_only:
         if context:
-            if st.button("✏️ Sửa PO khách", key="po_register_edit", disabled=not _saved, type="primary"):
-                po_open_saved(context["customer"], context["number"])
-            if not supplier_po and st.button("↻ Repeat order", key="po_repeat_actions", disabled=not _saved,
-                                             help="Tạo PO mới từ PO này: cả PO hoặc vài dòng, giữ nguyên giá mua, giá bán, NCC."):
-                st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "repeat" else "repeat"
-                st.rerun()   # ẩn / hiện lại chi tiết PO phía trên
-        if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not (_saved or context["suppliers"]),
-                                 help="Sửa số PO khách hoặc số PO NCC của PO này (đổi đồng bộ mọi tab)."):
-            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
-        if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
-            st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
-        # 22/11 Low clutter: 1 nút chính + 1 nút hay dùng, còn lại vào ⋯ (key giữ nguyên)
-        with (st.popover("⋯ Thao tác khác") if context else st.container()):
-          if context:
-            if st.button("🔗 Hồ sơ PO liên quan", key="po_register_hub"):
-                st.session_state["_pending_unified_po"] = (context["customer"], context["number"])
-                st.session_state["_pending_nav"] = "Kho hàng"
-                st.rerun()
-            if st.button("🚚 Xem giao hàng", key="po_register_tracking"):
-                st.session_state["_pending_nav"] = "Tracking"
-                st.session_state["_po_tracking_customer"] = context["customer"]
-                st.session_state["_po_tracking_number"] = context["number"]
-                st.rerun()
-    mode = st.session_state.get("_po_action_panel")
+            identity = (context["customer"], context["number"], supplier_po)
+            if st.session_state.get("_po_tools_identity") != identity:
+                st.session_state["_po_tools_identity"] = identity
+                pairs = {(safe_str(r.get("customer")), safe_str(r.get("po_number"))) for r in fetch_all_rows("db_customer_orders")}
+                if identity[:2] in pairs: st.session_state["po_rename_pick"] = identity[:2]
+                numbers = sorted({safe_str(r.get("po_number")) for r in context["suppliers"]})
+                if numbers: st.session_state["po_supplier_pick"] = supplier_po or numbers[0]
+        elif supplier_po:
+            st.session_state["po_supplier_pick"] = supplier_po
+        # 16/11 anh Alex: KHÔNG ô tìm riêng trong thao tác. Chưa chọn PO (tìm bằng 🔍 + tick dòng) thì không hiện thao tác nào;
+        # chọn rồi thì mọi thao tác dùng đúng PO đó (không hỏi lại "Tìm PO…").
+        st.session_state["_po_ctx_pair"] = (context["customer"], context["number"]) if context else None
+        if not context and not supplier_po:
+            st.session_state["_po_action_panel"] = ""; return
+        _saved = bool(context and context["source"] == "PO đã lưu")
+        with st.container(horizontal=True, vertical_alignment="center", gap="small", key="po_act_bar"):
+            if context:
+                if st.button("✏️ Sửa PO khách", key="po_register_edit", disabled=not _saved, type="primary"):
+                    po_open_saved(context["customer"], context["number"])
+                if not supplier_po and st.button("↻ Repeat order", key="po_repeat_actions", disabled=not _saved,
+                                                 help="Tạo PO mới từ PO này: cả PO hoặc vài dòng, giữ nguyên giá mua, giá bán, NCC."):
+                    st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "repeat" else "repeat"
+                    st.rerun()   # ẩn / hiện lại chi tiết PO phía trên
+            if context and st.button("🔢 Đổi số PO", key="po_rename_actions", disabled=not (_saved or context["suppliers"]),
+                                     help="Sửa số PO khách hoặc số PO NCC của PO này (đổi đồng bộ mọi tab)."):
+                st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "rename" else "rename"
+            if st.button("🏭 PO NCC · kiểm tra/xác nhận đã đặt", key="po_supplier_actions", disabled=bool(context and not context["suppliers"])):
+                st.session_state["_po_action_panel"] = "" if st.session_state.get("_po_action_panel") == "supplier" else "supplier"
+            # 22/11 Low clutter: 1 nút chính + 1 nút hay dùng, còn lại vào ⋯ (key giữ nguyên)
+            with (st.popover("⋯ Thao tác khác") if context else st.container()):
+              if context:
+                if st.button("🔗 Hồ sơ PO liên quan", key="po_register_hub"):
+                    st.session_state["_pending_unified_po"] = (context["customer"], context["number"])
+                    st.session_state["_pending_nav"] = "Kho hàng"
+                    st.rerun()
+                if st.button("🚚 Xem giao hàng", key="po_register_tracking"):
+                    st.session_state["_pending_nav"] = "Tracking"
+                    st.session_state["_po_tracking_customer"] = context["customer"]
+                    st.session_state["_po_tracking_number"] = context["number"]
+                    st.rerun()
+    mode = "rename" if customer_rename_only else st.session_state.get("_po_action_panel")
     if mode == "rename" and context and context["suppliers"]:   # chọn đổi số PO khách hay 1 PO NCC của PO này
         by_no = {}
         for r in context["suppliers"]: by_no.setdefault(safe_str(r.get("po_number")), []).append(r)
@@ -15157,13 +15159,16 @@ def render_po_workflow_actions(context=None, supplier_po=""):
         def _rename_search(pair):
             if ren_idx[0] is None: ren_idx[0] = po_related_index(pairs, fetch_all_rows)
             return ren_idx[0].get((pair[0].upper(), pair[1].upper()), "")
-        ren_pair = st.session_state.get("_po_ctx_pair") or po_pick_one("Tìm PO khách cần cập nhật", pairs, key="po_rename_pick",
+        if customer_rename_only and customer_rename_only not in pairs:
+            st.error("PO khách đang sửa không còn tồn tại. Quay lại danh sách để kiểm tra."); return
+        ren_pair = customer_rename_only or st.session_state.get("_po_ctx_pair") or po_pick_one("Tìm PO khách cần cập nhật", pairs, key="po_rename_pick",
             display=lambda p:f"{p[0]} · {p[1]}", index=_rename_search)
         if ren_pair is None: return
         customer, old = ren_pair
         if not can_rename_po(customer, old):
             st.error("Chức năng đổi PO khách đã liên kết chỉ dành cho Admin/Giám đốc. Người tạo PO chỉ tự thay được số tạm (TAM-…) của mình.")
             return
+        if customer_rename_only: st.caption(f"Khách hàng: {customer} · Số PO hiện tại: {old}")
         new = st.text_input("Số PO final",key="po_final_number")
         pw = st.text_input("Mật khẩu xác nhận",type="password",key="po_rename_password")
         confirmed = st.checkbox("Xác nhận đổi số PO khách và đồng bộ toàn bộ liên kết xác định được",key="po_rename_confirm")
@@ -15195,7 +15200,20 @@ def render_po_workflow_actions(context=None, supplier_po=""):
                 if not prior or prior[:3] != (customer,old,new):
                     raise ValueError("Cần chạy kiểm tra liên kết cho đúng mã PO trước khi Lưu.")
                 if served and len(reason.strip()) < 10: raise ValueError("PO đã giao: cần ghi lý do duyệt (tối thiểu 10 ký tự).")
-                rename_customer_po(customer,old,new,reason=reason if served else None)   # tự ẩn PO vừa đổi (po_close_done)
+                if customer_rename_only:
+                    # Saved customer PO must never fall back to the unlinked stock rename.
+                    snapshot = st.session_state.get("_po_load_rename_editor_snapshot")
+                    result = rename_customer_po(customer,old,new,stock_only=False,reason=reason if served else None)
+                    st.session_state.pop("_po_editor_rename_target", None)
+                    st.session_state.pop("_po_load_rename_editor_snapshot", None)
+                    # po_close_done preserves dirty drafts under the new identity.
+                    kept = st.session_state.get("_po_edit_identity")
+                    if snapshot is not None and kept and po_register_key(*kept) == po_register_key(customer,new):
+                        st.session_state["_po_load_rename_editor_restore"] = (tuple(kept),snapshot)
+                    if isinstance(result, dict) and result.get("dry_run") is False:
+                        st.session_state["_po_load_rename_success"] = (old, new, result.get("source_lines"), result.get("rows"))
+                else:
+                    rename_customer_po(customer,old,new,reason=reason if served else None)   # tự ẩn PO vừa đổi (po_close_done)
                 st.toast("Đã đổi PO khách và đồng bộ liên kết trong giao dịch."); st.rerun()
             except Exception as e: st.error(f"Chưa đổi số PO: {rename_err(e)}")
 

@@ -344,7 +344,8 @@ OFFLINE_PORT_DEFS = {
     "po_doc_version": "b0741e8a186297f383a9a7769466da0a3b49078fc8514881b353b13d1334c7ee",
     "po_guard": "6d0d76537178f0bda144f1140ff450b1de0ae181d0c522968455367b5a440848",
     "po_open_saved": "4f9ad326dfbea51ac4a13e99c2dad646b22417c27d4cf487192b01c1578bb601",
-    "reset_po_workspace": "5fd96396e3854d0d0172aa735eb110bb0b9dcff444a8a3b7ff51bc6d7b9d0913",
+    # 29/12: only clear the dedicated PO rename screen identity when the editor resets.
+    "reset_po_workspace": "59e6ea1c6a12699baaca2d18c3e28c691b4f740df7c8b58c447218866925e44f",
     # 23/12 anh Alex: căn file báo giá theo form (số dài, thêm cột, dòng cao) – tests/test_quote_layout_fit.py. Ghim đúng mã đã duyệt.
     "quote_text_px": "7f6f048c07040fda68e90f08ac773ab6a8a5cf6f498425956020c7b055fd27fe",
     "quote_char_px": "9958d4ced6cc616c63ec84a9d0becfedcd9259ab0fba7b8d3b7a786114688a77",
