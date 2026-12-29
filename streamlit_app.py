@@ -15202,8 +15202,16 @@ def render_po_workflow_actions(context=None, supplier_po="", *, customer_rename_
                 if served and len(reason.strip()) < 10: raise ValueError("PO đã giao: cần ghi lý do duyệt (tối thiểu 10 ký tự).")
                 if customer_rename_only:
                     # Saved customer PO must never fall back to the unlinked stock rename.
-                    rename_customer_po(customer,old,new,stock_only=False,reason=reason if served else None)
+                    snapshot = st.session_state.get("_po_load_rename_editor_snapshot")
+                    result = rename_customer_po(customer,old,new,stock_only=False,reason=reason if served else None)
                     st.session_state.pop("_po_editor_rename_target", None)
+                    st.session_state.pop("_po_load_rename_editor_snapshot", None)
+                    # po_close_done preserves dirty drafts under the new identity.
+                    kept = st.session_state.get("_po_edit_identity")
+                    if snapshot is not None and kept and po_register_key(*kept) == po_register_key(customer,new):
+                        st.session_state["_po_load_rename_editor_restore"] = (tuple(kept),snapshot)
+                    if isinstance(result, dict) and result.get("dry_run") is False:
+                        st.session_state["_po_load_rename_success"] = (old, new, result.get("source_lines"), result.get("rows"))
                 else:
                     rename_customer_po(customer,old,new,reason=reason if served else None)   # tự ẩn PO vừa đổi (po_close_done)
                 st.toast("Đã đổi PO khách và đồng bộ liên kết trong giao dịch."); st.rerun()
