@@ -40,7 +40,10 @@ def _identity(kind_type, value, row):
     if kind_type == "Báo giá" and key(row.get("quote_no")): return ("bg", c, key(row["quote_no"]))
     if kind_type == "PO khách":
         po = row.get("po_number") or row.get("po_no") or row.get("customer_po") if row else value
-        if key(po): return ("po", key(po))
+        if key(po):
+            if isinstance(value, dict) and value.get("renamed_from"):
+                return ("po-alias", str(row.get("customer") or "").strip().casefold(), str(po).strip().casefold())
+            return ("po", key(po))
     if kind_type == "PO NCC" and key(row.get("po_number") if row else value): return ("ncc", key(row.get("po_number") if row else value))
     for f in ID_FIELDS:
         if key(row.get(f)): return (kind_type, f, key(row[f]))
@@ -49,7 +52,8 @@ def _identity(kind_type, value, row):
 
 def _exact(q, value, row):
     k = key(q)
-    return bool(k) and (any(key(row.get(f)) == k for f in ID_FIELDS) or (isinstance(value, str) and key(value) == k))
+    return bool(k) and (any(key(row.get(f)) == k for f in ID_FIELDS) or (isinstance(value, str) and key(value) == k)
+                        or (isinstance(value, dict) and str(value.get("renamed_from") or "").strip().casefold() == str(q).strip().casefold()))
 
 
 def build(q, hits, limit=LIMIT):
