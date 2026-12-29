@@ -118,3 +118,26 @@ def test_editing_business_date_then_back_keeps_draft(monkeypatch):
     assert a.button(key="hub_po_new").label.endswith("Tiếp tục PO đang sửa")
     a.button(key="hub_po_new").click().run()
     assert a.date_input(key="po_date_val").value == date(2026, 8, 15)
+
+
+def test_new_draft_resume_preserves_header_when_widgets_recreate(monkeypatch):
+    from datetime import date
+    a = start(monkeypatch)
+    a.button(key="hub_back_po").click().run()
+    a.button(key="hub_po_new").click().run()
+    a.text_input(key="po_no_input_val").set_value("QA-NAV-UNSAVED")
+    a.selectbox(key="po_cust_sel").set_value("QA-NAV-A")
+    a.date_input(key="po_date_val").set_value(date(2026, 8, 15)).run()
+    a.selectbox(key="_po_load_entity_sel").set_value("NEXGA").run()
+    a.button(key="hub_back_po").click().run()
+    assert a.button(key="hub_po_new").label.endswith("Tiếp tục PO đang sửa")
+    # A real Streamlit browser may discard old widget state between screens.
+    for key in ("po_no_input_val", "po_cust_sel", "po_date_val", "_po_load_entity_sel"):
+        if key in a.session_state:
+            del a.session_state[key]
+    a.button(key="hub_po_new").click().run()
+    assert not a.exception, [x.message for x in a.exception]
+    assert a.text_input(key="po_no_input_val").value == "QA-NAV-UNSAVED"
+    assert a.selectbox(key="po_cust_sel").value == "QA-NAV-A"
+    assert a.date_input(key="po_date_val").value == date(2026, 8, 15)
+    assert a.selectbox(key="_po_load_entity_sel").value == "NEXGA"
