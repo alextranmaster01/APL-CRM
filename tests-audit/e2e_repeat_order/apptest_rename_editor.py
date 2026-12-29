@@ -73,16 +73,22 @@ press(a, "po_register_edit")
 assert not a.exception, [str(x.message) for x in a.exception]
 assert tuple(a.session_state["_po_edit_identity"]) == ("KH1", old)
 assert any(b.key == "po_editor_rename" for b in a.button), "No direct rename control in saved PO editor"
+assert a.selectbox(key="_po_load_entity_sel").value == "OLP"
 press(a, "po_editor_rename")
 assert not a.exception, [str(x.message) for x in a.exception]
 assert any(t.key == "po_final_number" for t in a.text_input)
 assert not any(t.key == "po_no_input_val" for t in a.text_input)
 assert not any(b.key == "po_make_temporary" for b in a.button)
+# A real browser removes the old selectbox while this screen is open.
+# Simulate an empty widget on return; the independent snapshot must win.
+a.session_state["_po_load_entity_sel"] = ""
+a.session_state["_po_load_entity_keep"] = ""
 run_live(a, a.text_input(key="po_final_number").set_value("PO-NEW-2912"))
 press(a, "po_editor_rename_back")
 assert not a.exception, [str(x.message) for x in a.exception]
 assert tuple(a.session_state["_po_edit_identity"]) == ("KH1", old)
 assert a.text_input(key="po_no_input_val").value == old
+assert a.selectbox(key="_po_load_entity_sel").value == "OLP", ("Selected legal entity lost on Back", a.selectbox(key="_po_load_entity_sel").value)
 assert all(r["po_number"] != "PO-NEW-2912" for r in db["db_customer_orders"])
 print("EDITOR_RENAME_ENTRY_AND_BACK_PASS")
 def set_value(key, value, kind="text_input"):
@@ -111,4 +117,5 @@ for r in expected:
 assert db["db_customer_orders"] == expected, "Only the selected saved PO number may change"
 assert not any(r.get("quote_no") == old for r in db["crm_shared_history"])
 assert not any(t.key == "po_final_number" for t in a.text_input)
+assert any("Đã đổi số PO khách" in str(x.value) and "PO-NEW-2912" in str(x.value) for x in a.success)
 print("EDITOR_RENAME_PREVIEW_DUPLICATE_PASSWORD_COMMIT_AND_READBACK_PASS")

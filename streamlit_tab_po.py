@@ -356,7 +356,7 @@ def _render():
     def open_po_view(view):
         po_state.po_view_mode = po_state["_po_hub_seen"] = view
         hub_go("po", None if view == "hub" else view)
-        for key in ("_po_reg_selected", "_po_tools_identity", "_po_editor_rename_target"):
+        for key in ("_po_reg_selected", "_po_tools_identity", "_po_editor_rename_target", "_po_load_rename_success"):
             po_state.pop(key, None)
         po_state["_po_action_panel"] = ""
         po_state["_po_reg_version"] = po_state.get("_po_reg_version", 0) + 1
@@ -550,13 +550,26 @@ def _render():
     _rename_keys = ("po_final_number", "po_rename_password", "po_rename_confirm",
                     "po_rename_reason", "_po_rename_review")
 
-    def close_editor_rename():
-        po_state.pop("_po_editor_rename_target", None)
+    _header_keys = ("po_date_val", "po_overwrite", "po_all_logo", "po_all_decl",
+                    "po_paste_c", "po_paste_t", "_po_load_entity_sel")
+
+    def close_editor_rename(restore=False):
+        target = po_state.pop("_po_editor_rename_target", None)
+        snapshot = po_state.pop("_po_load_rename_editor_snapshot", None)
+        if restore and snapshot is not None and target == tuple(_saved_identity or ()):
+            po_state["_po_load_rename_editor_restore"] = (target, snapshot)
         close_done(*_rename_keys)
 
     def open_editor_rename():
         close_editor_rename()
+        po_state.pop("_po_load_rename_success", None)
         po_state["_po_editor_rename_target"] = tuple(_saved_identity)
+        # Native Streamlit can discard widget values when its previous view is removed.
+        # Keep a plain session snapshot, independent of the hidden editor widgets.
+        snapshot = {key: po_state[key] for key in _header_keys if key in po_state}
+        if "_po_load_entity_sel" not in snapshot and "_po_load_entity_keep" in po_state:
+            snapshot["_po_load_entity_sel"] = po_state["_po_load_entity_keep"]
+        po_state["_po_load_rename_editor_snapshot"] = snapshot
 
     if po_state.get("_po_editor_rename_target"):
         if _saved_identity and tuple(_saved_identity) == po_state["_po_editor_rename_target"]:
@@ -568,10 +581,14 @@ def _render():
                 or key.startswith(("gtax_", "gend_", "gbuy_", "gvat_", "gmgmt_", "gpay_", "po_pct_"))
             )
             actions = page_head("QUẢN LÝ PO", "Cập nhật số PO khách", key="po_editor_change_number")
-            actions.button("← Quay lại bảng PO", key="po_editor_rename_back", on_click=close_editor_rename)
+            actions.button("← Quay lại bảng PO", key="po_editor_rename_back", on_click=close_editor_rename, args=(True,))
             render_po_workflow_actions(customer_rename_only=tuple(_saved_identity))
             return
         close_editor_rename()
+    _restore = po_state.pop("_po_load_rename_editor_restore", None)
+    _restore_header = _restore[1] if _restore and _saved_identity and _restore[0] == tuple(_saved_identity) else {}
+    for _hk, _hv in _restore_header.items():
+        po_state[_hk] = _hv
     draft = po_state.get("po_main_df")
     new_po_form = not _po_head_no and (draft is None or draft.empty)
     if new_po_form:
@@ -617,6 +634,12 @@ def _render():
     _po_bl, _po_br = page_head("QUẢN LÝ PO", f"{_po_head_no} · Chi tiết PO" if _po_head_no else "Tạo PO mới",
                                key="po", back="po", both=True)
     _po_notice = st.container(key="po_save_notice").empty()   # 23/12 anh Alex: lưu được hay chưa phải thấy ngay đầu trang, không nằm dưới bảng
+    _rename_success = po_state.get("_po_load_rename_success")
+    if _rename_success:
+        _old_number, _new_number, _source_lines, _linked_rows = _rename_success
+        _details = f" · {_source_lines} dòng hàng" if _source_lines is not None else ""
+        if _linked_rows is not None: _details += f" · {_linked_rows} tham chiếu"
+        st.success(f"Đã đổi số PO khách {_old_number} → {_new_number}{_details}. Dữ liệu đã được ghi trong giao dịch.")
     with _po_br:
         _po_side_slot = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content")
         if _saved_identity:
@@ -682,8 +705,15 @@ def _render():
         if _ent_auto != _ent_prev:   # kết quả nhận diện đổi -> điền lại; đã chọn tay (hoặc PO cũ đã lưu pháp nhân) thì giữ
             st.session_state["_po_load_entity_auto"] = _ent_auto
             if st.session_state["_po_load_entity_sel"] in ("", _ent_prev): st.session_state["_po_load_entity_sel"] = _ent_auto
+        # Restore after inference, at the widget boundary, including its default index.
+        # This prevents a re-created browser widget from reverting to the empty option.
+        _entity_options = [""] + ENTITIES
+        _restored_entity = _restore_header.get("_po_load_entity_sel")
+        if _restored_entity in _entity_options:
+            po_state["_po_load_entity_sel"] = po_state["_po_load_entity_keep"] = _restored_entity
         _ent = st.session_state["_po_load_entity_keep"] = customer_slot.selectbox(
-            "Pháp nhân *", [""] + ENTITIES, key="_po_load_entity_sel",
+            "Pháp nhân *", _entity_options, key="_po_load_entity_sel",
+            index=_entity_options.index(_restored_entity) if _restored_entity in _entity_options else 0,
             help="Công ty mình nhận PO này. App tự nhận theo số báo giá, tên công ty trong file PO và tên khách; không nhận ra thì chọn tay.")
         if _ent and _ent == _ent_auto: customer_slot.caption(f"✓ Tự nhận: {_ent}")
         elif _ent and _ent_auto: customer_slot.warning(f"Báo giá / file PO ghi {_ent_auto}, đang chọn {_ent}. Kiểm tra lại.")
