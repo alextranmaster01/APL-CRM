@@ -1,10 +1,27 @@
 """Offline Streamlit widget regression using synthetic records only."""
 from pathlib import Path
+import sys
+from types import ModuleType
 
+import pytest
+import streamlit as st
 import _ramdb as fake
 from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def isolate_fake_database(monkeypatch, request):
+    # The app deliberately memoizes data/clients across sessions. CI runs many
+    # AppTests in one process; each synthetic DB must have an isolated memo.
+    monkeypatch.setitem(sys.modules, "_apl_crm_memo", ModuleType("_apl_crm_memo"))
+    monkeypatch.setattr(fake, "D", str(ROOT / "tests-audit" / "does-not-exist-demo-data"))
+    monkeypatch.setattr(fake, "_CLIENT", None)
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    request.addfinalizer(st.cache_data.clear)
+    request.addfinalizer(st.cache_resource.clear)
 
 
 def start(monkeypatch):
