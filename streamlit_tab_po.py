@@ -353,7 +353,21 @@ def _render():
             if widget_key in po_state:
                 po_state[widget_key] = po_state[widget_key]
 
+    def po_exit_snapshot():
+        """Only discard a fully saved/unchanged workspace; keep edits to headers and files."""
+        headers = tuple(po_state.get(key) for key in
+                        ("po_no_input_val", "po_cust_sel", "po_date_val", "_po_load_entity_sel"))
+        upload_key = f"po_upload_{po_state.get('po_upload_ver', 0)}"
+        uploads = tuple((f.file_id, f.name) for f in (po_state.get(upload_key) or []))
+        return (po_editor_sig(po_state.get("po_main_df")), headers, uploads)
+
     def open_po_view(view):
+        if view == "hub" and po_state.get("po_view_mode") == "create":
+            baseline = po_state.get("_po_load_saved_exit_snapshot")
+            feedback = po_state.get("_po_save_feedback") or (None, None)
+            if baseline is not None and baseline == po_exit_snapshot() and feedback[1] != "error":
+                reset_po_workspace()
+                bump_po_editor()
         po_state.po_view_mode = po_state["_po_hub_seen"] = view
         hub_go("po", None if view == "hub" else view)
         for key in ("_po_reg_selected", "_po_tools_identity", "_po_editor_rename_target", "_po_load_rename_success"):
@@ -485,7 +499,9 @@ def _render():
         titles = {"list_customer": "Quản lý PO khách", "list_supplier": "Quản lý PO NCC",
                   "archive": "PO Hoàn tất & Lưu trữ"}
 
-        @crm_tab_fragment(enabled_by_default=True)
+        # The filter form, list header and master/detail selection are one UI.
+        # Do not rerun a nested fragment independently: a stale grid can otherwise
+        # select the wrong row before the new filter results have rendered.
         def _render_po_list():
             if po_state.po_view_mode != view_mode or po_state.get("hub_po") != view_mode:
                 st.rerun()
@@ -1301,6 +1317,7 @@ def _render():
         st.session_state.po_main_df = recalculate_po_logic_final(st.session_state.po_main_df)
         if "_po_clean_sig" not in st.session_state and st.session_state.get("_po_edit_identity"):   # PO đã lưu vừa mở: mốc "chưa sửa"
             st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
+            po_state["_po_load_saved_exit_snapshot"] = po_exit_snapshot()
         df_show = st.session_state.po_main_df[cols_show].copy()
 
         cols_fmt_vnd = ["Giá báo giá(VND)", "Total báo giá(VND)", "Chênh PO-BG(VND)", "Buying price(VND)", "Total buying price(VND)",
@@ -1935,6 +1952,7 @@ def _render():
                         supps = create_supplier_pos(*supplier_plan)
                         po_base_note(cust_name, po_state["po_no_input"], version=po_doc_version(cust_name, po_state["po_no_input"], fresh=True), force=True)
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
+                    po_state["_po_load_saved_exit_snapshot"] = po_exit_snapshot()
                     po_state["_po_standard_file_owner"] = (cust_name, po_state["po_no_input"])
                     if repeat_now:
                         audit("Repeat order", "db_customer_orders", f"{cust_name}: {repeat_of[2]} -> {po_state['po_no_input']} · {len(po_state.po_main_df)} dòng")
@@ -1953,6 +1971,7 @@ def _render():
                     n0 = int((_df["Unit price(VND)"].apply(to_float) <= 0).sum())
                     with _po_save_lock(): po_guard(cust_name, po_state["po_no_input"]); check_customer_payment(); lnk, _ = save_customer_po(track=False); po_base_note(cust_name, po_state["po_no_input"], version=po_doc_version(cust_name, po_state["po_no_input"], fresh=True), force=True)
                     st.session_state["_po_clean_sig"] = po_editor_sig(st.session_state.po_main_df)
+                    po_state["_po_load_saved_exit_snapshot"] = po_exit_snapshot()
                     po_state["_po_save_feedback"] = (save_id, "ok",
                         f"Đã lưu PO {po_state['po_no_input']} vào doanh số: {len(_df)} dòng · "
                         f"{_df['Total price(VND)'].apply(to_float).sum():,.0f} VND · ngày {today_s}.",
